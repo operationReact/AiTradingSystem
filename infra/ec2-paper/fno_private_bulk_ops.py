@@ -215,7 +215,8 @@ def parse_smoke_counters(raw):
     if not isinstance(raw,str) or len(raw)>8000:
         return None
     found=re.findall(
-        r"^FNO_BULK_SMOKE_COUNTERS:complete=(\d{1,5});total=(\d{1,5});"
+        r"^FNO_BULK_SMOKE(?:_COUNTERS:|:[A-Z_]+;)"
+        r"complete=(\d{1,5});total=(\d{1,5});"
         r"rows=(\d{1,5});calls=(\d{1,3})$",raw,re.M)
     if len(found)!=1:
         return None
@@ -442,7 +443,7 @@ def runner():
             code,done,total,rows=result
             cause=parse_smoke_failure(stdout) if code=="SMOKE_FAILED" else None
             failure=("; cause="+cause if cause else "")
-            counters=parse_smoke_counters(stdout) if cause=="SMOKE_COUNTERS_INVALID" else None
+            counters=parse_smoke_counters(stdout)
             counter_text=(
                 f"; smokeComplete={counters[0]}; smokePlanned={counters[1]}; "
                 f"smokeRows={counters[2]}; smokeCalls={counters[3]}"
