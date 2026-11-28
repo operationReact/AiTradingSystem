@@ -168,8 +168,10 @@ def stage_source_command(filename,digest,encoded):
             f"mv -f '{temp}' '{target}'\n")
 
 def parse_receipt(raw):
-    if not isinstance(raw,str) or len(raw)>8000:
+    if not isinstance(raw,str):
         return None
+    # Read only the bounded tail where the fixed worker receipt is emitted.
+    raw=raw[-4096:]
     lines=[line.strip() for line in raw.splitlines()
            if line.startswith(MARKER)]
     if len(lines)!=1 or len(lines[0])>110:
