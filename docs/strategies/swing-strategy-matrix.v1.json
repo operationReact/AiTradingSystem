@@ -42,10 +42,25 @@
     "perSymbolState": "BLOCKED_UNVERIFIED",
     "reason": "Live DB/AWS verification unavailable this session (expired credentials). Private archive must not be promoted to canonical data without the controlled ingestion/validation path."
   },
+  "catalogResolution": {
+    "status": "UNRESOLVED",
+    "resolvedAt": "2026-11-28",
+    "evidence": "Notion workspace search found no discrete page enumerating 142 swing strategy IDs; the canonical master plan links MODELS_AND_STRATEGIES.md as a relative markdown link that is neither a committed repo file nor a standalone Notion page.",
+    "canonical": "232 strategy templates across 20 families (design inventory, not executable algorithms)",
+    "number142": "not substantiated by any accessible authoritative source; not invented here",
+    "action": "Continuing with the 8 committed unique-algorithm swing strategies until an authoritative enumerated catalog is imported."
+  },
+  "operationalUpdate_2026_11_28": {
+    "branch": "ccr-fb98c349-uxw5hp rebased onto origin/dev (d65132c)",
+    "dailySwingScanPath": "DailySwingScanService + POST /api/research/scans/swing-daily — runs only SWING strategies on completed ONE_DAY candles with exchange-session freshness; distinct outcomes; no-lookahead; persists to the same research tables the Mind surfaces read.",
+    "genericBacktestRunner": "GenericStrategyBacktestEngine drives any ScannerStrategy via ScannerBacktestAdapter with India-style costs (brokerage/leg + sell-side tax + slippage), entry-after-signal, gap handling, stop-first on both-touched; GenericBacktestRun records strategy/dataset version, symbol, universe-as-of, period, costs, FIXTURE vs REAL_DATA label.",
+    "coverageAnalyzer": "DailyCoverageAnalyzer (pure) reports per-instrument range, bar count, missing sessions, duplicates, OHLC validity, zero-volume, stale-vs-calendar, readyForResearch.",
+    "dataPromotion": "BLOCKED — market_candle last-known 0 rows; live DB/AWS unavailable this session; controlled golden-source BRONZE/SILVER/GOLD manifest-custody path exists but is dormant/unprovisioned. No rows promoted."
+  },
   "integrationGaps": [
-    "ResearchScanService.run() rejects ONE_DAY; a daily-swing scan entrypoint is required for live candidate generation.",
-    "SmaBacktestEngine is SMA-specific; a generic strategy-driven, cost-aware (fees/taxes/slippage) OOS/walk-forward runner is required for net-of-cost evidence.",
-    "MintTick Mind Flutter status ladder for the swing family not yet rendered."
+    "Daily data promotion into market_candle is BLOCKED: no validated daily OHLCV, no live DB/AWS access this session; archive provenance/identity/corporate-actions unverified.",
+    "MintTick Mind Flutter status ladder for the swing family not yet rendered (backend candidates already flow to the research tables the Mind surfaces read).",
+    "PAPER connection intentionally not wired: strategies stay research-only until data + evaluation gates pass."
   ],
   "statusLadderDefinition": ["CATALOGUED", "IMPLEMENTED", "MISSING_DATA", "DATA_READY", "BACKTEST_EVALUATED", "PAPER_READY", "PAPER_RUNNING", "LIVE_READINESS_REVIEW"]
 }

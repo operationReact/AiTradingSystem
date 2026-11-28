@@ -1,6 +1,7 @@
 package in.aitradingsystem.api;
 
 import in.aitradingsystem.marketdata.HistoricalCandleInterval;
+import in.aitradingsystem.scanner.DailySwingScanService;
 import in.aitradingsystem.scanner.ResearchScanCandidateView;
 import in.aitradingsystem.scanner.ResearchScanDiagnostic;
 import in.aitradingsystem.scanner.ResearchScanRepository;
@@ -20,10 +21,13 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/research/scans")
 public class ResearchScanController {
     private final ResearchScanService service;
+    private final DailySwingScanService dailySwingService;
     private final ResearchScanRepository repository;
 
-    public ResearchScanController(ResearchScanService service, ResearchScanRepository repository) {
+    public ResearchScanController(ResearchScanService service, DailySwingScanService dailySwingService,
+            ResearchScanRepository repository) {
         this.service = service;
+        this.dailySwingService = dailySwingService;
         this.repository = repository;
     }
 
@@ -32,6 +36,16 @@ public class ResearchScanController {
             @RequestParam(defaultValue = "FIVE_MINUTE") HistoricalCandleInterval interval,
             @RequestParam(defaultValue = "100") int limit) {
         return ResponseEntity.ok(service.run(interval, limit));
+    }
+
+    /**
+     * Daily (ONE_DAY) research scan that runs only SWING strategies with exchange-session freshness.
+     * Candidates and per-strategy outcomes persist to the same research tables the Mind surfaces read.
+     */
+    @PostMapping("/swing-daily")
+    public ResponseEntity<ResearchScanSummary> runSwingDaily(
+            @RequestParam(defaultValue = "100") int limit) {
+        return ResponseEntity.ok(dailySwingService.run(limit));
     }
 
     @GetMapping("/{id}")
