@@ -11,6 +11,7 @@ import fno_private_bulk_ops as ops
 
 class BootstrapContractTest(unittest.TestCase):
     def test_fixed_owner_scope_and_explicit_not_a_provider_license(self):
+        self.assertEqual(ops.expected_request()["authorization"],"OWNER_APPROVED_PRIVATE_FNO_RESEARCH_2026_11_28")
         request=ops.expected_request()
         self.assertEqual(request["account"],"098859530205")
         self.assertEqual(request["instance_id"],"i-09c01b470fb39b85a")
