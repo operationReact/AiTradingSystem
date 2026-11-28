@@ -83,6 +83,11 @@ class BootstrapContractTest(unittest.TestCase):
             "FNO_BULK_SMOKE_COUNTERS:complete=0;total=0;rows=4;calls=13\n"))
         self.assertEqual((0,3,0,12),ops.parse_smoke_counters(
             "FNO_BULK_SMOKE:NO_VALID_ROWS;complete=0;total=3;rows=0;calls=12\n"))
+        self.assertEqual(
+            "FNO_BULK_SMOKE_COUNTERS:complete=0;total=3;rows=0;calls=12",
+            ops.smoke_counter_marker(
+                "FNO_BULK_SMOKE:NO_VALID_ROWS;complete=0;total=3;rows=0;calls=12\n"))
+        self.assertIsNone(ops.smoke_counter_marker("provider payload must not escape"))
         self.assertIsNone(ops.parse_smoke_counters(
             "FNO_BULK_SMOKE_COUNTERS:complete=0;total=0;rows=4;calls=12\n"
             "FNO_BULK_SMOKE_COUNTERS:complete=0;total=0;rows=4;calls=12\n"))

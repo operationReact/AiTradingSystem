@@ -229,6 +229,14 @@ def parse_smoke_counters(raw):
         return None
     return values
 
+def smoke_counter_marker(raw):
+    values=parse_smoke_counters(raw)
+    if values is None:
+        return None
+    complete,total,rows,calls=values
+    return (f"FNO_BULK_SMOKE_COUNTERS:complete={complete};total={total};"
+            f"rows={rows};calls={calls}")
+
 def _call(*args,timeout=45,capture_stderr=False):
     try:
         return subprocess.run(args,stdout=subprocess.PIPE,
@@ -321,8 +329,11 @@ def host():
     if smoke is None or smoke.returncode!=0:
         safe_cause=smoke_failure(smoke.stdout if smoke else "",
                                  smoke.stderr if smoke else "")
+        counters=smoke_counter_marker(smoke.stdout if smoke else "")
         print(receipt("SMOKE_FAILED"),flush=True)
         print("FNO_BULK_SMOKE_FAILURE:"+safe_cause,flush=True)
+        if counters:
+            print(counters,flush=True)
         return 2
     cache=parse_complete_cache(smoke.stdout)
     if cache:
