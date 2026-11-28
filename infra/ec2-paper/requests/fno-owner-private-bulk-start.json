@@ -7,7 +7,7 @@
   "environment": "PAPER",
   "authorization": "OWNER_APPROVED_PRIVATE_FNO_RESEARCH_2026_11_28",
   "max_months": 12,
-  "interval": "day",
+  "interval":"day",
   "private_cache_days": 7,
   "max_provider_gets_per_run": 600,
   "provider_licence_verified": false,
