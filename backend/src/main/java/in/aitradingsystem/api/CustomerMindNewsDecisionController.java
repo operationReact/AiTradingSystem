@@ -1,16 +1,20 @@
 package in.aitradingsystem.api;
 
 import in.aitradingsystem.mind.news.MindNewsDecision;
+import in.aitradingsystem.mind.news.MindNewsArticleResolution;
+import in.aitradingsystem.mind.news.MindNewsArticleResolutionService;
 import in.aitradingsystem.mind.news.MindNewsDecisionService;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import java.time.Instant;
+import java.util.UUID;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -33,9 +37,24 @@ import org.springframework.web.server.ResponseStatusException;
 @Validated
 public class CustomerMindNewsDecisionController {
     private final MindNewsDecisionService decisions;
+    private final MindNewsArticleResolutionService resolutions;
 
-    public CustomerMindNewsDecisionController(MindNewsDecisionService decisions) {
+    public CustomerMindNewsDecisionController(MindNewsDecisionService decisions,
+            MindNewsArticleResolutionService resolutions) {
         this.decisions = decisions;
+        this.resolutions = resolutions;
+    }
+
+    /**
+     * News-first entry point: resolves a displayable article's analyzer symbols to canonical active
+     * NSE cash-equity instruments and returns its timing. A missing or non-displayable article is 404,
+     * so unapproved publisher content is not disclosed.
+     */
+    @GetMapping("/news-articles/{articleId}/resolution")
+    public ResponseEntity<MindNewsArticleResolution> resolveArticle(@PathVariable UUID articleId) {
+        MindNewsArticleResolution resolution = resolutions.resolve(articleId)
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "News article not found"));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(resolution);
     }
 
     @GetMapping("/news-decision")

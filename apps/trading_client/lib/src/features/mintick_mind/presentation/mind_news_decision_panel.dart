@@ -40,9 +40,7 @@ class _MindNewsDecisionPanelState extends State<MindNewsDecisionPanel> {
   @override
   void initState() {
     super.initState();
-    _strategyDirection = widget.initialStrategyDirection == null
-        ? null
-        : widget.initialStrategyDirection!.sign;
+    _strategyDirection = widget.initialStrategyDirection?.sign;
     _future = _load();
   }
 

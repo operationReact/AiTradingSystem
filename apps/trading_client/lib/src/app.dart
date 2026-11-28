@@ -35,6 +35,7 @@ import 'features/mintick_mind/data/mind_evidence_repository.dart';
 import 'features/mintick_mind/data/mind_decision_history_repository.dart';
 import 'features/mintick_mind/data/mind_verified_news_repository.dart';
 import 'features/mintick_mind/data/mind_news_decision_repository.dart';
+import 'features/mintick_mind/data/mind_news_article_repository.dart';
 import 'features/mintick_mind/data/mind_decision_outcomes_repository.dart';
 import 'features/mintick_mind/data/mind_strategy_replay_repository.dart';
 import 'features/mintick_mind/data/mind_opening_range_replay_repository.dart';
@@ -241,6 +242,7 @@ class _TradingAppState extends State<TradingApp> {
                 decisionHistoryRepository: HttpMindDecisionHistoryRepository(_api),
                 verifiedNewsRepository: HttpMindVerifiedNewsRepository(_api),
                 newsDecisionRepository: HttpMindNewsDecisionRepository(_api),
+                newsArticleRepository: HttpMindNewsArticleRepository(_api),
                 decisionOutcomesRepository: HttpMindDecisionOutcomesRepository(_api),
                 walkForwardRepository: HttpMindMaWalkForwardRepository(_api),
                 prospectiveRepository: HttpMindProspectiveCohortRepository(_api),

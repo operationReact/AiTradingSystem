@@ -64,7 +64,7 @@ they never authorize capital regardless.
 ## Verification
 
 - `MindNewsDecisionEngineTest` (13) and `MindNewsDecisionServiceTest` (3) pass: `mvn -Dtest`
-  run under `backend/` (JDK 21, Maven). They cover both modes, the freshness/conflict state machine,
+  run under `backend/` (Maven, offline). They cover both modes, the freshness/conflict state machine,
   blackout and unavailable fail-closed paths, strategy-direction normalization, and assert that no
   conclusion ever authorizes an order.
 - Dart tests added (`test/mind_news_decision_repository_test.dart`,
@@ -72,10 +72,44 @@ they never authorize capital regardless.
   in this environment, so web/Android/iOS runtime acceptance is UNVERIFIED (consistent with
   `docs/FLUTTER_CORRECTION_AUDIT.md`). Run `flutter test` where the SDK exists.
 
-## Known next increment (honest gap)
+## News-first flow (article to Mind assessment)
 
-The News Analyzer article feed is symbol-based and the customer app has no customer-scoped
-symbol→instrument-id resolver, so the decision currently opens from contexts that already carry an
-instrument id (Mind decision history). Opening it directly from a headline needs a customer endpoint
-that resolves an analyzed article's impacted symbol to an active instrument id. It is deliberately not
-half-built here.
+The News Analyzer's article detail offers "Ask Mind about affected stocks". It opens the Mind
+assessment for that one article:
+
+1. `GET /api/customer/mind/v1/news-articles/{articleId}/resolution` (`mind.news-article-resolution.v1`).
+   The article must pass the DISPLAY rights clause, or the endpoint returns 404 and discloses nothing.
+   It returns the article's timing (published, received, analyzed, valid until, inside the window at the
+   resolution instant) and, for each analyzer-named symbol, a status:
+   - `RESOLVED`: exactly one active NSE cash-equity instrument has base symbol `BASE-EQ`.
+   - `AMBIGUOUS`: more than one match. Mind never chooses one.
+   - `NOT_FOUND`: no match. Indices and non-cash names land here.
+   - `INVALID_SYMBOL`: the name is not a valid ticker shape.
+   Symbols from an analysis that did not complete are not resolved.
+2. For each `RESOLVED` symbol, the client calls the existing `news-decision` endpoint at the resolution's
+   `asOf`, so the assessment is evaluated at one consistent cutoff.
+
+The resolver is `MindNewsArticleResolutionService` (`mind/news/`), backed by
+`InstrumentMasterService.activeNseCashEquitiesByBaseSymbol` (active catalogue only). It reports up to
+three matches so that "several" is distinguishable from "one", and it never picks a row.
+
+Client: `MindArticleAssessmentPage` shows the article, its timing, and each symbol's status. Each
+`RESOLVED` symbol embeds `MindNewsDecisionPanel`, which offers the same news-alone and strategy-side modes.
+
+Limits, stated in the response:
+- The resolution uses the current active catalogue, not a historical listing. Point-in-time issuer
+  proof is the separate verified-news evidence endpoint.
+- Only NSE cash equities are resolved. BSE-only names are reported as NOT_FOUND.
+
+## Verification status
+
+- Backend: `MindNewsArticleResolutionServiceTest` (7), plus the engine and service tests above, pass under
+  Maven offline. See the run record in the final report.
+- Flutter: the client pins Flutter 3.47.0 stable (as in `.github/workflows/flutter-client.yml`). It was
+  installed in this environment, and `flutter analyze` reports no issues. `flutter test` runs the Mind
+  decision, article-assessment and related suites; see the run record for the pass count.
+- Not verified here: Android build/runtime and iOS build/runtime. This environment has no Android SDK, and
+  iOS tooling requires macOS. Web runtime was not exercised in a browser. These remain UNVERIFIED/BLOCKED
+  under `docs/FLUTTER_CORRECTION_AUDIT.md`.
+- Not covered: the Market Intelligence page's article sheet. Only the Mind News Analyzer article detail is
+  wired to the assessment in this change.

@@ -16,6 +16,8 @@ import '../data/mind_evidence_repository.dart';
 import '../data/mind_decision_history_repository.dart';
 import '../data/mind_verified_news_repository.dart';
 import '../data/mind_news_decision_repository.dart';
+import '../data/mind_news_article_repository.dart';
+import 'mind_article_assessment_page.dart';
 import '../data/mind_decision_outcomes_repository.dart';
 import '../data/mind_strategy_replay_repository.dart';
 import '../data/mind_opening_range_replay_repository.dart';
@@ -133,6 +135,7 @@ class MintickMindWorkspacePage extends StatefulWidget {
     this.decisionHistoryRepository,
     this.verifiedNewsRepository,
     this.newsDecisionRepository,
+    this.newsArticleRepository,
     this.decisionOutcomesRepository,
     this.walkForwardRepository,
     this.prospectiveRepository,
@@ -170,6 +173,7 @@ class MintickMindWorkspacePage extends StatefulWidget {
   final MindDecisionHistoryRepository? decisionHistoryRepository;
   final MindVerifiedNewsRepository? verifiedNewsRepository;
   final MindNewsDecisionRepository? newsDecisionRepository;
+  final MindNewsArticleRepository? newsArticleRepository;
   final MindDecisionOutcomesRepository? decisionOutcomesRepository;
   final MindMaWalkForwardRepository? walkForwardRepository;
   final MindProspectiveCohortRepository? prospectiveRepository;
