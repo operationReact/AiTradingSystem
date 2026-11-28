@@ -121,7 +121,7 @@ def expected_request():
         "region":REGION,
         "instance_id":INSTANCE,
         "environment":"PAPER",
-        "authorization":"OWNER_APPROVED_PRIVATE_FNO_RESEARCH_2026_11_21",
+        "authorization":"OWNER_APPROVED_PRIVATE_FNO_RESEARCH_2026_11_28",
         "max_months":12,
         "interval":"day",
         "private_cache_days":7,
@@ -450,7 +450,7 @@ def runner():
             print(f"FNO PRIVATE BULK: state={code}; finished={done}; "
                   f"planned={total}; persistedRows={rows}; "
                   "singleService=true; redistribution=false"+failure+counter_text+"; "
-                  "ownerScopeExpiry=2026-11-28; providerLicenceUnverified=true",
+                  "ownerScopeExpiry=2026-12-05; providerLicenceUnverified=true",
                   flush=True)
             if state!="Success" or code not in {
                     "STARTED","ALREADY_RUNNING","CACHE_ALREADY_COMPLETE"}:
