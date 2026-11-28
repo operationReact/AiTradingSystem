@@ -135,7 +135,7 @@ def verify_scope(grant):
         return False
 
 def grant():
-    g = RetentionGrant("verified-owner-private-research-20261121",
+    g = RetentionGrant("verified-owner-private-research-20261128",
         SOURCE, True, ("day",), CUTOFF)
     if not verify_scope(g):
         raise GateClosed("OWNER_PRIVATE_FNO_SCOPE_MISSING_OR_EXPIRED")
