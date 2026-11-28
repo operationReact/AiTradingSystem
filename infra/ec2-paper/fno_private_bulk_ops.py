@@ -188,8 +188,11 @@ def parse_receipt(raw):
 
 def parse_complete_cache(raw):
     """Accept only the worker's exact, complete existing-cache marker."""
-    if not isinstance(raw,str) or len(raw)>8000:
+    if not isinstance(raw,str):
         return None
+    # Providers/libraries may write bounded diagnostics before the final safe
+    # marker. Read only the tail where the worker emits its outcome counters.
+    raw=raw[-4096:]
     found=re.findall(
         r"^FNO_BULK_SMOKE:CACHE_ALREADY_COMPLETE;complete=(\d{1,5});"
         r"total=(\d{1,5});rows=(\d{1,5});calls=(\d{1,2})$",
