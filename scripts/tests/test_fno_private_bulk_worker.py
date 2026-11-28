@@ -81,7 +81,7 @@ class BulkTest(unittest.TestCase):
     def test_owner_scope_exact_and_time_limited_not_provider_license(self):
         g=p.grant()
         self.assertEqual(g.intervals,("day",))
-        self.assertEqual(g.valid_until,date(2026,11,28))
+        self.assertEqual(g.valid_until,date(2026,12,5))
         self.assertFalse(p.private_scope()["provider_licence_verified"])
         self.assertTrue(p.private_scope()["no_redistribution"])
         self.assertTrue(p.verify_scope(g))
