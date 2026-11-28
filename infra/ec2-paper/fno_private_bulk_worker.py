@@ -40,8 +40,8 @@ DATA_DB = BASE_DIR / "private-research-cache.sqlite"
 PERMIT = BASE_DIR / "owner-private-scope.json"
 STATUS = BASE_DIR / "private-progress.json"
 TOKEN_PARAM = "/minttick/upstox/analytics-token"
-APPROVAL_ID = "OWNER_APPROVED_PRIVATE_FNO_RESEARCH_2026_11_21"
-CUTOFF = date(2026, 11, 28)
+APPROVAL_ID = "OWNER_APPROVED_PRIVATE_FNO_RESEARCH_2026_11_28"
+CUTOFF = date(2026, 12, 5)
 UNDERLYING = "NSE_INDEX|Nifty 50"
 BASE = "https://api.upstox.com/v2/expired-instruments"
 AGENT = "MintTick-Upstox-ReadOnly-Diagnostics/1.0"
@@ -123,7 +123,7 @@ def private_scope():
     }
 
 def verify_scope(grant):
-    if grant.reference != "verified-owner-private-research-20261121":
+    if grant.reference != "verified-owner-private-research-20261128":
         return False
     if not PERMIT.is_file() or PERMIT.is_symlink() or PERMIT.stat().st_size > 1024:
         return False
@@ -135,7 +135,7 @@ def verify_scope(grant):
         return False
 
 def grant():
-    g = RetentionGrant("verified-owner-private-research-20261121",
+    g = RetentionGrant("verified-owner-private-research-20261128",
         SOURCE, True, ("day",), CUTOFF)
     if not verify_scope(g):
         raise GateClosed("OWNER_PRIVATE_FNO_SCOPE_MISSING_OR_EXPIRED")

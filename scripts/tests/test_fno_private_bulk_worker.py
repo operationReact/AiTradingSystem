@@ -81,7 +81,7 @@ class BulkTest(unittest.TestCase):
     def test_owner_scope_exact_and_time_limited_not_provider_license(self):
         g=p.grant()
         self.assertEqual(g.intervals,("day",))
-        self.assertEqual(g.valid_until,date(2026,11,28))
+        self.assertEqual(g.valid_until,date(2026,12,5))
         self.assertFalse(p.private_scope()["provider_licence_verified"])
         self.assertTrue(p.private_scope()["no_redistribution"])
         self.assertTrue(p.verify_scope(g))
@@ -190,7 +190,7 @@ class BulkTest(unittest.TestCase):
                 sink.close()
             with patch.object(p,"BASE_DIR",self.path),patch.object(
                     p,"DATA_DB",db_path),patch.object(
-                    p,"today",lambda:date(2026,11,29)):
+                    p,"today",lambda:date(2026,12,6)):
                 self.assertEqual(p.expire_private_cache(),
                     "OWNER_SCOPE_EXPIRED_CACHE_CLEARED")
             import sqlite3
