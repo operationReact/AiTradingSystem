@@ -190,7 +190,7 @@ class BulkTest(unittest.TestCase):
                 sink.close()
             with patch.object(p,"BASE_DIR",self.path),patch.object(
                     p,"DATA_DB",db_path),patch.object(
-                    p,"today",lambda:date(2026,11,29)):
+                    p,"today",lambda:date(2026,12,6)):
                 self.assertEqual(p.expire_private_cache(),
                     "OWNER_SCOPE_EXPIRED_CACHE_CLEARED")
             import sqlite3
