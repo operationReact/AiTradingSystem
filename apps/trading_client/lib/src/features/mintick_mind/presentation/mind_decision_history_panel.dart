@@ -2,16 +2,24 @@ import 'package:flutter/material.dart';
 
 import '../data/mind_decision_history_repository.dart';
 import '../data/mind_verified_news_repository.dart';
+import '../data/mind_news_decision_repository.dart';
 import 'mind_verified_news_panel.dart';
+import 'mind_news_decision_panel.dart';
 import 'mind_widgets.dart';
 
 /// Persisted research candidate history. Research evidence only: no order, no
 /// execution and no live money. Search filters the loaded records on the client.
 class MindDecisionHistoryPanel extends StatefulWidget {
-  const MindDecisionHistoryPanel({required this.repository, this.verifiedNewsRepository, super.key});
+  const MindDecisionHistoryPanel({
+    required this.repository,
+    this.verifiedNewsRepository,
+    this.newsDecisionRepository,
+    super.key,
+  });
 
   final MindDecisionHistoryRepository repository;
   final MindVerifiedNewsRepository? verifiedNewsRepository;
+  final MindNewsDecisionRepository? newsDecisionRepository;
 
   @override
   State<MindDecisionHistoryPanel> createState() => _MindDecisionHistoryPanelState();
@@ -173,6 +181,30 @@ class _MindDecisionHistoryPanelState extends State<MindDecisionHistoryPanel> {
                       else if (widget.verifiedNewsRepository != null)
                         Text('Verified issuer news unavailable: original instrument ID not recorded.',
                           style: type.labelSmall),
+                      if (widget.newsDecisionRepository != null && d.instrumentId != null)
+                        TextButton.icon(
+                          key: ValueKey('mind-news-decision-open-${d.candidateFingerprint}'),
+                          icon: const Icon(Icons.psychology_alt_outlined, size: 16),
+                          label: const Text('Mind news decision'),
+                          onPressed: () async {
+                            final repository = widget.newsDecisionRepository!;
+                            await Navigator.of(context).push<void>(MaterialPageRoute<void>(
+                              builder: (_) => Scaffold(
+                                appBar: AppBar(title: Text('Mind news decision · ${d.tradingSymbol}')),
+                                body: SafeArea(
+                                  child: SingleChildScrollView(
+                                    padding: const EdgeInsets.all(16),
+                                    child: MindNewsDecisionPanel(
+                                      instrumentId: d.instrumentId!,
+                                      asOf: d.dataCutoffAt,
+                                      repository: repository,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ));
+                          },
+                        ),
                       Text(
                         'Fingerprint ${d.candidateFingerprint.length > 12 ? d.candidateFingerprint.substring(0, 12) : d.candidateFingerprint}…'
                         '${d.catalogueVersion == null ? '' : ' · catalogue ${d.catalogueVersion}'}',
