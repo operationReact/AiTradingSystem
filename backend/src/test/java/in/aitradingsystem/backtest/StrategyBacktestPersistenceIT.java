@@ -60,8 +60,10 @@ class StrategyBacktestPersistenceIT extends AbstractPostgresIT {
     }
 
     /**
-     * One session of FIVE_MINUTE bars: 21 flat bars, a breakout bar with 3x volume, an entry bar, and a
-     * bar that reaches the 2R target. Times start at 09:15 IST on {@link #SESSION_DATE}.
+     * One complete NSE session of FIVE_MINUTE bars (09:15 to 15:25 start times, 75 slots). The quality gate
+     * requires every expected slot to be present, so a partial session is correctly rejected. Bars 0-23 carry
+     * the breakout sequence: a flat run, a breakout with 3x volume, an entry bar and a 2R target bar. The rest
+     * of the session is flat.
      */
     private void seedBreakoutSession() {
         for (int m = 0; m < 21; m++) {
@@ -70,6 +72,9 @@ class StrategyBacktestPersistenceIT extends AbstractPostgresIT {
         insertBar(21, "100", "104", "99.5", "103", 300);   // breakout signal candle
         insertBar(22, "103.5", "106", "103", "105", 100);  // entry at this open
         insertBar(23, "105", "111", "104", "110.5", 100);  // target 110 reached
+        for (int m = 24; m < 75; m++) {
+            insertBar(m, "110.5", "110.5", "110.5", "110.5", 100);
+        }
     }
 
     private void insertBar(int index, String open, String high, String low, String close, long volume) {
@@ -95,11 +100,13 @@ class StrategyBacktestPersistenceIT extends AbstractPostgresIT {
     void scannerStrategyRunsThroughTheProductionServiceAndPersistsEvidence() throws Exception {
         seedBreakoutSession();
 
-        mvc.perform(post("/api/backtests")
+        var response = mvc.perform(post("/api/backtests")
                 .header(KEY_HEADER, API_KEY)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(request("VOLUME_BREAKOUT_V1")))
-            .andExpect(status().isOk());
+            .andReturn().getResponse();
+        // Report the response body on failure so the rejection reason is visible in CI logs.
+        assertThat(response.getStatus()).as(response.getContentAsString()).isEqualTo(200);
 
         Integer runs = jdbc.queryForObject(
             "SELECT count(*) FROM paper_backtest_run WHERE strategy_code = 'VOLUME_BREAKOUT_V1'", Integer.class);
@@ -118,7 +125,7 @@ class StrategyBacktestPersistenceIT extends AbstractPostgresIT {
         assertThat(run.get("certification_status")).isEqualTo("PRELIMINARY_INSUFFICIENT_COVERAGE");
         assertThat(run.get("reasons").toString()).contains("COVERAGE_BELOW_MINIMUM_SESSIONS",
             "OUT_OF_SAMPLE_NOT_EVALUATED", "WALK_FORWARD_NOT_EVALUATED");
-        assertThat(run.get("coverage").toString()).contains("\"sessions\":1", "\"candles\":24");
+        assertThat(run.get("coverage").toString()).contains("\"sessions\":1", "\"candles\":75");
         assertThat(run.get("fast_period")).isNull();
         assertThat(run.get("slow_period")).isNull();
         assertThat(run.get("stop_buffer_percent")).isNull();
