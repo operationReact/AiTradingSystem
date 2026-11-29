@@ -3,6 +3,7 @@ package in.aitradingsystem.marketdata;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -62,7 +63,9 @@ class OwnerDailyCandleBackfillServiceTest {
                 LocalDate.of(2026, 11, 10), LocalDate.of(2026, 11, 20)))
                 .isInstanceOfSatisfying(MarketDataException.class,
                         ex -> assertThat(ex.code()).isEqualTo("DATE_RANGE_TOO_LARGE"));
-        verify(historical, never()).startWithProvider(any(), any(), any(), any(), any());
+        verify(historical, never()).startWithProvider(anyLong(),
+                any(HistoricalCandleInterval.class), any(LocalDate.class), any(LocalDate.class),
+                any(MarketDataProvider.class));
     }
 
     @Test
@@ -74,7 +77,9 @@ class OwnerDailyCandleBackfillServiceTest {
         assertThatThrownBy(() -> service.start(INSTRUMENT_ID, FROM, TO))
                 .isInstanceOfSatisfying(MarketDataException.class,
                         ex -> assertThat(ex.code()).isEqualTo("PREVIEW_NSE_EQUITY_ONLY"));
-        verify(historical, never()).startWithProvider(any(), any(), any(), any(), any());
+        verify(historical, never()).startWithProvider(anyLong(),
+                any(HistoricalCandleInterval.class), any(LocalDate.class), any(LocalDate.class),
+                any(MarketDataProvider.class));
     }
 
     @Test
@@ -84,7 +89,9 @@ class OwnerDailyCandleBackfillServiceTest {
         assertThatThrownBy(() -> service.start(INSTRUMENT_ID, FROM, TO))
                 .isInstanceOfSatisfying(MarketDataException.class,
                         ex -> assertThat(ex.code()).isEqualTo("PROVIDER_NOT_CONFIGURED"));
-        verify(instruments, never()).requireActiveInstrument(any());
-        verify(historical, never()).startWithProvider(any(), any(), any(), any(), any());
+        verify(instruments, never()).requireActiveInstrument(anyLong());
+        verify(historical, never()).startWithProvider(anyLong(),
+                any(HistoricalCandleInterval.class), any(LocalDate.class), any(LocalDate.class),
+                any(MarketDataProvider.class));
     }
 }
