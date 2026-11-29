@@ -491,7 +491,7 @@ class MintTickRoomDetailPage extends StatefulWidget {
   final HttpCustomerTradeIntentRepository? intentsRepository;
   final VoidCallback? onBroker;
   /// Opens authorization for the room broker from the reconnect prompt.
-  final void Function(String broker)? onBrokerSession;
+  final Future<void> Function(String broker)? onBrokerSession;
   final Future<void> Function()? onRoomChanged;
 
   @override
@@ -668,6 +668,15 @@ class _MintTickRoomDetailPageState extends State<MintTickRoomDetailPage> {
     }
   }
 
+  /// Opens the room broker's authorization, then reloads readiness and capability
+  /// when the customer returns to this room.
+  Future<void> _openBrokerSession(String broker) async {
+    final open = widget.onBrokerSession;
+    if (open == null) return;
+    await open(broker);
+    if (mounted) await _refreshWorkspace();
+  }
+
   Future<void> _refreshWorkspace() async {
     await _loadReadiness();
     if (widget.room.mode == 'PAPER' &&
@@ -730,7 +739,7 @@ class _MintTickRoomDetailPageState extends State<MintTickRoomDetailPage> {
       onFundPaper: _activate,
       onSelectBroker: _selectLiveBroker,
       onBrokers: widget.onBroker,
-      onBrokerSession: widget.onBrokerSession,
+      onBrokerSession: widget.onBrokerSession == null ? null : _openBrokerSession,
       error: _error,
       busy: _busy,
     );

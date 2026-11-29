@@ -63,7 +63,7 @@ class MintTickRoomProductionWorkspace extends StatefulWidget {
   final Future<void> Function(String) onSelectBroker;
   final VoidCallback? onBrokers;
   /// Opens authorization for the room broker; null hides the reconnect action.
-  final void Function(String broker)? onBrokerSession;
+  final Future<void> Function(String broker)? onBrokerSession;
   final String? error;
   final bool busy;
 

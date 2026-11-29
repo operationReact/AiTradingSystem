@@ -11,7 +11,7 @@ void main() {
     String? opened;
     await tester.pumpWidget(_host(MintTickBrokerReconnectPanel(
       selectedBroker: 'ANGEL_ONE',
-      onReconnect: (broker) => opened = broker,
+      onReconnect: (broker) async { opened = broker; },
       onRefresh: () async {},
     )));
 
@@ -27,7 +27,7 @@ void main() {
     String? opened;
     await tester.pumpWidget(_host(MintTickBrokerReconnectPanel(
       selectedBroker: 'UPSTOX',
-      onReconnect: (broker) => opened = broker,
+      onReconnect: (broker) async { opened = broker; },
       onRefresh: () async {},
     )));
 
@@ -41,7 +41,7 @@ void main() {
       (tester) async {
     await tester.pumpWidget(_host(MintTickBrokerReconnectPanel(
       selectedBroker: null,
-      onReconnect: (_) {},
+      onReconnect: (_) async {},
       onRefresh: () async {},
     )));
 
@@ -54,7 +54,7 @@ void main() {
     var refreshed = 0;
     await tester.pumpWidget(_host(MintTickBrokerReconnectPanel(
       selectedBroker: 'ANGEL_ONE',
-      onReconnect: (_) {},
+      onReconnect: (_) async {},
       onRefresh: () async => refreshed++,
     )));
 

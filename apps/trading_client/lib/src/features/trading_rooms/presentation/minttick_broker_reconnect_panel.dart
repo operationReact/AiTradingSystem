@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 /// Shown in a LIVE room when the server reports BROKER_NOT_CONNECTED.
@@ -18,7 +20,7 @@ class MintTickBrokerReconnectPanel extends StatelessWidget {
   final String? selectedBroker;
 
   /// Opens authorization for [selectedBroker]. Null hides the action.
-  final void Function(String broker)? onReconnect;
+  final Future<void> Function(String broker)? onReconnect;
 
   /// Reloads readiness and capability after the customer has authorized.
   final Future<void> Function() onRefresh;
@@ -69,7 +71,7 @@ class MintTickBrokerReconnectPanel extends StatelessWidget {
                 if (broker != null && hasBroker && reconnect != null)
                   FilledButton(
                     key: const ValueKey('broker-reconnect-action'),
-                    onPressed: () => reconnect(broker),
+                    onPressed: () => unawaited(reconnect(broker)),
                     child: Text(actionLabel(broker)),
                   ),
                 OutlinedButton(
