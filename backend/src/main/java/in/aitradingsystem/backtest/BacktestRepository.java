@@ -102,8 +102,9 @@ public class BacktestRepository {
             .param("interval", run.interval())
             .param("fromDate", run.fromDate())
             .param("toDate", run.toDate())
-            .param("fast", run.fastPeriod())
-            .param("slow", run.slowPeriod())
+            // Zero means "not an SMA run": scanner strategies store NULL periods.
+            .param("fast", run.fastPeriod() == 0 ? null : run.fastPeriod())
+            .param("slow", run.slowPeriod() == 0 ? null : run.slowPeriod())
             .param("strategyVersion", run.strategyVersion())
             .param("capital", run.initialCapital())
             .param("riskPercent", run.riskPerTradePercent())
@@ -149,6 +150,35 @@ public class BacktestRepository {
                     ps.setString(14, trade.exitReason());
                 });
         }
+    }
+
+    /**
+     * Additive evidence for strategy-specific runs. SMA runs keep the column defaults and never call this.
+     * {@code reasonsJson} and {@code coverageJson} must be JSON arrays/objects produced by the caller.
+     */
+    public void recordStrategyEvidence(UUID runId, String strategyCode, String engine, String squareOffTime,
+                                       String dataSource, String certificationStatus,
+                                       String reasonsJson, String coverageJson) {
+        client.sql("""
+            UPDATE paper_backtest_run
+               SET strategy_code = :strategyCode,
+                   evaluation_engine = :engine,
+                   square_off_time = :squareOffTime,
+                   data_source = :dataSource,
+                   certification_status = :certificationStatus,
+                   certification_reasons = CAST(:reasons AS jsonb),
+                   coverage = CAST(:coverage AS jsonb)
+             WHERE id = :id
+            """)
+            .param("id", runId)
+            .param("strategyCode", strategyCode)
+            .param("engine", engine)
+            .param("squareOffTime", squareOffTime)
+            .param("dataSource", dataSource)
+            .param("certificationStatus", certificationStatus)
+            .param("reasons", reasonsJson)
+            .param("coverage", coverageJson)
+            .update();
     }
 
     public BacktestRunSummary requireRun(UUID id) {

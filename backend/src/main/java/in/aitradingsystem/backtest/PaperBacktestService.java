@@ -11,6 +11,7 @@ import in.aitradingsystem.marketdata.MarketCandle;
 import in.aitradingsystem.marketdata.MarketDataQualityService;
 import in.aitradingsystem.marketdata.MarketDataRepository;
 import java.math.BigDecimal;
+import java.time.LocalTime;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -44,6 +45,9 @@ public class PaperBacktestService {
     private final int slowPeriod;
     private final BigDecimal targetRiskReward;
     private final BigDecimal stopBufferPercent;
+    private final ScannerBacktestCatalog scanners;
+    private final StrategyBacktestEngine strategyEngine;
+    private final LocalTime squareOffTime;
 
     @Autowired
     public PaperBacktestService(
@@ -59,10 +63,14 @@ public class PaperBacktestService {
         @Value("${app.strategy.fast-period:5}") int fastPeriod,
         @Value("${app.strategy.slow-period:20}") int slowPeriod,
         @Value("${app.strategy.target-risk-reward:2}") BigDecimal targetRiskReward,
-        @Value("${app.strategy.stop-buffer-percent:0.5}") BigDecimal stopBufferPercent
+        @Value("${app.strategy.stop-buffer-percent:0.5}") BigDecimal stopBufferPercent,
+        ScannerBacktestCatalog scanners,
+        StrategyBacktestEngine strategyEngine,
+        @Value("${app.backtest.square-off-time:15:15}") String squareOffTime
     ) {
         this(instruments, marketData, quality, backtests, analyticsRepository, engine, risk, audit, clock,
-                fastPeriod, slowPeriod, targetRiskReward, stopBufferPercent, false);
+                fastPeriod, slowPeriod, targetRiskReward, stopBufferPercent, false,
+                scanners, strategyEngine, LocalTime.parse(squareOffTime));
     }
 
     /** Unit-fixture constructor: production always injects the market-data quality gate. */
@@ -70,13 +78,15 @@ public class PaperBacktestService {
         BacktestRepository backtests, SmaBacktestEngine engine, RiskProperties risk, AuditService audit,
         Clock clock, int fastPeriod, int slowPeriod, BigDecimal targetRiskReward, BigDecimal stopBufferPercent) {
         this(instruments, marketData, null, backtests, null, engine, risk, audit, clock,
-                fastPeriod, slowPeriod, targetRiskReward, stopBufferPercent, true);
+                fastPeriod, slowPeriod, targetRiskReward, stopBufferPercent, true,
+                null, null, LocalTime.of(15, 15));
     }
 
     private PaperBacktestService(InstrumentMasterService instruments, MarketDataRepository marketData,
         MarketDataQualityService quality, BacktestRepository backtests, BacktestAnalyticsRepository analyticsRepository,
         SmaBacktestEngine engine, RiskProperties risk, AuditService audit, Clock clock, int fastPeriod, int slowPeriod,
-        BigDecimal targetRiskReward, BigDecimal stopBufferPercent, boolean fixtureBypass) {
+        BigDecimal targetRiskReward, BigDecimal stopBufferPercent, boolean fixtureBypass,
+        ScannerBacktestCatalog scanners, StrategyBacktestEngine strategyEngine, LocalTime squareOffTime) {
         this.instruments = instruments;
         this.marketData = marketData;
         this.quality = quality;
@@ -95,11 +105,133 @@ public class PaperBacktestService {
         this.slowPeriod = slowPeriod;
         this.targetRiskReward = targetRiskReward;
         this.stopBufferPercent = stopBufferPercent;
+        this.scanners = scanners;
+        this.strategyEngine = strategyEngine;
+        if (squareOffTime == null) throw new IllegalArgumentException("square-off time is required");
+        this.squareOffTime = squareOffTime;
     }
 
+    /**
+     * Runs one historical evaluation. A blank strategy code selects the existing SMA path; any other
+     * code must be a registered scanner strategy. Unknown codes are rejected explicitly.
+     */
     @Transactional
     public PaperBacktestDetail run(PaperBacktestRequest request) {
         validateRequest(request);
+        String code = request.strategyCode() == null || request.strategyCode().isBlank()
+            ? SmaBacktestEngine.STRATEGY_VERSION : request.strategyCode().trim();
+        if (SmaBacktestEngine.STRATEGY_VERSION.equals(code)) {
+            return runSma(request);
+        }
+        return runStrategy(request, code);
+    }
+
+    /** Fixed evaluator name recorded for every strategy-specific run. */
+    static final String STRATEGY_ENGINE = "STRATEGY_BACKTEST_ENGINE";
+    static final String NEWS_STRATEGY_CODE = "NEWS_IMPACT_V1";
+    /**
+     * Minimum distinct IST sessions before any result can be certified. Preliminary runs below this
+     * are persisted with PRELIMINARY_INSUFFICIENT_COVERAGE and are never eligible for automated trading.
+     */
+    public static final int CERTIFICATION_MIN_SESSIONS = 60;
+
+    private PaperBacktestDetail runStrategy(PaperBacktestRequest request, String code) {
+        if (NEWS_STRATEGY_CODE.equals(code)) {
+            throw new BacktestException("NEWS_EVALUATOR_NOT_IMPLEMENTED",
+                "NEWS_IMPACT_V1 needs the timestamp-aware news-event evaluator, which is not available for historical evaluation");
+        }
+        if (scanners == null || strategyEngine == null) {
+            throw new BacktestException("UNSUPPORTED_STRATEGY", "Strategy evaluator is not configured");
+        }
+        ScannerBacktestCatalog.Selection selection = scanners.require(code).orElseThrow(() ->
+            new BacktestException("UNSUPPORTED_STRATEGY",
+                "Strategy code is not registered for historical evaluation: " + code));
+
+        Instrument instrument = instruments.requireActiveInstrument(request.instrumentId());
+        LocalDate from = request.fromDate();
+        LocalDate to = request.toDate();
+        Instant fromInclusive = from.atStartOfDay(MARKET_ZONE).toInstant();
+        Instant toExclusive = to.plusDays(1).atStartOfDay(MARKET_ZONE).toInstant();
+        List<MarketCandle> candles = marketData.backtestCandles(
+            instrument.id(), request.interval().name(), fromInclusive, toExclusive, MAX_CANDLES + 1);
+        if (candles.size() > MAX_CANDLES) {
+            throw new BacktestException("TOO_MANY_CANDLES",
+                "This backtest window contains more than 20,000 candles; choose a smaller date range or a larger interval");
+        }
+        if (candles.size() < selection.minimumCandles() + 1) {
+            throw new BacktestException("INSUFFICIENT_HISTORY",
+                "At least " + (selection.minimumCandles() + 1) + " stored candles are required for " + code);
+        }
+        CandleSeriesValidator.Validation structural = CandleSeriesValidator.validate(candles, toExclusive, null);
+        if (!structural.valid()) {
+            throw new BacktestException("INVALID_CANDLE_SERIES",
+                "Stored candles failed structural validation: " + structural.reason());
+        }
+        if (quality != null && !quality.eligibleForResearch(quality.evaluate(instrument.id(), request.interval(), fromInclusive, toExclusive))) {
+            throw new BacktestException("DATA_QUALITY_NOT_ELIGIBLE",
+                "Stored candles failed the market-data quality gate for this backtest window");
+        }
+
+        BigDecimal capital = request.initialCapital() == null ? risk.defaultCapital() : request.initialCapital();
+        StrategyBacktestEngine.ExecutionConfig executionConfig = new StrategyBacktestEngine.ExecutionConfig(
+            instrument.tradingSymbol(), instrument.id(), instrument.exchange(), instrument.tradingSymbol(),
+            request.interval().name(), capital, risk.riskPerTradePercent(), risk.feeRate(),
+            risk.slippageRate(), squareOffTime);
+        BacktestEngineResult result = strategyEngine.run(candles, selection.strategy(),
+            selection.minimumCandles(), executionConfig, null);
+        Instant now = clock.instant();
+
+        // SMA-only fields are absent for scanner strategies: zero periods and null buffer/reward are stored as NULL.
+        BacktestRunSummary summary = new BacktestRunSummary(
+            UUID.randomUUID(), instrument.id(), instrument.exchange(), instrument.tradingSymbol(),
+            instrument.symbolToken(), instrument.catalogueVersion(), request.interval().name(),
+            from, to, 0, 0, selection.version(),
+            capital, risk.riskPerTradePercent(), risk.feeRate(), risk.slippageRate(),
+            null, null, result.candlesEvaluated(), result.tradeCount(),
+            result.winningTrades(), result.losingTrades(), result.winRatePercent(), result.grossPnl(),
+            result.totalFees(), result.netPnl(), result.finalEquity(), result.totalReturnPercent(),
+            result.maxDrawdownPercent(), result.profitFactor(), now);
+        backtests.save(summary, result.trades());
+
+        int sessions = (int) candles.stream()
+            .map(c -> c.candleTime().atZone(MARKET_ZONE).toLocalDate()).distinct().count();
+        List<String> reasons = new java.util.ArrayList<>();
+        if (sessions < CERTIFICATION_MIN_SESSIONS) reasons.add("COVERAGE_BELOW_MINIMUM_SESSIONS");
+        reasons.add("OUT_OF_SAMPLE_NOT_EVALUATED");
+        reasons.add("WALK_FORWARD_NOT_EVALUATED");
+        String certification = sessions < CERTIFICATION_MIN_SESSIONS
+            ? "PRELIMINARY_INSUFFICIENT_COVERAGE" : "NOT_CERTIFIED";
+        String coverageJson = "{\"sessions\":" + sessions + ",\"candles\":" + candles.size()
+            + ",\"firstCandle\":\"" + candles.getFirst().candleTime() + "\""
+            + ",\"lastCandle\":\"" + candles.getLast().candleTime() + "\""
+            + ",\"minimumSessionsForCertification\":" + CERTIFICATION_MIN_SESSIONS + "}";
+        backtests.recordStrategyEvidence(summary.id(), code, STRATEGY_ENGINE, squareOffTime.toString(),
+            "MARKET_CANDLE", certification,
+            "[" + reasons.stream().map(r -> "\"" + r + "\"").collect(java.util.stream.Collectors.joining(",")) + "]",
+            coverageJson);
+
+        if (analyticsRepository != null) {
+            BacktestMetricsCalculator.Calculated calculated = BacktestMetricsCalculator.calculate(candles, result.trades(), capital);
+            analyticsRepository.save(summary.id(), calculated.analytics(), calculated.equityPoints());
+        }
+        var auditDetails = new java.util.LinkedHashMap<String, Object>();
+        auditDetails.put("strategyCode", code);
+        auditDetails.put("instrumentId", instrument.id());
+        auditDetails.put("symbol", instrument.tradingSymbol());
+        auditDetails.put("interval", request.interval().name());
+        auditDetails.put("fromDate", from.toString());
+        auditDetails.put("toDate", to.toString());
+        auditDetails.put("candlesEvaluated", result.candlesEvaluated());
+        auditDetails.put("tradeCount", result.tradeCount());
+        auditDetails.put("netPnl", result.netPnl());
+        auditDetails.put("totalReturnPercent", result.totalReturnPercent());
+        auditDetails.put("maxDrawdownPercent", result.maxDrawdownPercent());
+        auditDetails.put("certificationStatus", certification);
+        audit.record("PAPER_BACKTEST_COMPLETED", "PAPER_BACKTEST", summary.id().toString(), auditDetails);
+        return new PaperBacktestDetail(summary, result.trades());
+    }
+
+    private PaperBacktestDetail runSma(PaperBacktestRequest request) {
         Instrument instrument;
         try {
             instrument = instruments.requireActiveInstrument(request.instrumentId());
@@ -199,6 +331,10 @@ public class PaperBacktestService {
         long days = ChronoUnit.DAYS.between(request.fromDate(), request.toDate()) + 1;
         if (days > MAX_RANGE_DAYS) {
             throw new BacktestException("DATE_RANGE_TOO_LARGE", "Backtest window is limited to " + MAX_RANGE_DAYS + " calendar days");
+        }
+        if (request.strategyCode() != null && !request.strategyCode().isBlank()
+                && !request.strategyCode().trim().matches("[A-Z][A-Z0-9_]{1,63}")) {
+            throw new BacktestException("INVALID_STRATEGY_CODE", "Strategy code must be an uppercase registry code");
         }
         if (request.initialCapital() != null
                 && (request.initialCapital().compareTo(new BigDecimal("10000")) < 0
