@@ -161,6 +161,10 @@ class Discovery:
     def __init__(self, token, clock=time.monotonic, sleep=time.sleep):
         self.token=token
         self.calls=0
+        self.plan_counts={
+            "expiries":0,"selected_expiries":0,"future_rows":0,
+            "option_rows":0,"selected_contracts":0,"planned_jobs":0,
+        }
         self.next_at=0.0
         self.clock, self.sleep=clock,sleep
         self.opener=urllib.request.build_opener(NoRedirect())
@@ -265,15 +269,28 @@ def source_plan(queue, discovery, approval, month_limit=MAX_MONTHS):
     grant().require("day",today())
     key=urllib.parse.quote(UNDERLYING,safe="")
     dates=monthly_expiries(discovery.get("/expiries?instrument_key="+key),today())
+    selected_dates=dates[:month_limit]
+    counts={
+        "expiries":len(dates),"selected_expiries":len(selected_dates),
+        "future_rows":0,"option_rows":0,"selected_contracts":0,
+        "planned_jobs":0,
+    }
     added=0
-    for expiry in dates[:month_limit]:
+    for expiry in selected_dates:
         qry="?instrument_key="+key+"&expiry_date="+expiry.isoformat()
         fs=discovery.get("/future/contract"+qry)
         opts=discovery.get("/option/contract"+qry)
-        for contract_key in contracts(fs,opts,expiry):
+        counts["future_rows"]+=len(fs) if isinstance(fs,list) else 0
+        counts["option_rows"]+=len(opts) if isinstance(opts,list) else 0
+        selected=contracts(fs,opts,expiry)
+        counts["selected_contracts"]+=len(selected)
+        for contract_key in selected:
             start=expiry-timedelta(days=20)
             added+=queue.plan(contract_key,"day",start,expiry,
                               rights=approval,today=today())
+    counts["planned_jobs"]=queue.summary()["total_batches"]
+    counts["discovery_calls"]=discovery.calls
+    discovery.plan_counts=counts
     return added
 
 def persist_summary(queue,sink,status="RUNNING"):
@@ -386,6 +403,7 @@ def run(start_limit=0, max_requests=MAX_REQUESTS_PER_RUN, wait_for_more=False):
             "newlyCompleted":completed,
             "rows":data["candleRows"],
             "requests":requests,
+            "planCounts":dict(discovery.plan_counts),
             "outcome":(
                 "CACHE_ALREADY_COMPLETE"
                 if start_limit and completed==0
@@ -475,6 +493,12 @@ if __name__=="__main__":
             value=run(start_limit=3,max_requests=12)
             print("FNO_BULK_SMOKE:"+value["outcome"]+
                   f";complete={value['completed']};total={value['total']};rows={value['rows']};calls={value['requests']}")
+            counts=value["planCounts"]
+            print("FNO_BULK_SMOKE_PLAN:"
+                  f"expiries={counts['expiries']};selectedExpiries={counts['selected_expiries']};"
+                  f"futureRows={counts['future_rows']};optionRows={counts['option_rows']};"
+                  f"selectedContracts={counts['selected_contracts']};"
+                  f"plannedJobs={counts['planned_jobs']};discoveryCalls={counts['discovery_calls']}")
         elif mode=="run":
             if today()>CUTOFF:
                 print("FNO_BULK_WORKER:"+expire_private_cache())
