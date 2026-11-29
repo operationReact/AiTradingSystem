@@ -5,7 +5,7 @@ import 'package:trading_client/src/features/trading_delivery/trading_delivery_pr
 Map<String, dynamic> fixture() {
   final rows = <Map<String, dynamic>>[
     for (final entry in const [('INTRADAY','P00-01'),('SWING','SW-00'),
-      ('FNO','FO-00'),('SHARED','SH-01')])
+      ('FNO','FO-00'),('LONG_TERM','LT-00'),('SHARED','SH-01')])
       {'id': entry.$2, 'program': entry.$1, 'phase': 'Baseline',
        'title': 'Scope ${entry.$1}', 'acceptance': 'Verified evidence required',
        'notionUrl': 'https://app.notion.com/p/42736a828cb6810c8a8bc5520ac6f530',
@@ -14,8 +14,9 @@ Map<String, dynamic> fixture() {
   return {'contractVersion': 'trading.delivery.v1',
     'generatedAt': DateTime.now().toUtc().toIso8601String(),
     'tradingAuthority': false, 'tickets': rows,
-    'observations': [{'program':'INTRADAY','metric':'HISTORY_WINDOWS_SUCCEEDED',
-      'count':3,'source':'OWNER_PRIVATE_HISTORY_CHECKPOINT'}],
+    'observations': [{'program':'INTRADAY','ticketId':'P00-01','metric':'HISTORY_WINDOWS_SUCCEEDED',
+      'count':3,'source':'OWNER_PRIVATE_HISTORY_CHECKPOINT','state':'OBSERVED',
+      'observedAt':DateTime.now().toUtc().toIso8601String()}],
     'programs': [for (final row in rows) {
       'program': row['program'], 'total': 1, 'verified': 0,
       'blocked': 0, 'inProgress': 0,
@@ -50,11 +51,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Intraday · delivery acceptance'), findsOneWidget);
     expect(find.text('0/1'), findsOneWidget);
-    expect(find.text('HISTORY WINDOWS SUCCEEDED'), findsOneWidget);
+    expect(find.textContaining('HISTORY WINDOWS SUCCEEDED'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('delivery-tab-SWING')));
     await tester.pumpAndSettle();
     expect(find.text('Swing · delivery acceptance'), findsOneWidget);
-    expect(find.textContaining('Source evidence adapter not connected'), findsOneWidget);
+    expect(find.textContaining('Source evidence has not been captured'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('delivery-tab-LONG_TERM')));
+    await tester.pumpAndSettle();
+    expect(find.text('Long-term · delivery acceptance'), findsOneWidget);
     repo.fail = true;
     await tester.tap(find.byKey(const ValueKey('delivery-refresh')));
     await tester.pumpAndSettle();
