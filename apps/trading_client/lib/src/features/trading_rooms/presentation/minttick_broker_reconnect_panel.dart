@@ -33,9 +33,10 @@ class MintTickBrokerReconnectPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final broker = selectedBroker;
+    final reconnect = onReconnect;
     final hasBroker = broker == 'ANGEL_ONE' || broker == 'UPSTOX';
-    final title = hasBroker
-        ? 'Reconnect ${brokerName(broker!)} to enable live orders'
+    final title = broker != null && hasBroker
+        ? 'Reconnect ${brokerName(broker)} to enable live orders'
         : 'Choose a broker for this room to enable live orders';
     const body = 'Broker sessions end when MintTick restarts or when the '
         'connection expires. Reconnecting only refreshes broker access. No '
@@ -65,11 +66,11 @@ class MintTickBrokerReconnectPanel extends StatelessWidget {
               spacing: 8,
               runSpacing: 8,
               children: [
-                if (hasBroker && onReconnect != null)
+                if (broker != null && hasBroker && reconnect != null)
                   FilledButton(
                     key: const ValueKey('broker-reconnect-action'),
-                    onPressed: () => onReconnect!(broker!),
-                    child: Text(actionLabel(broker!)),
+                    onPressed: () => reconnect(broker),
+                    child: Text(actionLabel(broker)),
                   ),
                 OutlinedButton(
                   key: const ValueKey('broker-refresh-action'),
