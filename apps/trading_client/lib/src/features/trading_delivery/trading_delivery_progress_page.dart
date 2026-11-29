@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../data/authenticated_api_client.dart';
 
-const _programs = ['INTRADAY', 'SWING', 'FNO', 'SHARED'];
+const _programs = ['INTRADAY', 'SWING', 'FNO', 'LONG_TERM', 'SHARED'];
 const _statuses = ['BACKLOG', 'IN_PROGRESS', 'BLOCKED', 'REVIEW', 'VERIFIED'];
 
 String _requiredText(Object? value) {
@@ -40,7 +40,7 @@ class DeliveryTicket {
     }
     final id = _requiredText(raw['id']);
     final url = _requiredText(raw['notionUrl']);
-    if (!RegExp(r'^(P\d{2}-\d{2}|(?:SW|FO|SH)-\d{2})$').hasMatch(id) ||
+    if (!RegExp(r'^(P\d{2}-\d{2}|(?:SW|FO|SH|LT|RM)-\d{2})$').hasMatch(id) ||
         !RegExp(r'^https://app\.notion\.com/(?:p/)?[a-f0-9]{32}(?:\?pvs=204)?$').hasMatch(url)) {
       throw const FormatException('Invalid delivery ticket identity');
     }
@@ -80,9 +80,11 @@ class DeliveryProgram {
 }
 
 class DeliveryObservation {
-  const DeliveryObservation(this.program, this.metric, this.count, this.source);
-  final String program, metric, source;
-  final int count;
+  const DeliveryObservation(this.program, this.ticketId, this.metric, this.count,
+      this.source, this.state, this.observedAt);
+  final String program, ticketId, metric, source, state;
+  final int? count;
+  final DateTime observedAt;
 }
 
 class DeliverySnapshot {
@@ -173,10 +175,20 @@ class DeliverySnapshot {
           !_programs.contains(rawObservation['program'])) {
         throw const FormatException('Invalid source observation');
       }
+      final id = _requiredText(rawObservation['ticketId']);
+      final state = _requiredText(rawObservation['state']);
+      final observedAt = DateTime.tryParse(_requiredText(rawObservation['observedAt']));
+      final hasCount = state == 'OBSERVED' || state == 'PREPARATION_ONLY';
+      if (byId[id]?.program != rawObservation['program'] || observedAt == null ||
+          !const ['OBSERVED','PREPARATION_ONLY','UNAVAILABLE','NOT_CONNECTED','STALE'].contains(state) ||
+          (!hasCount && rawObservation['count'] != null)) {
+        throw const FormatException('Invalid observation identity or state');
+      }
       final observation = DeliveryObservation(
-        rawObservation['program'] as String, _requiredText(rawObservation['metric']),
-        _count(rawObservation['count']), _requiredText(rawObservation['source']));
-      if (!observationKeys.add('${observation.program}:${observation.metric}')) {
+        rawObservation['program'] as String, id, _requiredText(rawObservation['metric']),
+        hasCount ? _count(rawObservation['count']) : null,
+        _requiredText(rawObservation['source']), state, observedAt);
+      if (!observationKeys.add('${observation.ticketId}:${observation.metric}')) {
         throw const FormatException('Duplicate source observation');
       }
       observations.add(observation);
@@ -261,6 +273,7 @@ class _TradingDeliveryProgressPageState extends State<TradingDeliveryProgressPag
     'INTRADAY' => 'Intraday',
     'SWING' => 'Swing',
     'FNO' => 'F&O',
+    'LONG_TERM' => 'Long-term',
     _ => 'Shared',
   };
 
@@ -281,7 +294,22 @@ class _TradingDeliveryProgressPageState extends State<TradingDeliveryProgressPag
     ]),
   ));
 
-  Widget _ticket(DeliveryTicket t) {
+  Widget _observation(DeliveryObservation observation) => Padding(
+    padding: const EdgeInsets.only(top: 8),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Expanded(child: Text('${observation.ticketId} · ${observation.metric.replaceAll('_', ' ')}',
+          style: Theme.of(context).textTheme.bodySmall)),
+        const SizedBox(width: 8),
+        Text(observation.count?.toString() ?? observation.state.replaceAll('_',' '),
+          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+      ]),
+      Text('${observation.source.replaceAll('_',' ')} · ${observation.state.replaceAll('_',' ')} · ${_time(observation.observedAt)}',
+        style: Theme.of(context).textTheme.labelSmall),
+    ]),
+  );
+
+  Widget _ticket(DeliveryTicket t, List<DeliveryObservation> observations) {
     final receipt = t.receipt;
     return Padding(padding: const EdgeInsets.symmetric(vertical: 6),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -302,6 +330,8 @@ class _TradingDeliveryProgressPageState extends State<TradingDeliveryProgressPag
           SelectableText(receipt['evidenceRef'] as String, style: Theme.of(context).textTheme.labelSmall),
           Text('Revision: ${receipt['revision']}', style: Theme.of(context).textTheme.labelSmall),
         ] else Text('No evidence recorded', style: Theme.of(context).textTheme.labelSmall),
+        for (final observation in observations.where((o) => o.ticketId == t.id))
+          _observation(observation),
         SelectableText('Notion: ${t.notionUrl}', style: Theme.of(context).textTheme.labelSmall),
       ]));
   }
@@ -311,6 +341,8 @@ class _TradingDeliveryProgressPageState extends State<TradingDeliveryProgressPag
     final data = _snapshot;
     final program = data?.programs[_selected];
     final shared = data?.programs['SHARED'];
+    final observed = data?.observations.where((o) => o.program == _selected ||
+      (_selected == 'LONG_TERM' && o.ticketId == 'SW-01')).toList() ?? const <DeliveryObservation>[];
     final scheme = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(title: const Text('Trading Progress'), actions: [
@@ -360,17 +392,19 @@ class _TradingDeliveryProgressPageState extends State<TradingDeliveryProgressPag
                 Card(child: Padding(padding: const EdgeInsets.all(12), child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Text('Observed source progress', style: Theme.of(context).textTheme.titleMedium),
-                    if (!data.observations.any((o) => o.program == _selected))
-                      const Text('Source evidence adapter not connected yet. No certification or coverage count claimed.'),
-                    for (final observation in data.observations.where((o) => o.program == _selected))
-                      Padding(padding: const EdgeInsets.only(top: 5),
-                        child: Row(children: [
-                          Expanded(child: Text(observation.metric.replaceAll('_', ' '),
-                            style: Theme.of(context).textTheme.bodySmall)),
-                          Text('${observation.count}', style: const TextStyle(fontWeight: FontWeight.w700)),
-                        ])),
-                    if (_selected == 'INTRADAY')
-                      const Text('Actual history checkpoint rows; a successful window is not a certified strategy.'),
+                    if (observed.isEmpty)
+                      const Text('Source evidence has not been captured yet. No certification or coverage count claimed.'),
+                    if (_selected == 'LONG_TERM')
+                      const Text('Daily history (SW-01) is shared with Swing and counted once in delivery progress.'),
+                    for (final observation in observed.take(4))
+                      _observation(observation),
+                    if (observed.length > 4)
+                      ExpansionTile(
+                        tilePadding: EdgeInsets.zero,
+                        title: Text('More source evidence (${observed.length - 4})'),
+                        children: [for (final observation in observed.skip(4)) _observation(observation)],
+                      ),
+                    const Text('Source counts reflect committed observations, not independent strategy certification or trading readiness.'),
                   ]))),
                 const SizedBox(height: 12),
                 Text('Phase acceptance criteria', style: Theme.of(context).textTheme.titleMedium),
@@ -386,7 +420,7 @@ class _TradingDeliveryProgressPageState extends State<TradingDeliveryProgressPag
                     childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
                     children: [
                       for(final ticket in data.tickets.where((t) => t.program == _selected && t.phase == phase.name))
-                        _ticket(ticket),
+                        _ticket(ticket, data.observations),
                     ],
                   )),
               ],
