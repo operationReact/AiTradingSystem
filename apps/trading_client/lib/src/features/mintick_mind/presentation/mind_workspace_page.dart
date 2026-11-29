@@ -726,7 +726,7 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> {
     decoration: const BoxDecoration(color: MindPalette.background, border: Border(bottom: BorderSide(color: MindPalette.border))),
     child: Row(children: [
       if (!wide)
-        IconButton(tooltip:'All Mind screens', onPressed:_showRouteSheet,
+        IconButton(tooltip:'All MintTick Mind screens', onPressed:_showRouteSheet,
           icon:const Icon(Icons.menu_rounded,color:MindPalette.text)),
       const Icon(Icons.stacked_line_chart, color: MindPalette.mint, size: 20),
       const SizedBox(width: 7),
@@ -743,7 +743,8 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> {
               ? 'NOT VERIFIED' : 'SOURCE REGISTRY · READ ONLY')
           : const MindTag('DEMO DATA', color: MindPalette.yellow),
       const SizedBox(width: 4),
-      if (_route != 'news-analyzer') ...[
+      if (MediaQuery.sizeOf(context).width >= 480 &&
+          _route != 'news-analyzer') ...[
         IconButton(key: const ValueKey('mind-open-data-readiness'),
           tooltip: 'Data readiness', onPressed: _openDataReadiness,
           icon: const Icon(Icons.storage_outlined, color: MindPalette.muted, size: 20)),
