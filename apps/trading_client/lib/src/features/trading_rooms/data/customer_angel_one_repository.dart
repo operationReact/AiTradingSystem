@@ -15,6 +15,19 @@ class CustomerAngelOneConnection {
   final bool orderExecutionEnabled;
 }
 
+class CustomerAngelOneDiagnostics {
+  const CustomerAngelOneDiagnostics({
+    required this.connected,
+    required this.expiryStatus,
+    required this.lastFailureCode,
+    required this.configuredLoginAvailable,
+  });
+  final bool connected;
+  final String expiryStatus;
+  final String? lastFailureCode;
+  final bool configuredLoginAvailable;
+}
+
 class HttpCustomerAngelOneRepository {
   HttpCustomerAngelOneRepository(this.api);
   final AuthenticatedApiClient api;
@@ -22,6 +35,25 @@ class HttpCustomerAngelOneRepository {
 
   Future<CustomerAngelOneConnection> status() async =>
       _status(await api.getJson('$_root/status'));
+
+  /// Sanitized, customer-scoped diagnostics from the backend. Holds no secret,
+  /// token or provider message; failure codes are stable identifiers only.
+  Future<CustomerAngelOneDiagnostics> diagnostics() async {
+    final payload = await api.getJson('$_root/diagnostics');
+    if (payload is! Map<String, dynamic> ||
+        payload['connected'] is! bool ||
+        payload['expiryStatus'] is! String ||
+        payload['configuredLoginAvailable'] is! bool) {
+      throw const FormatException('Invalid Angel One diagnostics');
+    }
+    final failure = payload['lastFailureCode'];
+    return CustomerAngelOneDiagnostics(
+      connected: payload['connected'] as bool,
+      expiryStatus: payload['expiryStatus'] as String,
+      lastFailureCode: failure is String ? failure : null,
+      configuredLoginAvailable: payload['configuredLoginAvailable'] as bool,
+    );
+  }
 
   /// An owner-specific capability, not a shared login for MintTick users.
   /// The API returns only an availability flag; SSM secrets never leave AWS.
