@@ -128,6 +128,10 @@ class BulkTest(unittest.TestCase):
         try:
             fetch=Fetch()
             self.assertEqual(p.source_plan(q,fetch,p.grant(),3),3)
+            self.assertEqual(fetch.plan_counts,{
+                "expiries":1,"selected_expiries":1,"future_rows":1,
+                "option_rows":2,"selected_contracts":3,
+                "planned_jobs":3,"discovery_calls":3})
             self.assertEqual(fetch.calls,3)
             self.assertEqual(p.source_plan(q,fetch,p.grant(),3),0)
             self.assertEqual(q.summary()["total_batches"],3)
