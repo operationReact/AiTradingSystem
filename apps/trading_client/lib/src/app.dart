@@ -1019,7 +1019,7 @@ class _MoreProductSheet extends StatelessWidget {
 
   static const _customerDestinations = <(String, IconData, String, String)>[
     ('/rooms', Icons.layers_outlined, 'Trading Rooms', 'Your room plans'),
-    ('/trading-progress', Icons.analytics_outlined, 'Trading Progress', 'Intraday, Swing and F&O evidence tracker'),
+    ('/trading-progress', Icons.analytics_outlined, 'Trading Progress', 'Equity, F&O and shared delivery evidence'),
     ('/brokers', Icons.account_balance_outlined, 'Connected brokers', 'Angel One and Upstox'),
     ('/mind', Icons.psychology_outlined, 'MintTick Mind', 'Prototype UI with mock-only strategy data'),
     ('/activity', Icons.history_rounded, 'Mind activity', 'Decisions and audit history'),
