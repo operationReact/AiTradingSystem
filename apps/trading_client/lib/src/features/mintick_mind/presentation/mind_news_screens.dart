@@ -66,6 +66,18 @@ String _mindNewsTimestamp(DateTime input) {
   return '${two(ist.day)}/${two(ist.month)} ${two(ist.hour)}:${two(ist.minute)} IST';
 }
 
+String _mindNewsPublisherLabel(String raw) {
+  final source = raw.trim();
+  final key = source.toUpperCase().replaceAll(RegExp(r'[^A-Z]'), '');
+  if (key.contains('LIVEMINT') && key.contains('MARKET')) return 'LiveMint · Markets';
+  if (key.contains('LIVEMINT') && key.contains('COMPAN')) return 'LiveMint · Companies';
+  if (key.contains('MONEYCONTROL')) return 'Moneycontrol';
+  if (key.contains('ECONOMICTIMES')) return 'Economic Times';
+  if (key.contains('SEBI')) return 'SEBI';
+  if (key == 'NSE' || key.startsWith('NSE')) return 'NSE';
+  return source;
+}
+
 const _mindNewsPreviewItems = <_MindNewsPreview>[
   _MindNewsPreview(
     id: 'N-2841', source: 'Economic Times', time: '18:42 IST',
@@ -149,11 +161,48 @@ extension _MindNewsScreens on _MindWorkspaceState {
   }
 
   Widget _newsConnectionStrip() => Container(
-    padding:const EdgeInsets.symmetric(horizontal:10,vertical:9),
-    decoration:BoxDecoration(color:MindPalette.panel,borderRadius:BorderRadius.circular(11),border:Border.all(color:MindPalette.border)),
-    child:Row(children:[Icon(Icons.circle,size:8,color:_newsError==null?MindPalette.mint:MindPalette.yellow),const SizedBox(width:8),
-      Expanded(child:Text(_newsDemoMode?'Preview mode · backend not connected':_newsError==null?'Customer news feed · read only':'News service unavailable',style:const TextStyle(color:MindPalette.text,fontSize:11,fontWeight:FontWeight.w700))),
-      Text(_newsLoading?'Updating':_newsLoaded?'${_newsArticles.length} loaded':'Waiting',style:const TextStyle(color:MindPalette.muted,fontSize:9))]),
+    // A green mark means a request completed, not just that the screen is open.
+    // A source/data failure is shown separately in the Sources tab.
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+    decoration: BoxDecoration(
+      color: MindPalette.panel,
+      borderRadius: BorderRadius.circular(13),
+      border: Border.all(color: MindPalette.border),
+    ),
+    child: Row(children: [
+      Icon(Icons.circle, size: 8,
+          color: _newsError != null ? MindPalette.yellow
+              : _newsDemoMode ? MindPalette.blue
+              : !_newsLoaded ? MindPalette.muted : MindPalette.mint),
+      const SizedBox(width: 9),
+      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(_newsDemoMode ? 'Preview feed'
+              : _newsError == null ? 'Market news' : 'News service unavailable',
+            maxLines: 1, overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: MindPalette.text, fontSize: 12,
+                fontWeight: FontWeight.w700)),
+          const SizedBox(height: 2),
+          Text(_newsDemoMode
+              ? 'Illustrative sample stories'
+              : _newsLoading && !_newsLoaded
+                  ? 'Checking for new articles…'
+                  : _newsArticles.isEmpty
+                      ? 'No articles loaded yet'
+                      : 'Updated ${_mindNewsTimestamp(_newsArticles.map((a) => a.ingestedAt).reduce((a, b) => a.isAfter(b) ? a : b))}',
+            maxLines: 1, overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: MindPalette.muted, fontSize: 10)),
+        ])),
+      const SizedBox(width: 8),
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+        decoration: BoxDecoration(color: MindPalette.card,
+            borderRadius: BorderRadius.circular(20)),
+        child: Text(_newsDemoMode ? 'SAMPLE' : '${_newsArticles.length} loaded',
+          style: const TextStyle(color: MindPalette.muted, fontSize: 9,
+              fontWeight: FontWeight.w700)),
+      ),
+    ]),
   );
 
   Widget _newsCompactMetrics() {
@@ -173,7 +222,9 @@ extension _MindNewsScreens on _MindWorkspaceState {
       ('$needsReview', 'Unclear / pending'),
     ];
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text('ARTICLE READ · ${items.length} LOADED · $_newsTotalItems TOTAL',
+      Text(_newsDemoMode
+          ? 'SAMPLE PAGE · ${items.length} STORIES'
+          : 'THIS PAGE · ${items.length} LOADED · $_newsTotalItems AVAILABLE',
           style: const TextStyle(color: MindPalette.muted, fontSize: 10, fontWeight: FontWeight.w800)),
       const SizedBox(height: 5),
       Container(
@@ -235,17 +286,17 @@ extension _MindNewsScreens on _MindWorkspaceState {
     final scan = _newsScan;
     return MindPanel(
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        const Row(children: [
-          Icon(Icons.psychology_alt_outlined, color: MindPalette.mint, size: 18),
-          SizedBox(width: 7),
-          Expanded(child: Text('News → Mind',
+        Row(children: [
+          const Icon(Icons.psychology_alt_outlined, color: MindPalette.mint, size: 19),
+          const SizedBox(width: 7),
+          const Expanded(child: Text('News → Mind',
               style: TextStyle(color: MindPalette.text, fontSize: 14, fontWeight: FontWeight.w800))),
-          MindTag('RESEARCH', color: MindPalette.blue),
+          const MindTag('RESEARCH', color: MindPalette.blue),
         ]),
-        const SizedBox(height: 4),
-        const Text('Find directional candidates from eligible news, even when no chart strategy fires.',
-            style: TextStyle(color: MindPalette.muted, fontSize: 11, height: 1.35)),
-        const SizedBox(height: 8),
+        const SizedBox(height: 3),
+        const Text('Surface eligible news candidates before chart strategies.',
+            style: TextStyle(color: MindPalette.muted, fontSize: 10, height: 1.3)),
+        const SizedBox(height: 6),
         Align(alignment: Alignment.centerLeft, child: FilledButton.icon(
           key: const ValueKey('mind-news-driven-scan'),
           onPressed: _newsScanRunning || _newsDemoMode ? null : _runNewsDrivenScan,
@@ -253,7 +304,7 @@ extension _MindNewsScreens on _MindWorkspaceState {
               ? const SizedBox(width: 15, height: 15,
                   child: CircularProgressIndicator(strokeWidth: 2))
               : const Icon(Icons.auto_graph_rounded, size: 17),
-          label: Text(_newsScanRunning ? 'Scanning 20 instruments…' : 'Run news-driven scan'),
+          label: Text(_newsScanRunning ? 'Scanning 20 instruments…' : 'Run scan'),
           style: FilledButton.styleFrom(backgroundColor: MindPalette.mint,
               foregroundColor: const Color(0xff07110c)),
         )),
@@ -364,8 +415,8 @@ extension _MindNewsScreens on _MindWorkspaceState {
           )),
         ],
         const SizedBox(height: 4),
-        const Text('Direction strength is not an expected return. Supporting stories are rechecked for current display rights. PAPER rechecks live data and risk; LIVE requires the existing proposal and order confirmation.',
-            style: TextStyle(color: MindPalette.muted, fontSize: 10, height: 1.3)),
+        const Text('Research context only · not a return forecast · PAPER/LIVE still apply their market and risk checks.',
+            style: TextStyle(color: MindPalette.muted, fontSize: 9, height: 1.3)),
       ]),
     );
   }
@@ -426,10 +477,8 @@ extension _MindNewsScreens on _MindWorkspaceState {
         onSubmitted: _applyMindNewsSymbolFilter,
         style: const TextStyle(color: MindPalette.text, fontSize: 12),
         decoration: InputDecoration(
-          hintText: _newsDemoMode
-              ? 'Search demo headlines or symbols'
-              : 'Search loaded news · submit a symbol to filter server-side',
-          hintStyle: const TextStyle(color: MindPalette.muted, fontSize: 12),
+          hintText: 'Search headlines, sources or symbols',
+          hintStyle: const TextStyle(color: MindPalette.muted, fontSize: 11),
           prefixIcon: const Icon(Icons.search, color: MindPalette.muted),
           suffixIcon: IconButton(
             key: const ValueKey('mind-news-symbol-filter'),
@@ -447,9 +496,34 @@ extension _MindNewsScreens on _MindWorkspaceState {
             borderRadius: BorderRadius.circular(12)),
         ),
       ),
+      Padding(
+        padding: const EdgeInsets.only(left: 4, top: 4),
+        child: Text(
+          _newsDemoMode
+              ? 'Search the stories currently shown.'
+              : 'Type a stock symbol and tap the arrow to filter the feed.',
+          style: const TextStyle(color: MindPalette.muted, fontSize: 10),
+        ),
+      ),
       const SizedBox(height: 8),
-      _chips(['All news', 'Stock-linked', 'Analyzed', 'Pending / failed'], _newsFilter,
-          (value) => _updateMind(() => _newsFilter = value)),
+      Wrap(spacing: 7, runSpacing: 0, children: [
+        for (final value in const [
+          'All news', 'Stock-linked', 'Analyzed', 'Pending / failed',
+        ])
+          ChoiceChip(
+            label: Text(value),
+            selected: _newsFilter == value,
+            onSelected: (_) => _updateMind(() => _newsFilter = value),
+            backgroundColor: MindPalette.card,
+            selectedColor: MindPalette.panel,
+            side: BorderSide(color: _newsFilter == value
+                ? MindPalette.mint : MindPalette.border),
+            labelStyle: TextStyle(fontSize: 11, color: _newsFilter == value
+                ? MindPalette.mint : MindPalette.text),
+            visualDensity: VisualDensity.compact,
+            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+      ]),
       _newsMindScanCard(),
       const SizedBox(height: 8),
       if (_newsSymbolFilter != null)
@@ -491,8 +565,8 @@ extension _MindNewsScreens on _MindWorkspaceState {
         child: Text(
           _newsDemoMode
               ? 'Illustrative sample records only; no backend request is made in this mode.'
-              : 'Customer API results only. Headlines are permission-filtered by the server; search text filters loaded items, while a valid symbol is sent to the server.',
-          style: TextStyle(color: MindPalette.muted, fontSize: 10),
+              : 'Stories are permission-filtered. Text searches loaded stories; a stock symbol filters the full feed.',
+          style: const TextStyle(color: MindPalette.muted, fontSize: 10, height: 1.35),
         ),
       ),
     ]);
@@ -540,8 +614,10 @@ extension _MindNewsScreens on _MindWorkspaceState {
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Row(children: [
               const Icon(Icons.circle,size:7,color:MindPalette.mint),const SizedBox(width:6),
-              Expanded(child: Text(item.source.toUpperCase(),style:const TextStyle(color:MindPalette.muted,fontSize:10,fontWeight:FontWeight.w700))),
-              Text(item.time,style:const TextStyle(color:MindPalette.muted,fontSize:10)),
+              Expanded(child: Text(_mindNewsPublisherLabel(item.source),maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(color:MindPalette.muted,fontSize:10,fontWeight:FontWeight.w700))),
+              Text(item.time,maxLines:1,style:const TextStyle(color:MindPalette.muted,fontSize:10)),
+              const SizedBox(width:3),
+              const Icon(Icons.chevron_right,color:MindPalette.muted,size:16),
             ]),
             const SizedBox(height:5),
             Text(item.title, maxLines: 2, overflow: TextOverflow.ellipsis,
@@ -551,14 +627,28 @@ extension _MindNewsScreens on _MindWorkspaceState {
               const SizedBox(height: 6),
               _newsOutcomeSummary(item.article!.stockImpact!, compact: true),
             ],
-            if(item.symbols.isNotEmpty||item.article?.stockImpact!=null)...[
-              const SizedBox(height:6),
-              Row(children:[
-                for(final symbol in item.symbols.take(3)) Padding(padding:const EdgeInsets.only(right:5),child:MindTag(symbol,color:MindPalette.muted)),
-                const Spacer(),
-                Text(item.status=='Analyzed'?'ANALYZED':'PENDING',style:TextStyle(color:item.status=='Analyzed'?MindPalette.mint:MindPalette.yellow,fontSize:9,fontWeight:FontWeight.w700)),
+            const SizedBox(height: 7),
+            Wrap(spacing: 6, runSpacing: 5,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                for (final symbol in item.symbols.take(3))
+                  MindTag(symbol, color: MindPalette.muted),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: (item.status == 'Analyzed' ? MindPalette.mint
+                        : item.status == 'Failed' ? MindPalette.red
+                        : MindPalette.yellow).withValues(alpha: .10),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text(item.status.toUpperCase(),
+                    style: TextStyle(color: item.status == 'Analyzed'
+                        ? MindPalette.mint : item.status == 'Failed'
+                            ? MindPalette.red : MindPalette.yellow,
+                      fontSize: 9, fontWeight: FontWeight.w800,
+                      letterSpacing: .2)),
+                ),
               ]),
-            ],
           ])),
       ),
   ]);
@@ -607,9 +697,34 @@ extension _MindNewsScreens on _MindWorkspaceState {
                         ? 'Required direction/materiality missing · excluded from directional context'
                         : null;
 
+    if (compact) {
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+        decoration: BoxDecoration(
+          color: MindPalette.card,
+          borderRadius: BorderRadius.circular(9),
+        ),
+        child: Wrap(spacing: 10, runSpacing: 4, children: [
+          Text(tone, style: TextStyle(color: color, fontSize: 10,
+              fontWeight: FontWeight.w800)),
+          if (impact.directionScore != null)
+            Text(direction, style: const TextStyle(color: MindPalette.text,
+                fontSize: 10, fontWeight: FontWeight.w600)),
+          if (impact.confidence != null)
+            Text('Confidence ${(impact.confidence! * 100).round()}%',
+                style: const TextStyle(color: MindPalette.muted, fontSize: 10)),
+          if (flag != null)
+            Text('Review needed', style: const TextStyle(
+                color: MindPalette.yellow, fontSize: 10,
+                fontWeight: FontWeight.w700)),
+        ]),
+      );
+    }
+
     return Container(
       width: double.infinity,
-      padding: EdgeInsets.all(compact ? 9 : 12),
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: MindPalette.panel,
         borderRadius: BorderRadius.circular(9),
@@ -618,12 +733,12 @@ extension _MindNewsScreens on _MindWorkspaceState {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(compact ? 'ARTICLE ANALYSIS' : 'ANALYSIS OUTCOME',
-            style: TextStyle(color: color, fontSize: compact ? 10 : 11,
+          Text('ANALYSIS OUTCOME',
+            style: TextStyle(color: color, fontSize: 11,
                 fontWeight: FontWeight.w800, letterSpacing: .35)),
           const SizedBox(height: 3),
           Text('$tone · $direction',
-            style: TextStyle(color: color, fontSize: compact ? 12 : 14,
+            style: TextStyle(color: color, fontSize: 14,
                 fontWeight: FontWeight.w700)),
           const SizedBox(height: 2),
           Text('$confidence · $materiality · $horizon',
@@ -634,7 +749,7 @@ extension _MindNewsScreens on _MindWorkspaceState {
             Text(flag, style: const TextStyle(color: MindPalette.yellow,
                 fontSize: 10, fontWeight: FontWeight.w700)),
           ],
-          if (!compact) ...[
+          ...[
             const SizedBox(height: 7),
             Text(
               'These are article-level evidence scores, not a price forecast. Eligible news can create a separate research candidate; PAPER and LIVE still require their own market, risk, and confirmation gates.',
@@ -825,15 +940,54 @@ extension _MindNewsScreens on _MindWorkspaceState {
   Widget _newsCoverage() {
     if (!_newsDemoMode) {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Row(children:[Expanded(child:Text('Source fetch health · ${_newsSources.length} publishers',style:const TextStyle(color:MindPalette.text,fontSize:12,fontWeight:FontWeight.w700))),const MindTag('BACKEND DATA')]),
-          const SizedBox(height:6),
-          if (_newsSourceHealthError != null) Text(_newsSourceHealthError!,style:const TextStyle(color:MindPalette.yellow,fontSize:10)),
-          for(final source in _newsSources) Container(padding:const EdgeInsets.symmetric(vertical:8),decoration:const BoxDecoration(border:Border(bottom:BorderSide(color:MindPalette.border))),child:Row(children:[Icon(Icons.circle,size:7,color:source.status=='SUCCESS'?MindPalette.mint:MindPalette.yellow),const SizedBox(width:8),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(source.publisher,style:const TextStyle(color:MindPalette.text,fontSize:11,fontWeight:FontWeight.w700)),Text(source.finishedAt==null?'Last run: never': 'Last run: ${_mindNewsTimestamp(source.finishedAt!)}',style:const TextStyle(color:MindPalette.muted,fontSize:9))])),Text('${source.status} · ${source.fetchedItems} fetched · ${source.insertedItems} new',style:const TextStyle(color:MindPalette.muted,fontSize:9))])),
-          if(_newsSources.isEmpty && _newsSourceHealthError==null) const Padding(padding:EdgeInsets.symmetric(vertical:12),child:Text('Waiting for source health data.',style:TextStyle(color:MindPalette.muted,fontSize:11))),
-          const SizedBox(height:8),
-          const Text('A successful fetch confirms retrieval, not full market coverage or analysis. Analysis remains research context only and does not create or authorize orders.',style:TextStyle(color:MindPalette.yellow,fontSize:10,height:1.4)),
-          if (_newsError != null) _newsUnavailable(_newsError!),
-        ]);
+        Row(children:[
+          Expanded(child:Text('Publisher status · ${_newsSources.length}',
+            style:const TextStyle(color:MindPalette.text,fontSize:13,fontWeight:FontWeight.w800))),
+          const MindTag('SOURCE HEALTH'),
+        ]),
+        if (_newsSourceHealthError != null)
+          Padding(padding:const EdgeInsets.only(top:6),child:Text(
+            _newsSourceHealthError!,style:const TextStyle(
+              color:MindPalette.yellow,fontSize:10))),
+        const SizedBox(height:8),
+        for(final source in _newsSources)
+          Container(
+            margin:const EdgeInsets.only(bottom:8),
+            padding:const EdgeInsets.all(12),
+            decoration:BoxDecoration(color:MindPalette.panel,
+              borderRadius:BorderRadius.circular(13),
+              border:Border.all(color:MindPalette.border)),
+            child:Row(crossAxisAlignment:CrossAxisAlignment.start,children:[
+              Icon(Icons.circle,size:8,color:source.status=='SUCCESS'
+                ? MindPalette.mint : MindPalette.yellow),
+              const SizedBox(width:9),
+              Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,
+                children:[
+                  Text(source.publisher,maxLines:1,overflow:TextOverflow.ellipsis,
+                    style:const TextStyle(color:MindPalette.text,fontSize:12,
+                      fontWeight:FontWeight.w700)),
+                  const SizedBox(height:4),
+                  Text(source.finishedAt==null?'No completed check yet'
+                    :'Last checked ${_mindNewsTimestamp(source.finishedAt!)}',
+                    style:const TextStyle(color:MindPalette.muted,fontSize:10)),
+                  const SizedBox(height:3),
+                  Text('${source.fetchedItems} fetched · ${source.insertedItems} new',
+                    style:const TextStyle(color:MindPalette.muted,fontSize:10)),
+                ])),
+              const SizedBox(width:8),
+              MindTag(source.status.replaceAll('_',' '),
+                color:source.status=='SUCCESS'?MindPalette.mint:MindPalette.yellow),
+            ]),
+          ),
+        if(_newsSources.isEmpty && _newsSourceHealthError==null)
+          const Padding(padding:EdgeInsets.symmetric(vertical:12),
+            child:Text('Waiting for publisher status.',
+              style:TextStyle(color:MindPalette.muted,fontSize:11))),
+        const SizedBox(height:4),
+        const Text('A successful fetch confirms retrieval, not complete market coverage or analysis. News remains research context and cannot authorize an order.',
+          style:TextStyle(color:MindPalette.muted,fontSize:10,height:1.4)),
+        if (_newsError != null) _newsUnavailable(_newsError!),
+      ]);
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -896,7 +1050,7 @@ extension _MindNewsScreens on _MindWorkspaceState {
     if (!_newsDemoMode) {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const MindTag('CUSTOMER API RECORDS · NOT A PIPELINE EVENT STREAM',
+          const MindTag('RECENT ARTICLES · AVAILABLE HISTORY',
               color: MindPalette.yellow),
           const SizedBox(height: 10),
           if (_newsLoading && _newsArticles.isEmpty)
@@ -905,7 +1059,7 @@ extension _MindNewsScreens on _MindWorkspaceState {
           if (_newsError != null) _newsUnavailable(_newsError!),
           MindPanel(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const MindSectionTitle(title: 'Recently returned article records',
+              const MindSectionTitle(title: 'Recent story updates',
                   icon: Icons.monitor_heart_outlined),
               for (final article in _newsArticles.take(8))
                 Padding(
