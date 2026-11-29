@@ -1,5 +1,5 @@
 -- Delivery progress is not trading authorization or strategy certification.
--- Initial scope imported from the two Notion delivery boards, 93 stable IDs.
+-- Initial scope imported from the three Notion delivery boards, 93 stable IDs.
 CREATE TABLE trading_delivery_ticket (
     ticket_id VARCHAR(20) PRIMARY KEY,
     program VARCHAR(12) NOT NULL CHECK (program IN ('INTRADAY','SWING','FNO','SHARED','LONG_TERM')),
@@ -301,3 +301,24 @@ END;
 $$ LANGUAGE plpgsql;
 CREATE TRIGGER trg_trading_delivery_event_append_only BEFORE UPDATE OR DELETE ON trading_delivery_event
 FOR EACH ROW EXECUTE FUNCTION trading_delivery_event_append_only();
+
+-- Latest committed source observations; distinct from the append-only reviewed receipt ledger.
+CREATE TABLE trading_delivery_observation (
+    owner_subject VARCHAR(200) NOT NULL,
+    ticket_id VARCHAR(20) NOT NULL REFERENCES trading_delivery_ticket(ticket_id),
+    metric VARCHAR(100) NOT NULL CHECK(metric ~ '^[A-Z0-9_]{1,100}$'),
+    source VARCHAR(100) NOT NULL CHECK(source ~ '^[A-Z0-9_]{1,100}$'),
+    state VARCHAR(24) NOT NULL CHECK(state IN ('OBSERVED','PREPARATION_ONLY','UNAVAILABLE','NOT_CONNECTED','STALE')),
+    metric_count BIGINT CHECK(metric_count >= 0),
+    observed_at TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY(owner_subject,ticket_id,metric),
+    CHECK((state IN ('OBSERVED','PREPARATION_ONLY') AND metric_count IS NOT NULL)
+        OR (state IN ('UNAVAILABLE','NOT_CONNECTED','STALE') AND metric_count IS NULL))
+);
+CREATE TABLE trading_delivery_notion_sync (
+    ticket_id VARCHAR(20) PRIMARY KEY REFERENCES trading_delivery_ticket(ticket_id),
+    projection_hash CHAR(64),
+    last_attempt_at TIMESTAMPTZ NOT NULL,
+    last_success_at TIMESTAMPTZ,
+    status VARCHAR(20) NOT NULL CHECK(status IN ('SYNCED','RETRY','BLOCKED'))
+);
