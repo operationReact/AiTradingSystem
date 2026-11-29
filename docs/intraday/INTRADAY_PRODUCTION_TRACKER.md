@@ -205,3 +205,12 @@ No historical candles were fabricated. The real FIVE_MINUTE dataset is `owner_pr
 | Certification | NONE | 60-session minimum not met; no strategy certified |
 
 No historical result has been fabricated. Certification stays at 0.
+
+## Session 2026-11-29: merges (exact head, verified CI)
+| PR | Head merged | Merge commit on main | Verified evidence |
+|---|---|---|---|
+| #2137 provider failure classification | `dbb01d1addff1a56f67b3d1406ebd98cebb37306` | `7825952325c38dd9bff7795210f923b974649eb7` | backend Testcontainers, ARM image build and vulnerability scan all green |
+| #2136 strategy dispatch, V145, owner dataset, evidence endpoint | `7218ce2b7edcc3cb620136a677959aec45976832` | `f18102073907130accd6c6223da00c3823cd62ef` | CI log: BUILD SUCCESS, 3421 tests, 0 failures; StrategyBacktestPersistenceIT 4/4; OwnerPrivateDatasetIT 9/9; OwnerPrivateCandleDatasetUnitTest 4/4 |
+
+Failures found and fixed on the way: owner-dataset scanner runs wrote market-path coverage (fixed in `7218ce2b7`); earlier CI runs found a fixture gap and a JSON-text assertion, both fixed.
+Production deployment of these merges: NOT YET. LIVE dispatch remains disabled.
