@@ -242,12 +242,12 @@ def parse_smoke_plan(raw):
     """Read only bounded aggregate source-planning counts."""
     if not isinstance(raw,str):
         return None
-    raw=raw.replace("\\r\\n","\\n").replace("\\r","\\n")[-4096:]
+    raw=raw.replace("\r\n","\n").replace("\r","\n")[-4096:]
     found=re.findall(
-        r"^FNO_BULK_SMOKE_PLAN:expiries=(\\d{1,5});selectedExpiries=(\\d{1,5});"
-        r"futureRows=(\\d{1,5});optionRows=(\\d{1,5});"
-        r"selectedContracts=(\\d{1,5});plannedJobs=(\\d{1,5});"
-        r"discoveryCalls=(\\d{1,5})$",raw,re.M)
+        r"^FNO_BULK_SMOKE_PLAN:expiries=(\d{1,5});selectedExpiries=(\d{1,5});"
+        r"futureRows=(\d{1,5});optionRows=(\d{1,5});"
+        r"selectedContracts=(\d{1,5});plannedJobs=(\d{1,5});"
+        r"discoveryCalls=(\d{1,5})$",raw,re.M)
     if len(found)!=1:
         return None
     values=tuple(int(x) for x in found[0])
