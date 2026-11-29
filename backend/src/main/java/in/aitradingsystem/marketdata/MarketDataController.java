@@ -66,6 +66,19 @@ public class MarketDataController {
             @NotNull @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fromDate,
             @NotNull @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate toDate) {}
 
+    public record DailyPreviewRequest(
+            @Min(1) long instrumentId,
+            @NotNull @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fromDate,
+            @NotNull @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate toDate) {}
+
+    /**
+     * Admin/operator-only provider probe. It returns at most 10 calendar days and never persists candles.
+     */
+    @PostMapping("/candles/preview")
+    public DailyCandlePreview previewDaily(@Valid @RequestBody DailyPreviewRequest request) {
+        return service.previewDaily(request.instrumentId(), request.fromDate(), request.toDate());
+    }
+
     @GetMapping("/candles")
     public CandlePage candles(
             @RequestParam @Min(1) long instrumentId,
@@ -105,7 +118,7 @@ public class MarketDataController {
             case "BACKFILL_ALREADY_RUNNING", "BACKFILL_NOT_RESUMABLE" -> HttpStatus.CONFLICT;
             case "INVALID_DATE_RANGE", "FUTURE_DATE_NOT_ALLOWED", "DATE_RANGE_TOO_LARGE",
                  "INVALID_INSTRUMENT_ID", "INVALID_INTERVAL", "INVALID_PAGE", "INVALID_PAGE_SIZE",
-                 "INVALID_LIMIT" -> HttpStatus.BAD_REQUEST;
+                 "INVALID_LIMIT", "PREVIEW_RANGE_TOO_LARGE", "PREVIEW_NSE_EQUITY_ONLY" -> HttpStatus.BAD_REQUEST;
             default -> HttpStatus.UNPROCESSABLE_ENTITY;
         };
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(status, ex.getMessage());
