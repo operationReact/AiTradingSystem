@@ -10,6 +10,15 @@ Scope: intraday cash equity only (NSE/BSE). Swing, positional and F&O are out of
 - BLOCKED: needs an external action or input (named below).
 - OPEN: not started.
 
+## Session 2026-11-29 evidence (verified)
+
+- **Outage and recovery:** a manual Compose restart at 08:54 UTC bypassed `run_paper.sh`, which derives `ANGELONE_CLIENT_MAC_ADDRESS` from the EC2 interface. The backend was down about four minutes. Restored at 08:58 UTC on the same image `a5e56767`; health UP; dispatch `false`.
+- **MAC verified independently:** EC2 `DescribeInstances` shows `eni-0c10a1418cb3e3f7d`, MAC `0a:ff:f9:2e:0f:39`, private IP `10.87.0.10`, public IP `3.108.130.17`. This matches the restored value.
+- **Persistent deployment fix (PR #2127, merged `d8a7804`):** `run_paper.sh` now runs a mandatory-key preflight before any backup or container change, and restores the previous release if a health gate fails. Contract tests: 21 passing locally. No CI runs on `infra/ec2-paper` for `main`.
+- **Session persistence investigation:** broker sessions are in-memory by design (`AngelOneSessionManager`: "never persists"). The Flutter app already auto-restores sessions on sign-in via `connectConfigured()` when the owner's configured login is available. Persisting SmartAPI tokens to disk or DB was rejected: it adds credential-exposure risk for a reconnect that is already automated. Recommendation recorded; no code change.
+- **Strategy count (manifest audit):** `capability-manifest.v1.json` lists 49 strategy codes. 43 are F&O. **6 are intraday equity**: `SMA_TREND_VOLUME_V1`, `MA_RECLAIM_V1`, `VWAP_MOMENTUM_V1`, `OPENING_RANGE_BREAKOUT_V1`, `VOLUME_BREAKOUT_V1`, `RSI_REVERSAL_V1`. The five scanner classes plus `SMA_TREND_VOLUME_V1` (`SmaBacktestEngine`, `MindPaperCycleService`) make six implemented intraday strategies. `LiveEquityStrategyProposalService` references all six.
+- **Historical data coverage (production, read-only):** `owner_private_intraday_candle` holds 5,678 Angel One candles: FIVE_MINUTE 5,178 (5 symbols, 15 sessions, 2026-11-06 to 2026-11-27, 0 duplicates) and ONE_HOUR 500. There are no 1-, 3-, 10-, 15- or 30-minute series. `market_candle` holds 4 rows. **This is insufficient for certification**: 15 sessions cannot support out-of-sample or walk-forward validation.
+
 ## Phase 1: production verification
 | Item | Status | Evidence / blocker |
 |---|---|---|
@@ -18,8 +27,9 @@ Scope: intraday cash equity only (NSE/BSE). Swing, positional and F&O are out of
 | Running backend SHA is `ad0fe79` | DONE (as of deploy) | verified via SSM before later `main` commits |
 | Flyway V144 applied, 0 failed | DONE (as of deploy) | `flyway_schema_history` rank 141 = version 144, success |
 | Policy version 1 approved, values match approval | DONE (as of deploy) | 50000 / 10000 / 10 / 2000, `APPROVED` |
-| Current production SHA after later `main` commits (`a5e5676`, PR #2120) | BLOCKED | AWS credentials expired and `AWS_MCP` connector needs re-authorization by the account owner |
-| Angel One IP registration (`3.108.130.17`) | BLOCKED | needs SmartAPI console confirmation with a reference and date |
+| Current production SHA after later `main` commits | DONE | running `a5e56767` (main head at the time); V144 applied; policy `APPROVED` |
+| Angel One IP registration (`3.108.130.17`) | DONE, owner-confirmed | attestation `1c8a5401` recorded with reference stating the owner's confirmation; no console screenshot supplied |
+| Read-only Angel One broker validation after reconnection | BLOCKED | requires a reconnect; the auto-restore path or the owner's configured login can supply it |
 
 ## Phase 2: intraday strategy audit (repository level)
 Verified from code on `main` at `a5e5676`.
@@ -41,13 +51,13 @@ The Mind capability manifest (`mind/capability-manifest.v1.json`) lists all five
 ### Status counts (as verified so far)
 | Category | Count | Basis |
 |---|---|---|
-| Total intraday strategies found | 5 | scanner registry only; catalogue audit of the remaining repository is **not yet complete** |
-| Implemented | 5 | code present |
+| Total intraday equity strategies | 6 | manifest audit (49 codes; 43 F&O excluded) |
+| Implemented | 6 | five scanner classes plus `SMA_TREND_VOLUME_V1` backtest and paper-cycle code |
 | Historically evaluated | not established | replay and walk-forward tests exist for the opening-range path (`MindOpeningRangeReplayServiceTest`, `MindOrbWalkForwardServiceTest`); no evidence record produced |
-| Historically certified | 0 | no certification record found |
+| Historically certified | 0 | no certification record found; data coverage insufficient (see evidence) |
 | PAPER-ready | 0 | not established; no verified PAPER cycle evidence |
 | LIVE-ready | 0 | not established; LIVE dispatch is disabled and gated |
-| Blocked | 5 | no certification evidence; see Phase 3 |
+| Blocked | 6 | no certification evidence; insufficient historical data |
 
 Not yet counted: other repository catalogues (`capability-manifest.v1.json` intraday entries, research modules and Mind replays). These remain OPEN for the next audit pass.
 
