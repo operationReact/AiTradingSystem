@@ -503,7 +503,7 @@ class _TradingAppState extends State<TradingApp> {
 
   /// Primary navigation and feature links share one coherent route history.
   /// Re-selecting the same tab returns to its root rather than stacking copies.
-  void _navigate(String route) {
+  Future<void> _navigate(String route) async {
     if (!mounted) return;
     final navigator = _navigatorKey.currentState;
     if (navigator == null) return;
@@ -530,7 +530,8 @@ class _TradingAppState extends State<TradingApp> {
       }
     }
     setState(() => _selectedRoute = route);
-    navigator.pushNamed(route);
+    // Completes when the broker page is popped, so the room can refresh on return.
+    await navigator.pushNamed(route);
   }
 
   /// A root-level gesture should never silently terminate a trading session.
@@ -756,6 +757,8 @@ class _TradingAppState extends State<TradingApp> {
           marketRepository: HttpCustomerMarketRepository(_api),
           intentsRepository: HttpCustomerTradeIntentRepository(_api),
           onBroker: () => _navigate('/brokers'),
+          onBrokerSession: (broker) => _navigate(
+              broker == 'UPSTOX' ? '/broker/upstox' : '/broker/angel-one'),
           onRoomChanged: _roomDrafts.load,
         ),
       ),

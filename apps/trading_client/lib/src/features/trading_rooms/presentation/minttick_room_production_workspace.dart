@@ -16,6 +16,7 @@ import 'minttick_upstox_fno_live_panel.dart';
 import 'minttick_paper_fno_panel.dart';
 import 'minttick_room_candlestick_desk.dart';
 import 'minttick_room_order_sheet.dart';
+import 'minttick_broker_reconnect_panel.dart';
 
 /// Exact structural counterpart of MintTick_Rooms_Production_Parity_Prototype.
 /// All colors resolve from MintTickBrand/MintTickPalette through buildTheme.
@@ -38,6 +39,7 @@ class MintTickRoomProductionWorkspace extends StatefulWidget {
     this.execution,
     this.intents,
     this.onBrokers,
+    this.onBrokerSession,
     this.error,
     this.busy = false,
     super.key,
@@ -60,6 +62,8 @@ class MintTickRoomProductionWorkspace extends StatefulWidget {
   final Future<void> Function() onFundPaper;
   final Future<void> Function(String) onSelectBroker;
   final VoidCallback? onBrokers;
+  /// Opens authorization for the room broker; null hides the reconnect action.
+  final Future<void> Function(String broker)? onBrokerSession;
   final String? error;
   final bool busy;
 
@@ -875,7 +879,15 @@ class _MintTickRoomProductionWorkspaceState
           right: widget.liveEquityCapability == null ? 'UNKNOWN'
             : widget.liveEquityCapability!.executionEnabled ? 'READY' : 'BLOCKED'),
       if (live && widget.room.marketScope != 'FNO')
-        for (final blocker in _equityRouteBlockers)
+        if (_equityRouteBlockers.contains('BROKER_NOT_CONNECTED'))
+          MintTickBrokerReconnectPanel(
+            selectedBroker: read?.selectedBroker ??
+                widget.liveEquityCapability?.selectedBroker,
+            onReconnect: widget.onBrokerSession,
+            onRefresh: _refresh,
+          ),
+        for (final blocker in _equityRouteBlockers.where(
+            (blocker) => blocker != 'BROKER_NOT_CONNECTED'))
           Padding(
             padding: const EdgeInsets.only(top: 7),
             child: Align(

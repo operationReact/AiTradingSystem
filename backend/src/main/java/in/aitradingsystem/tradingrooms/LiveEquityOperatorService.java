@@ -106,6 +106,10 @@ public class LiveEquityOperatorService {
                        max_order_quantity = EXCLUDED.max_order_quantity,
                        daily_realized_loss_limit_inr = EXCLUDED.daily_realized_loss_limit_inr,
                        operator_reference = EXCLUDED.operator_reference,
+                       approval_status = 'PENDING',
+                       approval_reference = NULL,
+                       approved_at = NULL,
+                       policy_version = customer_live_equity_risk_policy.policy_version + 1,
                        updated_at = NOW()
                 """)
             .param("user", customerId)
@@ -115,6 +119,66 @@ public class LiveEquityOperatorService {
             .param("loss", policy.dailyRealizedLossLimitInr())
             .param("ref", operatorReference.trim())
             .update();
+    }
+
+    /** The stored policy, including the version an owner must approve. */
+    public record RiskPolicyView(long policyVersion, String approvalStatus,
+            long maxAccountIntradayBuyInr, long maxOrderValueInr, int maxOrderQuantity,
+            long dailyRealizedLossLimitInr, String operatorReference, String approvalReference) {}
+
+    public RiskPolicyView riskPolicy(UUID customerId) {
+        return jdbc.sql("""
+                SELECT policy_version, approval_status, max_account_intraday_buy_inr,
+                       max_order_value_inr, max_order_quantity, daily_realized_loss_limit_inr,
+                       operator_reference, approval_reference
+                  FROM customer_live_equity_risk_policy WHERE user_id = :user
+                """)
+            .param("user", customerId)
+            .query((rs, n) -> new RiskPolicyView(rs.getLong("policy_version"),
+                rs.getString("approval_status"), rs.getLong("max_account_intraday_buy_inr"),
+                rs.getLong("max_order_value_inr"), rs.getInt("max_order_quantity"),
+                rs.getLong("daily_realized_loss_limit_inr"), rs.getString("operator_reference"),
+                rs.getString("approval_reference")))
+            .optional()
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No stored risk policy"));
+    }
+
+    /**
+     * Records the owner's approval of the exact values at {@code reviewedVersion}.
+     * The single conditional UPDATE applies only while the policy is PENDING at that
+     * version. Any value change bumps the version and resets the policy to PENDING,
+     * so an approval for reviewed values cannot apply to changed values.
+     */
+    @Transactional
+    public void approveRiskPolicy(UUID customerId, long reviewedVersion, String approvalReference,
+            String operatorReference) {
+        requireOperatorReference(operatorReference);
+        if (reviewedVersion < 1) {
+            throw bad("Reviewed policy version is required");
+        }
+        if (approvalReference == null || approvalReference.isBlank() || approvalReference.length() > 200) {
+            throw bad("Owner approval reference is required");
+        }
+        int updated = jdbc.sql("""
+                UPDATE customer_live_equity_risk_policy
+                   SET approval_status = 'APPROVED',
+                       approval_reference = :approval,
+                       approved_at = NOW(),
+                       operator_reference = :ref,
+                       updated_at = NOW()
+                 WHERE user_id = :user
+                   AND approval_status = 'PENDING'
+                   AND policy_version = :version
+                """)
+            .param("user", customerId)
+            .param("version", reviewedVersion)
+            .param("approval", approvalReference.trim())
+            .param("ref", operatorReference.trim())
+            .update();
+        if (updated != 1) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                "Risk policy is not pending at the reviewed version; review the current values again");
+        }
     }
 
     /**

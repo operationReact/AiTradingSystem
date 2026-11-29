@@ -413,6 +413,22 @@ class CustomerLiveEquityExecutionIT extends AbstractPostgresIT {
     }
 
     @Test
+    void pendingOwnerApprovalBlocksClaimEvenWithCompleteLimits() throws Exception {
+        UUID owner = customer();
+        UUID room = liveAngelRoom(owner);
+        riskPolicy(owner, 100_000, 50_000, 100, 5_000);
+        // Interim operator-set values are PENDING until the owner approves them.
+        jdbc.sql("""
+            UPDATE customer_live_equity_risk_policy
+               SET approval_status='PENDING', approval_reference=NULL, approved_at=NULL
+             WHERE user_id=:u
+            """).param("u", owner).update();
+
+        assertRefused(owner, room, "idem-pending-0001", "BUY", 10);
+        verify(angel, never()).submitVerifiedIntradayLimitOnce(any(), any());
+    }
+
+    @Test
     void anotherCustomersRoomAndOrderAreNotVisibleOrReconcilable() throws Exception {
         UUID owner = customer();
         UUID room = liveAngelRoom(owner);
@@ -513,8 +529,8 @@ class CustomerLiveEquityExecutionIT extends AbstractPostgresIT {
         jdbc.sql("""
             INSERT INTO customer_live_equity_risk_policy
               (user_id,max_account_intraday_buy_inr,max_order_value_inr,
-               max_order_quantity,daily_realized_loss_limit_inr)
-            VALUES (:owner,:buy,:value,:qty,:loss)
+               max_order_quantity,daily_realized_loss_limit_inr,approval_status,approval_reference,approved_at)
+            VALUES (:owner,:buy,:value,:qty,:loss,'APPROVED','owner-agreement-test',NOW())
             """)
             .param("owner", owner).param("buy", accountBuy).param("value", maxValue)
             .param("qty", maxQty).param("loss", lossLimit).update();
