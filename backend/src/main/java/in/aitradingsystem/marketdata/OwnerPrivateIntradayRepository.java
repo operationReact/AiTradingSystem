@@ -98,14 +98,15 @@ public class OwnerPrivateIntradayRepository {
                 || values.size() > 2000 || expected < 1 || present < 0 || present > expected) {
             throw new IllegalArgumentException("Invalid private history evidence");
         }
-        upsertValues(owner, token, symbol, interval, now, values);
-        jdbc.update("""
+        int changed = jdbc.update("""
                 UPDATE owner_private_intraday_history_window
                    SET status=?,expected_slots=?,present_slots=?,error_code=NULL
                  WHERE owner_subject=? AND exchange='NSE' AND symbol_token=? AND interval=?
-                   AND date_from=? AND date_through=? AND attempted_at=?
+                   AND date_from=? AND date_through=? AND attempted_at=? AND status='RUNNING'
                 """, expected == present ? "SUCCEEDED" : "INCOMPLETE", expected, present,
                 owner, token, interval, from, through, utc(now));
+        if (changed != 1) throw new IllegalStateException("Private history claim no longer active");
+        upsertValues(owner, token, symbol, interval, now, values);
     }
 
     public void failHistory(String owner, String token, String interval,
@@ -117,7 +118,7 @@ public class OwnerPrivateIntradayRepository {
                 UPDATE owner_private_intraday_history_window
                    SET status='FAILED',error_code=?
                  WHERE owner_subject=? AND exchange='NSE' AND symbol_token=? AND interval=?
-                   AND date_from=? AND date_through=? AND attempted_at=?
+                   AND date_from=? AND date_through=? AND attempted_at=? AND status='RUNNING'
                 """, safe, owner, token, interval, from, through, utc(now));
     }
 
