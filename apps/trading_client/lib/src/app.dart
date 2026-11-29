@@ -319,6 +319,8 @@ class _TradingAppState extends State<TradingApp> {
             ? MintTickCustomerMarketPage(
                 repository: HttpCustomerMarketRepository(_api),
                 marketNewsRepository: HttpMarketNewsRepository(_api),
+                mindNewsArticleRepository: HttpMindNewsArticleRepository(_api),
+                mindNewsDecisionRepository: HttpMindNewsDecisionRepository(_api),
                 marketEventRepository: HttpMarketEventRepository(_api),
                 marketEventDetailRepository: HttpMarketEventDetailRepository(_api),
                 onConnectBroker: () => _navigate('/broker/angel-one'),
@@ -332,6 +334,8 @@ class _TradingAppState extends State<TradingApp> {
             ? MintTickCustomerMarketPage(
                 repository: HttpCustomerMarketRepository(_api),
                 marketNewsRepository: HttpMarketNewsRepository(_api),
+                mindNewsArticleRepository: HttpMindNewsArticleRepository(_api),
+                mindNewsDecisionRepository: HttpMindNewsDecisionRepository(_api),
                 marketEventRepository: HttpMarketEventRepository(_api),
                 marketEventDetailRepository: HttpMarketEventDetailRepository(_api),
                 rooms: _roomDrafts,

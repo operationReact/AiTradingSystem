@@ -11,6 +11,7 @@ import fno_private_bulk_ops as ops
 
 class BootstrapContractTest(unittest.TestCase):
     def test_fixed_owner_scope_and_explicit_not_a_provider_license(self):
+        self.assertEqual(ops.expected_request()["authorization"],"OWNER_APPROVED_PRIVATE_FNO_RESEARCH_2026_11_28")
         request=ops.expected_request()
         self.assertEqual(request["account"],"098859530205")
         self.assertEqual(request["instance_id"],"i-09c01b470fb39b85a")
@@ -78,11 +79,41 @@ class BootstrapContractTest(unittest.TestCase):
     def test_smoke_counter_diagnostic_is_bounded_and_exact(self):
         raw=("FNO_BULK_SMOKE_COUNTERS:complete=0;total=0;rows=4;calls=12\n")
         self.assertEqual((0,0,4,12),ops.parse_smoke_counters(raw))
-        self.assertIsNone(ops.parse_smoke_counters(
+        self.assertEqual((0,0,4,13),ops.parse_smoke_counters(
             "FNO_BULK_SMOKE_COUNTERS:complete=0;total=0;rows=4;calls=13\n"))
+        self.assertEqual((0,0,4,601),ops.parse_smoke_counters(
+            "FNO_BULK_SMOKE_COUNTERS:complete=0;total=0;rows=4;calls=601\n"))
+        self.assertIsNone(ops.parse_smoke_counters(
+            "FNO_BULK_SMOKE_COUNTERS:complete=0;total=0;rows=4;calls=20001\n"))
+        self.assertEqual((0,3,0,12),ops.parse_smoke_counters(
+            "FNO_BULK_SMOKE:NO_VALID_ROWS;complete=0;total=3;rows=0;calls=12\n"))
+        self.assertEqual((0,3,0,12),ops.parse_smoke_counters(
+            "x"*12000+"\nFNO_BULK_SMOKE:NO_VALID_ROWS;"
+            "complete=0;total=3;rows=0;calls=12\n"))
+        self.assertEqual((0,3,0,12),ops.parse_smoke_counters(
+            "FNO_BULK_SMOKE:NO_VALID_ROWS;complete=0;total=3;rows=0;calls=12\r\n"))
+        self.assertEqual(
+            "FNO_BULK_SMOKE_COUNTERS:complete=0;total=3;rows=0;calls=12",
+            ops.smoke_counter_marker(
+                "FNO_BULK_SMOKE:NO_VALID_ROWS;complete=0;total=3;rows=0;calls=12\n"))
+        self.assertIsNone(ops.smoke_counter_marker("provider payload must not escape"))
         self.assertIsNone(ops.parse_smoke_counters(
             "FNO_BULK_SMOKE_COUNTERS:complete=0;total=0;rows=4;calls=12\n"
             "FNO_BULK_SMOKE_COUNTERS:complete=0;total=0;rows=4;calls=12\n"))
+    def test_smoke_plan_diagnostic_is_bounded_and_exact(self):
+        raw=("FNO_BULK_SMOKE_PLAN:expiries=6;selectedExpiries=3;"
+             "futureRows=3;optionRows=240;selectedContracts=36;"
+             "plannedJobs=36;discoveryCalls=7\n")
+        self.assertEqual((6,3,3,240,36,36,7),ops.parse_smoke_plan(raw))
+        self.assertIn("optionRows=240",ops.smoke_plan_marker(raw))
+        self.assertEqual((6,3,3,240,36,36,7),ops.parse_smoke_plan(
+            "x"*12000+"\n"+raw))
+        self.assertIsNone(ops.parse_smoke_plan(
+            "FNO_BULK_SMOKE_PLAN:expiries=6;selectedExpiries=3;"
+            "futureRows=3;optionRows=240;selectedContracts=36;"
+            "plannedJobs=36;discoveryCalls=601\n"))
+        self.assertIsNone(ops.smoke_plan_marker("raw contract key must not escape"))
+
     def test_runner_pins_exact_transitive_worker_modules(self):
         self.assertEqual(ops.PINNED_MODULES,
             ("fno_history_backfill.py", "upstox_fno_backfill_adapters.py"))

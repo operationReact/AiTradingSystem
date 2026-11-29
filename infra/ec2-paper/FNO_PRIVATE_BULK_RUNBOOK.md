@@ -4,9 +4,9 @@
 
 ## Owner authorization and data limits
 
-The user approved immediate bulk downloading to their private MintTick AWS account on 21 November 2026. This authorizes operating their infrastructure and collecting data for **their internal single-user historical research/backtesting**. It **does not constitute Upstox or NSE granting a commercial redistribution, perpetual archive or multiuser non-display data license**. The private runtime records `provider_licence_verified=false`, no redistribution, no live orders, and automatically expires 28 November 2026.
+The owner directed continued F&O readiness work on 28 November 2026. Upstox’s published API Usage Policy permits private fetching, local storage, backtesting and paper trading for the account owner, and says a separate exchange data licence is not needed for that private API use: https://upstox.com/developer/api-documentation/api-usage-policy/. The bounded expired-instrument sample also succeeded against the Plus-only endpoint (16 GETs, three expiry months, 51 valid daily bars; raw data discarded). This is evidence of API access and private-use policy scope, **not** commercial redistribution, multiuser display, or LIVE execution permission. The private runtime keeps `provider_licence_verified=false`, no redistribution, no live orders, and expires 5 December 2026.
 
-The local SQLite history is a **time-bounded, private cache** with a daily seven-day expiry cleanup, file mode 0600 and directory mode 0700. No raw OHLCV/OI rows, bearer token, instrument keys or private prices are uploaded to GitHub, displayed in workflow receipts, copied to S3, or exposed via customer APIs. No order endpoints are present. Use of data outside this scope requires provider-specific permission review.
+The local SQLite history is a **time-bounded, private cache** with a daily seven-day expiry cleanup, file mode 0600 and directory mode 0700. No raw OHLCV/OI rows, bearer token, instrument keys or private prices are uploaded to GitHub, displayed in workflow receipts, copied to S3, or exposed via customer APIs. No order endpoints are present. Use of data outside this private owner scope requires provider-specific permission review. The seven-day local retention cap remains stricter than the provider policy’s private-use retention allowance.
 
 ## Operations on the existing EC2
 
