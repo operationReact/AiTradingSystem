@@ -122,6 +122,43 @@ class GenericStrategyBacktestEngineTest {
                 "every realised trade must have a valid long bracket");
     }
 
+    @Test
+    void entryBarFullSessionVolumeDoesNotApproveAFillWhenPriorLiquidityIsThin() {
+        // Regression: the entry bar's own (full-session) volume used to approve a fill at its open.
+        GenericStrategyBacktestEngine.Config liquid = new GenericStrategyBacktestEngine.Config(
+                new BigDecimal("30000"), new BigDecimal("2"), new BigDecimal("0.0003"),
+                new BigDecimal("0.0010"), new BigDecimal("0.0005"), 500L);
+        List<MarketCandle> candles = List.of(
+                candle(0, 98, 99, 97, 98, 10),
+                candle(1, 99, 101, 98, 100, 10),              // signal bar
+                candle(2, 101, 103, 100, 102, 1_000_000),     // entry bar: huge session volume
+                candle(3, 109, 112, 108, 111, 10));
+        BacktestEngineResult result = engine.run(markerStrategy(new BigDecimal("100")), candles, liquid);
+        assertEquals(0, result.tradeCount(), "prior 2-bar average volume 10 is below 500: no entry");
+    }
+
+    @Test
+    void zeroEntryBarVolumeDoesNotBlockAnEntryWhenPriorLiquidityPasses() {
+        GenericStrategyBacktestEngine.Config liquid = new GenericStrategyBacktestEngine.Config(
+                new BigDecimal("30000"), new BigDecimal("2"), new BigDecimal("0.0003"),
+                new BigDecimal("0.0010"), new BigDecimal("0.0005"), 500L);
+        List<MarketCandle> candles = List.of(
+                candle(0, 98, 99, 97, 98, 1000),
+                candle(1, 99, 101, 98, 100, 1000),            // signal bar
+                candle(2, 101, 103, 100, 102, 0),             // entry bar: volume unknown at open
+                candle(3, 109, 112, 108, 111, 0));
+        BacktestEngineResult result = engine.run(markerStrategy(new BigDecimal("100")), candles, liquid);
+        assertEquals(1, result.tradeCount());
+    }
+
+    @Test
+    void liquidityGateFailsClosedWithoutPriorBars() {
+        List<MarketCandle> candles = List.of(candle(0, 98, 99, 97, 98, 1_000_000));
+        assertFalse(GenericStrategyBacktestEngine.priorLiquidityOk(candles, 0, 1));
+        assertTrue(GenericStrategyBacktestEngine.priorLiquidityOk(
+                List.of(candle(0, 98, 99, 97, 98, 1000), candle(1, 98, 99, 97, 98, 0)), 1, 1000));
+    }
+
     // ---- fixtures ----
     private static MarketCandle candle(int i, double open, double high, double low, double close, long volume) {
         Instant t = BASE.plus(Duration.ofDays(i));

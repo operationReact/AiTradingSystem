@@ -24,7 +24,10 @@ import org.springframework.stereotype.Component;
  *   <li><b>Stop and target in one candle:</b> the stop is assumed to fill first (conservative).</li>
  *   <li><b>Costs:</b> brokerage ({@code feeRate}) on both legs, an additional sell-side charge
  *       ({@code taxRate}, e.g. STT) on exit, and {@code slippageRate} worsening both fills.</li>
- *   <li><b>Liquidity:</b> an entry bar whose volume is below {@code minLiquidityVolume} is skipped.</li>
+ *   <li><b>Liquidity (point-in-time):</b> the entry is approved only if the average volume of the up
+ *       to {@link #LIQUIDITY_LOOKBACK} completed bars before the entry bar is at least
+ *       {@code minLiquidityVolume}. The entry bar's own volume is never used: it is a full-session
+ *       figure that is unknown at the open. No prior bars means no entry (fail closed).</li>
  * </ul>
  * This produces net-of-cost research metrics; it is never evidence of future profit.
  */
@@ -140,7 +143,7 @@ public final class GenericStrategyBacktestEngine {
             if (position == null && !exitedThisCandle && inWindow) {
                 BacktestSignal signal = evaluateAt(strategy, candles, i - 1, cash);
                 if (signal != null && signal.triggered()) {
-                    position = openAtNextBar(signal, candle, trades.size() + 1, cash, config);
+                    position = openAtNextBar(signal, candles, i, trades.size() + 1, cash, config);
                     if (position != null) {
                         BigDecimal entryCost = position.entryPrice().multiply(BigDecimal.valueOf(position.quantity()));
                         cash = money(cash.subtract(entryCost).subtract(position.entryFee()));
@@ -204,9 +207,24 @@ public final class GenericStrategyBacktestEngine {
         return strategy.evaluate(context);
     }
 
-    private Position openAtNextBar(BacktestSignal signal, MarketCandle entryCandle, int tradeNumber,
-            BigDecimal cash, Config config) {
-        if (config.minLiquidityVolume() > 0 && entryCandle.volume() < config.minLiquidityVolume()) return null;
+    static final int LIQUIDITY_LOOKBACK = 20;
+
+    /** True when the mean volume of up to {@link #LIQUIDITY_LOOKBACK} bars strictly before entryIndex passes. */
+    static boolean priorLiquidityOk(List<MarketCandle> candles, int entryIndex, long minAverageVolume) {
+        int from = Math.max(0, entryIndex - LIQUIDITY_LOOKBACK);
+        int priorBars = entryIndex - from;
+        if (priorBars <= 0) return false;
+        long total = 0L;
+        for (int k = from; k < entryIndex; k++) total += candles.get(k).volume();
+        return total >= minAverageVolume * priorBars;
+    }
+
+    private Position openAtNextBar(BacktestSignal signal, List<MarketCandle> candles, int entryIndex,
+            int tradeNumber, BigDecimal cash, Config config) {
+        MarketCandle entryCandle = candles.get(entryIndex);
+        if (config.minLiquidityVolume() > 0 && !priorLiquidityOk(candles, entryIndex, config.minLiquidityVolume())) {
+            return null;
+        }
         BigDecimal entryPrice = price(entryCandle.open().multiply(BigDecimal.ONE.add(config.slippageRate())));
         BigDecimal stop = signal.stopPrice();
         BigDecimal target = signal.targetPrice();
