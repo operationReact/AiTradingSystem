@@ -274,7 +274,7 @@
       "catalog_id": "STR-002",
       "mapping": "SPEC_PROPOSED",
       "evaluator_verified": false,
-      "source_present_in_checkout": false,
+      "source_present_in_checkout": true,
       "on_main_revision": false,
       "catalog_family": "Trend Following"
     },
@@ -286,7 +286,7 @@
       "catalog_id": "STR-026",
       "mapping": "SPEC_PROPOSED",
       "evaluator_verified": false,
-      "source_present_in_checkout": false,
+      "source_present_in_checkout": true,
       "on_main_revision": false,
       "catalog_family": "Breakout"
     },
@@ -298,7 +298,7 @@
       "catalog_id": "STR-006",
       "mapping": "SPEC_PROPOSED",
       "evaluator_verified": false,
-      "source_present_in_checkout": false,
+      "source_present_in_checkout": true,
       "on_main_revision": false,
       "catalog_family": "Trend Following"
     },
@@ -310,7 +310,7 @@
       "catalog_id": "STR-007",
       "mapping": "SPEC_PROPOSED",
       "evaluator_verified": false,
-      "source_present_in_checkout": false,
+      "source_present_in_checkout": true,
       "on_main_revision": false,
       "catalog_family": "Trend Following"
     },
