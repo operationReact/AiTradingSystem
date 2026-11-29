@@ -152,8 +152,8 @@ extension _MindNewsScreens on _MindWorkspaceState {
     padding:const EdgeInsets.symmetric(horizontal:10,vertical:9),
     decoration:BoxDecoration(color:MindPalette.panel,borderRadius:BorderRadius.circular(11),border:Border.all(color:MindPalette.border)),
     child:Row(children:[Icon(Icons.circle,size:8,color:_newsError==null?MindPalette.mint:MindPalette.yellow),const SizedBox(width:8),
-      Expanded(child:Text(_newsDemoMode?'Preview mode · backend not connected':_newsError==null?'Customer news feed · read only':'News service unavailable',style:const TextStyle(color:MindPalette.text,fontSize:11,fontWeight:FontWeight.w700))),
-      Text(_newsLoading?'Updating':_newsLoaded?'${_newsArticles.length} loaded':'Waiting',style:const TextStyle(color:MindPalette.muted,fontSize:9))]),
+      Expanded(child:Text(_newsDemoMode?'Sample headlines':_newsError!=null?'Showing last loaded headlines':_newsArticles.isEmpty?'No headlines yet':'Latest ${_mindNewsTimestamp(_newsArticles.map((a)=>a.ingestedAt).reduce((a,b)=>a.isAfter(b)?a:b))}',style:const TextStyle(color:MindPalette.text,fontSize:11,fontWeight:FontWeight.w700))),
+      Text(_newsLoading?'Updating…':_newsLoaded?'Refreshed':'Waiting',style:const TextStyle(color:MindPalette.muted,fontSize:9))]),
   );
 
   Widget _newsCompactMetrics() {
@@ -173,7 +173,7 @@ extension _MindNewsScreens on _MindWorkspaceState {
       ('$needsReview', 'Unclear / pending'),
     ];
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text('ARTICLE READ · ${items.length} LOADED · $_newsTotalItems TOTAL',
+      Text(_newsDemoMode ? 'Sample set' : 'This page: ${items.length} of $_newsTotalItems articles',
           style: const TextStyle(color: MindPalette.muted, fontSize: 10, fontWeight: FontWeight.w800)),
       const SizedBox(height: 5),
       Container(
@@ -491,7 +491,7 @@ extension _MindNewsScreens on _MindWorkspaceState {
         child: Text(
           _newsDemoMode
               ? 'Illustrative sample records only; no backend request is made in this mode.'
-              : 'Customer API results only. Headlines are permission-filtered by the server; search text filters loaded items, while a valid symbol is sent to the server.',
+              : 'Only headlines you are permitted to view are shown. Search text filters loaded items; a valid symbol searches all permitted articles.',
           style: TextStyle(color: MindPalette.muted, fontSize: 10),
         ),
       ),
