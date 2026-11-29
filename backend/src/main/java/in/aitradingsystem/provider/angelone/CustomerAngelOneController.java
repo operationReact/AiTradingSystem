@@ -1,5 +1,6 @@
 package in.aitradingsystem.provider.angelone;
 
+import in.aitradingsystem.audit.AuditService;
 import in.aitradingsystem.user.CustomerIdentityStore;
 import in.aitradingsystem.config.AngelOneProperties;
 import java.time.Instant;
@@ -39,13 +40,14 @@ public class CustomerAngelOneController {
     private final OwnerAngelOneSsmService ownerSsm;
     private final CustomerAngelOneLiveQuoteService liveQuotes;
     private final String ownerCognitoSubject;
+    private final AuditService auditService;
 
     // Retain the direct-credential test seam; production uses the injected
     // owner Lambda bridge instead of placing SecureStrings on the PAPER host.
     public CustomerAngelOneController(CustomerIdentityStore identities,
             CustomerAngelOneSessionService broker,
             AngelOneProperties configuredCredentials, String ownerCognitoSubject) {
-        this(identities, broker, configuredCredentials, ownerCognitoSubject, null, null, null);
+        this(identities, broker, configuredCredentials, ownerCognitoSubject, null, null, null, null);
     }
 
     /** Backwards-compatible direct test seam; deployment injects the live service. */
@@ -53,7 +55,7 @@ public class CustomerAngelOneController {
             CustomerAngelOneSessionService broker,
             AngelOneProperties configuredCredentials, String ownerCognitoSubject,
             OwnerAngelOneLambdaService lambdaBroker) {
-        this(identities, broker, configuredCredentials, ownerCognitoSubject, lambdaBroker, null, null);
+        this(identities, broker, configuredCredentials, ownerCognitoSubject, lambdaBroker, null, null, null);
     }
 
     /** Previous Lambda/live test seam remains source-compatible. */
@@ -63,7 +65,19 @@ public class CustomerAngelOneController {
             OwnerAngelOneLambdaService lambdaBroker,
             CustomerAngelOneLiveQuoteService liveQuotes) {
         this(identities, broker, configuredCredentials, ownerCognitoSubject,
-                lambdaBroker, null, liveQuotes);
+                lambdaBroker, null, liveQuotes, null);
+    }
+
+    /** Source-compatible seam without audit; production uses the audited constructor below. */
+    CustomerAngelOneController(CustomerIdentityStore identities,
+            CustomerAngelOneSessionService broker,
+            AngelOneProperties configuredCredentials,
+            String ownerCognitoSubject,
+            OwnerAngelOneLambdaService lambdaBroker,
+            OwnerAngelOneSsmService ownerSsm,
+            CustomerAngelOneLiveQuoteService liveQuotes) {
+        this(identities, broker, configuredCredentials, ownerCognitoSubject,
+            lambdaBroker, ownerSsm, liveQuotes, null);
     }
 
     @Autowired
@@ -73,7 +87,8 @@ public class CustomerAngelOneController {
             @Value("${MINTTICK_ANGEL_ONE_OWNER_SUB:}") String ownerCognitoSubject,
             OwnerAngelOneLambdaService lambdaBroker,
             OwnerAngelOneSsmService ownerSsm,
-            CustomerAngelOneLiveQuoteService liveQuotes) {
+            CustomerAngelOneLiveQuoteService liveQuotes,
+            AuditService auditService) {
         this.identities = identities;
         this.broker = broker;
         this.configuredCredentials = configuredCredentials;
@@ -82,6 +97,19 @@ public class CustomerAngelOneController {
         this.liveQuotes = liveQuotes;
         // Fail closed unless a single exact Cognito subject is explicitly allowed.
         this.ownerCognitoSubject = ownerCognitoSubject == null ? "" : ownerCognitoSubject.trim();
+        this.auditService = auditService;
+    }
+
+    /** Sanitized audit; a failed write is logged by event name only and never blocks the request. */
+    private void audit(String eventType, UUID userId, String code) {
+        if (auditService == null) return;
+        try {
+            auditService.record(eventType, "BROKER_SESSION", String.valueOf(userId),
+                java.util.Map.of("broker", "ANGEL_ONE", "code", code));
+        } catch (RuntimeException ex) {
+            org.slf4j.LoggerFactory.getLogger(CustomerAngelOneController.class)
+                .warn("broker audit write failed event={}", eventType);
+        }
     }
 
     public record ConnectRequest(
@@ -111,6 +139,48 @@ public class CustomerAngelOneController {
             org.springframework.security.core.Authentication authentication) {
         UUID userId = customer(authentication);
         return noStore(broker.connect(userId, request.apiKey(), request.clientCode(), request.pin(), request.totp()));
+    }
+
+    /**
+     * Sanitized, customer-scoped diagnostics. Identity comes only from the caller's
+     * own token; nothing about another customer, token, PIN, TOTP or key is returned.
+     * Endpoint availability describes whether the read-only account routes can be used
+     * now. Empty holdings, positions and orders are valid responses, not errors.
+     */
+    public record DiagnosticsResponse(
+            boolean connected,
+            String expiryStatus,
+            Instant expiresAt,
+            Instant lastSuccessfulConnectionAt,
+            Instant lastSuccessfulBrokerResponseAt,
+            String lastFailureCode,
+            Instant lastFailureAt,
+            String lastEndReason,
+            Instant lastEndedAt,
+            boolean configuredLoginAvailable,
+            java.util.Map<String, String> readEndpoints) {}
+
+    @GetMapping("/diagnostics")
+    public ResponseEntity<DiagnosticsResponse> diagnostics(
+            org.springframework.security.core.Authentication authentication) {
+        UUID id = customer(authentication);
+        var view = broker.diagnostics(id);
+        String readState = view.connected() ? "AVAILABLE" : "CONNECTION_REQUIRED";
+        var endpoints = new java.util.LinkedHashMap<String, String>();
+        for (String name : java.util.List.of("funds", "holdings", "positions", "orders")) {
+            endpoints.put(name, readState);
+        }
+        return noStore(new DiagnosticsResponse(
+            view.connected(), view.expiryStatus().name(), view.expiresAt(),
+            view.lastSuccessfulConnectionAt(), view.lastSuccessfulBrokerResponseAt(),
+            view.lastFailureCode(), view.lastFailureAt(), view.lastEndReason(), view.lastEndedAt(),
+            configuredLoginAvailable(authentication), endpoints));
+    }
+
+    private boolean configuredLoginAvailable(org.springframework.security.core.Authentication authentication) {
+        return isAuthorizedOwner(authentication) && (configuredCredentials.credentialsConfigured()
+            || (ownerSsm != null && ownerSsm.available())
+            || (lambdaBroker != null && lambdaBroker.available()));
     }
 
     /** Only the configured owner can use the existing server-side SSM credentials.
@@ -147,6 +217,7 @@ public class CustomerAngelOneController {
             org.springframework.security.core.Authentication authentication) {
         UUID userId = customer(authentication);
         if (!isAuthorizedOwner(authentication)) {
+            audit("ANGEL_ONE_CONFIGURED_LOGIN_DENIED", userId, "NOT_OWNER");
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Owner-only broker connection");
         }
         if (!configuredCredentials.credentialsConfigured()) {
@@ -161,6 +232,7 @@ public class CustomerAngelOneController {
             if (lambdaBroker != null && lambdaBroker.available()) {
                 return noStore(lambdaBroker.connect(userId));
             }
+            audit("ANGEL_ONE_CONFIGURED_LOGIN_UNAVAILABLE", userId, "NOT_CONFIGURED");
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
                 "The SSM-backed read-only Angel One connection is not configured");
         }
@@ -169,6 +241,7 @@ public class CustomerAngelOneController {
             totp = AngelOneTotp.generate(configuredCredentials.totpSecret(), Instant.now());
         } catch (IllegalArgumentException ex) {
             // Do not include secret details in errors or logs.
+            audit("ANGEL_ONE_CONFIGURED_LOGIN_UNAVAILABLE", userId, "TOTP_UNAVAILABLE");
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
                 "The server-side broker authentication is unavailable");
         }

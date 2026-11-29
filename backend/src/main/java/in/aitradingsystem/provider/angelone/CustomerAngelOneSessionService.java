@@ -2,6 +2,7 @@ package in.aitradingsystem.provider.angelone;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import in.aitradingsystem.audit.AuditService;
 import in.aitradingsystem.instrument.Instrument;
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -32,23 +33,70 @@ import org.springframework.stereotype.Service;
 public class CustomerAngelOneSessionService {
     private static final ZoneId BROKER_ZONE = ZoneId.of("Asia/Kolkata");
     private final ConcurrentHashMap<UUID, BrokerSession> sessions = new ConcurrentHashMap<>();
+    /** Sanitized, in-memory diagnostics per customer. Never holds tokens or secrets. */
+    private final ConcurrentHashMap<UUID, Diagnostics> diagnostics = new ConcurrentHashMap<>();
     private final AngelOneApiClient api;
     private final AngelOneRateLimiter limiter;
     private final Clock clock;
+    private final AuditService audit;
+    private static final org.slf4j.Logger LOG =
+        org.slf4j.LoggerFactory.getLogger(CustomerAngelOneSessionService.class);
 
     @org.springframework.beans.factory.annotation.Autowired
+    public CustomerAngelOneSessionService(AngelOneApiClient api, AngelOneRateLimiter limiter,
+                                          AuditService audit) {
+        this(api, limiter, Clock.systemUTC(), audit);
+    }
+
     public CustomerAngelOneSessionService(AngelOneApiClient api, AngelOneRateLimiter limiter) {
-        this(api, limiter, Clock.systemUTC());
+        this(api, limiter, Clock.systemUTC(), null);
     }
 
     CustomerAngelOneSessionService(AngelOneApiClient api, AngelOneRateLimiter limiter, Clock clock) {
+        this(api, limiter, clock, null);
+    }
+
+    CustomerAngelOneSessionService(AngelOneApiClient api, AngelOneRateLimiter limiter, Clock clock,
+                                   AuditService audit) {
         this.api = api;
         this.limiter = limiter;
         this.clock = clock;
+        this.audit = audit;
+    }
+
+    /**
+     * Sanitized audit trail. Details carry only stable codes and the broker name:
+     * never PINs, TOTP, API keys, client secrets, or JWT/feed tokens. Audit failures
+     * are logged by event name only and never interrupt a broker flow.
+     */
+    void audit(String eventType, UUID userId, String code) {
+        if (audit == null) return;
+        try {
+            audit.record(eventType, "BROKER_SESSION", userId == null ? "unknown" : userId.toString(),
+                Map.of("broker", "ANGEL_ONE", "code", code == null ? "NONE" : code));
+        } catch (RuntimeException ex) {
+            LOG.warn("broker audit write failed event={}", eventType);
+        }
     }
 
     public record ConnectionStatus(boolean connected, String broker, String clientCodeMasked,
                                    Instant expiresAt, boolean orderExecutionEnabled) {}
+
+    /** Sanitized session diagnostics. Contains only timestamps and stable failure codes. */
+    public record Diagnostics(Instant lastSuccessfulConnectionAt, Instant lastSuccessfulBrokerResponseAt,
+                              String lastFailureCode, Instant lastFailureAt, String lastEndReason,
+                              Instant lastEndedAt) {
+        static final Diagnostics NONE = new Diagnostics(null, null, null, null, null, null);
+    }
+
+    /** Session expiry, from the in-memory session only; never a credential. */
+    public enum ExpiryStatus { ACTIVE, EXPIRING_SOON, EXPIRED, NOT_CONNECTED }
+
+    public record DiagnosticsView(boolean connected, ExpiryStatus expiryStatus, Instant expiresAt,
+                                  Instant lastSuccessfulConnectionAt,
+                                  Instant lastSuccessfulBrokerResponseAt,
+                                  String lastFailureCode, Instant lastFailureAt,
+                                  String lastEndReason, Instant lastEndedAt) {}
 
     public record BrokerRead(String provider, Instant fetchedAt, JsonNode data) {}
     public record OrderSubmission(String outcome, String orderId, String code) {}
@@ -66,24 +114,76 @@ public class CustomerAngelOneSessionService {
             throw new IllegalArgumentException("Valid Angel One API key, client code, PIN and current TOTP required");
         }
         String code = clientCode.trim().toUpperCase(Locale.ROOT);
-        // Apply the provider's login pace to every individual customer's attempt.
-        limiter.acquire(AngelOneRateLimiter.Category.AUTH);
-        AngelOneApiClient.LoginTokens tokens = api.customerLogin(apiKey, code, pin, totp);
-        JsonNode profile = api.customerProfile(apiKey, tokens.jwtToken());
-        String verifiedClient = profile.hasNonNull("clientcode") ? profile.get("clientcode").asText()
-                : profile.hasNonNull("clientCode") ? profile.get("clientCode").asText() : "";
-        if (!code.equalsIgnoreCase(verifiedClient)) {
-            throw new AngelOneException(AngelOneException.Kind.REJECTED, "PROFILE_MISMATCH",
-                "Angel One verified profile did not match the requested account");
+        try {
+            // Apply the provider's login pace to every individual customer's attempt.
+            limiter.acquire(AngelOneRateLimiter.Category.AUTH);
+            AngelOneApiClient.LoginTokens tokens = api.customerLogin(apiKey, code, pin, totp);
+            JsonNode profile = api.customerProfile(apiKey, tokens.jwtToken());
+            String verifiedClient = profile.hasNonNull("clientcode") ? profile.get("clientcode").asText()
+                    : profile.hasNonNull("clientCode") ? profile.get("clientCode").asText() : "";
+            if (!code.equalsIgnoreCase(verifiedClient)) {
+                throw new AngelOneException(AngelOneException.Kind.REJECTED, "PROFILE_MISMATCH",
+                    "Angel One verified profile did not match the requested account");
+            }
+            Instant now = clock.instant();
+            Instant midnight = ZonedDateTime.ofInstant(now, BROKER_ZONE)
+                .toLocalDate().plusDays(1).atStartOfDay(BROKER_ZONE).toInstant();
+            // Never assume the broker session is valid for the full trading day.
+            Instant boundedExpiry = now.plusSeconds(3 * 60 * 60);
+            Instant expires = midnight.isBefore(boundedExpiry) ? midnight : boundedExpiry;
+            sessions.put(userId, new BrokerSession(apiKey, code, tokens.jwtToken(), tokens.feedToken(), expires));
+            diagnostics.compute(userId, (k, d) -> new Diagnostics(now,
+                d == null ? null : d.lastSuccessfulBrokerResponseAt(),
+                null, null, null, null));
+            audit("ANGEL_ONE_CONNECTED", userId, "OK");
+            return status(userId);
+        } catch (AngelOneException ex) {
+            recordFailure(userId, ex.code());
+            audit("ANGEL_ONE_CONNECT_FAILED", userId, ex.code());
+            throw ex;
         }
+    }
+
+    /** Records only a stable provider failure code; never the provider's message or any secret. */
+    private void recordFailure(UUID userId, String code) {
+        String safe = code == null || !code.matches("[A-Z0-9_]{1,64}") ? "UNKNOWN" : code;
         Instant now = clock.instant();
-        Instant midnight = ZonedDateTime.ofInstant(now, BROKER_ZONE)
-            .toLocalDate().plusDays(1).atStartOfDay(BROKER_ZONE).toInstant();
-        // Never assume the broker session is valid for the full trading day.
-        Instant boundedExpiry = now.plusSeconds(3 * 60 * 60);
-        Instant expires = midnight.isBefore(boundedExpiry) ? midnight : boundedExpiry;
-        sessions.put(userId, new BrokerSession(apiKey, code, tokens.jwtToken(), tokens.feedToken(), expires));
-        return status(userId);
+        diagnostics.compute(userId, (k, d) -> new Diagnostics(
+            d == null ? null : d.lastSuccessfulConnectionAt(),
+            d == null ? null : d.lastSuccessfulBrokerResponseAt(),
+            safe, now,
+            d == null ? null : d.lastEndReason(),
+            d == null ? null : d.lastEndedAt()));
+    }
+
+    private void recordEnd(UUID userId, String reason) {
+        Instant now = clock.instant();
+        diagnostics.compute(userId, (k, d) -> new Diagnostics(
+            d == null ? null : d.lastSuccessfulConnectionAt(),
+            d == null ? null : d.lastSuccessfulBrokerResponseAt(),
+            d == null ? null : d.lastFailureCode(),
+            d == null ? null : d.lastFailureAt(),
+            reason, now));
+        audit("ANGEL_ONE_SESSION_" + reason, userId, reason);
+    }
+
+    /** Customer-scoped, sanitized diagnostics for the authenticated user only. */
+    public DiagnosticsView diagnostics(UUID userId) {
+        BrokerSession session = current(userId);
+        Diagnostics d = diagnostics.getOrDefault(userId, Diagnostics.NONE);
+        Instant now = clock.instant();
+        ExpiryStatus expiry;
+        Instant expiresAt = session == null ? null : session.expiresAt();
+        if (session != null) {
+            expiry = expiresAt.isBefore(now.plusSeconds(15 * 60)) ? ExpiryStatus.EXPIRING_SOON : ExpiryStatus.ACTIVE;
+        } else if ("EXPIRED".equals(d.lastEndReason())) {
+            expiry = ExpiryStatus.EXPIRED;
+        } else {
+            expiry = ExpiryStatus.NOT_CONNECTED;
+        }
+        return new DiagnosticsView(session != null, expiry, expiresAt,
+            d.lastSuccessfulConnectionAt(), d.lastSuccessfulBrokerResponseAt(),
+            d.lastFailureCode(), d.lastFailureAt(), d.lastEndReason(), d.lastEndedAt());
     }
 
     public ConnectionStatus status(UUID userId) {
@@ -115,7 +215,9 @@ public class CustomerAngelOneSessionService {
     }
 
     public void disconnect(UUID userId) {
-        sessions.remove(userId);
+        if (sessions.remove(userId) != null) {
+            recordEnd(userId, "DISCONNECTED");
+        }
     }
 
     public BrokerRead funds(UUID userId) {
@@ -306,11 +408,17 @@ public class CustomerAngelOneSessionService {
         if (session == null) throw new BrokerConnectionRequiredException();
         limiter.acquire(category);
         try {
-            return new BrokerRead("ANGEL_ONE", clock.instant(),
-                call.apply(session.apiKey(), session.jwt()));
+            JsonNode data = call.apply(session.apiKey(), session.jwt());
+            Instant at = clock.instant();
+            diagnostics.compute(userId, (k, d) -> new Diagnostics(
+                d == null ? null : d.lastSuccessfulConnectionAt(), at,
+                null, null, d == null ? null : d.lastEndReason(), d == null ? null : d.lastEndedAt()));
+            return new BrokerRead("ANGEL_ONE", at, data);
         } catch (AngelOneException ex) {
+            recordFailure(userId, ex.code());
             if (ex.kind() == AngelOneException.Kind.SESSION_EXPIRED) {
-                sessions.remove(userId, session);
+                audit("ANGEL_ONE_API_AUTH_FAILED", userId, ex.code());
+                if (sessions.remove(userId, session)) recordEnd(userId, "EXPIRED");
             }
             throw ex;
         }
@@ -319,7 +427,7 @@ public class CustomerAngelOneSessionService {
     private BrokerSession current(UUID userId) {
         BrokerSession session = sessions.get(userId);
         if (session != null && !clock.instant().isBefore(session.expiresAt())) {
-            sessions.remove(userId, session);
+            if (sessions.remove(userId, session)) recordEnd(userId, "EXPIRED");
             return null;
         }
         return session;
