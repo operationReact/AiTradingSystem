@@ -94,7 +94,8 @@ public class NewsFeatureService {
                              an.status AS analysis_status, an.provider, an.model, an.sentiment,
                              an.direction_score, an.confidence, an.materiality, an.horizon,
                              an.contradiction, an.ambiguity, an.impacted_symbols, an.evidence,
-                             an.created_at AS analysis_created_at, an.category
+                             an.created_at AS analysis_created_at, an.category,
+                             an.event_type, an.financial_metrics
                         FROM news_articles a
                         JOIN news_analyses an ON an.article_id = a.id
                         JOIN news_source_policy rights ON rights.source_id = a.source

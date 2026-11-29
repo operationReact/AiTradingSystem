@@ -2,7 +2,7 @@ name: EC2 PAPER ARM64 real backend and Flutter Docker image gate (no AWS)
 
 on:
   pull_request:
-    branches: [dev]
+    branches: [dev, main]
     paths:
       - 'backend/Dockerfile.ec2-paper-arm64'
       - 'backend/Dockerfile.ec2-paper-prebuilt-arm64'
