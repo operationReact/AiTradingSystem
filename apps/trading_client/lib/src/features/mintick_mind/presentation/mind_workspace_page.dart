@@ -650,7 +650,8 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> {
         child: Row(children: [
           if (wide) _sidebar(),
           Expanded(child: Column(children: [
-            if (_route != 'overview') _topbar(wide),
+            if (_route != 'overview' || widget.embeddedInProductShell)
+              _topbar(wide),
             Expanded(child: _route == 'overview'
                 ? MintickMindPage(
                     key: const ValueKey('mind-original-overview'),
