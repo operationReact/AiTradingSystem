@@ -226,7 +226,7 @@ def parse_smoke_counters(raw):
     except ValueError:
         return None
     complete,total,rows,calls=values
-    if any(x>20000 for x in values[:3]) or calls>600:
+    if any(x>20000 for x in values[:3]) or calls>20000:
         return None
     return values
 
