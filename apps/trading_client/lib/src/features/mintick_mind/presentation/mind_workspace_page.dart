@@ -635,7 +635,10 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> {
       },
       child: Scaffold(
       backgroundColor: MindPalette.background,
-      floatingActionButton: !wide && (widget.embeddedInProductShell || _route == 'overview')
+      // The product shell owns the phone-level More navigation. Keep the Mind
+      // screen switcher in its own header, but do not stack a second launcher
+      // over the bottom navigation when this workspace is embedded.
+      floatingActionButton: !wide && !widget.embeddedInProductShell && _route == 'overview'
         ? Padding(padding:EdgeInsets.only(bottom: widget.embeddedInProductShell ? 0 : 66),
             child:FloatingActionButton.small(
               tooltip:'All MintTick Mind screens',
@@ -647,7 +650,8 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> {
         child: Row(children: [
           if (wide) _sidebar(),
           Expanded(child: Column(children: [
-            if (_route != 'overview') _topbar(wide),
+            if (_route != 'overview' || widget.embeddedInProductShell)
+              _topbar(wide),
             Expanded(child: _route == 'overview'
                 ? MintickMindPage(
                     key: const ValueKey('mind-original-overview'),
@@ -722,7 +726,7 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> {
     decoration: const BoxDecoration(color: MindPalette.background, border: Border(bottom: BorderSide(color: MindPalette.border))),
     child: Row(children: [
       if (!wide)
-        IconButton(tooltip:'All Mind screens', onPressed:_showRouteSheet,
+        IconButton(tooltip:'All MintTick Mind screens', onPressed:_showRouteSheet,
           icon:const Icon(Icons.menu_rounded,color:MindPalette.text)),
       const Icon(Icons.stacked_line_chart, color: MindPalette.mint, size: 20),
       const SizedBox(width: 7),
@@ -739,7 +743,8 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> {
               ? 'NOT VERIFIED' : 'SOURCE REGISTRY · READ ONLY')
           : const MindTag('DEMO DATA', color: MindPalette.yellow),
       const SizedBox(width: 4),
-      if (_route != 'news-analyzer') ...[
+      if (MediaQuery.sizeOf(context).width >= 480 &&
+          _route != 'news-analyzer') ...[
         IconButton(key: const ValueKey('mind-open-data-readiness'),
           tooltip: 'Data readiness', onPressed: _openDataReadiness,
           icon: const Icon(Icons.storage_outlined, color: MindPalette.muted, size: 20)),
@@ -804,7 +809,9 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> {
   Widget _surface(String heading, String subtitle, List<Widget> children, {String? backTo}) =>
     Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:1120),
       child:ListView(key:ValueKey('mind-screen-' + _route),
-        padding:const EdgeInsets.fromLTRB(14,16,14,30),
+        padding: _route == 'news-analyzer'
+            ? const EdgeInsets.fromLTRB(16, 10, 16, 20)
+            : const EdgeInsets.fromLTRB(14,16,14,30),
         children:[
           if (designReferenceRoutes.contains(_route)) Padding(
             padding:const EdgeInsets.only(bottom:10),
