@@ -57,7 +57,7 @@
       "label": "Swing",
       "denominator_tagged_templates": 142,
       "catalogued": 142,
-      "implemented_mapped_templates": 7,
+      "implemented_mapped_templates": 14,
       "evaluator_verified_by_audit_templates": 0,
       "data_ready": 0,
       "backtested": 0,
@@ -80,8 +80,8 @@
   },
   "overall": {
     "catalogued_ids": 232,
-    "implemented_catalog_ids_distinct": 21,
-    "executable_implementations_total": 23,
+    "implemented_catalog_ids_distinct": 28,
+    "executable_implementations_total": 30,
     "executable_unmapped_to_catalog": [
       "NEWS_IMPACT_V1",
       "SWING_GOLDEN_REGIME_PULLBACK_V1"
@@ -171,6 +171,90 @@
       "source_present_in_checkout": true,
       "on_main_revision": false,
       "catalog_family": null
+    },
+    {
+      "code": "SWING_RSI_MOMENTUM_V1",
+      "name": "RSI(14) Momentum Cross (Swing)",
+      "horizon": "SWING",
+      "source": "backend/src/main/java/in/aitradingsystem/scanner/SwingRsiMomentumStrategy.java",
+      "catalog_id": "STR-013",
+      "mapping": "SPEC_PROPOSED",
+      "evaluator_verified": false,
+      "source_present_in_checkout": true,
+      "on_main_revision": false,
+      "catalog_family": "Momentum"
+    },
+    {
+      "code": "SWING_SUPERTREND_FLIP_V1",
+      "name": "Supertrend(10,3) Bullish Flip (Swing)",
+      "horizon": "SWING",
+      "source": "backend/src/main/java/in/aitradingsystem/scanner/SwingSupertrendFlipStrategy.java",
+      "catalog_id": "STR-003",
+      "mapping": "SPEC_PROPOSED",
+      "evaluator_verified": false,
+      "source_present_in_checkout": true,
+      "on_main_revision": false,
+      "catalog_family": "Trend Following"
+    },
+    {
+      "code": "SWING_ADX_DI_CROSS_V1",
+      "name": "ADX(14) +DI/-DI Cross (Swing)",
+      "horizon": "SWING",
+      "source": "backend/src/main/java/in/aitradingsystem/scanner/SwingAdxDiCrossStrategy.java",
+      "catalog_id": "STR-004",
+      "mapping": "SPEC_PROPOSED",
+      "evaluator_verified": false,
+      "source_present_in_checkout": true,
+      "on_main_revision": false,
+      "catalog_family": "Trend Following"
+    },
+    {
+      "code": "SWING_STOCHASTIC_MOMENTUM_V1",
+      "name": "Stochastic(14,3) Momentum Cross (Swing)",
+      "horizon": "SWING",
+      "source": "backend/src/main/java/in/aitradingsystem/scanner/SwingStochasticMomentumStrategy.java",
+      "catalog_id": "STR-018",
+      "mapping": "SPEC_PROPOSED",
+      "evaluator_verified": false,
+      "source_present_in_checkout": true,
+      "on_main_revision": false,
+      "catalog_family": "Momentum"
+    },
+    {
+      "code": "SWING_CMF_ZERO_CROSS_V1",
+      "name": "Chaikin Money Flow(20) Zero Cross (Swing)",
+      "horizon": "SWING",
+      "source": "backend/src/main/java/in/aitradingsystem/scanner/SwingCmfZeroCrossStrategy.java",
+      "catalog_id": "STR-066",
+      "mapping": "SPEC_PROPOSED",
+      "evaluator_verified": false,
+      "source_present_in_checkout": true,
+      "on_main_revision": false,
+      "catalog_family": "Volume & Liquidity"
+    },
+    {
+      "code": "SWING_MFI_RECLAIM_V1",
+      "name": "Money Flow Index(14) Reclaim of 20 (Swing)",
+      "horizon": "SWING",
+      "source": "backend/src/main/java/in/aitradingsystem/scanner/SwingMfiReclaimStrategy.java",
+      "catalog_id": "STR-067",
+      "mapping": "SPEC_PROPOSED",
+      "evaluator_verified": false,
+      "source_present_in_checkout": true,
+      "on_main_revision": false,
+      "catalog_family": "Volume & Liquidity"
+    },
+    {
+      "code": "SWING_KELTNER_LOWER_RECLAIM_V1",
+      "name": "Keltner(20,2) Lower-Band Reclaim (Swing)",
+      "horizon": "SWING",
+      "source": "backend/src/main/java/in/aitradingsystem/scanner/SwingKeltnerLowerReclaimStrategy.java",
+      "catalog_id": "STR-041",
+      "mapping": "SPEC_PROPOSED",
+      "evaluator_verified": false,
+      "source_present_in_checkout": true,
+      "on_main_revision": false,
+      "catalog_family": "Mean Reversion"
     },
     {
       "code": "SMA_TREND_VOLUME_V1",
@@ -506,16 +590,16 @@
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         },
         "SWING": {
-          "stage": "CATALOGUED",
+          "stage": "IMPLEMENTED_MAPPED",
           "catalogued": true,
-          "implemented": false,
-          "implementation_code": null,
-          "mapping": null,
+          "implemented": true,
+          "implementation_code": "SWING_SUPERTREND_FLIP_V1",
+          "mapping": "SPEC_PROPOSED",
           "data_ready": false,
           "backtested": false,
           "paper_verified": false,
           "deployed_on_main_revision": false,
-          "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
+          "blocker": "data readiness, real-data backtest and PAPER verification not performed"
         },
         "DELIVERY": {
           "stage": "CATALOGUED",
@@ -557,16 +641,16 @@
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         },
         "SWING": {
-          "stage": "CATALOGUED",
+          "stage": "IMPLEMENTED_MAPPED",
           "catalogued": true,
-          "implemented": false,
-          "implementation_code": null,
-          "mapping": null,
+          "implemented": true,
+          "implementation_code": "SWING_ADX_DI_CROSS_V1",
+          "mapping": "SPEC_PROPOSED",
           "data_ready": false,
           "backtested": false,
           "paper_verified": false,
           "deployed_on_main_revision": false,
-          "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
+          "blocker": "data readiness, real-data backtest and PAPER verification not performed"
         },
         "DELIVERY": {
           "stage": "CATALOGUED",
@@ -1016,16 +1100,16 @@
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         },
         "SWING": {
-          "stage": "CATALOGUED",
+          "stage": "IMPLEMENTED_MAPPED",
           "catalogued": true,
-          "implemented": false,
-          "implementation_code": null,
-          "mapping": null,
+          "implemented": true,
+          "implementation_code": "SWING_RSI_MOMENTUM_V1",
+          "mapping": "SPEC_PROPOSED",
           "data_ready": false,
           "backtested": false,
           "paper_verified": false,
           "deployed_on_main_revision": false,
-          "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
+          "blocker": "data readiness, real-data backtest and PAPER verification not performed"
         },
         "DELIVERY": {
           "stage": "CATALOGUED",
@@ -1271,16 +1355,16 @@
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         },
         "SWING": {
-          "stage": "CATALOGUED",
+          "stage": "IMPLEMENTED_MAPPED",
           "catalogued": true,
-          "implemented": false,
-          "implementation_code": null,
-          "mapping": null,
+          "implemented": true,
+          "implementation_code": "SWING_STOCHASTIC_MOMENTUM_V1",
+          "mapping": "SPEC_PROPOSED",
           "data_ready": false,
           "backtested": false,
           "paper_verified": false,
           "deployed_on_main_revision": false,
-          "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
+          "blocker": "data readiness, real-data backtest and PAPER verification not performed"
         },
         "DELIVERY": {
           "stage": "CATALOGUED",
@@ -2378,16 +2462,16 @@
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         },
         "SWING": {
-          "stage": "CATALOGUED",
+          "stage": "IMPLEMENTED_MAPPED",
           "catalogued": true,
-          "implemented": false,
-          "implementation_code": null,
-          "mapping": null,
+          "implemented": true,
+          "implementation_code": "SWING_KELTNER_LOWER_RECLAIM_V1",
+          "mapping": "SPEC_PROPOSED",
           "data_ready": false,
           "backtested": false,
           "paper_verified": false,
           "deployed_on_main_revision": false,
-          "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
+          "blocker": "data readiness, real-data backtest and PAPER verification not performed"
         }
       }
     },
@@ -3536,16 +3620,16 @@
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         },
         "SWING": {
-          "stage": "CATALOGUED",
+          "stage": "IMPLEMENTED_MAPPED",
           "catalogued": true,
-          "implemented": false,
-          "implementation_code": null,
-          "mapping": null,
+          "implemented": true,
+          "implementation_code": "SWING_CMF_ZERO_CROSS_V1",
+          "mapping": "SPEC_PROPOSED",
           "data_ready": false,
           "backtested": false,
           "paper_verified": false,
           "deployed_on_main_revision": false,
-          "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
+          "blocker": "data readiness, real-data backtest and PAPER verification not performed"
         }
       }
     },
@@ -3574,16 +3658,16 @@
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         },
         "SWING": {
-          "stage": "CATALOGUED",
+          "stage": "IMPLEMENTED_MAPPED",
           "catalogued": true,
-          "implemented": false,
-          "implementation_code": null,
-          "mapping": null,
+          "implemented": true,
+          "implementation_code": "SWING_MFI_RECLAIM_V1",
+          "mapping": "SPEC_PROPOSED",
           "data_ready": false,
           "backtested": false,
           "paper_verified": false,
           "deployed_on_main_revision": false,
-          "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
+          "blocker": "data readiness, real-data backtest and PAPER verification not performed"
         }
       }
     },

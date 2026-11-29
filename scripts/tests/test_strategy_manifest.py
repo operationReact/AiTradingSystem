@@ -49,7 +49,7 @@ class StrategyManifestTest(unittest.TestCase):
             key = (impl["catalog_id"], impl["horizon"])
             self.assertNotIn(key, seen, f"duplicate mapping {key}")
             seen.add(key)
-            self.assertIn(impl["mapping"], {"EXACT", "NEAR"})
+            self.assertIn(impl["mapping"], {"EXACT", "NEAR", "SPEC_PROPOSED"})
 
     def test_no_template_is_marked_data_ready_backtested_or_paper_verified(self):
         # v1 records no real-data run; these claims must stay false until evidence is attached.
@@ -71,10 +71,10 @@ class StrategyManifestTest(unittest.TestCase):
 
     def test_implemented_counts_match_declared_mapping(self):
         self.assertEqual(self.manifest["horizon_counts"]["INTRADAY"]["implemented_mapped_templates"], 5)
-        self.assertEqual(self.manifest["horizon_counts"]["SWING"]["implemented_mapped_templates"], 7)
+        self.assertEqual(self.manifest["horizon_counts"]["SWING"]["implemented_mapped_templates"], 14)
         self.assertEqual(self.manifest["horizon_counts"]["F&O"]["implemented_mapped_templates"], 8)
         self.assertEqual(self.manifest["horizon_counts"]["F&O"]["evaluator_verified_by_audit_templates"], 3)
-        self.assertEqual(self.manifest["overall"]["implemented_catalog_ids_distinct"], 21)
+        self.assertEqual(self.manifest["overall"]["implemented_catalog_ids_distinct"], 28)
         self.assertEqual(sorted(self.manifest["overall"]["executable_unmapped_to_catalog"]),
                          ["NEWS_IMPACT_V1", "SWING_GOLDEN_REGIME_PULLBACK_V1"])
 
