@@ -5,6 +5,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import in.aitradingsystem.support.AbstractPostgresIT;
+import in.aitradingsystem.user.CustomerIdentityStore;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -17,6 +18,8 @@ class TradingDeliveryProgressIT extends AbstractPostgresIT {
     @Autowired TradingDeliveryProgressService service;
     @Autowired JdbcClient jdbc;
     @Autowired MockMvc mvc;
+    @Autowired CustomerIdentityStore identities;
+    @Autowired TradingDeliveryObservationService observations;
     private static final String REV="a".repeat(40);
     private static final String REF="https://github.com/operationReact/AiTradingSystem/pull/2148";
 
@@ -35,9 +38,9 @@ class TradingDeliveryProgressIT extends AbstractPostgresIT {
 
     @Test void exactInventoryAndDependencyRegression() {
         var snapshot=service.snapshot();
-        assertThat(snapshot.tickets()).hasSize(80);
+        assertThat(snapshot.tickets()).hasSize(93);
         assertThat(snapshot.programs()).extracting(TradingDeliveryProgressService.Program::total)
-            .containsExactly(50,12,12,6);
+            .containsExactly(50,12,12,10,9);
         assertThat(snapshot.tradingAuthority()).isFalse();
         assertThat(snapshot.programs()).allMatch(p->p.verified()==0);
         var first=review("P00-01",0);
@@ -64,15 +67,25 @@ class TradingDeliveryProgressIT extends AbstractPostgresIT {
         assertThat(jdbc.sql("SELECT count(*) FROM trading_delivery_event WHERE receipt_key=:key")
             .param("key",key).query(Long.class).single()).isEqualTo(1L);
         String owner="delivery-it-owner-"+UUID.randomUUID();
+        var customer=identities.provisionVerifiedIdentity("cognito","https://issuer.example/delivery-it",owner,"Delivery fixture",owner+"@example.test");
         jdbc.sql("""
             INSERT INTO owner_private_intraday_history_window
               (owner_subject,exchange,symbol_token,interval,date_from,date_through,attempted_at,status,expected_slots,present_slots)
             VALUES(:owner,'NSE','111','FIVE_MINUTE','2026-11-06','2026-11-06',now(),'SUCCEEDED',75,75)
             """).param("owner",owner).update();
-        var observed=service.ownerSnapshot(owner).observations();
+        assertThat(observations.capture(owner)).isTrue();
+        var observed=service.ownerSnapshot(owner,customer.id()).observations();
         assertThat(observed).filteredOn(o->o.metric().equals("HISTORY_WINDOWS_SUCCEEDED"))
             .extracting(TradingDeliveryProgressService.Observation::count).containsExactly(1L);
-        assertThat(service.ownerSnapshot(owner+"-other").observations()).allMatch(o->o.count()==0);
+        assertThat(service.ownerSnapshot(owner,UUID.randomUUID()).observations()).isEmpty();
+        assertThat(service.ownerSnapshot(owner+"-other",customer.id()).observations()).isEmpty();
+        assertThat(observed).anyMatch(o->o.program().equals("SWING") && o.metric().equals("NSE_DAILY_BACKFILL_ATTEMPTS_SUCCEEDED"));
+        assertThat(observed).anyMatch(o->o.program().equals("FNO") && o.metric().equals("STORED_OHLCV_OI_SESSION_ROWS"));
+        assertThat(observed).anyMatch(o->o.program().equals("LONG_TERM") && o.metric().equals("MIND_PAPER_CYCLES"));
+        jdbc.sql("UPDATE trading_delivery_observation SET observed_at=now()-interval '20 minutes' WHERE owner_subject=:subject")
+            .param("subject",owner).update();
+        assertThat(service.ownerSnapshot(owner,customer.id()).observations())
+            .allMatch(o->o.count()==null && "STALE".equals(o.state()));
     }
 
     @Test void unauthorizedCustomerReadIsNotPublic() throws Exception {
