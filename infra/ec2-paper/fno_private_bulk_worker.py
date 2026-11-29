@@ -275,6 +275,7 @@ def source_plan(queue, discovery, approval, month_limit=MAX_MONTHS):
         "future_rows":0,"option_rows":0,"selected_contracts":0,
         "planned_jobs":0,
     }
+    added=0
     for expiry in selected_dates:
         qry="?instrument_key="+key+"&expiry_date="+expiry.isoformat()
         fs=discovery.get("/future/contract"+qry)
@@ -285,12 +286,12 @@ def source_plan(queue, discovery, approval, month_limit=MAX_MONTHS):
         counts["selected_contracts"]+=len(selected)
         for contract_key in selected:
             start=expiry-timedelta(days=20)
-            queue.plan(contract_key,"day",start,expiry,
-                       rights=approval,today=today())
+            added+=queue.plan(contract_key,"day",start,expiry,
+                              rights=approval,today=today())
     counts["planned_jobs"]=queue.summary()["total_batches"]
     counts["discovery_calls"]=discovery.calls
     discovery.plan_counts=counts
-    return counts["planned_jobs"]
+    return added
 
 def persist_summary(queue,sink,status="RUNNING"):
     summary=queue.summary()
