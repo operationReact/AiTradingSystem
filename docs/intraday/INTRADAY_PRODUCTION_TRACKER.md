@@ -192,3 +192,16 @@ No certification is claimed. Certification stays at 0 until persisted evaluation
 External reference (SmartAPI forum, read in this session): published `getCandleData` limits are 3 requests/second, 180/minute and 5,000/hour. Users report HTTP 403 "exceeding access rate" and AB1021 at rates well below these caps (forum posts 19204, 19218, 19227; topic 4387). Ingestion must therefore use conservative pacing and cooldown after any 403.
 
 No historical candles were fabricated. The real FIVE_MINUTE dataset is `owner_private_intraday_candle` (5 symbols, 15 sessions). `PaperBacktestService` reads only `market_candle`, so it cannot use that dataset yet.
+
+## Session 2026-11-29: persisted-evaluation pipeline (evidence)
+| Item | Status | Evidence |
+|---|---|---|
+| Merge of PR #2134 (scanner-backtest engine) | MERGED | `main` at `4576e6ce1` |
+| PR #2136 (strategy dispatch, V145, owner dataset) | OPEN, CI in progress on head `b81c90f` | CI on `8e699e88e`: V145 applied on fresh PostgreSQL 16 (142 migrations, now at v145); only failure was a fixture gap (quality gate correctly required a complete 75-slot session). Fixed in `8e699e88e`; CI on `0bc0dfda2` reached the persisted run and found a JSON-text assertion issue, fixed in `0bc0dfda2` |
+| Owner-private dataset selection with fail-closed access | IN PR #2136 (`b81c90f`) | `OwnerPrivateDatasetIT` (7 tests) and `OwnerPrivateCandleDatasetUnitTest` (4 tests) written; IT runs in CI |
+| Evidence endpoint `GET /api/backtests/{id}/evidence` | IN PR #2136 | `OwnerPrivateDatasetIT.boundOwnerEvaluates...` asserts the endpoint |
+| Provider failure classification (403 by evidence, AB1021 as rate limit, sanitized codes, rate-limit cooldown) | OPEN PR #2137 (`dbb01d1ad`) | Local: `AngelOneApiClientTest` 20/20, `AngelOneReliabilityControlsTest` 4/4, `AngelOneSessionAndQuoteTest` 15/15 |
+| Persisted genuine intraday evaluation | NOT YET | requires PR #2136 merged and deployed, then a run against `owner_private_intraday_candle` (15 sessions, below the 60-session gate) |
+| Certification | NONE | 60-session minimum not met; no strategy certified |
+
+No historical result has been fabricated. Certification stays at 0.
