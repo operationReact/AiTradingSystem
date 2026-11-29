@@ -351,8 +351,8 @@ class _MintTickUpstoxPageState extends State<MintTickUpstoxPage>
               Text('Account ${status?.accountMasked ?? '—'}'),
               const SizedBox(height: 7),
               Text(status?.orderExecutionEnabled == true
-                  ? 'Broker-authorized order execution'
-                  : 'Read-only link · Real-money order execution disabled',
+                  ? 'Broker authorization reported · Room preflight required'
+                  : 'Account data only · Check LIVE room for order readiness',
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: scheme.onSurfaceVariant)),
               if (status?.expiresAt != null) ...[
