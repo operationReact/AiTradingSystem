@@ -15,6 +15,7 @@ import '../data/customer_upstox_fno_live_repository.dart';
 import 'minttick_upstox_fno_live_panel.dart';
 import 'minttick_paper_fno_panel.dart';
 import 'minttick_room_candlestick_desk.dart';
+import 'minttick_room_equity_desk.dart';
 import 'minttick_room_order_sheet.dart';
 import 'minttick_broker_reconnect_panel.dart';
 
@@ -605,7 +606,24 @@ class _MintTickRoomProductionWorkspaceState
     final styles = Theme.of(context).textTheme;
     final count = _positions.where((p) => p.quantity > 0).length;
     return Column(children: [
-      if (widget.market != null)
+      if (widget.market != null && widget.room.focus == 'Intraday')
+        Expanded(child: MintTickRoomEquityDesk(
+          key: ValueKey('room-equity-$_chartVersion'),
+          roomId: widget.room.id,
+          market: widget.market!,
+          focus: widget.room.focus,
+          initialInstrument: _selected,
+          onInstrument: (selected) => _selected = selected,
+          holdingFor: (instrumentId) {
+            for (final position in _positions) {
+              if (position.instrumentId == instrumentId &&
+                  position.quantity > 0) {
+                return position.quantity;
+              }
+            }
+            return 0;
+          }))
+      else if (widget.market != null)
         Expanded(child: MintTickRoomCandlestickDesk(
           key: ValueKey('room-chart-$_chartVersion'),
           market: widget.market!,
