@@ -439,7 +439,10 @@ public class CustomerExecutionReadinessService {
         }
         if (availableFunds == null) {
             blockers.add("BROKER_AVAILABLE_FUNDS_NOT_VERIFIED");
-        } else if ("BUY".equals(side) && notional.compareTo(availableFunds) > 0) {
+        } else if (availableFunds.signum() < 0 ||
+                ("BUY".equals(side) && notional.compareTo(availableFunds) > 0)) {
+            // A verified negative balance is real broker evidence, not a missing response.
+            // Preserve the existing fail-closed posture for both sides when funds are negative.
             blockers.add("INSUFFICIENT_BROKER_AVAILABLE_FUNDS");
         }
         return List.copyOf(blockers);
@@ -491,12 +494,11 @@ public class CustomerExecutionReadinessService {
         return null;
     }
 
-    private BigDecimal decimal(JsonNode value) {
+    static BigDecimal decimal(JsonNode value) {
         if (value == null || value.isNull() || value.isMissingNode()) return null;
         try {
-            BigDecimal parsed = value.isNumber() ? value.decimalValue()
+            return value.isNumber() ? value.decimalValue()
                 : new BigDecimal(value.asText().trim());
-            return parsed.signum() < 0 ? null : parsed;
         } catch (NumberFormatException invalid) {
             return null;
         }
