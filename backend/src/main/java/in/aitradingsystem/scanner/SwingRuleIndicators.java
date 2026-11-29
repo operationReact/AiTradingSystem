@@ -101,6 +101,44 @@ final class SwingRuleIndicators {
         return new double[] {trend == 1 ? finalLower : finalUpper, trend};
     }
 
+    /** Chaikin Money Flow(period) in [-1,1]: sum(MFM*volume)/sum(volume) over the window; 0 if no volume. */
+    static double cmf(List<MarketCandle> bars, int endIndexInclusive, int period) {
+        requireBars(endIndexInclusive, period - 1, "cmf");
+        double flow = 0.0;
+        double vol = 0.0;
+        for (int i = endIndexInclusive - period + 1; i <= endIndexInclusive; i++) {
+            MarketCandle b = bars.get(i);
+            double h = b.high().doubleValue();
+            double l = b.low().doubleValue();
+            double c = b.close().doubleValue();
+            double mfm = h == l ? 0.0 : ((c - l) - (h - c)) / (h - l);
+            flow += mfm * b.volume();
+            vol += b.volume();
+        }
+        return vol == 0.0 ? 0.0 : flow / vol;
+    }
+
+    /** Money Flow Index(period) in [0,100] over the window ending at endIndexInclusive; 50 if no flow. */
+    static double mfi(List<MarketCandle> bars, int endIndexInclusive, int period) {
+        requireBars(endIndexInclusive, period, "mfi");
+        double pos = 0.0;
+        double neg = 0.0;
+        for (int i = endIndexInclusive - period + 1; i <= endIndexInclusive; i++) {
+            double tp = typical(bars, i);
+            double prevTp = typical(bars, i - 1);
+            double raw = tp * bars.get(i).volume();
+            if (tp > prevTp) pos += raw;
+            else if (tp < prevTp) neg += raw;
+        }
+        if (neg == 0.0) return pos == 0.0 ? 50.0 : 100.0;
+        return 100.0 - 100.0 / (1.0 + pos / neg);
+    }
+
+    private static double typical(List<MarketCandle> bars, int i) {
+        MarketCandle b = bars.get(i);
+        return (b.high().doubleValue() + b.low().doubleValue() + b.close().doubleValue()) / 3.0;
+    }
+
     private static double[] directional(List<MarketCandle> bars, int i) {
         double upMove = bars.get(i).high().doubleValue() - bars.get(i - 1).high().doubleValue();
         double downMove = bars.get(i - 1).low().doubleValue() - bars.get(i).low().doubleValue();
