@@ -153,6 +153,17 @@ public class NewsService {
             .optional();
     }
 
+    /**
+     * Customer-facing single-article lookup. Applies the same default-deny DISPLAY rights clause as
+     * the customer list, so unapproved, expired or revoked publisher content is not returned.
+     */
+    public java.util.Optional<ArticleView> findDisplayableArticle(UUID id) {
+        return jdbc.sql(ARTICLE_SELECT + DISPLAY_ALLOWED + " AND a.id = :id")
+            .param("id", id)
+            .query(this::mapArticle)
+            .optional();
+    }
+
     private static final String DISPLAY_ALLOWED = """
         WHERE EXISTS (
             SELECT 1 FROM news_source_policy p

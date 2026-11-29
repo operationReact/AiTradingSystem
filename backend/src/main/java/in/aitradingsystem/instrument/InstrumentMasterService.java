@@ -126,6 +126,11 @@ public class InstrumentMasterService {
         return repository.findActiveInstrumentsByIds(instrumentIds);
     }
 
+    /** Up to {@code limit} active NSE cash-equity instruments for a base symbol (suffix {@code -EQ}). */
+    public List<Instrument> activeNseCashEquitiesByBaseSymbol(String baseSymbol, int limit) {
+        return repository.findActiveNseCashEquitiesByBaseSymbol(baseSymbol, limit);
+    }
+
     public java.util.Optional<Instrument> activeInstrumentBySymbol(String exchange, String tradingSymbol) {
         return repository.findActiveInstrumentBySymbol(exchange, tradingSymbol);
     }
