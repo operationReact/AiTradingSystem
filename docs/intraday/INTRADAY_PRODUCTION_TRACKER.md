@@ -168,3 +168,16 @@ Failure codes: PROVIDER_UNAVAILABLE 7, NOT_CONFIGURED 3, HTTP_403 1. No intraday
 2. Expand intraday coverage. Diagnose the PROVIDER_UNAVAILABLE and HTTP_403 backfill failures before scaling; no certification evidence can be generated until coverage exists.
 3. Add transaction costs and slippage to every replay path, then run out-of-sample and walk-forward evaluation.
 4. Certification stays at 0 until persisted evidence exists for each strategy.
+
+## Session 2026-11-29: implementation progress (evidence)
+| Item | Status | Evidence |
+|---|---|---|
+| Scanner-to-backtest integration (`ScannerBacktestCatalog` + `ScannerBacktestAdapter`) | DONE in code, PR open | PR #2134 (`feat/scanner-backtest-adapter`, commit `cc521a564`) |
+| Common intraday historical engine (`StrategyBacktestEngine`) | DONE in code, tests pass locally | `StrategyBacktestEngineTest` 10/10; `SmaBacktestEngineTest` 5/5; `BacktestStrategySpiTest` 3/3 |
+| Strategy selection in `PaperBacktestService` | OPEN | needs schema migration for strategy code |
+| Persisted historical evaluation results | OPEN | no result persisted; 0 rows in `paper_backtest_run` at audit time |
+| News-event evaluation (`NEWS_IMPACT_V1`) | OPEN | no historical news-event evaluator exists |
+| Intraday data expansion (`OwnerPrivateIntradayCollector`) | OPEN | root cause of PROVIDER_UNAVAILABLE / HTTP_403 not yet diagnosed |
+| First certification | NOT ACHIEVED | no strategy has an accepted certification record |
+
+No certification is claimed. Certification stays at 0 until persisted evaluation records exist and pass the acceptance rules.
