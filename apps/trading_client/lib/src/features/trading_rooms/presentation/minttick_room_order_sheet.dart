@@ -49,6 +49,8 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
   late bool _paperEnabled;
   String? _error;
   String? _pendingKey;
+  Map<String, dynamic>? _preview;
+  String? _quoteStatus;
 
   @override
   void initState() {
@@ -77,6 +79,7 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
   void _invalidate() {
     _pendingKey = null;
     _error = null;
+    _preview = null;
   }
 
   Future<void> _chooseStock() async {
@@ -97,6 +100,7 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
     setState(() {
       _stock = chosen;
       _quote = null;
+      _quoteStatus = null;
       _limit.clear();
       _invalidate();
     });
@@ -107,16 +111,23 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
   Future<void> _verifyQuote() async {
     final stock = _stock;
     if (stock == null || _busy) return;
-    setState(() { _busy = true; _quote = null; _error = null; });
+    setState(() { _busy = true; _quote = null; _quoteStatus = null; _error = null; _preview = null; });
     try {
       final value = await widget.market.liveQuote(stock.id);
       if (!mounted || _stock?.id != stock.id) return;
+      if (value.instrumentId != stock.id || value.exchange != stock.exchange ||
+          value.tradingSymbol != stock.tradingSymbol) {
+        throw const FormatException('Quote identity mismatch');
+      }
       if (!const {'LIVE', 'LAST_CLOSE'}.contains(value.status) ||
-          value.ltp == null || value.exchangeAt == null) {
-        throw const FormatException('Broker price not verified');
+          value.ltp == null || value.exchangeAt == null ||
+          !value.ltp!.isFinite || value.ltp! <= 0) {
+        setState(() => _quoteStatus = value.status);
+        return;
       }
       setState(() {
         _quote = value;
+        _quoteStatus = value.status;
         // Auto-populate a limit from verified LIVE quotes only, never
         // an off-hours last-recorded price.
         if (value.status == 'LIVE' && _limit.text.trim().isEmpty) {
@@ -125,7 +136,7 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
       });
     } catch (_) {
       if (mounted) { setState(() =>
-        _error = 'Verified live quote unavailable. Order cannot be submitted.'); }
+        _quoteStatus = 'UNAVAILABLE'); }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -205,8 +216,87 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
     }
   }
 
+  String _quoteMessage() {
+    switch (_quoteStatus) {
+      case 'MARKET_CLOSED':
+      case 'LAST_CLOSE':
+        return 'Market closed or last recorded price only. A fresh quote is required to trade.';
+      case 'CONNECTING':
+      case 'RECONNECTING':
+        return 'Market feed reconnecting. Refresh before trading.';
+      case 'BROKER_CONNECTION_REQUIRED':
+        return 'Broker market-data connection required.';
+      case 'STALE':
+        return 'Market quote is stale. Refresh before trading.';
+      default:
+        return 'Verified live quote unavailable. Refresh before trading.';
+    }
+  }
+
+  String _blockerLabel(String code) {
+    switch (code) {
+      case 'EXECUTION_DISABLED':
+      case 'LIVE_INTRADAY_EQUITY_ORDER_ROUTE_NOT_IMPLEMENTED':
+        return 'LIVE dispatch is disabled on the server';
+      case 'CASH_MARKET_SESSION_CLOSED':
+        return 'Exchange session is closed';
+      case 'BROKER_NOT_CONNECTED':
+        return 'Reconnect the selected broker';
+      case 'REGISTERED_STATIC_IP_NOT_VERIFIED':
+        return 'Broker registered IP is not verified';
+      case 'INSUFFICIENT_BROKER_AVAILABLE_FUNDS':
+        return 'Insufficient broker cash for this order';
+      case 'BROKER_AVAILABLE_FUNDS_NOT_VERIFIED':
+        return 'Available broker funds could not be verified';
+      case 'ROOM_BROKER_ASSIGNMENT_NOT_CONFIGURED':
+        return 'Choose a broker for this LIVE room';
+      case 'AUTHORITATIVE_QUOTE_NOT_VERIFIED':
+        return 'A fresh broker quote is required';
+      default:
+        return code.replaceAll('_', ' ');
+    }
+  }
+
+  Future<Map<String, dynamic>> _readPreview() async {
+    final execution = widget.execution;
+    final stock = _stock;
+    if (execution == null || stock == null || !_valid()) {
+      throw StateError('Preflight unavailable');
+    }
+    final value = await execution.preflight(
+      roomId: widget.roomId, instrumentId: stock.id, side: _side,
+      quantity: int.parse(_qty.text.trim()),
+      limitPrice: num.parse(_limit.text.trim()),
+    );
+    if (value is! Map<String, dynamic> ||
+        value['roomId'] != widget.roomId || value['mode'] != 'LIVE' ||
+        value['instrumentId'] != stock.id || value['executable'] is! bool ||
+        value['blockers'] is! List ||
+        (value['blockers'] as List).any((item) => item is! String)) {
+      throw const FormatException('Unverified LIVE preflight');
+    }
+    return value;
+  }
+
+  Future<void> _checkPreview() async {
+    if (_busy || !_valid() || widget.mode != 'LIVE') return;
+    setState(() { _busy = true; _error = null; _preview = null; });
+    try {
+      final value = await _readPreview();
+      if (!mounted) return;
+      setState(() => _preview = value);
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Server preflight unavailable. No order was sent.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  String _money(Object? value) => value is num && value.isFinite
+      ? '₹${value.toStringAsFixed(2)}' : 'Not verified';
+
   Future<void> _place() async {
-    if (_busy || _unknown || !_valid()) {
+    if (_busy || _unknown || !_valid() || _quote?.status != 'LIVE') {
       setState(() => _error = 'Select a verified stock, quantity and limit price.');
       return;
     }
@@ -262,36 +352,23 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
         if (capability?.executionEnabled != true) {
           setState(() => _error = liveBlockers.isEmpty
             ? 'LIVE dispatch is disabled or readiness could not be verified.'
-            : 'LIVE dispatch blocked: ${liveBlockers.map((item) => item.replaceAll('_', ' ')).join(' · ')}');
+            : 'LIVE dispatch blocked: ${liveBlockers.map(_blockerLabel).join(' · ')}');
           return;
         }
         final execution = widget.execution;
         if (execution == null) {
           throw StateError('LIVE execution service unavailable');
         }
-        final preview = await execution.preflight(
-          roomId: widget.roomId,
-          instrumentId: stock.id,
-          side: _side,
-          quantity: quantity,
-          limitPrice: price,
-        );
-        if (preview is! Map<String, dynamic> ||
-            preview['roomId'] != widget.roomId ||
-            preview['mode'] != 'LIVE' ||
-            preview['instrumentId'] != stock.id ||
-            preview['executable'] != true ||
-            preview['blockers'] is! List ||
-            (preview['blockers'] as List).any((item) => item is! String)) {
-          throw const FormatException('Unverified LIVE preflight');
-        }
+        final preview = await _readPreview();
+        if (!mounted) return;
         final blockers = (preview['blockers'] as List).cast<String>();
-        if (blockers.isNotEmpty) {
-          setState(() => _error =
-            'Server preflight blocked: ${blockers.map((item) => item.replaceAll('_', ' ')).join(' · ')}');
+        setState(() => _preview = preview);
+        if (preview['executable'] != true || blockers.isNotEmpty) {
+          setState(() => _error = blockers.isEmpty
+            ? 'Server preflight did not authorize execution.'
+            : 'Server preflight blocked: ${blockers.map(_blockerLabel).join(' · ')}');
           return;
         }
-        if (!mounted) return;
         final approved = await _confirm(
           'Broker: ${capability?.selectedBroker ?? 'unverified'}\n'
           '$_side $quantity ${stock.tradingSymbol} at ₹$limitPrice · INTRADAY LIMIT DAY.\n\n'
@@ -346,6 +423,11 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
     final isPaper = widget.mode == 'PAPER';
     final liveReady = widget.liveEquityCapability?.executionEnabled == true;
     final liveBlockers = widget.liveEquityCapability?.blockers ?? const <String>[];
+    final quantity = int.tryParse(_qty.text.trim());
+    final price = num.tryParse(_limit.text.trim());
+    final notional = quantity != null && quantity > 0 && price != null &&
+        price.isFinite && price > 0 ? quantity * price : null;
+    final previewBlockers = (_preview?['blockers'] as List?)?.cast<String>() ?? const <String>[];
     return SafeArea(
       top: false,
       child: Padding(
@@ -362,11 +444,11 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
               Row(children: [
                 Expanded(child: _SideButton(
                   side: 'BUY', selected: _side == 'BUY',
-                  onPressed: () => setState(() { _side = 'BUY'; _invalidate(); }))),
+                  onPressed: () { if (!_busy && !_unknown) setState(() { _side = 'BUY'; _invalidate(); }); })),
                 const SizedBox(width: 6),
                 Expanded(child: _SideButton(
                   side: 'SELL', selected: _side == 'SELL',
-                  onPressed: () => setState(() { _side = 'SELL'; _invalidate(); }))),
+                  onPressed: () { if (!_busy && !_unknown) setState(() { _side = 'SELL'; _invalidate(); }); })),
               ]),
               Row(children: [
                 Expanded(child: _TicketField(
@@ -418,12 +500,21 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
                       ),
                 )),
               ]),
+              if (_stock != null)
+                Padding(padding: const EdgeInsets.only(top: 5),
+                  child: Text('${_stock!.exchange} · ${_stock!.tradingSymbol}',
+                    key: const ValueKey('room-ticket-exchange'),
+                    style: type.labelSmall?.copyWith(color: colors.onSurfaceVariant))),
+              if (!isPaper)
+                _TicketValue('Broker', widget.liveEquityCapability?.selectedBroker == 'ANGEL_ONE'
+                  ? 'Angel One' : widget.liveEquityCapability?.selectedBroker == 'UPSTOX'
+                    ? 'Upstox' : 'Not selected'),
               Row(children: [
                 Expanded(child: _TicketField(
                   label: 'Quantity',
                   child: TextField(
                     key: const ValueKey('room-ticket-quantity'),
-                    controller: _qty, keyboardType: TextInputType.number,
+                    controller: _qty, enabled: !_busy && !_unknown, keyboardType: TextInputType.number,
                     onChanged: (_) => setState(_invalidate)),
                 )),
                 const SizedBox(width: 8),
@@ -431,7 +522,7 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
                   label: 'Limit ₹',
                   child: TextField(
                     key: const ValueKey('room-ticket-limit'),
-                    controller: _limit,
+                    controller: _limit, enabled: !_busy && !_unknown,
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
                     onChanged: (_) => setState(_invalidate)),
                 )),
@@ -440,6 +531,38 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
                 ? 'Unavailable' : _quote!.status == 'LIVE'
                   ? 'LIVE · ₹${_quote!.ltp}'
                   : 'LAST RECORDED · ₹${_quote!.ltp}'),
+              if (_quote?.exchangeAt != null)
+                _TicketValue('Quote time (IST)',
+                  _quote!.exchangeAt!.toUtc().add(const Duration(hours: 5, minutes: 30))
+                    .toIso8601String().substring(0, 16).replaceFirst('T', ' ')),
+              if (_quote?.status != 'LIVE')
+                Text(_quoteMessage(), style: type.bodySmall?.copyWith(color: colors.onSurfaceVariant)),
+              if (_stock != null)
+                Align(alignment: Alignment.centerRight, child: TextButton.icon(
+                  key: const ValueKey('room-ticket-refresh-quote'),
+                  onPressed: _busy || _unknown ? null : _verifyQuote,
+                  icon: const Icon(Icons.refresh, size: 17), label: const Text('Refresh quote'))),
+              _TicketValue('Order value (before charges)', _money(notional)),
+              if (isPaper)
+                _TicketValue('Available virtual cash',
+                  _money(widget.wallet == null ? null : widget.wallet!.availableCashPaise / 100))
+              else ...[
+                _TicketValue('Available broker cash',
+                  _preview?['brokerCashVerified'] == true
+                    ? _money(_preview?['availableBrokerFunds']) : 'Not verified'),
+                _TicketValue('Margin / charges', 'Not quoted'),
+                if (_preview != null) ...[
+                  _TicketValue('Room budget', _money(_preview?['roomBudget'])),
+                  for (final blocker in previewBlockers)
+                    Text(_blockerLabel(blocker), key: ValueKey('preflight-$blocker'),
+                      style: type.bodySmall?.copyWith(color: colors.error)),
+                ],
+                OutlinedButton(
+                  key: const ValueKey('room-ticket-check-preflight'),
+                  onPressed: _busy || _unknown || !_valid() || widget.execution == null
+                    ? null : _checkPreview,
+                  child: const Text('Check funds & readiness')),
+              ],
               const SizedBox(height: 9),
               Container(
                 decoration: BoxDecoration(
@@ -454,7 +577,7 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
                       'Stop/target exits are not attached.'
                     : liveBlockers.isEmpty
                       ? 'LIVE dispatch is disabled or readiness could not be verified.'
-                      : 'LIVE dispatch blocked: ${liveBlockers.map((item) => item.replaceAll('_', ' ')).join(' · ')}',
+                      : 'LIVE dispatch blocked: ${liveBlockers.map(_blockerLabel).join(' · ')}',
                   style: type.bodySmall?.copyWith(color: colors.onSurfaceVariant)),
               ),
               if (isPaper && !_paperEnabled) ...[
@@ -478,7 +601,7 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
                 Expanded(child: FilledButton(
                   key: const ValueKey('room-ticket-review'),
                   onPressed: _busy || _unknown || !_valid() ||
-                    (isPaper && !_paperEnabled) ? null : _place,
+                    _quote?.status != 'LIVE' || (isPaper && !_paperEnabled) ? null : _place,
                   child: Text(isPaper ? 'Review Paper order' : 'Review LIVE order'))),
               ]),
             ]),
