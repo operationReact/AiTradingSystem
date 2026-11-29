@@ -31,6 +31,6 @@ public class CustomerTradingDeliveryProgressController {
                 .filter(a->"ACTIVE".equals(a.status())&&"CUSTOMER".equals(a.role())).isEmpty()) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Owner access required");
         }
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.snapshot());
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.ownerSnapshot(ownerSubject));
     }
 }
