@@ -30,3 +30,17 @@ Data requirements: validated daily OHLCV for the instrument, with adjusted close
 - **Not backtested.** Positive fixtures prove the trigger logic on hand-built series. They do not measure edge. The real-data backtest needs the generic engine (liquidity leakage fixed on `claude/backtest-liquidity-pit-20261129`), validated data, and corporate-action adjustment.
 - **Parameters are proposed.** RSI 14 / 50, Supertrend 10 / 3, ADX 14 / 25, Stochastic 14,3 / 50 are textbook defaults.
 - **Other swing evaluators (`SWING_*` from PR #2089) are unchanged** and are still not validated against real data.
+
+# Swing batch 2 — daily rule specs (STR-066, STR-067, STR-041)
+
+Same status and invariants as batch 1: PROPOSED SPEC, IMPLEMENTED, FIXTURE-TESTED ONLY. Stacked on batch 1 because it reuses `SwingRuleIndicators`.
+
+| ID (catalog) | Code / version | Warm-up | Entry trigger (latest completed bar) | Stop | Target | Reason codes |
+|---|---|---|---|---|---|---|
+| STR-066 Chaikin Money Flow | `SWING_CMF_ZERO_CROSS_V1` / 1 | 52 | CMF(20) previous ≤ 0, latest > 0; close > SMA(50) | lowest low of last 10 | 2R | `CMF20_CROSS_ABOVE_ZERO`, `CLOSE_ABOVE_50_DAY_SMA` |
+| STR-067 Money Flow Index | `SWING_MFI_RECLAIM_V1` / 1 | 52 | MFI(14) previous ≤ 20, latest > 20; close > SMA(50) | lowest low of last 10 | 2R | `MFI14_RECLAIM_ABOVE_20`, `CLOSE_ABOVE_50_DAY_SMA` |
+| STR-041 Keltner Mean Reversion | `SWING_KELTNER_LOWER_RECLAIM_V1` / 1 | 40 | previous close < lower band; latest close > latest lower band and > previous close. Lower band = EMA(20) − 2×ATR(10) | lowest low of last 5 | middle band EMA(20) if above close, else 2R | `CLOSE_RECLAIMED_KELTNER_LOWER`, `CLOSE_ABOVE_PRIOR_CLOSE` |
+
+Definitions: CMF money-flow multiplier = ((c−l)−(h−c))/(h−l), 0 when h=l; CMF = Σ(MFM×vol)/Σvol over 20 bars. MFI uses typical price (h+l+c)/3 and raw flow = typical × volume, classified by the change in typical price; MFI = 100 − 100/(1 + pos/neg).
+
+Known gap: the MFI and CMF rules use volume. Volume in the candle store must be validated (adjusted for splits) before these results mean anything.
