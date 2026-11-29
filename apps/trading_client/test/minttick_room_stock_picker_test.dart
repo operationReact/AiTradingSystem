@@ -33,6 +33,7 @@ const _derivative = InstrumentRecord(
 class _FakeMarket extends Fake implements HttpCustomerMarketRepository {
   final queries = <String>[];
   bool fail = false;
+  bool closed = false;
   List<InstrumentRecord> results = const [_reliance, _sbin, _derivative];
 
   @override
@@ -60,14 +61,15 @@ class _FakeMarket extends Fake implements HttpCustomerMarketRepository {
     return CustomerLiveQuote(
       instrumentId: instrumentId, exchange: 'NSE',
       tradingSymbol: symbol.tradingSymbol,
-      status: 'LIVE', ltp: 250.0, exchangeAt: DateTime.now(),
-      source: 'ANGEL_ONE_SMARTAPI_WS_V2',
+      status: closed ? 'LAST_CLOSE' : 'LIVE', ltp: 250.0, exchangeAt: DateTime.now(),
+      source: closed ? 'STORED_LAST_LIVE_TICK' : 'ANGEL_ONE_SMARTAPI_WS_V2',
     );
   }
 }
 
 class _FakeExecution extends Fake implements HttpCustomerExecutionRepository {
   int submits = 0;
+  bool insufficientFunds = false;
   @override
   Future<Object?> preflight({
     required String roomId,
@@ -77,7 +79,10 @@ class _FakeExecution extends Fake implements HttpCustomerExecutionRepository {
     required num limitPrice,
   }) async => {
     'roomId': roomId, 'mode': 'LIVE', 'instrumentId': instrumentId,
-    'executable': true, 'blockers': <String>[],
+    'executable': !insufficientFunds,
+    'blockers': insufficientFunds ? <String>['INSUFFICIENT_BROKER_AVAILABLE_FUNDS'] : <String>[],
+    'brokerCashVerified': true, 'availableBrokerFunds': insufficientFunds ? -76.34 : 20000,
+    'roomBudget': 20000,
   };
 
   @override
@@ -231,6 +236,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const ValueKey('room-ticket-quantity')), '2');
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const ValueKey('room-ticket-review')));
     await tester.tap(find.byKey(const ValueKey('room-ticket-review')));
     await tester.pumpAndSettle();
     expect(find.textContaining('real-money order'), findsOneWidget);
@@ -259,6 +265,7 @@ void main() {
     ));
     await tester.tap(find.text('Open blocked LIVE ticket'));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const ValueKey('room-ticket-review')));
     await tester.tap(find.byKey(const ValueKey('room-ticket-review')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('room-order-error')), findsOneWidget);
@@ -299,6 +306,7 @@ void main() {
     expect(find.textContaining('LIVE ·'), findsWidgets);
     await tester.enterText(find.byKey(const ValueKey('room-ticket-quantity')), '2');
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const ValueKey('room-ticket-review')));
     await tester.tap(find.byKey(const ValueKey('room-ticket-review')));
     await tester.pumpAndSettle();
     expect(find.textContaining('Virtual cash only.'), findsWidgets);
@@ -308,5 +316,40 @@ void main() {
     expect(orders.symbolSide, 'BUY');
     expect(orders.quantitySubmitted, 2);
     expect(refreshCalls, 1);
+  });
+  testWidgets('read-only funds check preserves negative cash and blocked preflight',
+      (tester) async {
+    final market = _FakeMarket();
+    final execution = _FakeExecution()..insufficientFunds = true;
+    await tester.pumpWidget(MaterialApp(theme: buildTheme(Brightness.dark),
+      home: Scaffold(body: MintTickRoomOrderSheet(
+        roomId: _id, mode: 'LIVE', side: 'BUY', initialInstrument: _reliance,
+        market: market, execution: execution, liveEquityCapability: _liveReady,
+        onChanged: () async {},
+      ))));
+    await tester.pumpAndSettle();
+    final check = find.byKey(const ValueKey('room-ticket-check-preflight'));
+    await tester.ensureVisible(check);
+    await tester.tap(check);
+    await tester.pumpAndSettle();
+    expect(find.text('₹-76.34'), findsOneWidget);
+    expect(find.byKey(const ValueKey('preflight-INSUFFICIENT_BROKER_AVAILABLE_FUNDS')), findsOneWidget);
+    expect(execution.submits, 0);
+  });
+
+  testWidgets('last recorded price is visible but does not authorize a review',
+      (tester) async {
+    final market = _FakeMarket()..closed = true;
+    await tester.pumpWidget(MaterialApp(theme: buildTheme(Brightness.dark),
+      home: Scaffold(body: MintTickRoomOrderSheet(
+        roomId: _id, mode: 'LIVE', side: 'BUY', initialInstrument: _reliance,
+        market: market, execution: _FakeExecution(), liveEquityCapability: _liveReady,
+        onChanged: () async {},
+      ))));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('LAST RECORDED'), findsOneWidget);
+    expect(find.byKey(const ValueKey('room-ticket-exchange')), findsOneWidget);
+    expect(tester.widget<TextField>(find.byKey(const ValueKey('room-ticket-limit'))).controller!.text, isEmpty);
+    expect(tester.widget<FilledButton>(find.byKey(const ValueKey('room-ticket-review'))).onPressed, isNull);
   });
 }

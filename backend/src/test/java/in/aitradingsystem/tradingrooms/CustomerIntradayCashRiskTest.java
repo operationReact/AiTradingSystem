@@ -53,4 +53,17 @@ class CustomerIntradayCashRiskTest {
             new BigDecimal("20000.00"), null);
         assertThat(blockers).containsExactly("ROOM_DAILY_EXPOSURE_NOT_VERIFIED");
     }
+    @Test
+    void verifiedNegativeCashIsVisibleAndDoesNotAuthorizeOrders() {
+        var raw = com.fasterxml.jackson.databind.node.TextNode.valueOf("-76.34");
+        var parsed = CustomerExecutionReadinessService.decimal(raw);
+        assertThat(parsed).isEqualByComparingTo("-76.34");
+        for (String side : java.util.List.of("BUY", "SELL")) {
+            assertThat(CustomerExecutionReadinessService.assessOrderFunds(
+                side, new BigDecimal("12.22"), new BigDecimal("20000"), parsed,
+                BigDecimal.ZERO)).containsExactly("INSUFFICIENT_BROKER_AVAILABLE_FUNDS");
+        }
+        assertThat(CustomerExecutionReadinessService.decimal(
+            com.fasterxml.jackson.databind.node.TextNode.valueOf("not-a-balance"))).isNull();
+    }
 }
