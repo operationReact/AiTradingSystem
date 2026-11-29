@@ -157,7 +157,9 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
         instrumentId: stock.id, interval: 'FIVE_MINUTE',
         fromDate: date(now.subtract(const Duration(days: 7))), toDate: date(now));
       if (!mounted || _stock?.id != stock.id ||
-          page.instrumentId != stock.id || page.interval != 'FIVE_MINUTE') return;
+          page.instrumentId != stock.id || page.interval != 'FIVE_MINUTE') {
+        return;
+      }
       final bars = [...page.items]..sort((a, b) => a.candleTime.compareTo(b.candleTime));
       if (bars.isNotEmpty) setState(() => _storedBar = bars.last);
     } catch (_) {
