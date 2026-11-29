@@ -40,7 +40,7 @@ public class NewsEventReadRepository {
                  LIMIT 1
             ) src ON TRUE
             LEFT JOIN LATERAL (
-                SELECT a.headline_english
+                SELECT an.headline_english
                   FROM news_articles a
                   JOIN news_analyses an ON an.article_id = a.id
                  WHERE a.source = src.source_id AND a.url = src.source_url
