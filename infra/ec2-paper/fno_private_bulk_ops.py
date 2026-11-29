@@ -214,7 +214,7 @@ def parse_smoke_counters(raw):
     """Read only bounded counters from the fixed smoke diagnostic marker."""
     if not isinstance(raw,str):
         return None
-    raw=raw[-4096:]
+    raw=raw.replace("\\r\\n","\\n").replace("\\r","\\n")[-4096:]
     found=re.findall(
         r"^FNO_BULK_SMOKE(?:_COUNTERS:|:[A-Z_]+;)"
         r"complete=(\d{1,5});total=(\d{1,5});"
