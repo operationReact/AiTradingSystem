@@ -357,6 +357,12 @@ public class CustomerExecutionReadinessService {
         boolean cashSessionOpen = cashCalendar != null
             && cashCalendar.isInsideCashSession(Instant.now());
         if (!cashSessionOpen) blockers.add("CASH_MARKET_SESSION_CLOSED");
+        // Do not open fresh long inventory during the closing window.
+        // SELL remains subject to the existing verified reduction gates.
+        if (cashSessionOpen && "BUY".equals(side)
+                && cashCalendar.intradayEntryCutoffReached(evaluatedAt)) {
+            blockers.add("INTRADAY_ENTRY_CUTOFF_REACHED");
+        }
         if (cashSessionOpen
                 && !hasFreshCustomerQuote(owner, readiness.selectedBroker(), instrument)) {
             blockers.add("AUTHORITATIVE_QUOTE_NOT_VERIFIED");

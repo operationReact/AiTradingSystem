@@ -71,4 +71,18 @@ class IndianCashMarketCalendarTest {
         assertEquals(LocalTime.of(9, 15), slots.get(0).timestamp().atZone(IndianCashMarketCalendar.ZONE).toLocalTime());
         assertEquals(LocalTime.of(15, 29), slots.get(374).timestamp().atZone(IndianCashMarketCalendar.ZONE).toLocalTime());
     }
+    @Test
+    void newIntradayEntryCutoffUsesActualSessionClose() {
+        when(jdbc.queryForObject(anyString(), eq(Boolean.class), any(LocalDate.class))).thenReturn(true);
+        var normal = calendar.session(LocalDate.of(2026, 10, 29));
+        var special = calendar.session(LocalDate.of(2026, 11, 8));
+        for (var session : java.util.List.of(normal, special)) {
+            var cutoff = session.close().minusMinutes(15).toInstant();
+            assertFalse(calendar.intradayEntryCutoffReached(cutoff.minusNanos(1)));
+            assertTrue(calendar.intradayEntryCutoffReached(cutoff));
+            assertTrue(calendar.intradayEntryCutoffReached(session.close().toInstant()));
+        }
+        assertEquals(LocalTime.of(15,15), normal.close().minusMinutes(15).toLocalTime());
+        assertEquals(LocalTime.of(15,0), special.close().minusMinutes(15).toLocalTime());
+    }
 }

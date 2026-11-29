@@ -44,6 +44,18 @@ class LiveEquityOperatorApiIT extends AbstractPostgresIT {
     }
 
     @Test
+    void ownerBrokerEvidenceRequiresOperatorAndCannotSubmitOrders() throws Exception {
+        String route="/api/operator/live-equity/owner-broker-evidence";
+        mvc.perform(post(route))
+            .andExpect(result -> assertThat(result.getResponse().getStatus()).isNotIn(200,201));
+        mvc.perform(post(route).header("X-API-Key",API_KEY))
+            .andExpect(result -> {
+                assertThat(result.getResponse().getStatus()).isEqualTo(200);
+                assertThat(result.getResponse().getContentAsString()).contains("\"orderSubmitted\":false");
+            });
+    }
+
+    @Test
     void operatorCanAttestHostingAndRevokeIt() throws Exception {
         mvc.perform(post("/api/operator/live-equity/hosting-attestations")
                 .header("X-API-Key", API_KEY).contentType("application/json").content(ATTEST))
