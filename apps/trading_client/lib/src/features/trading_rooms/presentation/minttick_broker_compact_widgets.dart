@@ -118,7 +118,7 @@ class MintTickBrokerPortfolioHero extends StatelessWidget {
         const SizedBox(height: 7),
         Text(orderExecutionEnabled
             ? 'Broker-linked account · Orders require separate authorization'
-            : 'Read-only link · Real-money order execution disabled',
+            : 'Account data only · Check LIVE room for order readiness',
           style: theme.labelSmall?.copyWith(color: scheme.onSurfaceVariant)),
       ]),
     );

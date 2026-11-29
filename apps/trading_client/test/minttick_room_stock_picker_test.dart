@@ -34,6 +34,7 @@ class _FakeMarket extends Fake implements HttpCustomerMarketRepository {
   final queries = <String>[];
   bool fail = false;
   bool closed = false;
+  bool noTick = false;
   List<InstrumentRecord> results = const [_reliance, _sbin, _derivative];
 
   @override
@@ -56,8 +57,20 @@ class _FakeMarket extends Fake implements HttpCustomerMarketRepository {
   }
 
   @override
+  Future<CustomerCandlePage> candles({required int instrumentId, required String interval,
+      required String fromDate, required String toDate}) async => CustomerCandlePage(
+    instrumentId: instrumentId, interval: interval, hasNext: false,
+    items: [CustomerCandle(candleTime: DateTime.utc(2026,11,27,9,45),
+      open: 242, high: 246, low: 240, close: 245, volume: 1000,
+      source: 'STORED_TEST', fetchedAt: DateTime.utc(2026,11,27,10))]);
+
+  @override
   Future<CustomerLiveQuote> liveQuote(int instrumentId) async {
     final symbol = instrumentId == _sbin.id ? _sbin : _reliance;
+    if (noTick) {
+      return CustomerLiveQuote(instrumentId: instrumentId,
+        exchange: symbol.exchange, tradingSymbol: symbol.tradingSymbol, status: 'MARKET_CLOSED');
+    }
     return CustomerLiveQuote(
       instrumentId: instrumentId, exchange: 'NSE',
       tradingSymbol: symbol.tradingSymbol,
@@ -349,6 +362,21 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('LAST RECORDED'), findsOneWidget);
     expect(find.byKey(const ValueKey('room-ticket-exchange')), findsOneWidget);
+    expect(tester.widget<TextField>(find.byKey(const ValueKey('room-ticket-limit'))).controller!.text, isEmpty);
+    expect(tester.widget<FilledButton>(find.byKey(const ValueKey('room-ticket-review'))).onPressed, isNull);
+  });
+  testWidgets('stored bar fallback in ticket remains display-only',
+      (tester) async {
+    final market = _FakeMarket()..noTick = true;
+    await tester.pumpWidget(MaterialApp(theme: buildTheme(Brightness.dark),
+      home: Scaffold(body: MintTickRoomOrderSheet(
+        roomId: _id, mode: 'LIVE', side: 'BUY', initialInstrument: _reliance,
+        market: market, execution: _FakeExecution(), liveEquityCapability: _liveReady,
+        onChanged: () async {},
+      ))));
+    await tester.pumpAndSettle();
+    expect(find.text('Last stored 5m close'), findsOneWidget);
+    expect(find.text('₹245.00'), findsOneWidget);
     expect(tester.widget<TextField>(find.byKey(const ValueKey('room-ticket-limit'))).controller!.text, isEmpty);
     expect(tester.widget<FilledButton>(find.byKey(const ValueKey('room-ticket-review'))).onPressed, isNull);
   });
