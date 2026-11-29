@@ -84,6 +84,17 @@ public final class SmaBacktestEngine {
      * the evaluation window, preventing training-period trades from contaminating holdout metrics.
      */
     public BacktestEngineResult run(List<MarketCandle> candles, Config config, Instant evaluationStartInclusive) {
+        return run(candles, config, evaluationStartInclusive, null);
+    }
+
+    /** Same SMA signals and cost model, but no entry or carry beyond a known intraday cutoff. */
+    public BacktestEngineResult runIntraday(List<MarketCandle> candles, Config config, java.time.LocalTime cutoff) {
+        if (cutoff == null) throw new IllegalArgumentException("Intraday cutoff required");
+        return run(candles,config,null,cutoff);
+    }
+
+    private BacktestEngineResult run(List<MarketCandle> candles, Config config, Instant evaluationStartInclusive,
+                                     java.time.LocalTime intradayCutoff) {
         if (candles == null || config == null || candles.size() < config.slowPeriod() + 2) {
             throw new IllegalArgumentException("Insufficient candles: at least slowPeriod + 2 are required");
         }
@@ -114,7 +125,12 @@ public final class SmaBacktestEngine {
             boolean exitedThisCandle = false;
 
             if (position != null) {
-                Exit exit = exitForExistingPosition(position, candle);
+                if (intradayCutoff != null && !StrategyBacktestEngine.session(position.entryAt())
+                        .equals(StrategyBacktestEngine.session(candle.candleTime()))) {
+                    throw new IllegalArgumentException("Missing same-session square-off evidence");
+                }
+                Exit exit = intradayCutoff != null && !StrategyBacktestEngine.localTime(candle.candleTime()).isBefore(intradayCutoff)
+                    ? new Exit(candle.open(), "AUTO_SQUARE_OFF") : exitForExistingPosition(position, candle);
                 if (exit != null) {
                     CloseResult closed = close(position, candle.candleTime(), exit.rawPrice(), exit.reason(),
                         cash, config);
@@ -132,7 +148,11 @@ public final class SmaBacktestEngine {
 
             boolean inEvaluationWindow = evaluationStartInclusive == null
                 || !candle.candleTime().isBefore(evaluationStartInclusive);
-            if (position == null && !exitedThisCandle && inEvaluationWindow
+            boolean intradayEntry = intradayCutoff == null ||
+                (StrategyBacktestEngine.session(candles.get(i-1).candleTime()).equals(
+                    StrategyBacktestEngine.session(candle.candleTime()))
+                    && StrategyBacktestEngine.localTime(candle.candleTime()).isBefore(intradayCutoff));
+            if (position == null && !exitedThisCandle && inEvaluationWindow && intradayEntry
                     && isBuySignal(candles, i - 1, config)) {
                 MarketCandle signalCandle = candles.get(i - 1);
                 position = openAtNextBar(signalCandle, candle, trades.size() + 1, cash, config);
@@ -169,6 +189,7 @@ public final class SmaBacktestEngine {
 
         if (position != null) {
             MarketCandle last = candles.getLast();
+            if (intradayCutoff != null) throw new IllegalArgumentException("Missing final same-session square-off evidence");
             CloseResult closed = close(position, last.candleTime(), last.close(), "END_OF_PERIOD", cash, config);
             cash = closed.cashAfter();
             BacktestTradeResult trade = closed.trade();
