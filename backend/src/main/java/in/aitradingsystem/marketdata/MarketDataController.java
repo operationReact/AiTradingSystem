@@ -17,6 +17,7 @@ import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.validation.annotation.Validated;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -75,6 +76,7 @@ public class MarketDataController {
      * Admin/operator-only provider probe. It returns at most 10 calendar days and never persists candles.
      */
     @PostMapping("/candles/preview")
+    @PreAuthorize("hasAnyRole('ADMIN', 'OPERATOR')")
     public DailyCandlePreview previewDaily(@Valid @RequestBody DailyPreviewRequest request) {
         return service.previewDaily(request.instrumentId(), request.fromDate(), request.toDate());
     }

@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -52,6 +53,14 @@ public class HistoricalCandleService {
         this.maxChunksPerRun = maxChunksPerRun;
     }
 
+    /** Optional, read-only preview source. When absent the configured backfill provider is used. */
+    private DailyPreviewSource dailyPreviewSource;
+
+    @Autowired(required = false)
+    void setDailyPreviewSource(DailyPreviewSource dailyPreviewSource) {
+        this.dailyPreviewSource = dailyPreviewSource;
+    }
+
     @PostConstruct
     void recoverInterruptedRuns() {
         repository.recoverInterruptedRuns();
@@ -84,9 +93,12 @@ public class HistoricalCandleService {
 
         String from = LocalDateTime.of(fromDate, MARKET_OPEN).format(PROVIDER_DATE);
         String to = LocalDateTime.of(toDate, MARKET_CLOSE).format(PROVIDER_DATE);
-        List<HistoricalCandleParser.CandleValues> values =
-                provider.historicalCandles(instrument.exchange(), instrument.symbolToken(),
+        DailyPreviewSource source = dailyPreviewSource;
+        List<HistoricalCandleParser.CandleValues> values = source != null
+                ? source.dailyCandles(instrument.exchange(), instrument.symbolToken(), from, to)
+                : provider.historicalCandles(instrument.exchange(), instrument.symbolToken(),
                         HistoricalCandleInterval.ONE_DAY.name(), from, to);
+        String sourceName = source != null ? source.source() : provider.source();
         if (values == null) {
             throw new MarketDataException("INVALID_PROVIDER_RESPONSE",
                     "The market-data provider returned no candle collection");
@@ -105,7 +117,7 @@ public class HistoricalCandleService {
                         value.low(), value.close(), value.volume()))
                 .toList();
         return new DailyCandlePreview(instrument.id(), instrument.exchange(), instrument.tradingSymbol(),
-                HistoricalCandleInterval.ONE_DAY.name(), fromDate, toDate, provider.source(), false,
+                HistoricalCandleInterval.ONE_DAY.name(), fromDate, toDate, sourceName, false,
                 candles.size(), candles.isEmpty() ? "NO_CANDLES" : "STRUCTURALLY_VALID", candles);
     }
 
