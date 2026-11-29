@@ -477,6 +477,7 @@ class MintTickRoomDetailPage extends StatefulWidget {
     this.marketRepository,
     this.intentsRepository,
     this.onBroker,
+    this.onBrokerSession,
     this.onRoomChanged,
     super.key,
   });
@@ -489,6 +490,8 @@ class MintTickRoomDetailPage extends StatefulWidget {
   final HttpCustomerMarketRepository? marketRepository;
   final HttpCustomerTradeIntentRepository? intentsRepository;
   final VoidCallback? onBroker;
+  /// Opens authorization for the room broker from the reconnect prompt.
+  final void Function(String broker)? onBrokerSession;
   final Future<void> Function()? onRoomChanged;
 
   @override
@@ -727,6 +730,7 @@ class _MintTickRoomDetailPageState extends State<MintTickRoomDetailPage> {
       onFundPaper: _activate,
       onSelectBroker: _selectLiveBroker,
       onBrokers: widget.onBroker,
+      onBrokerSession: widget.onBrokerSession,
       error: _error,
       busy: _busy,
     );

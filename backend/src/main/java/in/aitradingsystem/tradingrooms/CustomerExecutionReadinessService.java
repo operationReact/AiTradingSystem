@@ -271,13 +271,21 @@ public class CustomerExecutionReadinessService {
         };
     }
 
+    /**
+     * True only when an owner-approved stored policy exists, or, with no stored
+     * policy, when the deployment defaults are complete. A stored policy that is
+     * still PENDING owner approval is never configured.
+     */
     private boolean accountRiskPolicyConfigured(UUID owner) {
         try {
-            boolean storedPolicy = jdbc.sql("""
-                    SELECT EXISTS (SELECT 1 FROM customer_live_equity_risk_policy WHERE user_id=:owner)
+            var stored = jdbc.sql("""
+                    SELECT approval_status FROM customer_live_equity_risk_policy WHERE user_id=:owner
                     """)
-                .param("owner", owner).query(Boolean.class).single();
-            return storedPolicy || configuredRiskLimits.configuredPolicy().isPresent();
+                .param("owner", owner).query(String.class).optional();
+            if (stored.isPresent()) {
+                return "APPROVED".equals(stored.get());
+            }
+            return configuredRiskLimits.configuredPolicy().isPresent();
         } catch (RuntimeException unavailable) {
             return false;
         }

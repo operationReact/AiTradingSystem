@@ -109,6 +109,55 @@ class LiveEquityOperatorApiIT extends AbstractPostgresIT {
     }
 
     @Test
+    void riskPolicyIsPendingUntilOwnerApprovalAndAnyChangeResetsIt() throws Exception {
+        UUID customer = customer();
+        String put = """
+                {"maxAccountIntradayBuyInr":100000,"maxOrderValueInr":50000,
+                 "maxOrderQuantity":100,"dailyRealizedLossLimitInr":5000,
+                 "operatorReference":"ops-ticket-301"}
+                """;
+        mvc.perform(put("/api/operator/live-equity/customers/" + customer + "/risk-policy")
+                .header("X-API-Key", API_KEY).contentType("application/json").content(put))
+            .andExpect(result -> assertThat(result.getResponse().getStatus()).isEqualTo(200));
+        assertThat(approvalStatus(customer)).isEqualTo("PENDING");
+
+        // Approval must carry an owner reference; an empty one is refused.
+        mvc.perform(post("/api/operator/live-equity/customers/" + customer + "/risk-policy/approval")
+                .header("X-API-Key", API_KEY).contentType("application/json")
+                .content("{\"approvalReference\":\" \",\"operatorReference\":\"ops-ticket-302\"}"))
+            .andExpect(result -> assertThat(result.getResponse().getStatus()).isEqualTo(400));
+        assertThat(approvalStatus(customer)).isEqualTo("PENDING");
+
+        mvc.perform(post("/api/operator/live-equity/customers/" + customer + "/risk-policy/approval")
+                .header("X-API-Key", API_KEY).contentType("application/json")
+                .content("{\"approvalReference\":\"owner-agreement-2026-11-29\",\"operatorReference\":\"ops-ticket-303\"}"))
+            .andExpect(result -> assertThat(result.getResponse().getStatus()).isEqualTo(200));
+        assertThat(approvalStatus(customer)).isEqualTo("APPROVED");
+        assertThat(jdbc.sql("SELECT approval_reference FROM customer_live_equity_risk_policy WHERE user_id=:u")
+            .param("u", customer).query(String.class).single()).isEqualTo("owner-agreement-2026-11-29");
+
+        // Approving an already approved policy is refused.
+        mvc.perform(post("/api/operator/live-equity/customers/" + customer + "/risk-policy/approval")
+                .header("X-API-Key", API_KEY).contentType("application/json")
+                .content("{\"approvalReference\":\"again\",\"operatorReference\":\"ops-ticket-304\"}"))
+            .andExpect(result -> assertThat(result.getResponse().getStatus()).isEqualTo(409));
+
+        // Changing any value resets the policy to pending until approved again.
+        mvc.perform(put("/api/operator/live-equity/customers/" + customer + "/risk-policy")
+                .header("X-API-Key", API_KEY).contentType("application/json")
+                .content(put.replace("100000", "90000")))
+            .andExpect(result -> assertThat(result.getResponse().getStatus()).isEqualTo(200));
+        assertThat(approvalStatus(customer)).isEqualTo("PENDING");
+        assertThat(jdbc.sql("SELECT approval_reference IS NULL FROM customer_live_equity_risk_policy WHERE user_id=:u")
+            .param("u", customer).query(Boolean.class).single()).isTrue();
+    }
+
+    private String approvalStatus(UUID customer) {
+        return jdbc.sql("SELECT approval_status FROM customer_live_equity_risk_policy WHERE user_id=:u")
+            .param("u", customer).query(String.class).single();
+    }
+
+    @Test
     void unknownOrderWithNoBrokerRecordIsReleasedOnlyWithAnEvidenceReference() {
         UUID owner = customer();
         UUID room = liveAngelRoom(owner);

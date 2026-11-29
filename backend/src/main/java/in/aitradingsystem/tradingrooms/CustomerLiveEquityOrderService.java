@@ -361,25 +361,39 @@ public class CustomerLiveEquityOrderService {
         }
     }
 
+    /**
+     * A stored customer policy is authoritative. It authorizes LIVE claims only
+     * when the owner approval is recorded (APPROVED). A stored PENDING policy
+     * blocks claims and never falls back to the deployment defaults. The
+     * deployment defaults apply only when no stored policy exists.
+     */
     private LiveEquityRiskPolicy readRiskPolicy(UUID owner) {
         try {
-            return jdbc.sql("""
+            var stored = jdbc.sql("""
                     SELECT max_account_intraday_buy_inr,max_order_value_inr,
-                           max_order_quantity,daily_realized_loss_limit_inr
+                           max_order_quantity,daily_realized_loss_limit_inr,approval_status
                     FROM customer_live_equity_risk_policy WHERE user_id=:owner
                     """)
                 .param("owner", owner)
-                .query((rs,n) -> new LiveEquityRiskPolicy(
-                    rs.getLong("max_account_intraday_buy_inr"),
-                    rs.getLong("max_order_value_inr"),
-                    rs.getInt("max_order_quantity"),
-                    rs.getLong("daily_realized_loss_limit_inr")))
-                .optional().orElseGet(() -> configuredRiskLimits.configuredPolicy().orElse(null));
+                .query((rs,n) -> new StoredPolicy(new LiveEquityRiskPolicy(
+                        rs.getLong("max_account_intraday_buy_inr"),
+                        rs.getLong("max_order_value_inr"),
+                        rs.getInt("max_order_quantity"),
+                        rs.getLong("daily_realized_loss_limit_inr")),
+                    rs.getString("approval_status")))
+                .optional();
+            if (stored.isPresent()) {
+                return "APPROVED".equals(stored.get().approvalStatus())
+                    ? stored.get().policy() : null;
+            }
+            return configuredRiskLimits.configuredPolicy().orElse(null);
         } catch (RuntimeException unavailable) {
             // Unreadable policy must fail closed, never default to permissive.
             return null;
         }
     }
+
+    private record StoredPolicy(LiveEquityRiskPolicy policy, String approvalStatus) {}
 
     private static String fingerprint(UUID owner, UUID room,
             CustomerExecutionReadinessService.Preflight proposal) {

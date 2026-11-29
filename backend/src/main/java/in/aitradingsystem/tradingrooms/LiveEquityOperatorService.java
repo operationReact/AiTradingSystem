@@ -106,6 +106,9 @@ public class LiveEquityOperatorService {
                        max_order_quantity = EXCLUDED.max_order_quantity,
                        daily_realized_loss_limit_inr = EXCLUDED.daily_realized_loss_limit_inr,
                        operator_reference = EXCLUDED.operator_reference,
+                       approval_status = 'PENDING',
+                       approval_reference = NULL,
+                       approved_at = NULL,
                        updated_at = NOW()
                 """)
             .param("user", customerId)
@@ -115,6 +118,36 @@ public class LiveEquityOperatorService {
             .param("loss", policy.dailyRealizedLossLimitInr())
             .param("ref", operatorReference.trim())
             .update();
+    }
+
+    /**
+     * Records the owner's approval of the stored policy. Only a PENDING policy can
+     * be approved; the approval reference must identify the owner's agreement.
+     * Any later change to the values resets the policy to PENDING.
+     */
+    @Transactional
+    public void approveRiskPolicy(UUID customerId, String approvalReference, String operatorReference) {
+        requireOperatorReference(operatorReference);
+        if (approvalReference == null || approvalReference.isBlank() || approvalReference.length() > 200) {
+            throw bad("Owner approval reference is required");
+        }
+        int updated = jdbc.sql("""
+                UPDATE customer_live_equity_risk_policy
+                   SET approval_status = 'APPROVED',
+                       approval_reference = :approval,
+                       approved_at = NOW(),
+                       operator_reference = :ref,
+                       updated_at = NOW()
+                 WHERE user_id = :user AND approval_status = 'PENDING'
+                """)
+            .param("user", customerId)
+            .param("approval", approvalReference.trim())
+            .param("ref", operatorReference.trim())
+            .update();
+        if (updated != 1) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                "No pending risk policy for this customer");
+        }
     }
 
     /**

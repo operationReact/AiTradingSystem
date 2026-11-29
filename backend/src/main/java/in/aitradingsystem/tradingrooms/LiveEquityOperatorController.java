@@ -84,6 +84,19 @@ public class LiveEquityOperatorController {
             .body(new ActionResult("SAVED", customerId));
     }
 
+    public record RiskPolicyApprovalRequest(
+            @NotBlank @Size(max = 200) String approvalReference,
+            @NotBlank @Size(max = 200) String operatorReference) {}
+
+    /** Records the owner's approval; LIVE claims stay blocked until this succeeds. */
+    @PostMapping("/customers/{customerId}/risk-policy/approval")
+    public ResponseEntity<ActionResult> approveRiskPolicy(@PathVariable UUID customerId,
+            @Valid @RequestBody RiskPolicyApprovalRequest input) {
+        operator.approveRiskPolicy(customerId, input.approvalReference(), input.operatorReference());
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+            .body(new ActionResult("APPROVED", customerId));
+    }
+
     @PostMapping("/orders/{orderId}/resolve-not-placed")
     public ResponseEntity<ActionResult> resolveNotPlaced(@PathVariable UUID orderId,
             @Valid @RequestBody ResolveNotPlacedRequest input) {
