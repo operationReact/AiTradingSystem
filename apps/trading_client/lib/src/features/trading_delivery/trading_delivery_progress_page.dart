@@ -237,17 +237,21 @@ class _TradingDeliveryProgressPageState extends State<TradingDeliveryProgressPag
       }
       setState(() { _snapshot = data; _error = null; });
     } on ApiHttpFailure catch (failure) {
-      if (mounted) setState(() {
-        _snapshot = null;
-        _error = failure.statusCode == 403
-          ? 'This progress board is available only to the configured owner.'
-          : 'Progress unavailable (HTTP ${failure.statusCode}).';
-      });
+      if (mounted) {
+        setState(() {
+          _snapshot = null;
+          _error = failure.statusCode == 403
+            ? 'This progress board is available only to the configured owner.'
+            : 'Progress unavailable (HTTP ${failure.statusCode}).';
+        });
+      }
     } catch (_) {
-      if (mounted) setState(() {
-        _snapshot = null;
-        _error = 'Progress could not be verified. Refresh to retry.';
-      });
+      if (mounted) {
+        setState(() {
+          _snapshot = null;
+          _error = 'Progress could not be verified. Refresh to retry.';
+        });
+      }
     } finally {
       if (mounted) setState(() => _loading = false);
     }
