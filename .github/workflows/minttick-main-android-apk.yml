@@ -1,0 +1,68 @@
+name: MintTick - approved main Android APK
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/minttick-main-android-apk.yml'
+      - '.github/workflows/phase11-android-apk.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'infra/minttick-domain/requests/android-main-release.json'
+permissions:
+  contents: read
+concurrency:
+  group: minttick-main-android-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  validate-release-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Validate the guarded main APK release path
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import json
+          import subprocess
+
+          caller=Path('.github/workflows/minttick-main-android-apk.yml').read_text()
+          builder=Path('.github/workflows/phase11-android-apk.yml').read_text()
+          assert "branches: [main]" in caller
+          assert "android-main-release.json" in caller
+          assert "USER_REQUESTED_MAIN_ANDROID_APK_2026-11-29" in caller
+          assert "refs/heads/main" in builder
+          assert "MINTTICK_REQUIRE_STABLE_SIGNING: 'true'" in builder
+          assert "Confirm APK is signed by the pinned permanent certificate" in builder
+          assert "workflow_dispatch" not in caller
+          if __import__('os').environ['GITHUB_EVENT_NAME']=='push':
+              changed=set(subprocess.check_output(
+                  ['git','diff-tree','--no-commit-id','--name-only','-r','HEAD'],
+                  text=True).splitlines())
+              expected_path='infra/minttick-domain/requests/android-main-release.json'
+              if changed!={expected_path}:
+                  raise SystemExit('Denied: release commit must change only the main APK request')
+              request=json.loads(Path(expected_path).read_text())
+              expected={
+                  'application':'MintTick',
+                  'environment':'main',
+                  'operation':'build-connected-android',
+                  'api_base_url':'https://api.minttick.com',
+                  'public_api_ready':True,
+                  'cognito_pool':'ap-south-1_jz2T8qbiY',
+                  'authorization':'USER_REQUESTED_MAIN_ANDROID_APK_2026-11-29',
+              }
+              if request!=expected:
+                  raise SystemExit('Denied: main APK request does not match exact user approval')
+          print('PASS: only the exact main branch Android release request is accepted')
+          PY
+  build-and-sign-main:
+    needs: validate-release-contract
+    if: github.event_name == 'push' && github.repository == 'operationReact/AiTradingSystem' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/phase11-android-apk.yml
+    secrets: inherit
