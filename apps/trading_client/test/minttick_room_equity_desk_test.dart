@@ -19,12 +19,13 @@ const _roomId = '11111111-1111-1111-1111-111111111111';
 /// repository decodes; the desk never estimates anything from them.
 class _FakeMarket extends Fake implements HttpCustomerMarketRepository {
   _FakeMarket({this.quoteStatus = 'LIVE', this.detailFails = false,
-    this.liveLtp = 250.0});
+    this.liveLtp = 250.0, this.emptyCandles = false});
 
   /// 'LIVE', 'LAST_CLOSE', or a no-price status like 'STALE'/'MARKET_CLOSED'.
   final String quoteStatus;
   final bool detailFails;
   final num liveLtp;
+  final bool emptyCandles;
   /// When true, liveQuote throws (simulating a failed refresh).
   bool quoteThrows = false;
   /// When set, liveQuote waits on this gate so a refresh can be observed pending.
@@ -42,6 +43,7 @@ class _FakeMarket extends Fake implements HttpCustomerMarketRepository {
     return CustomerCandlePage(
       instrumentId: instrumentId, interval: interval, hasNext: false,
       items: [
+        if (!emptyCandles)
         for (var i = 0; i < 4; i++)
           CustomerCandle(
             candleTime: now.subtract(Duration(days: 4 - i)),
@@ -256,9 +258,19 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('no price anywhere shows an honest unavailable status', (tester) async {
+  testWidgets('stored candle close is visible when closed feed and snapshot fail', (tester) async {
     await _pump(tester, 'Intraday',
         market: _FakeMarket(quoteStatus: 'MARKET_CLOSED', detailFails: true));
+    expect(find.text('₹245.00'), findsOneWidget);
+    expect(find.textContaining('STORED BAR ·'), findsOneWidget);
+    expect(find.textContaining('Historical close · FIVE_MINUTE'), findsOneWidget);
+    expect(find.textContaining('LIVE ·'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('no price anywhere shows an honest unavailable status', (tester) async {
+    await _pump(tester, 'Intraday',
+        market: _FakeMarket(quoteStatus: 'MARKET_CLOSED', detailFails: true, emptyCandles: true));
     expect(find.text('—'), findsWidgets);
     expect(find.text('MARKET CLOSED'), findsOneWidget);
     expect(find.textContaining('LIVE ·'), findsNothing);
