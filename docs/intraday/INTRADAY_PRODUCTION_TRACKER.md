@@ -100,3 +100,71 @@ Not yet counted: other repository catalogues (`capability-manifest.v1.json` intr
 2. Implement the transaction-cost model in the replay path, with unit tests.
 3. Add replay tests that reject look-ahead bias and check out-of-sample separation.
 4. Verify PAPER lifecycle tests for stops, targets and square-off on existing code.
+
+## Session 2026-11-29: strategy catalogue audit and data coverage (verified, supersedes counts above)
+Verified on `main` at `6a26f107c` (PAPER release of `b6159dd`), repository plus read-only production PostgreSQL. No strategy was certified in this session.
+
+### Exact intraday equity counts
+| Category | Count | Codes |
+|---|---|---|
+| Price strategies with deterministic Java evaluators | 6 | SMA_TREND_VOLUME_V1, OPENING_RANGE_BREAKOUT_V1, VWAP_MOMENTUM_V1, MA_RECLAIM_V1, VOLUME_BREAKOUT_V1, RSI_REVERSAL_V1 |
+| News-driven PAPER code | 1 | NEWS_IMPACT_V1 (PAPER cycle and news scanner only; not a price strategy) |
+| PAPER-cycle accepted codes | 7 | the six above plus NEWS_IMPACT_V1 (`CustomerMindPaperCycleController`) |
+| Scanner `ScannerStrategy` classes | 5 | OPENING_RANGE_BREAKOUT_V1, VWAP_MOMENTUM_V1, VOLUME_BREAKOUT_V1, RSI_REVERSAL_V1, MA_RECLAIM_V1 |
+| Mind manifest STRATEGY entries (all markets) | 232 | TESTED 21, DATA_BLOCKED 113, NOT_STARTED 97, RIGHTS_BLOCKED 1; 65 carry an implementation mapping |
+
+The manifest's 232 entries include F&O, options and fundamentals; only the seven codes above are intraday equity.
+
+### Per-strategy readiness matrix (code evidence)
+| Code | Evaluator | Historical replay / walk-forward | Out-of-sample | Backtest engine | PAPER cycle | Unit tests (refs) | Certified |
+|---|---|---|---|---|---|---|---|
+| SMA_TREND_VOLUME_V1 | SmaBacktestEngine | WalkForwardValidationService | PaperBacktestValidationService (code only) | yes | yes | SmaBacktestEngineTest (8) | no |
+| OPENING_RANGE_BREAKOUT_V1 | scanner class | MindOrbWalkForwardService, MindOpeningRangeReplayService | MindOrbOutOfSampleEvaluator | ScannerBacktestAdapter NOT wired | yes | 7 | no |
+| MA_RECLAIM_V1 | scanner class | MindMaWalkForwardService | MindMaWalkForwardEvaluator | ScannerBacktestAdapter NOT wired | yes | 17 | no |
+| VWAP_MOMENTUM_V1 | scanner class | none | none | NOT wired | yes | 1 | no |
+| VOLUME_BREAKOUT_V1 | scanner class | none | none | NOT wired | yes | 5 | no |
+| RSI_REVERSAL_V1 | scanner class | none | none | NOT wired | yes | 1 | no |
+| NEWS_IMPACT_V1 | news scanner | none | none | n/a | yes | 0 by code name | no |
+
+### Defects and gaps found
+- `ScannerBacktestAdapter` is never constructed in production code, so the five scanner strategies cannot run through the backtest engine. Gap: wiring is missing.
+- `PaperBacktestService` supports only `SmaBacktestEngine`.
+- VWAP_MOMENTUM_V1, VOLUME_BREAKOUT_V1, RSI_REVERSAL_V1 and NEWS_IMPACT_V1 have no historical replay, walk-forward or out-of-sample evaluator.
+- `NEWS_IMPACT_V1` has no test referencing the code by name.
+
+### Persisted evaluation evidence (production, read-only counts)
+| Table | Rows |
+|---|---|
+| paper_backtest_run | 0 |
+| backtest_walk_forward_run | 0 |
+| paper_backtest_validation | 0 |
+| mind_paper_cycle | 1 |
+
+No historical evaluation or out-of-sample validation has ever been persisted, so no strategy has a historical evaluation record.
+
+### Historical data coverage (production, read-only)
+| Store | Interval | Instruments | Sessions | Candles | Range |
+|---|---|---|---|---|---|
+| market_candle | ONE_DAY | 5 | 535 | 2,344 | 2024-09-30 to 2026-11-26 (ANGEL_ONE_SMARTAPI) |
+| owner_private_intraday_candle | FIVE_MINUTE | 5 symbols | 15 | 5,178 | 2026-11-06 to 2026-11-27 |
+| owner_private_intraday_candle | ONE_HOUR | 5 symbols | 15 | 500 | 2026-11-06 to 2026-11-27 |
+
+Only the five symbols in the owner PILOT list have intraday data. `OwnerPrivateIntradayCollector` keeps a rolling 14-day window per symbol and interval by design, which is why coverage is 15 sessions.
+
+### Backfill run history (`candle_backfill_run`)
+| Interval | Status | Runs | Persisted rows |
+|---|---|---|---|
+| ONE_DAY | SUCCEEDED | 354 | 2,397 |
+| ONE_DAY | FAILED | 4 | 0 |
+| FIVE_MINUTE | FAILED | 7 | 0 |
+
+Failure codes: PROVIDER_UNAVAILABLE 7, NOT_CONFIGURED 3, HTTP_403 1. No intraday backfill has persisted a candle through the generic backfill path.
+
+### Supported intervals
+`HistoricalCandleInterval` declares eight intervals (ONE_MINUTE through ONE_DAY). Per-request day limits: FIVE_MINUTE 100, ONE_HOUR 400, ONE_DAY 2000.
+
+### Open items (no certification claimed)
+1. Wire `ScannerBacktestAdapter` into a real backtest path, or write engines for VWAP, VOLUME_BREAKOUT, RSI_REVERSAL and NEWS_IMPACT.
+2. Expand intraday coverage. Diagnose the PROVIDER_UNAVAILABLE and HTTP_403 backfill failures before scaling; no certification evidence can be generated until coverage exists.
+3. Add transaction costs and slippage to every replay path, then run out-of-sample and walk-forward evaluation.
+4. Certification stays at 0 until persisted evidence exists for each strategy.
