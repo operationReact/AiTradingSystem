@@ -62,6 +62,18 @@ public class OwnerPrivateIntradayCollector {
         this.clock=clock;
     }
 
+    /** Stable, sanitized failure code. Provider messages and tokens are never recorded. */
+    static String reasonCode(RuntimeException failure) {
+        if (failure instanceof in.aitradingsystem.provider.angelone.AngelOneException angel) {
+            String code = angel.code();
+            return code != null && code.matches("[A-Z0-9_]{1,64}") ? code : "PROVIDER_FAILURE_UNSPECIFIED";
+        }
+        if (failure instanceof MarketDataException md && md.code() != null && md.code().matches("[A-Z0-9_]{1,64}")) {
+            return md.code();
+        }
+        return "COLLECTOR_UNEXPECTED";
+    }
+
     @Scheduled(fixedDelayString="${minttick.owner-feed.private-intraday-poll-ms:20000}")
     public synchronized void collectOne() {
         Instant now=clock.instant();
@@ -130,9 +142,16 @@ public class OwnerPrivateIntradayCollector {
                 providerFailures=0;
                 return;
             } catch (RuntimeException providerError) {
-                repository.failed(ownerSubject,token,interval);
+                // Keep the sanitized upstream code so each failure class is observable.
+                repository.failed(ownerSubject,token,interval,reasonCode(providerError));
                 providerFailures=Math.min(6,providerFailures+1);
-                retryAfter=now.plus(Duration.ofSeconds(Math.min(3600,60L<<providerFailures)));
+                long backoff=Math.min(3600,60L<<providerFailures);
+                // A provider rate limit needs a longer cooldown than a transient outage.
+                if (providerError instanceof in.aitradingsystem.provider.angelone.AngelOneException angel
+                        && angel.kind()==in.aitradingsystem.provider.angelone.AngelOneException.Kind.RATE_LIMITED) {
+                    backoff=Math.max(900L,backoff);
+                }
+                retryAfter=now.plus(Duration.ofSeconds(backoff));
                 return;
             }
         }
