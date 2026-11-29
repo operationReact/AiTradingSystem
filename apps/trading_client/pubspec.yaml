@@ -10,6 +10,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/audio/minttick-signature.wav
+    - assets/data/nifty_cap_universe_2026-11-29.json
 
 dependencies:
   flutter:
