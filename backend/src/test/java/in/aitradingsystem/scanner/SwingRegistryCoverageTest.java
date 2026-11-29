@@ -25,7 +25,8 @@ class SwingRegistryCoverageTest {
             "SWING_BOLLINGER_REVERSION_V1", "SWING_NEW_HIGH_VOLUME_V1", "SWING_GOLDEN_REGIME_PULLBACK_V1",
             "SWING_ATR_TREND_V1", "SWING_RSI_MOMENTUM_V1", "SWING_SUPERTREND_FLIP_V1", "SWING_ADX_DI_CROSS_V1",
             "SWING_STOCHASTIC_MOMENTUM_V1", "SWING_CMF_ZERO_CROSS_V1", "SWING_MFI_RECLAIM_V1",
-            "SWING_KELTNER_LOWER_RECLAIM_V1");
+            "SWING_KELTNER_LOWER_RECLAIM_V1", "SWING_EMA_CROSS_V1", "SWING_52W_HIGH_BREAKOUT_V1",
+            "SWING_ICHIMOKU_CLOUD_BREAKOUT_V1", "SWING_PSAR_FLIP_V1");
 
     private static List<ScannerStrategy> allSwing() {
         return List.of(new SwingDonchianBreakoutStrategy(), new SwingEmaPullbackStrategy(),
@@ -34,15 +35,17 @@ class SwingRegistryCoverageTest {
                 new SwingGoldenRegimePullbackStrategy(), new SwingAtrTrendStrategy(),
                 new SwingRsiMomentumStrategy(), new SwingSupertrendFlipStrategy(), new SwingAdxDiCrossStrategy(),
                 new SwingStochasticMomentumStrategy(), new SwingCmfZeroCrossStrategy(), new SwingMfiReclaimStrategy(),
-                new SwingKeltnerLowerReclaimStrategy());
+                new SwingKeltnerLowerReclaimStrategy(), new SwingEmaCrossStrategy(),
+                new SwingWeekHigh52BreakoutStrategy(), new SwingIchimokuCloudBreakoutStrategy(),
+                new SwingParabolicSarFlipStrategy());
     }
 
     @Test
-    void allFifteenSwingEvaluatorsRegisterWithUniqueDailySwingDescriptors() {
+    void allNineteenSwingEvaluatorsRegisterWithUniqueDailySwingDescriptors() {
         StrategyRegistry registry = new StrategyRegistry(allSwing());
         List<StrategyDescriptor> swing = registry.descriptors().stream()
                 .filter(d -> d.tradingStyle() == TradingStyle.SWING).toList();
-        assertEquals(15, swing.size());
+        assertEquals(19, swing.size());
         assertEquals(EXPECTED_SWING_CODES, swing.stream().map(StrategyDescriptor::code).collect(Collectors.toSet()));
         for (StrategyDescriptor d : swing) {
             assertEquals(Set.of(HistoricalCandleInterval.ONE_DAY), d.supportedIntervals(), d.code());
@@ -50,7 +53,7 @@ class SwingRegistryCoverageTest {
     }
 
     @Test
-    void allFifteenEvaluateCompletedDailyBarsWithoutThrowing() {
+    void allNineteenEvaluateCompletedDailyBarsWithoutThrowing() {
         List<MarketCandle> bars = new ArrayList<>();
         Instant t0 = Instant.parse("2025-01-01T10:00:00Z");
         double close = 100.0;
@@ -75,7 +78,7 @@ class SwingRegistryCoverageTest {
                 assertTrue(c.suggestedTarget().compareTo(c.referencePrice()) > 0, c.strategy());
             });
         }
-        assertEquals(15, evaluated);
+        assertEquals(19, evaluated);
     }
 
     private static BigDecimal bd(double v) {
