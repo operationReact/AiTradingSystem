@@ -82,7 +82,7 @@ class _MintTickBrokerHubPageState extends State<MintTickBrokerHubPage> {
         name: 'Angel One',
         description: 'View your Angel One funds and holdings',
         connected: _angelOne?.connected == true,
-        detail: 'Secure SmartAPI connection · Read-only',
+        detail: 'Secure SmartAPI account connection',
         onTap: widget.onAngelOne,
         key: const ValueKey('broker-hub-angel-one'),
       ),
@@ -94,7 +94,7 @@ class _MintTickBrokerHubPageState extends State<MintTickBrokerHubPage> {
         detail: _upstox?.available == false
             ? 'Upstox setup required'
             : _upstox?.connected == true
-                ? 'Authorized session active · Read-only'
+                ? 'Authorized account session active'
                 : 'Broker reauthorization required · Daily token expiry',
         onTap: widget.onUpstox,
         key: const ValueKey('broker-hub-upstox'),
@@ -113,7 +113,7 @@ class _MintTickBrokerHubPageState extends State<MintTickBrokerHubPage> {
       const MintTickInfoText(
         'Your MintTick login is independent from your brokerage accounts. '
         'A connected broker can provide account information. '
-        'Live order placement remains disabled until broker permissions '
+        'LIVE orders require a separate room preflight to verify broker permissions '
         'and the centralized risk controls are verified.',
         icon: Icons.shield_outlined,
       ),
