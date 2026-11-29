@@ -72,6 +72,15 @@ IMPLEMENTATIONS = [
          source=f"{SCANNER}/SwingMfiReclaimStrategy.java", catalog_id="STR-067", mapping="SPEC_PROPOSED", evaluator_verified=False),
     dict(code="SWING_KELTNER_LOWER_RECLAIM_V1", name="Keltner(20,2) Lower-Band Reclaim (Swing)", horizon="SWING",
          source=f"{SCANNER}/SwingKeltnerLowerReclaimStrategy.java", catalog_id="STR-041", mapping="SPEC_PROPOSED", evaluator_verified=False),
+    # Batch-3 daily rule evaluators (SPEC_PROPOSED; PR #2129)
+    dict(code="SWING_EMA_CROSS_V1", name="EMA(20)/EMA(50) Golden Cross (Swing)", horizon="SWING",
+         source=f"{SCANNER}/SwingEmaCrossStrategy.java", catalog_id="STR-002", mapping="SPEC_PROPOSED", evaluator_verified=False),
+    dict(code="SWING_52W_HIGH_BREAKOUT_V1", name="52-Week High Breakout (Swing)", horizon="SWING",
+         source=f"{SCANNER}/SwingWeekHigh52BreakoutStrategy.java", catalog_id="STR-026", mapping="SPEC_PROPOSED", evaluator_verified=False),
+    dict(code="SWING_ICHIMOKU_CLOUD_BREAKOUT_V1", name="Ichimoku Cloud Breakout (Swing)", horizon="SWING",
+         source=f"{SCANNER}/SwingIchimokuCloudBreakoutStrategy.java", catalog_id="STR-006", mapping="SPEC_PROPOSED", evaluator_verified=False),
+    dict(code="SWING_PSAR_FLIP_V1", name="Parabolic SAR Bullish Flip (Swing)", horizon="SWING",
+         source=f"{SCANNER}/SwingParabolicSarFlipStrategy.java", catalog_id="STR-007", mapping="SPEC_PROPOSED", evaluator_verified=False),
     # Legacy daily (pre-existing SMA engine); not part of the swing family
     dict(code="SMA_TREND_VOLUME_V1", name="SMA Trend Volume (legacy daily)", horizon="DAILY_LEGACY",
          source="backend/src/main/java/in/aitradingsystem/backtest/SmaBacktestEngine.java",
@@ -182,6 +191,27 @@ def blocker_class(row: dict) -> str:
     return "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
 
 
+# Manual alias candidates (same mechanics as an implemented or catalogued entry; confirm before merging IDs).
+ALIAS_CANDIDATES = {
+    "STR-005": ("STR-016", "MACD Trend vs MACD Signal Crossover: both MACD cross rules; confirm identical trigger"),
+    "STR-008": ("STR-025", "Donchian Trend vs Donchian Channel Breakout: confirm whether trend filter defines a distinct rule"),
+}
+
+def swing_disposition(row, implemented_ids):
+    """Exactly one disposition per Swing-tagged template; used for the swing accounting table."""
+    rid = row["id"]
+    if rid in implemented_ids:
+        return "STANDALONE_EVALUATOR", None
+    if row["family"] == "Execution & Risk":
+        return "SHARED_CONTROL_PENDING", "Risk/execution control; to be applied as a shared rule across evaluators"
+    if rid in ALIAS_CANDIDATES:
+        return "ALIAS_CANDIDATE", ALIAS_CANDIDATES[rid][0] + ": " + ALIAS_CANDIDATES[rid][1]
+    bc = row["blocker_class"]
+    if bc.startswith(("Event", "ML artefact", "Index", "Aligned", "Quote", "Borrow", "Point-in-time", "F&O", "Control")):
+        return "BLOCKED_DATA_SOURCE", bc
+    return "PENDING_EVALUATOR", "OHLCV-compatible; no evaluator yet (spec derivation required)"
+
+
 def build() -> dict:
     text = CATALOG_MD.read_text(encoding="utf-8")
     sha = hashlib.sha256(CATALOG_MD.read_bytes()).hexdigest()
@@ -240,6 +270,17 @@ def build() -> dict:
 
     unmapped_impl = [i["code"] for i in impl_out if i["catalog_id"] is None]
 
+    implemented_swing = {i["catalog_id"] for i in impl_out if i["horizon"] == "SWING" and i["catalog_id"]}
+    swing_accounting = {}
+    for t in templates:
+        if "SWING" not in t["horizon_tags"]:
+            continue
+        row = next(r for r in rows if r["id"] == t["id"])
+        disp, note = swing_disposition(row, implemented_swing)
+        t["swing_disposition"] = disp
+        t["swing_disposition_note"] = note
+        swing_accounting[disp] = swing_accounting.get(disp, 0) + 1
+
     def count(tag, pred=lambda s: True):
         return sum(1 for t in templates if tag in t["horizon_tags"] and pred(t["readiness_by_horizon"][tag]))
 
@@ -282,6 +323,7 @@ def build() -> dict:
             "finding": "142 reproduces exactly as the number of templates whose family proto-horizon line contains 'Swing'. It includes non-equity families (Execution & Risk, AI & ML, Market Regime) and is a tag count, not a validated eligibility list.",
         },
         "horizon_counts": {"INTRADAY": intraday, "SWING": swing, "F&O": fno},
+        "swing_accounting": {"tagged_templates": sum(swing_accounting.values()), "by_disposition": dict(sorted(swing_accounting.items()))},
         "overall": {
             "catalogued_ids": TOTAL_TEMPLATES,
             "implemented_catalog_ids_distinct": len({i["catalog_id"] for i in impl_out if i["catalog_id"]}),

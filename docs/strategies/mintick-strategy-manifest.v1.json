@@ -57,7 +57,7 @@
       "label": "Swing",
       "denominator_tagged_templates": 142,
       "catalogued": 142,
-      "implemented_mapped_templates": 14,
+      "implemented_mapped_templates": 18,
       "evaluator_verified_by_audit_templates": 0,
       "data_ready": 0,
       "backtested": 0,
@@ -78,10 +78,20 @@
       "denominator_note": "family-level proto-horizon tag count; not validated per-template eligibility"
     }
   },
+  "swing_accounting": {
+    "tagged_templates": 142,
+    "by_disposition": {
+      "ALIAS_CANDIDATE": 2,
+      "BLOCKED_DATA_SOURCE": 53,
+      "PENDING_EVALUATOR": 57,
+      "SHARED_CONTROL_PENDING": 12,
+      "STANDALONE_EVALUATOR": 18
+    }
+  },
   "overall": {
     "catalogued_ids": 232,
-    "implemented_catalog_ids_distinct": 28,
-    "executable_implementations_total": 30,
+    "implemented_catalog_ids_distinct": 32,
+    "executable_implementations_total": 34,
     "executable_unmapped_to_catalog": [
       "NEWS_IMPACT_V1",
       "SWING_GOLDEN_REGIME_PULLBACK_V1"
@@ -255,6 +265,54 @@
       "source_present_in_checkout": true,
       "on_main_revision": false,
       "catalog_family": "Mean Reversion"
+    },
+    {
+      "code": "SWING_EMA_CROSS_V1",
+      "name": "EMA(20)/EMA(50) Golden Cross (Swing)",
+      "horizon": "SWING",
+      "source": "backend/src/main/java/in/aitradingsystem/scanner/SwingEmaCrossStrategy.java",
+      "catalog_id": "STR-002",
+      "mapping": "SPEC_PROPOSED",
+      "evaluator_verified": false,
+      "source_present_in_checkout": false,
+      "on_main_revision": false,
+      "catalog_family": "Trend Following"
+    },
+    {
+      "code": "SWING_52W_HIGH_BREAKOUT_V1",
+      "name": "52-Week High Breakout (Swing)",
+      "horizon": "SWING",
+      "source": "backend/src/main/java/in/aitradingsystem/scanner/SwingWeekHigh52BreakoutStrategy.java",
+      "catalog_id": "STR-026",
+      "mapping": "SPEC_PROPOSED",
+      "evaluator_verified": false,
+      "source_present_in_checkout": false,
+      "on_main_revision": false,
+      "catalog_family": "Breakout"
+    },
+    {
+      "code": "SWING_ICHIMOKU_CLOUD_BREAKOUT_V1",
+      "name": "Ichimoku Cloud Breakout (Swing)",
+      "horizon": "SWING",
+      "source": "backend/src/main/java/in/aitradingsystem/scanner/SwingIchimokuCloudBreakoutStrategy.java",
+      "catalog_id": "STR-006",
+      "mapping": "SPEC_PROPOSED",
+      "evaluator_verified": false,
+      "source_present_in_checkout": false,
+      "on_main_revision": false,
+      "catalog_family": "Trend Following"
+    },
+    {
+      "code": "SWING_PSAR_FLIP_V1",
+      "name": "Parabolic SAR Bullish Flip (Swing)",
+      "horizon": "SWING",
+      "source": "backend/src/main/java/in/aitradingsystem/scanner/SwingParabolicSarFlipStrategy.java",
+      "catalog_id": "STR-007",
+      "mapping": "SPEC_PROPOSED",
+      "evaluator_verified": false,
+      "source_present_in_checkout": false,
+      "on_main_revision": false,
+      "catalog_family": "Trend Following"
     },
     {
       "code": "SMA_TREND_VOLUME_V1",
@@ -511,7 +569,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-002",
@@ -539,16 +599,16 @@
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         },
         "SWING": {
-          "stage": "CATALOGUED",
+          "stage": "IMPLEMENTED_MAPPED",
           "catalogued": true,
-          "implemented": false,
-          "implementation_code": null,
-          "mapping": null,
+          "implemented": true,
+          "implementation_code": "SWING_EMA_CROSS_V1",
+          "mapping": "SPEC_PROPOSED",
           "data_ready": false,
           "backtested": false,
           "paper_verified": false,
           "deployed_on_main_revision": false,
-          "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
+          "blocker": "data readiness, real-data backtest and PAPER verification not performed"
         },
         "DELIVERY": {
           "stage": "CATALOGUED",
@@ -562,7 +622,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "STANDALONE_EVALUATOR",
+      "swing_disposition_note": null
     },
     {
       "id": "STR-003",
@@ -613,7 +675,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "STANDALONE_EVALUATOR",
+      "swing_disposition_note": null
     },
     {
       "id": "STR-004",
@@ -664,7 +728,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "STANDALONE_EVALUATOR",
+      "swing_disposition_note": null
     },
     {
       "id": "STR-005",
@@ -715,7 +781,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "ALIAS_CANDIDATE",
+      "swing_disposition_note": "STR-016: MACD Trend vs MACD Signal Crossover: both MACD cross rules; confirm identical trigger"
     },
     {
       "id": "STR-006",
@@ -743,16 +811,16 @@
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         },
         "SWING": {
-          "stage": "CATALOGUED",
+          "stage": "IMPLEMENTED_MAPPED",
           "catalogued": true,
-          "implemented": false,
-          "implementation_code": null,
-          "mapping": null,
+          "implemented": true,
+          "implementation_code": "SWING_ICHIMOKU_CLOUD_BREAKOUT_V1",
+          "mapping": "SPEC_PROPOSED",
           "data_ready": false,
           "backtested": false,
           "paper_verified": false,
           "deployed_on_main_revision": false,
-          "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
+          "blocker": "data readiness, real-data backtest and PAPER verification not performed"
         },
         "DELIVERY": {
           "stage": "CATALOGUED",
@@ -766,7 +834,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "STANDALONE_EVALUATOR",
+      "swing_disposition_note": null
     },
     {
       "id": "STR-007",
@@ -794,16 +864,16 @@
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         },
         "SWING": {
-          "stage": "CATALOGUED",
+          "stage": "IMPLEMENTED_MAPPED",
           "catalogued": true,
-          "implemented": false,
-          "implementation_code": null,
-          "mapping": null,
+          "implemented": true,
+          "implementation_code": "SWING_PSAR_FLIP_V1",
+          "mapping": "SPEC_PROPOSED",
           "data_ready": false,
           "backtested": false,
           "paper_verified": false,
           "deployed_on_main_revision": false,
-          "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
+          "blocker": "data readiness, real-data backtest and PAPER verification not performed"
         },
         "DELIVERY": {
           "stage": "CATALOGUED",
@@ -817,7 +887,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "STANDALONE_EVALUATOR",
+      "swing_disposition_note": null
     },
     {
       "id": "STR-008",
@@ -868,7 +940,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "ALIAS_CANDIDATE",
+      "swing_disposition_note": "STR-025: Donchian Trend vs Donchian Channel Breakout: confirm whether trend filter defines a distinct rule"
     },
     {
       "id": "STR-009",
@@ -919,7 +993,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-010",
@@ -970,7 +1046,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "STANDALONE_EVALUATOR",
+      "swing_disposition_note": null
     },
     {
       "id": "STR-011",
@@ -1021,7 +1099,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-012",
@@ -1072,7 +1152,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-013",
@@ -1123,7 +1205,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "STANDALONE_EVALUATOR",
+      "swing_disposition_note": null
     },
     {
       "id": "STR-014",
@@ -1174,7 +1258,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-015",
@@ -1225,7 +1311,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-016",
@@ -1276,7 +1364,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "STANDALONE_EVALUATOR",
+      "swing_disposition_note": null
     },
     {
       "id": "STR-017",
@@ -1327,7 +1417,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-018",
@@ -1378,7 +1470,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "STANDALONE_EVALUATOR",
+      "swing_disposition_note": null
     },
     {
       "id": "STR-019",
@@ -1429,7 +1523,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-020",
@@ -1480,7 +1576,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-021",
@@ -1531,7 +1629,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-022",
@@ -1582,7 +1682,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-023",
@@ -1633,7 +1735,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-024",
@@ -1684,7 +1788,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-025",
@@ -1735,7 +1841,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "STANDALONE_EVALUATOR",
+      "swing_disposition_note": null
     },
     {
       "id": "STR-026",
@@ -1763,16 +1871,16 @@
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         },
         "SWING": {
-          "stage": "CATALOGUED",
+          "stage": "IMPLEMENTED_MAPPED",
           "catalogued": true,
-          "implemented": false,
-          "implementation_code": null,
-          "mapping": null,
+          "implemented": true,
+          "implementation_code": "SWING_52W_HIGH_BREAKOUT_V1",
+          "mapping": "SPEC_PROPOSED",
           "data_ready": false,
           "backtested": false,
           "paper_verified": false,
           "deployed_on_main_revision": false,
-          "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
+          "blocker": "data readiness, real-data backtest and PAPER verification not performed"
         },
         "DELIVERY": {
           "stage": "CATALOGUED",
@@ -1786,7 +1894,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "STANDALONE_EVALUATOR",
+      "swing_disposition_note": null
     },
     {
       "id": "STR-027",
@@ -1837,7 +1947,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-028",
@@ -1888,7 +2000,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-029",
@@ -1939,7 +2053,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-030",
@@ -1990,7 +2106,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-031",
@@ -2041,7 +2159,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-032",
@@ -2092,7 +2212,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-033",
@@ -2143,7 +2265,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-034",
@@ -2194,7 +2318,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-035",
@@ -2245,7 +2371,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "STANDALONE_EVALUATOR",
+      "swing_disposition_note": null
     },
     {
       "id": "STR-036",
@@ -2283,7 +2411,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-037",
@@ -2321,7 +2451,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-038",
@@ -2359,7 +2491,9 @@
           "deployed_on_main_revision": false,
           "blocker": "data readiness, real-data backtest and PAPER verification not performed"
         }
-      }
+      },
+      "swing_disposition": "STANDALONE_EVALUATOR",
+      "swing_disposition_note": null
     },
     {
       "id": "STR-039",
@@ -2397,7 +2531,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-040",
@@ -2435,7 +2571,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-041",
@@ -2473,7 +2611,9 @@
           "deployed_on_main_revision": false,
           "blocker": "data readiness, real-data backtest and PAPER verification not performed"
         }
-      }
+      },
+      "swing_disposition": "STANDALONE_EVALUATOR",
+      "swing_disposition_note": null
     },
     {
       "id": "STR-042",
@@ -2511,7 +2651,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-043",
@@ -2549,7 +2691,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-044",
@@ -2587,7 +2731,9 @@
           "deployed_on_main_revision": false,
           "blocker": "data readiness, real-data backtest and PAPER verification not performed"
         }
-      }
+      },
+      "swing_disposition": "STANDALONE_EVALUATOR",
+      "swing_disposition_note": null
     },
     {
       "id": "STR-045",
@@ -2625,7 +2771,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-046",
@@ -2663,7 +2811,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-047",
@@ -2714,7 +2864,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-048",
@@ -2765,7 +2917,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-049",
@@ -2816,7 +2970,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-050",
@@ -2867,7 +3023,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-051",
@@ -2918,7 +3076,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-052",
@@ -2969,7 +3129,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-053",
@@ -3020,7 +3182,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-054",
@@ -3071,7 +3235,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-055",
@@ -3122,7 +3288,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-056",
@@ -3173,7 +3341,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-057",
@@ -3224,7 +3394,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-058",
@@ -3275,7 +3447,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-059",
@@ -3326,7 +3500,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-060",
@@ -3377,7 +3553,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-061",
@@ -3428,7 +3606,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-062",
@@ -3479,7 +3659,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-063",
@@ -3517,7 +3699,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Quote / order-book / depth data not in canonical daily-candle store"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "Quote / order-book / depth data not in canonical daily-candle store"
     },
     {
       "id": "STR-064",
@@ -3555,7 +3739,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Quote / order-book / depth data not in canonical daily-candle store"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "Quote / order-book / depth data not in canonical daily-candle store"
     },
     {
       "id": "STR-065",
@@ -3593,7 +3779,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-066",
@@ -3631,7 +3819,9 @@
           "deployed_on_main_revision": false,
           "blocker": "data readiness, real-data backtest and PAPER verification not performed"
         }
-      }
+      },
+      "swing_disposition": "STANDALONE_EVALUATOR",
+      "swing_disposition_note": null
     },
     {
       "id": "STR-067",
@@ -3669,7 +3859,9 @@
           "deployed_on_main_revision": false,
           "blocker": "data readiness, real-data backtest and PAPER verification not performed"
         }
-      }
+      },
+      "swing_disposition": "STANDALONE_EVALUATOR",
+      "swing_disposition_note": null
     },
     {
       "id": "STR-068",
@@ -3707,7 +3899,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Quote / order-book / depth data not in canonical daily-candle store"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "Quote / order-book / depth data not in canonical daily-candle store"
     },
     {
       "id": "STR-069",
@@ -3745,7 +3939,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-070",
@@ -3783,7 +3979,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-071",
@@ -3821,7 +4019,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Quote / order-book / depth data not in canonical daily-candle store"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "Quote / order-book / depth data not in canonical daily-candle store"
     },
     {
       "id": "STR-072",
@@ -3859,7 +4059,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Quote / order-book / depth data not in canonical daily-candle store"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "Quote / order-book / depth data not in canonical daily-candle store"
     },
     {
       "id": "STR-073",
@@ -3897,7 +4099,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Quote / order-book / depth data not in canonical daily-candle store"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "Quote / order-book / depth data not in canonical daily-candle store"
     },
     {
       "id": "STR-074",
@@ -3935,7 +4139,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-075",
@@ -3973,7 +4179,9 @@
           "deployed_on_main_revision": false,
           "blocker": "data readiness, real-data backtest and PAPER verification not performed"
         }
-      }
+      },
+      "swing_disposition": "STANDALONE_EVALUATOR",
+      "swing_disposition_note": null
     },
     {
       "id": "STR-076",
@@ -4011,7 +4219,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-077",
@@ -4049,7 +4259,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-078",
@@ -4087,7 +4299,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-079",
@@ -4125,7 +4339,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-080",
@@ -4163,7 +4379,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-081",
@@ -4201,7 +4419,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-082",
@@ -4239,7 +4459,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-083",
@@ -4277,7 +4499,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Validated OHLCV + calendar + corporate-action adjustment (data readiness blocked)"
         }
-      }
+      },
+      "swing_disposition": "PENDING_EVALUATOR",
+      "swing_disposition_note": "OHLCV-compatible; no evaluator yet (spec derivation required)"
     },
     {
       "id": "STR-084",
@@ -4315,7 +4539,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Aligned multi-asset / pair history and basket universe"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "Aligned multi-asset / pair history and basket universe"
     },
     {
       "id": "STR-085",
@@ -4353,7 +4579,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Aligned multi-asset / pair history and basket universe"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "Aligned multi-asset / pair history and basket universe"
     },
     {
       "id": "STR-086",
@@ -4391,7 +4619,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Aligned multi-asset / pair history and basket universe"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "Aligned multi-asset / pair history and basket universe"
     },
     {
       "id": "STR-087",
@@ -4429,7 +4659,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Aligned multi-asset / pair history and basket universe"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "Aligned multi-asset / pair history and basket universe"
     },
     {
       "id": "STR-088",
@@ -4467,7 +4699,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Aligned multi-asset / pair history and basket universe"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "Aligned multi-asset / pair history and basket universe"
     },
     {
       "id": "STR-089",
@@ -4505,7 +4739,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Aligned multi-asset / pair history and basket universe"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "Aligned multi-asset / pair history and basket universe"
     },
     {
       "id": "STR-090",
@@ -4543,7 +4779,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Aligned multi-asset / pair history and basket universe"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "Aligned multi-asset / pair history and basket universe"
     },
     {
       "id": "STR-091",
@@ -4581,7 +4819,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Aligned multi-asset / pair history and basket universe"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "Aligned multi-asset / pair history and basket universe"
     },
     {
       "id": "STR-092",
@@ -4619,7 +4859,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Aligned multi-asset / pair history and basket universe"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "Aligned multi-asset / pair history and basket universe"
     },
     {
       "id": "STR-093",
@@ -4670,7 +4912,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Event / news / corporate-action source with rights and point-in-time timestamps"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "Event / news / corporate-action source with rights and point-in-time timestamps"
     },
     {
       "id": "STR-094",
@@ -4721,7 +4965,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Event / news / corporate-action source with rights and point-in-time timestamps"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "Event / news / corporate-action source with rights and point-in-time timestamps"
     },
     {
       "id": "STR-095",
@@ -4772,7 +5018,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Event / news / corporate-action source with rights and point-in-time timestamps"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "Event / news / corporate-action source with rights and point-in-time timestamps"
     },
     {
       "id": "STR-096",
@@ -4823,7 +5071,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Event / news / corporate-action source with rights and point-in-time timestamps"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "Event / news / corporate-action source with rights and point-in-time timestamps"
     },
     {
       "id": "STR-097",
@@ -4874,7 +5124,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Event / news / corporate-action source with rights and point-in-time timestamps"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "Event / news / corporate-action source with rights and point-in-time timestamps"
     },
     {
       "id": "STR-098",
@@ -4925,7 +5177,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Event / news / corporate-action source with rights and point-in-time timestamps"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "Event / news / corporate-action source with rights and point-in-time timestamps"
     },
     {
       "id": "STR-099",
@@ -4976,7 +5230,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Event / news / corporate-action source with rights and point-in-time timestamps"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "Event / news / corporate-action source with rights and point-in-time timestamps"
     },
     {
       "id": "STR-100",
@@ -5027,7 +5283,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Event / news / corporate-action source with rights and point-in-time timestamps"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "Event / news / corporate-action source with rights and point-in-time timestamps"
     },
     {
       "id": "STR-101",
@@ -5078,7 +5336,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Event / news / corporate-action source with rights and point-in-time timestamps"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "Event / news / corporate-action source with rights and point-in-time timestamps"
     },
     {
       "id": "STR-102",
@@ -5129,7 +5389,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Event / news / corporate-action source with rights and point-in-time timestamps"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "Event / news / corporate-action source with rights and point-in-time timestamps"
     },
     {
       "id": "STR-103",
@@ -5180,7 +5442,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Event / news / corporate-action source with rights and point-in-time timestamps"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "Event / news / corporate-action source with rights and point-in-time timestamps"
     },
     {
       "id": "STR-104",
@@ -5231,7 +5495,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Event / news / corporate-action source with rights and point-in-time timestamps"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "Event / news / corporate-action source with rights and point-in-time timestamps"
     },
     {
       "id": "STR-105",
@@ -6812,7 +7078,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Index / macro / cross-asset series not validated"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "Index / macro / cross-asset series not validated"
     },
     {
       "id": "STR-136",
@@ -6863,7 +7131,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Index / macro / cross-asset series not validated"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "Index / macro / cross-asset series not validated"
     },
     {
       "id": "STR-137",
@@ -6914,7 +7184,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Quote / order-book / depth data not in canonical daily-candle store"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "Quote / order-book / depth data not in canonical daily-candle store"
     },
     {
       "id": "STR-138",
@@ -6965,7 +7237,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Index / macro / cross-asset series not validated"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "Index / macro / cross-asset series not validated"
     },
     {
       "id": "STR-139",
@@ -7016,7 +7290,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Index / macro / cross-asset series not validated"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "Index / macro / cross-asset series not validated"
     },
     {
       "id": "STR-140",
@@ -7067,7 +7343,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Index / macro / cross-asset series not validated"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "Index / macro / cross-asset series not validated"
     },
     {
       "id": "STR-141",
@@ -7118,7 +7396,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Index / macro / cross-asset series not validated"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "Index / macro / cross-asset series not validated"
     },
     {
       "id": "STR-142",
@@ -7169,7 +7449,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Index / macro / cross-asset series not validated"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "Index / macro / cross-asset series not validated"
     },
     {
       "id": "STR-143",
@@ -7220,7 +7502,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Index / macro / cross-asset series not validated"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "Index / macro / cross-asset series not validated"
     },
     {
       "id": "STR-144",
@@ -7271,7 +7555,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Index / macro / cross-asset series not validated"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "Index / macro / cross-asset series not validated"
     },
     {
       "id": "STR-145",
@@ -7322,7 +7608,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Index / macro / cross-asset series not validated"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "Index / macro / cross-asset series not validated"
     },
     {
       "id": "STR-146",
@@ -7715,7 +8003,9 @@
           "deployed_on_main_revision": false,
           "blocker": "ML artefact, point-in-time dataset, calibration and governance not built"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "ML artefact, point-in-time dataset, calibration and governance not built"
     },
     {
       "id": "STR-156",
@@ -7766,7 +8056,9 @@
           "deployed_on_main_revision": false,
           "blocker": "ML artefact, point-in-time dataset, calibration and governance not built"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "ML artefact, point-in-time dataset, calibration and governance not built"
     },
     {
       "id": "STR-157",
@@ -7817,7 +8109,9 @@
           "deployed_on_main_revision": false,
           "blocker": "ML artefact, point-in-time dataset, calibration and governance not built"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "ML artefact, point-in-time dataset, calibration and governance not built"
     },
     {
       "id": "STR-158",
@@ -7868,7 +8162,9 @@
           "deployed_on_main_revision": false,
           "blocker": "ML artefact, point-in-time dataset, calibration and governance not built"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "ML artefact, point-in-time dataset, calibration and governance not built"
     },
     {
       "id": "STR-159",
@@ -7919,7 +8215,9 @@
           "deployed_on_main_revision": false,
           "blocker": "ML artefact, point-in-time dataset, calibration and governance not built"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "ML artefact, point-in-time dataset, calibration and governance not built"
     },
     {
       "id": "STR-160",
@@ -7970,7 +8268,9 @@
           "deployed_on_main_revision": false,
           "blocker": "ML artefact, point-in-time dataset, calibration and governance not built"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "ML artefact, point-in-time dataset, calibration and governance not built"
     },
     {
       "id": "STR-161",
@@ -8021,7 +8321,9 @@
           "deployed_on_main_revision": false,
           "blocker": "ML artefact, point-in-time dataset, calibration and governance not built"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "ML artefact, point-in-time dataset, calibration and governance not built"
     },
     {
       "id": "STR-162",
@@ -8072,7 +8374,9 @@
           "deployed_on_main_revision": false,
           "blocker": "ML artefact, point-in-time dataset, calibration and governance not built"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "ML artefact, point-in-time dataset, calibration and governance not built"
     },
     {
       "id": "STR-163",
@@ -8123,7 +8427,9 @@
           "deployed_on_main_revision": false,
           "blocker": "ML artefact, point-in-time dataset, calibration and governance not built"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "ML artefact, point-in-time dataset, calibration and governance not built"
     },
     {
       "id": "STR-164",
@@ -8174,7 +8480,9 @@
           "deployed_on_main_revision": false,
           "blocker": "ML artefact, point-in-time dataset, calibration and governance not built"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "ML artefact, point-in-time dataset, calibration and governance not built"
     },
     {
       "id": "STR-165",
@@ -8225,7 +8533,9 @@
           "deployed_on_main_revision": false,
           "blocker": "ML artefact, point-in-time dataset, calibration and governance not built"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "ML artefact, point-in-time dataset, calibration and governance not built"
     },
     {
       "id": "STR-166",
@@ -8276,7 +8586,9 @@
           "deployed_on_main_revision": false,
           "blocker": "ML artefact, point-in-time dataset, calibration and governance not built"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "ML artefact, point-in-time dataset, calibration and governance not built"
     },
     {
       "id": "STR-167",
@@ -8327,7 +8639,9 @@
           "deployed_on_main_revision": false,
           "blocker": "ML artefact, point-in-time dataset, calibration and governance not built"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "ML artefact, point-in-time dataset, calibration and governance not built"
     },
     {
       "id": "STR-168",
@@ -8378,7 +8692,9 @@
           "deployed_on_main_revision": false,
           "blocker": "ML artefact, point-in-time dataset, calibration and governance not built"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "ML artefact, point-in-time dataset, calibration and governance not built"
     },
     {
       "id": "STR-169",
@@ -8429,7 +8745,9 @@
           "deployed_on_main_revision": false,
           "blocker": "ML artefact, point-in-time dataset, calibration and governance not built"
         }
-      }
+      },
+      "swing_disposition": "BLOCKED_DATA_SOURCE",
+      "swing_disposition_note": "ML artefact, point-in-time dataset, calibration and governance not built"
     },
     {
       "id": "STR-170",
@@ -9859,7 +10177,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Control or policy component, not a standalone alpha; needs a host-strategy contract"
         }
-      }
+      },
+      "swing_disposition": "SHARED_CONTROL_PENDING",
+      "swing_disposition_note": "Risk/execution control; to be applied as a shared rule across evaluators"
     },
     {
       "id": "STR-222",
@@ -9910,7 +10230,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Control or policy component, not a standalone alpha; needs a host-strategy contract"
         }
-      }
+      },
+      "swing_disposition": "SHARED_CONTROL_PENDING",
+      "swing_disposition_note": "Risk/execution control; to be applied as a shared rule across evaluators"
     },
     {
       "id": "STR-223",
@@ -9961,7 +10283,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Control or policy component, not a standalone alpha; needs a host-strategy contract"
         }
-      }
+      },
+      "swing_disposition": "SHARED_CONTROL_PENDING",
+      "swing_disposition_note": "Risk/execution control; to be applied as a shared rule across evaluators"
     },
     {
       "id": "STR-224",
@@ -10012,7 +10336,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Control or policy component, not a standalone alpha; needs a host-strategy contract"
         }
-      }
+      },
+      "swing_disposition": "SHARED_CONTROL_PENDING",
+      "swing_disposition_note": "Risk/execution control; to be applied as a shared rule across evaluators"
     },
     {
       "id": "STR-225",
@@ -10063,7 +10389,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Control or policy component, not a standalone alpha; needs a host-strategy contract"
         }
-      }
+      },
+      "swing_disposition": "SHARED_CONTROL_PENDING",
+      "swing_disposition_note": "Risk/execution control; to be applied as a shared rule across evaluators"
     },
     {
       "id": "STR-226",
@@ -10114,7 +10442,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Control or policy component, not a standalone alpha; needs a host-strategy contract"
         }
-      }
+      },
+      "swing_disposition": "SHARED_CONTROL_PENDING",
+      "swing_disposition_note": "Risk/execution control; to be applied as a shared rule across evaluators"
     },
     {
       "id": "STR-227",
@@ -10165,7 +10495,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Control or policy component, not a standalone alpha; needs a host-strategy contract"
         }
-      }
+      },
+      "swing_disposition": "SHARED_CONTROL_PENDING",
+      "swing_disposition_note": "Risk/execution control; to be applied as a shared rule across evaluators"
     },
     {
       "id": "STR-228",
@@ -10216,7 +10548,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Control or policy component, not a standalone alpha; needs a host-strategy contract"
         }
-      }
+      },
+      "swing_disposition": "SHARED_CONTROL_PENDING",
+      "swing_disposition_note": "Risk/execution control; to be applied as a shared rule across evaluators"
     },
     {
       "id": "STR-229",
@@ -10267,7 +10601,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Control or policy component, not a standalone alpha; needs a host-strategy contract"
         }
-      }
+      },
+      "swing_disposition": "SHARED_CONTROL_PENDING",
+      "swing_disposition_note": "Risk/execution control; to be applied as a shared rule across evaluators"
     },
     {
       "id": "STR-230",
@@ -10318,7 +10654,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Control or policy component, not a standalone alpha; needs a host-strategy contract"
         }
-      }
+      },
+      "swing_disposition": "SHARED_CONTROL_PENDING",
+      "swing_disposition_note": "Risk/execution control; to be applied as a shared rule across evaluators"
     },
     {
       "id": "STR-231",
@@ -10369,7 +10707,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Control or policy component, not a standalone alpha; needs a host-strategy contract"
         }
-      }
+      },
+      "swing_disposition": "SHARED_CONTROL_PENDING",
+      "swing_disposition_note": "Risk/execution control; to be applied as a shared rule across evaluators"
     },
     {
       "id": "STR-232",
@@ -10420,7 +10760,9 @@
           "deployed_on_main_revision": false,
           "blocker": "Control or policy component, not a standalone alpha; needs a host-strategy contract"
         }
-      }
+      },
+      "swing_disposition": "SHARED_CONTROL_PENDING",
+      "swing_disposition_note": "Risk/execution control; to be applied as a shared rule across evaluators"
     }
   ],
   "blockers": {

@@ -71,12 +71,19 @@ class StrategyManifestTest(unittest.TestCase):
 
     def test_implemented_counts_match_declared_mapping(self):
         self.assertEqual(self.manifest["horizon_counts"]["INTRADAY"]["implemented_mapped_templates"], 5)
-        self.assertEqual(self.manifest["horizon_counts"]["SWING"]["implemented_mapped_templates"], 14)
+        self.assertEqual(self.manifest["horizon_counts"]["SWING"]["implemented_mapped_templates"], 18)
         self.assertEqual(self.manifest["horizon_counts"]["F&O"]["implemented_mapped_templates"], 8)
         self.assertEqual(self.manifest["horizon_counts"]["F&O"]["evaluator_verified_by_audit_templates"], 3)
-        self.assertEqual(self.manifest["overall"]["implemented_catalog_ids_distinct"], 28)
+        self.assertEqual(self.manifest["overall"]["implemented_catalog_ids_distinct"], 32)
         self.assertEqual(sorted(self.manifest["overall"]["executable_unmapped_to_catalog"]),
                          ["NEWS_IMPACT_V1", "SWING_GOLDEN_REGIME_PULLBACK_V1"])
+
+    def test_swing_accounting_covers_every_tagged_template_exactly_once(self):
+        acct = self.manifest["swing_accounting"]
+        self.assertEqual(acct["tagged_templates"], 142)
+        self.assertEqual(sum(acct["by_disposition"].values()), 142)
+        self.assertEqual(acct["by_disposition"]["STANDALONE_EVALUATOR"], 18)
+        self.assertEqual(acct["by_disposition"]["SHARED_CONTROL_PENDING"], 12)
 
     def test_committed_manifest_matches_generator_output(self):
         committed = json.loads((ROOT / "docs/strategies/mintick-strategy-manifest.v1.json").read_text(encoding="utf-8"))
