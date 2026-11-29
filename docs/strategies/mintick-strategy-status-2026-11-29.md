@@ -1,6 +1,6 @@
 # MintTick strategy status — manifest v1 (2026-11-29)
 
-Machine-readable manifest: `docs/strategies/mintick-strategy-manifest.v1.json`
+Machine-readable manifest: `docs/strategies/minttick-strategy-manifest.v1.json`
 Generator and checker: `scripts/build_strategy_manifest.py` (`--check` fails on staleness). Tests: `scripts/tests/test_strategy_manifest.py` (8 passing).
 Catalog source: `docs/mintick-mind/MODELS_AND_STRATEGIES.md` (copied from commit `547d733a9` on `origin/docs/mintick-mind-implementation-blueprint-20261109`, sha256 pinned in the generator).
 

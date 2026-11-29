@@ -7,7 +7,7 @@ Sources:
     origin/docs/mintick-mind-implementation-blueprint-20261109; sha256 pinned below)
   * IMPLEMENTATIONS below: executable Java evaluators, each checked to exist in the repo.
 
-Output: docs/strategies/mintick-strategy-manifest.v1.json
+Output: docs/strategies/minttick-strategy-manifest.v1.json
 
 Honesty rules encoded here:
   * A catalog template is never marked implemented unless an executable class is mapped to it.
@@ -34,7 +34,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CATALOG_MD = ROOT / "docs/mintick-mind/MODELS_AND_STRATEGIES.md"
 CATALOG_SHA256 = "0c02c08ead94e419132b708f91c0ff8b80a2fdc8ea7e0ea783cf417917641129"
-OUT = ROOT / "docs/strategies/mintick-strategy-manifest.v1.json"
+OUT = ROOT / "docs/strategies/minttick-strategy-manifest.v1.json"
 SCHEMA = "minttick.strategy-manifest.v1"
 TOTAL_TEMPLATES = 232
 SCANNER = "backend/src/main/java/in/aitradingsystem/scanner"

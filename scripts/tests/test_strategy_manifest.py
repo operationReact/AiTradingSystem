@@ -86,7 +86,7 @@ class StrategyManifestTest(unittest.TestCase):
         self.assertEqual(acct["by_disposition"]["SHARED_CONTROL_PENDING"], 12)
 
     def test_committed_manifest_matches_generator_output(self):
-        committed = json.loads((ROOT / "docs/strategies/mintick-strategy-manifest.v1.json").read_text(encoding="utf-8"))
+        committed = json.loads((ROOT / "docs/strategies/minttick-strategy-manifest.v1.json").read_text(encoding="utf-8"))
         self.assertEqual(committed, json.loads(json.dumps(self.manifest)))
 
 
