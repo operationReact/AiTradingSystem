@@ -238,6 +238,33 @@ def smoke_counter_marker(raw):
     return (f"FNO_BULK_SMOKE_COUNTERS:complete={complete};total={total};"
             f"rows={rows};calls={calls}")
 
+def parse_smoke_plan(raw):
+    """Read only bounded aggregate source-planning counts."""
+    if not isinstance(raw,str):
+        return None
+    raw=raw.replace("\\r\\n","\\n").replace("\\r","\\n")[-4096:]
+    found=re.findall(
+        r"^FNO_BULK_SMOKE_PLAN:expiries=(\\d{1,5});selectedExpiries=(\\d{1,5});"
+        r"futureRows=(\\d{1,5});optionRows=(\\d{1,5});"
+        r"selectedContracts=(\\d{1,5});plannedJobs=(\\d{1,5});"
+        r"discoveryCalls=(\\d{1,5})$",raw,re.M)
+    if len(found)!=1:
+        return None
+    values=tuple(int(x) for x in found[0])
+    if any(x>20000 for x in values[:6]) or values[6]>600:
+        return None
+    return values
+
+def smoke_plan_marker(raw):
+    values=parse_smoke_plan(raw)
+    if values is None:
+        return None
+    expiries,selected_expiries,future_rows,option_rows,selected_contracts,planned_jobs,discovery_calls=values
+    return (f"FNO_BULK_SMOKE_PLAN:expiries={expiries};"
+            f"selectedExpiries={selected_expiries};futureRows={future_rows};"
+            f"optionRows={option_rows};selectedContracts={selected_contracts};"
+            f"plannedJobs={planned_jobs};discoveryCalls={discovery_calls}")
+
 def _call(*args,timeout=45,capture_stderr=False):
     try:
         return subprocess.run(args,stdout=subprocess.PIPE,
@@ -335,6 +362,9 @@ def host():
         print("FNO_BULK_SMOKE_FAILURE:"+safe_cause,flush=True)
         if counters:
             print(counters,flush=True)
+        plan=smoke_plan_marker(smoke.stdout if smoke else "")
+        if plan:
+            print(plan,flush=True)
         return 2
     cache=parse_complete_cache(smoke.stdout)
     if cache:
@@ -460,9 +490,16 @@ def runner():
                 f"; smokeComplete={counters[0]}; smokePlanned={counters[1]}; "
                 f"smokeRows={counters[2]}; smokeCalls={counters[3]}"
                 if counters else "")
+            plan=parse_smoke_plan(stdout)
+            plan_text=(
+                f"; sourcePlanExpiries={plan[0]}; selectedExpiries={plan[1]}; "
+                f"futureRows={plan[2]}; optionRows={plan[3]}; "
+                f"selectedContracts={plan[4]}; sourcePlanJobs={plan[5]}; "
+                f"discoveryCalls={plan[6]}"
+                if plan else "")
             print(f"FNO PRIVATE BULK: state={code}; finished={done}; "
                   f"planned={total}; persistedRows={rows}; "
-                  "singleService=true; redistribution=false"+failure+counter_text+"; "
+                  "singleService=true; redistribution=false"+failure+counter_text+plan_text+"; "
                   "ownerScopeExpiry=2026-12-05; providerLicenceUnverified=true",
                   flush=True)
             if state!="Success" or code not in {
