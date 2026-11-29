@@ -103,15 +103,15 @@ class BootstrapContractTest(unittest.TestCase):
     def test_smoke_plan_diagnostic_is_bounded_and_exact(self):
         raw=("FNO_BULK_SMOKE_PLAN:expiries=6;selectedExpiries=3;"
              "futureRows=3;optionRows=240;selectedContracts=36;"
-             "plannedJobs=36;discoveryCalls=7\\n")
+             "plannedJobs=36;discoveryCalls=7\n")
         self.assertEqual((6,3,3,240,36,36,7),ops.parse_smoke_plan(raw))
         self.assertIn("optionRows=240",ops.smoke_plan_marker(raw))
         self.assertEqual((6,3,3,240,36,36,7),ops.parse_smoke_plan(
-            "x"*12000+"\\n"+raw))
+            "x"*12000+"\n"+raw))
         self.assertIsNone(ops.parse_smoke_plan(
             "FNO_BULK_SMOKE_PLAN:expiries=6;selectedExpiries=3;"
             "futureRows=3;optionRows=240;selectedContracts=36;"
-            "plannedJobs=36;discoveryCalls=601\\n"))
+            "plannedJobs=36;discoveryCalls=601\n"))
         self.assertIsNone(ops.smoke_plan_marker("raw contract key must not escape"))
 
     def test_runner_pins_exact_transitive_worker_modules(self):
