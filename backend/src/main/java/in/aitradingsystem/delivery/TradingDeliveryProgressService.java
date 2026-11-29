@@ -40,7 +40,8 @@ public class TradingDeliveryProgressService {
     public record Phase(String program, String phase, int total, long verified, long blocked) {}
     public record Program(String program, int total, long verified, long blocked, long inProgress,
         List<Phase> phases) {}
-    public record Observation(String program, String metric, long count, String source) {}
+    public record Observation(String program, String ticketId, String metric, Long count,
+        String source, String state, Instant observedAt) {}
     public record Snapshot(String contractVersion, Instant generatedAt, List<Program> programs,
         List<Ticket> tickets, List<Observation> observations, boolean tradingAuthority) {}
 
@@ -60,29 +61,27 @@ public class TradingDeliveryProgressService {
         return readSnapshot();
     }
 
-    /** Query the existing worker's committed checkpoints, not fabricated phase percentages.
-     * The owner subject has already been checked against the JWT by the customer controller.
-     * These observations never count as accepted tickets or strategy certification. */
+    /** Read the scheduled worker's durable, owner-scoped observations. */
     @Transactional(readOnly=true, isolation=Isolation.REPEATABLE_READ)
-    public Snapshot ownerSnapshot(String subject) {
-        if(subject==null || subject.isBlank()) throw new IllegalArgumentException("Owner required");
+    public Snapshot ownerSnapshot(String subject, UUID owner) {
+        if(subject==null || subject.isBlank() || owner==null) throw new IllegalArgumentException("Owner required");
         var snapshot=readSnapshot();
+        Instant now=clock.instant();
         var observations=jdbc.sql("""
-            SELECT status,count(*) FROM owner_private_intraday_history_window
-             WHERE owner_subject=:subject GROUP BY status
-            """).param("subject",subject).query((rs,n)->new Observation("INTRADAY",
-                "HISTORY_WINDOWS_"+rs.getString(1),rs.getLong(2),"OWNER_PRIVATE_HISTORY_CHECKPOINT")).list();
-        // Zero is an actual count after a successful owner-scoped query, not an error fallback.
-        Map<String,Observation> byMetric=new HashMap<>();
-        observations.forEach(o->byMetric.put(o.metric(),o));
-        List<Observation> normalized=new ArrayList<>();
-        for(String status:List.of("RUNNING","SUCCEEDED","INCOMPLETE","FAILED")) {
-            String metric="HISTORY_WINDOWS_"+status;
-            normalized.add(byMetric.getOrDefault(metric,new Observation("INTRADAY",metric,0,
-                "OWNER_PRIVATE_HISTORY_CHECKPOINT")));
-        }
+            SELECT t.program,o.ticket_id,o.metric,o.metric_count,o.source,o.state,o.observed_at
+              FROM trading_delivery_observation o JOIN trading_delivery_ticket t USING(ticket_id)
+             WHERE o.owner_subject=:subject AND o.owner_id=:owner ORDER BY t.program,o.ticket_id,o.metric
+            """).param("subject",subject).param("owner",owner).query((rs,n)->{
+                Instant at=rs.getTimestamp("observed_at").toInstant();
+                String source=rs.getString("source");
+                boolean stale=at.isAfter(now.plusSeconds(120)) || at.isBefore(now.minusSeconds(
+                    "FNO_PREPARATION_CHECKPOINT".equals(source)?600:300));
+                return new Observation(rs.getString("program"),rs.getString("ticket_id"),rs.getString("metric"),
+                    stale?null:rs.getObject("metric_count",Long.class),source,
+                    stale?"STALE":rs.getString("state"),at);
+            }).list();
         return new Snapshot(snapshot.contractVersion(),snapshot.generatedAt(),snapshot.programs(),
-            snapshot.tickets(),List.copyOf(normalized),false);
+            snapshot.tickets(),observations,false);
     }
 
     private Snapshot readSnapshot() {
@@ -105,7 +104,7 @@ public class TradingDeliveryProgressService {
         List<Ticket> tickets=new ArrayList<>();
         for (var d:definitions) tickets.add(resolve(d.id(),byId,deps,latest,resolved,new HashSet<>()));
         List<Program> programs=new ArrayList<>();
-        for (String program:List.of("INTRADAY","SWING","FNO","SHARED")) {
+        for (String program:List.of("INTRADAY","SWING","FNO","LONG_TERM","SHARED")) {
             var selected=tickets.stream().filter(t->t.program().equals(program)).toList();
             Map<String,List<Ticket>> grouped=new LinkedHashMap<>();
             selected.forEach(t->grouped.computeIfAbsent(t.phase(),k->new ArrayList<>()).add(t));
