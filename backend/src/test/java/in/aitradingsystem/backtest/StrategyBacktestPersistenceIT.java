@@ -125,7 +125,10 @@ class StrategyBacktestPersistenceIT extends AbstractPostgresIT {
         assertThat(run.get("certification_status")).isEqualTo("PRELIMINARY_INSUFFICIENT_COVERAGE");
         assertThat(run.get("reasons").toString()).contains("COVERAGE_BELOW_MINIMUM_SESSIONS",
             "OUT_OF_SAMPLE_NOT_EVALUATED", "WALK_FORWARD_NOT_EVALUATED");
-        assertThat(run.get("coverage").toString()).contains("\"sessions\":1", "\"candles\":75");
+        // jsonb::text adds spaces after separators, so compare parsed fields rather than raw text.
+        var coverage = new com.fasterxml.jackson.databind.ObjectMapper().readTree(run.get("coverage").toString());
+        assertThat(coverage.get("sessions").asInt()).isEqualTo(1);
+        assertThat(coverage.get("candles").asInt()).isEqualTo(75);
         assertThat(run.get("fast_period")).isNull();
         assertThat(run.get("slow_period")).isNull();
         assertThat(run.get("stop_buffer_percent")).isNull();
