@@ -139,6 +139,64 @@ final class SwingRuleIndicators {
         return (b.high().doubleValue() + b.low().doubleValue() + b.close().doubleValue()) / 3.0;
     }
 
+    /** Donchian-style midpoint (highest high + lowest low) / 2 over the window ending at endIndexInclusive. */
+    static double midpoint(List<MarketCandle> bars, int endIndexInclusive, int period) {
+        requireBars(endIndexInclusive, period - 1, "midpoint");
+        double hh = Double.NEGATIVE_INFINITY;
+        double ll = Double.POSITIVE_INFINITY;
+        for (int i = endIndexInclusive - period + 1; i <= endIndexInclusive; i++) {
+            hh = Math.max(hh, bars.get(i).high().doubleValue());
+            ll = Math.min(ll, bars.get(i).low().doubleValue());
+        }
+        return (hh + ll) / 2.0;
+    }
+
+    /**
+     * Wilder Parabolic SAR (step 0.02, max 0.20) at endIndexInclusive. Returns {sar, trend} where trend is
+     * +1 (uptrend, SAR below price) or -1 (downtrend, SAR above price). Needs at least 3 bars.
+     */
+    static double[] parabolicSar(List<MarketCandle> bars, int endIndexInclusive) {
+        requireBars(endIndexInclusive, 2, "psar");
+        final double step = 0.02;
+        final double maxAf = 0.20;
+        boolean up = bars.get(1).close().doubleValue() >= bars.get(0).close().doubleValue();
+        double sar = up ? bars.get(0).low().doubleValue() : bars.get(0).high().doubleValue();
+        double ep = up ? bars.get(0).high().doubleValue() : bars.get(0).low().doubleValue();
+        double af = step;
+        for (int i = 1; i <= endIndexInclusive; i++) {
+            double high = bars.get(i).high().doubleValue();
+            double low = bars.get(i).low().doubleValue();
+            if (up) {
+                sar = sar + af * (ep - sar);
+                sar = Math.min(sar, bars.get(i - 1).low().doubleValue());
+                if (i >= 2) sar = Math.min(sar, bars.get(i - 2).low().doubleValue());
+                if (low < sar) {
+                    up = false;
+                    sar = ep;
+                    ep = low;
+                    af = step;
+                } else if (high > ep) {
+                    ep = high;
+                    af = Math.min(af + step, maxAf);
+                }
+            } else {
+                sar = sar + af * (ep - sar);
+                sar = Math.max(sar, bars.get(i - 1).high().doubleValue());
+                if (i >= 2) sar = Math.max(sar, bars.get(i - 2).high().doubleValue());
+                if (high > sar) {
+                    up = true;
+                    sar = ep;
+                    ep = high;
+                    af = step;
+                } else if (low < ep) {
+                    ep = low;
+                    af = Math.min(af + step, maxAf);
+                }
+            }
+        }
+        return new double[] {sar, up ? 1 : -1};
+    }
+
     private static double[] directional(List<MarketCandle> bars, int i) {
         double upMove = bars.get(i).high().doubleValue() - bars.get(i - 1).high().doubleValue();
         double downMove = bars.get(i - 1).low().doubleValue() - bars.get(i).low().doubleValue();
