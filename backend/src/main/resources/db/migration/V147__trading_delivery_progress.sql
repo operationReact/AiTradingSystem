@@ -1,8 +1,8 @@
 -- Delivery progress is not trading authorization or strategy certification.
--- Initial scope imported from the two Notion delivery boards, 80 stable IDs.
+-- Initial scope imported from the two Notion delivery boards, 93 stable IDs.
 CREATE TABLE trading_delivery_ticket (
     ticket_id VARCHAR(20) PRIMARY KEY,
-    program VARCHAR(12) NOT NULL CHECK (program IN ('INTRADAY','SWING','FNO','SHARED')),
+    program VARCHAR(12) NOT NULL CHECK (program IN ('INTRADAY','SWING','FNO','SHARED','LONG_TERM')),
     phase VARCHAR(180) NOT NULL,
     title VARCHAR(220) NOT NULL,
     acceptance VARCHAR(600) NOT NULL,
@@ -252,3 +252,52 @@ INSERT INTO trading_delivery_dependency(ticket_id,depends_on) VALUES
 ('SW-11','SW-10'),
 ('SW-11','SH-06');
 -- No event is seeded: planning is not evidence.
+
+-- Additional room types identified from the current Flutter picker and backend contract.
+INSERT INTO trading_delivery_ticket(ticket_id,program,phase,title,acceptance,notion_url) VALUES
+('LT-00','LONG_TERM','LT-00 Freeze investment strategy inventory','Freeze investment strategy inventory','Exact long-term denominator, strategy ID and implementation/data mapping.','https://app.notion.com/42736a828cb6814ebc82cc275719ae3f'),
+('LT-01','LONG_TERM','LT-01 Daily and fundamental data lineage','Daily and fundamental data lineage','Authorized point-in-time fundamentals and corporate actions, verified coverage and first-known dates.','https://app.notion.com/42736a828cb681b58ecdc40fa2476dea'),
+('LT-02','LONG_TERM','LT-02 Valuation and research models','Valuation and research models','Reproducible model inputs, sector-aware valuation and independent strategy parity.','https://app.notion.com/42736a828cb681a2ac74edb5bd7b46ca'),
+('LT-03','LONG_TERM','LT-03 Long-horizon replay and portfolio accounting','Long-horizon replay and portfolio accounting','Independent ledger parity; dated rebalance, gap, costs, dividends and corporate-action tests.','https://app.notion.com/42736a828cb68128a6a9e915db123367'),
+('LT-04','LONG_TERM','LT-04 Historical strategy evaluation','Historical strategy evaluation','All frozen IDs evaluated with reproducible genuine PASS/FAIL/BLOCKED evidence.','https://app.notion.com/42736a828cb68193aadbe60f77c2fa5a'),
+('LT-05','LONG_TERM','LT-05 Mind investment research and portfolio ranking','Mind investment research and portfolio ranking','Actual persisted recommendation, thesis, horizon, allocation, risk and evidence; no fake confidence.','https://app.notion.com/42736a828cb681b0853de7f8febfc0bc'),
+('LT-06','LONG_TERM','LT-06 PAPER investment portfolio lifecycle','PAPER investment portfolio lifecycle','Verified multi-session simulated position, dividend, rebalance, settlement and reconciliation.','https://app.notion.com/42736a828cb681898b45e6ac486df886'),
+('LT-07','LONG_TERM','LT-07 Delivery broker and risk gate','Delivery broker and risk gate','Both delivery broker contracts and read-only readiness independently verified; separate authorization.','https://app.notion.com/42736a828cb681ab8626ca640fd40791'),
+('LT-08','LONG_TERM','LT-08 Long-term Flutter workspace and dashboard','Long-term Flutter workspace and dashboard','Actual backend parity, research/holdings/risk display and Android/iOS/web evidence.','https://app.notion.com/42736a828cb6810eb135febd315bbae3'),
+('LT-09','LONG_TERM','LT-09 Production release and recurring review','Production release and recurring review','Complete review, release/rollback and expiry evidence; uncertified strategies excluded.','https://app.notion.com/42736a828cb681c195d2f4bcf83fca8a'),
+('RM-01','SHARED','RM-01 Inventory all room and product combinations','Inventory all room and product combinations','All supported room focus/scope/mode combinations and legacy IDs reconciled.','https://app.notion.com/42736a828cb681a0895dea30242aa008'),
+('RM-02','SHARED','RM-02 Explicit product selection and legacy compatibility','Explicit product selection and legacy compatibility','Ambiguous or unsupported combinations fail closed; no silent product fallback or destructive migration.','https://app.notion.com/42736a828cb68196be66e541e0fd39e5'),
+('RM-03','SHARED','RM-03 Cross-room lifecycle and isolation','Cross-room lifecycle and isolation','Room CRUD, navigation, broker ownership, shared capital, lifecycle and platform regression evidence.','https://app.notion.com/42736a828cb681b6a1a9e227ee7fee09');
+INSERT INTO trading_delivery_dependency(ticket_id,depends_on) VALUES
+('LT-00','SH-01'),
+('LT-00','P00-02'),
+('LT-01','LT-00'),
+('LT-01','SW-01'),
+('LT-02','LT-01'),
+('LT-03','LT-02'),
+('LT-03','SW-02'),
+('LT-04','LT-03'),
+('LT-04','P02-06'),
+('LT-05','LT-04'),
+('LT-05','P04-01'),
+('LT-06','LT-05'),
+('LT-07','LT-06'),
+('LT-07','SW-09'),
+('LT-08','LT-05'),
+('LT-08','LT-06'),
+('LT-08','SH-03'),
+('LT-09','LT-07'),
+('LT-09','LT-08'),
+('LT-09','SH-06'),
+('RM-01','SH-01'),
+('RM-02','RM-01'),
+('RM-03','RM-02'),
+('RM-03','SH-03');
+-- Prevent modification or deletion of previously recorded receipts.
+CREATE FUNCTION trading_delivery_event_append_only() RETURNS trigger AS $$
+BEGIN
+    RAISE EXCEPTION 'trading_delivery_event is append-only';
+END;
+$$ LANGUAGE plpgsql;
+CREATE TRIGGER trg_trading_delivery_event_append_only BEFORE UPDATE OR DELETE ON trading_delivery_event
+FOR EACH ROW EXECUTE FUNCTION trading_delivery_event_append_only();
