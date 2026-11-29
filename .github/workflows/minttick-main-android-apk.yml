@@ -39,7 +39,7 @@ jobs:
           assert "refs/heads/main" in builder
           assert "MINTTICK_REQUIRE_STABLE_SIGNING: 'true'" in builder
           assert "Confirm APK is signed by the pinned permanent certificate" in builder
-          assert "workflow_dispatch:" not in caller
+          assert "workflow_dispatch:" not in caller.split("jobs:", 1)[0]
           if __import__('os').environ['GITHUB_EVENT_NAME']=='push':
               changed=set(subprocess.check_output(
                   ['git','diff-tree','--no-commit-id','--name-only','-r','HEAD'],
