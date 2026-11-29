@@ -734,10 +734,24 @@ extension _MindNewsScreens on _MindWorkspaceState {
           const Text('Symbols identified by the article model; instrument mapping is checked separately before Mind context use.',
               style: TextStyle(color: MindPalette.muted, fontSize: 10, height: 1.35)),
           for (final symbol in item.symbols)
-            _newsDetailRow(symbol, '${item.impact} advisory context'),
+            _newsDetailRow(symbol, item.article != null && !_newsDemoMode
+                ? 'named by analyzer' : '${item.impact} advisory context'),
           if (item.symbols.isEmpty)
             const Text('No stock symbols were returned by the article analysis.',
                 style: TextStyle(color: MindPalette.muted, fontSize: 11)),
+          if (!_newsDemoMode && item.article != null && widget.newsArticleRepository != null &&
+              widget.newsDecisionRepository != null) ...[
+            const SizedBox(height: 10),
+            const Text('Mind assesses only stocks that match exactly one active NSE cash listing. Ambiguous or unmatched names are shown, never assessed.',
+                style: TextStyle(color: MindPalette.muted, fontSize: 10, height: 1.35)),
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              key: const ValueKey('mind-news-assess-article'),
+              onPressed: () => _openMindArticleAssessment(item.article!.id),
+              icon: const Icon(Icons.psychology_alt_outlined, size: 17),
+              label: const Text('Ask Mind about affected stocks'),
+            ),
+          ],
         ],
       )),
       const SizedBox(height: 10),
@@ -765,6 +779,22 @@ extension _MindNewsScreens on _MindWorkspaceState {
       _newsBoundaryNote(),
     ],
   );
+
+  void _openMindArticleAssessment(String articleId) {
+    final resolutions = widget.newsArticleRepository;
+    final decisions = widget.newsDecisionRepository;
+    if (resolutions == null || decisions == null) {
+      _notice('Mind assessment is not connected in this session.');
+      return;
+    }
+    Navigator.of(context).push<void>(MaterialPageRoute<void>(
+      builder: (_) => MindArticleAssessmentPage(
+        articleId: articleId,
+        resolutionRepository: resolutions,
+        decisionRepository: decisions,
+      ),
+    ));
+  }
 
   Future<void> _openMindNewsPublisher(String rawUrl) async {
     final uri = Uri.tryParse(rawUrl);
