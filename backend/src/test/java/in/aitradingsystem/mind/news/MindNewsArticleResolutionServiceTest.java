@@ -29,9 +29,10 @@ class MindNewsArticleResolutionServiceTest {
     }
 
     private static AnalysisView analysis(String status, List<String> symbols, String horizon) {
-        return new AnalysisView(UUID.randomUUID(), status, "GEMINI", "m", "POSITIVE", new BigDecimal("0.5"),
-            "EARNINGS", new BigDecimal("0.8"), new BigDecimal("0.7"), horizon, null, false, false,
-            symbols, "evidence", List.of(), null, NOW.minusSeconds(600), null, null, null, null, 0, NOW.minusSeconds(600));
+        return new AnalysisView(UUID.randomUUID(), status, "Headline", "Summary", "GEMINI", "m", "POSITIVE",
+            new BigDecimal("0.5"), "EARNINGS", new BigDecimal("0.8"), new BigDecimal("0.7"), horizon,
+            null, false, false, null, List.of(), symbols, "evidence", List.of(), null,
+            NOW.minusSeconds(600), null, null, null, null, 0, NOW.minusSeconds(600));
     }
 
     private static ArticleView article(AnalysisView analysis, Instant publishedAt) {
