@@ -158,6 +158,34 @@ class ReadOnlyFeedTests(unittest.TestCase):
         feed._CACHE["jwt"] = None
         feed._CACHE["jwt_expires"] = 0.0
 
+    def test_broker_error_code_is_extracted_without_message_or_echoes(self):
+        from urllib.error import HTTPError
+        import io
+        body = b'{"status": false, "errorcode": "AB1010", "message": "Invalid Client Code: 0110 secret-echo", "data": null}'
+        boom = HTTPError(feed.API_ROOT + feed.LOGIN_PATH, 400, "x", {}, io.BytesIO(body))
+        feed._CACHE["jwt"] = None
+        with patch.object(feed, "_secrets", return_value=DUMMY), \
+             patch.object(feed, "_totp", return_value="123456"), \
+             patch.object(feed, "urlopen", side_effect=boom):
+            result = feed.handler({"operation": "broker-connect"}, None)
+        self.assertEqual(result, {"ok": False, "code": "PROVIDER_UNAVAILABLE", "stage": "login",
+                                  "upstreamStatus": 400, "upstreamErrorCode": "AB1010"})
+        self.assertNotIn("secret-echo", str(result))
+        self.assertNotIn("Invalid Client Code", str(result))
+
+    def test_non_broker_error_body_is_not_echoed(self):
+        from urllib.error import HTTPError
+        import io
+        body = b'{"errorcode": "<script>leak</script>", "message": "x"}'
+        boom = HTTPError(feed.API_ROOT + feed.LOGIN_PATH, 400, "x", {}, io.BytesIO(body))
+        feed._CACHE["jwt"] = None
+        with patch.object(feed, "_secrets", return_value=DUMMY), \
+             patch.object(feed, "_totp", return_value="123456"), \
+             patch.object(feed, "urlopen", side_effect=boom):
+            result = feed.handler({"operation": "broker-connect"}, None)
+        self.assertNotIn("upstreamErrorCode", result)
+        self.assertNotIn("leak", str(result))
+
     def test_owner_connect_rejects_broker_profile_mismatch(self):
         with patch.object(feed, "_secrets", return_value=DUMMY), \
              patch.object(feed, "_read_account", return_value={"clientcode": "OTHER"}):

@@ -115,6 +115,25 @@ def _pace():
         time.sleep(1.05 - delta)
     _LAST_CALL = time.monotonic()
 
+
+BROKER_ERROR_CODE = re.compile(r"[A-Z]{2}[0-9]{4}")
+
+def _broker_error_code(exc):
+    """Return only the broker's short error code (e.g. AB1010) from an HTTP error body.
+
+    The message text, request echoes and any credential-bearing fields are never returned.
+    """
+    try:
+        body = json.loads(exc.read(4096))
+    except Exception:
+        return None
+    if not isinstance(body, dict):
+        return None
+    code = body.get("errorcode")
+    if isinstance(code, str) and BROKER_ERROR_CODE.fullmatch(code):
+        return code
+    return None
+
 def _post(path, payload, jwt, credentials):
     try:
         return _post_inner(path, payload, jwt, credentials)
@@ -144,7 +163,11 @@ def _post_inner(path, payload, jwt, credentials):
             raise FeedError("SESSION_EXPIRED") from None
         if exc.code in (403, 429):
             raise FeedError("PROVIDER_RATE_LIMITED", detail={"upstreamStatus": exc.code}) from None
-        raise FeedError("PROVIDER_UNAVAILABLE", detail={"upstreamStatus": exc.code}) from None
+        detail = {"upstreamStatus": exc.code}
+        broker_code = _broker_error_code(exc)
+        if broker_code is not None:
+            detail["upstreamErrorCode"] = broker_code
+        raise FeedError("PROVIDER_UNAVAILABLE", detail=detail) from None
     except (URLError, TimeoutError, OSError) as exc:
         raise FeedError("PROVIDER_UNAVAILABLE", detail={"transport": type(exc).__name__}) from None
     try:
@@ -345,7 +368,7 @@ def handler(event, context):
         except FeedError as exc:
             response = {"ok": False, "code": exc.code}
             # Additive, secret-free diagnostics. The backend reads only ok/code/source.
-            for key in ("stage", "upstreamStatus", "transport"):
+            for key in ("stage", "upstreamStatus", "upstreamErrorCode", "transport"):
                 if key in exc.detail:
                     response[key] = exc.detail[key]
             # Status is IAM-invoked privately. Report only fixed symbolic field
