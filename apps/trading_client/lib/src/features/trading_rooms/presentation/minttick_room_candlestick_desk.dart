@@ -14,6 +14,7 @@ class MintTickRoomCandlestickDesk extends StatefulWidget {
     this.initialInstrument,
     this.initialFrame = 2,
     this.showQuote = true,
+    this.onHistoricalPrice,
     super.key,
   });
   final HttpCustomerMarketRepository market;
@@ -29,6 +30,9 @@ class MintTickRoomCandlestickDesk extends StatefulWidget {
   /// single authoritative price/session display, so two independently fetched
   /// quotes can never show different prices for the same instrument.
   final bool showQuote;
+
+  /// The latest actual bar close is display context only, never an executable quote.
+  final void Function(int instrumentId, String interval, CustomerCandle? bar)? onHistoricalPrice;
 
   @override
   State<MintTickRoomCandlestickDesk> createState() =>
@@ -82,7 +86,9 @@ class _MintTickRoomCandlestickDeskState
         return;
       }
       final symbol = matches.where((item) =>
-          item.tradingSymbol.toUpperCase().startsWith('RELIANCE')).firstOrNull
+          item.exchange == 'NSE' && item.tradingSymbol.toUpperCase() == 'RELIANCE-EQ').firstOrNull
+          ?? matches.where((item) =>
+            item.tradingSymbol.toUpperCase().startsWith('RELIANCE')).firstOrNull
           ?? matches.first;
       _select(symbol);
     } catch (_) {
@@ -132,14 +138,19 @@ class _MintTickRoomCandlestickDeskState
         toDate: _date(now),
       );
       if (!mounted || generation != _generation) return;
+      if (page.instrumentId != instrument.id || page.interval != interval.$2) {
+        throw const FormatException('Historical candle identity mismatch');
+      }
       final sorted = [...page.items]
         ..sort((a, b) => a.candleTime.compareTo(b.candleTime));
       setState(() => _candles = sorted.length <= 80
           ? sorted : sorted.sublist(sorted.length - 80));
+      widget.onHistoricalPrice?.call(instrument.id, interval.$2, sorted.lastOrNull);
     } catch (_) {
       if (mounted && generation == _generation) {
         setState(() => _error =
             'Stored candles are unavailable for this instrument/interval.');
+        widget.onHistoricalPrice?.call(instrument.id, interval.$2, null);
       }
     } finally {
       if (mounted && generation == _generation) {
@@ -274,7 +285,7 @@ class _MintTickRoomCandlestickDeskState
                   child: const SizedBox.expand())
               : Center(child: Text(_error ??
                   (instrument == null ? 'Select a stock to load the chart.'
-                    : 'No stored candles for this timeframe.'),
+                    : 'No stored ${_frames[_frame].$1} candles for ${instrument.exchange}. Choose another timeframe or exchange.'),
                   textAlign: TextAlign.center,
                   style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant))),
         ),
@@ -282,7 +293,7 @@ class _MintTickRoomCandlestickDeskState
       SizedBox(height: 30, child: Row(children: [
         Expanded(child: Text(
           last == null ? 'Verified stored candles only · no estimates'
-            : 'Stored ${last.source} · ${last.fetchedAt.toLocal()}',
+            : 'Stored ${last.source} · bar ${last.candleTime.toUtc().add(const Duration(hours: 5, minutes: 30)).toIso8601String().substring(0, 16).replaceFirst('T', ' ')} IST',
           maxLines: 1, overflow: TextOverflow.ellipsis,
           style: text.labelSmall?.copyWith(color: scheme.onSurfaceVariant))),
         Text(_frames[_frame].$1,
