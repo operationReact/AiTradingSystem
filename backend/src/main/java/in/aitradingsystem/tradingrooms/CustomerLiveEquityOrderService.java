@@ -63,6 +63,32 @@ public class CustomerLiveEquityOrderService {
         @Override public String toString() { return "Claim[redacted]"; }
     }
 
+    /** Internal, owner-bound work list; never a customer-facing account lookup. */
+    record ReconciliationTask(UUID owner, UUID roomId, UUID orderId) {}
+
+    List<ReconciliationTask> pendingOwnerReconciliations(String ownerSubject, Instant before) {
+        if (ownerSubject == null || ownerSubject.isBlank() || before == null) return List.of();
+        // Require a unique active customer binding. A missing or ambiguous
+        // binding must never authorize background broker reads for other users.
+        return jdbc.sql("""
+                WITH bound AS (
+                    SELECT DISTINCT u.id FROM app_auth_identity i
+                    JOIN app_user u ON u.id=i.user_id
+                    WHERE i.provider='cognito' AND i.subject=:subject
+                      AND u.role='CUSTOMER' AND u.status='ACTIVE'
+                )
+                SELECT o.user_id,o.room_id,o.id FROM customer_live_equity_order o
+                WHERE o.user_id IN (SELECT id FROM bound)
+                  AND (SELECT COUNT(*) FROM bound)=1
+                  AND o.state IN ('ACKNOWLEDGED','PARTIALLY_FILLED','UNKNOWN')
+                  AND o.updated_at < :before
+                ORDER BY o.updated_at,o.id LIMIT 5
+                """)
+            .param("subject", ownerSubject).param("before", java.sql.Timestamp.from(before))
+            .query((rs,n) -> new ReconciliationTask(rs.getObject("user_id",UUID.class),
+                rs.getObject("room_id",UUID.class),rs.getObject("id",UUID.class))).list();
+    }
+
     private record StoredOrder(Order order, String payloadHash) {}
 
     /** A broker-backed preflight older than this is never used for a new claim. */
