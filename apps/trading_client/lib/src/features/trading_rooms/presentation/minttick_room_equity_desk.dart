@@ -35,7 +35,7 @@ _Strategy _strategyFor(String focus) => switch (focus) {
 
 /// How the displayed price was sourced. The UI shows exactly one, with its own
 /// timestamp, and never presents a LIVE badge beside a price from another read.
-enum _Basis { live, lastRecorded, snapshot, none }
+enum _Basis { live, lastRecorded, snapshot, historicalBar, none }
 
 class _Priced {
   const _Priced(this.price, this.basis, this.at, this.changePct, this.changeAbs,
@@ -106,6 +106,8 @@ class _MintTickRoomEquityDeskState extends State<MintTickRoomEquityDesk> {
   InstrumentRecord? _instrument;
   CustomerDayDetail? _detail;
   CustomerLiveQuote? _quote;
+  CustomerCandle? _historicalBar;
+  String? _historicalInterval;
   bool _detailLoading = false;
   bool _detailFailed = false;
   /// The most recent session-quote request threw (network/decode). A prior
@@ -144,6 +146,8 @@ class _MintTickRoomEquityDeskState extends State<MintTickRoomEquityDesk> {
       _instrument = selected;
       _detail = null;
       _quote = null;
+      _historicalBar = null;
+      _historicalInterval = null;
       _detailFailed = false;
       _feedError = false;
       _watched = null;
@@ -164,6 +168,10 @@ class _MintTickRoomEquityDeskState extends State<MintTickRoomEquityDesk> {
     try {
       final detail = await widget.market.dayDetail(instrument.id);
       if (!mounted || request != _generation) return;
+      if (detail.instrumentId != instrument.id || detail.exchange != instrument.exchange ||
+          detail.tradingSymbol != instrument.tradingSymbol) {
+        throw const FormatException('Day detail identity mismatch');
+      }
       setState(() => _detail = detail);
     } catch (_) {
       if (mounted && request == _generation) {
@@ -184,7 +192,8 @@ class _MintTickRoomEquityDeskState extends State<MintTickRoomEquityDesk> {
     try {
       final quote = await widget.market.liveQuote(instrument.id);
       if (!mounted || request != _generation) return;
-      if (quote.instrumentId != instrument.id) {
+      if (quote.instrumentId != instrument.id || quote.exchange != instrument.exchange ||
+          quote.tradingSymbol != instrument.tradingSymbol) {
         throw const FormatException('Quote instrument mismatch');
       }
       {
@@ -295,6 +304,11 @@ class _MintTickRoomEquityDeskState extends State<MintTickRoomEquityDesk> {
       return _Priced(detail.ltp, _Basis.snapshot, detail.exchangeAt,
           pct(detail.ltp), abs(detail.ltp));
     }
+    final bar = _historicalBar;
+    if (bar != null) {
+      return _Priced(bar.close, _Basis.historicalBar, bar.candleTime, null, null,
+        status: _historicalInterval);
+    }
     return _Priced(null, _Basis.none, null, null, null, status: quote?.status);
   }
 
@@ -310,6 +324,10 @@ class _MintTickRoomEquityDeskState extends State<MintTickRoomEquityDesk> {
         initialFrame: strategy.frame,
         showQuote: false,
         onInstrument: _onInstrument,
+        onHistoricalPrice: (id, interval, bar) {
+          if (_instrument?.id != id || !mounted) return;
+          setState(() { _historicalBar = bar; _historicalInterval = interval; });
+        },
       )),
       const SizedBox(height: 8),
       strategy.isIntraday ? _intradayStats(context) : _positionalStats(context),
@@ -462,6 +480,7 @@ class _PriceHeader extends StatelessWidget {
           ? 'REFRESHING · last tick ${_clock(priced.at)}'
           : 'LAST RECORDED · ${_clock(priced.at)}', false),
       _Basis.snapshot => ('SNAPSHOT · ${_clock(priced.at)}', false),
+      _Basis.historicalBar => ('STORED BAR · ${_clock(priced.at)}', false),
       _Basis.none => (_statusLabel(priced.status, loading), false),
     };
     return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -472,6 +491,9 @@ class _PriceHeader extends StatelessWidget {
           style: type.titleLarge?.copyWith(
             fontWeight: FontWeight.w800,
             fontFeatures: const [FontFeature.tabularFigures()])),
+        if (priced.basis == _Basis.historicalBar && priced.at != null)
+          Text('Historical close · ${priced.status ?? ''} · ${priced.at!.toUtc().add(const Duration(hours: 5, minutes: 30)).toIso8601String().substring(0, 10)} IST',
+            style: type.labelSmall?.copyWith(color: scheme.onSurfaceVariant)),
         if (priced.changePct != null)
           Text(
             '${up ? '+' : ''}${priced.changePct!.toStringAsFixed(2)}%'
