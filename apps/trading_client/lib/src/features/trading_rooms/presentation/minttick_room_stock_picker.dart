@@ -48,6 +48,7 @@ class _MintTickRoomStockPickerState extends State<MintTickRoomStockPicker> {
   String? _error;
   List<InstrumentRecord> _results = const [];
   int _total = 0;
+  String? _exchange;
 
   @override
   void initState() {
@@ -96,9 +97,16 @@ class _MintTickRoomStockPickerState extends State<MintTickRoomStockPicker> {
     try {
       // Backend endpoint enforces owner authentication and cash-equity
       // classification. No operator/unauthenticated route is used.
-      final page = await widget.market.searchPage(query: value, page: 0);
+      final page = await widget.market.searchPage(query: value, exchange: _exchange, page: 0);
       if (!mounted || request != _generation) return;
-      final rows = page.content.where(MintTickRoomStockPicker.cashEquity).toList();
+      final rows = page.content.where((row) =>
+        MintTickRoomStockPicker.cashEquity(row) &&
+        (_exchange == null || row.exchange == _exchange)).toList();
+      // Prefer NSE on combined search, without silently replacing an existing BSE selection.
+      rows.sort((a, b) {
+        final venue = (a.exchange == 'NSE' ? 0 : 1).compareTo(b.exchange == 'NSE' ? 0 : 1);
+        return venue != 0 ? venue : a.tradingSymbol.compareTo(b.tradingSymbol);
+      });
       setState(() {
         _results = rows;
         _total = page.totalElements;
@@ -179,7 +187,20 @@ class _MintTickRoomStockPickerState extends State<MintTickRoomStockPicker> {
                   icon: const Icon(Icons.arrow_forward_rounded, size: 18)),
               ),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
+            Wrap(spacing: 6, children: [
+              for (final venue in <String?>[null, 'NSE', 'BSE'])
+                ChoiceChip(
+                  key: ValueKey('room-picker-exchange-${venue ?? 'ALL'}'),
+                  label: Text(venue ?? 'All exchanges'),
+                  selected: _exchange == venue,
+                  onSelected: (_) {
+                    if (_exchange == venue) return;
+                    setState(() => _exchange = venue);
+                    _changed(_query.text);
+                  },
+                ),
+            ]),
             if (_loading)
               const LinearProgressIndicator(minHeight: 2),
             if (_error != null)
