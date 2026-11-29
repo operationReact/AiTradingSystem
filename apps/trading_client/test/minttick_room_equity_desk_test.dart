@@ -13,6 +13,12 @@ const _reliance = InstrumentRecord(
   name: 'Reliance Industries', instrumentType: 'EQ',
   expiry: null, strike: null, lotSize: 1, tickSize: .05,
 );
+const _bseReliance = InstrumentRecord(
+  id: 102, exchange: 'BSE', exchangeSegment: 'BSE_CM',
+  symbolToken: '500325', tradingSymbol: 'RELIANCE',
+  name: 'Reliance Industries', instrumentType: 'EQ',
+  expiry: null, strike: null, lotSize: 1, tickSize: .05,
+);
 const _roomId = '11111111-1111-1111-1111-111111111111';
 
 /// Serves verified-shaped market data. Fields mirror what the real HTTP
@@ -32,6 +38,13 @@ class _FakeMarket extends Fake implements HttpCustomerMarketRepository {
   Completer<void>? quoteGate;
   List<CustomerWatchlistItem> watched = const [];
   final requestedIntervals = <String>[];
+  final requestedInstruments = <int>[];
+
+  @override
+  Future<InstrumentSearchPage> searchPage({String? query, String? exchange, required int page}) async =>
+    InstrumentSearchPage(content: const [_bseReliance, _reliance], page: page, size: 20,
+      totalElements: 2, totalPages: 1, hasNext: false, catalogueVersion: 'test-active',
+      activatedAt: DateTime.utc(2026, 11, 12));
 
   @override
   Future<CustomerCandlePage> candles({
@@ -39,6 +52,7 @@ class _FakeMarket extends Fake implements HttpCustomerMarketRepository {
     required String fromDate, required String toDate,
   }) async {
     requestedIntervals.add(interval);
+    requestedInstruments.add(instrumentId);
     final now = DateTime.now();
     return CustomerCandlePage(
       instrumentId: instrumentId, interval: interval, hasNext: false,
@@ -91,7 +105,7 @@ class _FakeMarket extends Fake implements HttpCustomerMarketRepository {
 }
 
 Future<void> _pump(WidgetTester tester, String focus,
-    {_FakeMarket? market}) async {
+    {_FakeMarket? market, InstrumentRecord? initial = _reliance}) async {
   tester.view.physicalSize = const Size(390, 844);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
@@ -102,7 +116,7 @@ Future<void> _pump(WidgetTester tester, String focus,
       roomId: _roomId,
       market: market ?? _FakeMarket(),
       focus: focus,
-      initialInstrument: _reliance,
+      initialInstrument: initial,
       onInstrument: (_) {},
       holdingFor: (_) => 3,
     )),
@@ -111,6 +125,14 @@ Future<void> _pump(WidgetTester tester, String focus,
 }
 
 void main() {
+  testWidgets('default stock prefers exact NSE equity even when BSE arrives first', (tester) async {
+    final market = _FakeMarket();
+    await _pump(tester, 'Intraday', market: market, initial: null);
+    expect(market.requestedInstruments, [_reliance.id]);
+    expect(find.text('RELIANCE-EQ'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('intraday LIVE shows the live tick as the price with day context',
       (tester) async {
     final market = _FakeMarket();
