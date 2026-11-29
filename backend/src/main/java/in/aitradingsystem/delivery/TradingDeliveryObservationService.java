@@ -1,0 +1,138 @@
+package in.aitradingsystem.delivery;
+
+import in.aitradingsystem.api.FnoHistoryProgressController;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+
+/** Project committed source ledgers into durable, sanitized per-ticket metrics.
+ * Never certifies a strategy, changes a ticket's accepted status, or places orders. */
+@Service
+public class TradingDeliveryObservationService {
+    private final JdbcClient jdbc;
+    private final Clock clock;
+    private final FnoHistoryProgressController fno;
+    public TradingDeliveryObservationService(JdbcClient jdbc,Clock clock,FnoHistoryProgressController fno) {
+        this.jdbc=jdbc;this.clock=clock;this.fno=fno;
+    }
+    private record Metric(String ticket,String metric,String source,String state,Long count,Instant at) {}
+
+    @Transactional(isolation=Isolation.REPEATABLE_READ)
+    public boolean capture(String subject) {
+        if(subject==null||subject.isBlank()) return false;
+        var owners=jdbc.sql("""
+            SELECT DISTINCT u.id FROM app_auth_identity i JOIN app_user u ON u.id=i.user_id
+            WHERE i.provider='cognito' AND i.subject=:subject AND u.status='ACTIVE' AND u.role='CUSTOMER'
+            """).param("subject",subject).query(UUID.class).list();
+        if(owners.size()!=1) return false;
+        UUID owner=owners.getFirst();
+        Instant now=clock.instant();
+        List<Metric> metrics=new ArrayList<>();
+        for(String state:List.of("RUNNING","SUCCEEDED","INCOMPLETE","FAILED")) {
+            add(metrics,"P01-05","HISTORY_WINDOWS_"+state,"OWNER_PRIVATE_HISTORY_CHECKPOINT",now,
+                jdbc.sql("SELECT count(*) FROM owner_private_intraday_history_window WHERE owner_subject=:subject AND status=:state")
+                    .param("subject",subject).param("state",state).query(Long.class).single());
+        }
+        for(String interval:List.of("FIVE_MINUTE","ONE_HOUR")) {
+            add(metrics,"P01-03","STORED_"+interval+"_ROWS","OWNER_PRIVATE_CANDLE_LEDGER",now,
+                jdbc.sql("SELECT count(*) FROM owner_private_intraday_candle WHERE owner_subject=:subject AND interval=:interval")
+                    .param("subject",subject).param("interval",interval).query(Long.class).single());
+        }
+        // Shared daily source is captured once; long-term consumes the same data through SW-01.
+        for(String status:List.of("RUNNING","SUCCEEDED","PARTIAL","FAILED")) {
+            add(metrics,"SW-01","NSE_DAILY_BACKFILL_ATTEMPTS_"+status,"SHARED_BACKFILL_LEDGER",now,
+                jdbc.sql("SELECT count(*) FROM candle_backfill_run WHERE exchange='NSE' AND interval='ONE_DAY' AND status=:status")
+                    .param("status",status).query(Long.class).single());
+        }
+        add(metrics,"SW-01","NSE_DAILY_SYMBOLS_WITH_SUCCESSFUL_ATTEMPTS","SHARED_BACKFILL_LEDGER",now,
+            jdbc.sql("SELECT count(DISTINCT trading_symbol) FROM candle_backfill_run WHERE exchange='NSE' AND interval='ONE_DAY' AND status='SUCCEEDED'")
+                .query(Long.class).single());
+        // The unscoped replay table does not prove owner-private result ownership. Only shared
+        // market-candle runs are counted; intervals do not establish a holding-horizon certification.
+        add(metrics,"P02-05","SHARED_INTRADAY_INTERVAL_REPLAY_ROWS","SHARED_BACKTEST_LEDGER",now,
+            jdbc.sql("SELECT count(*) FROM paper_backtest_run WHERE data_source='MARKET_CANDLE' AND interval<>'ONE_DAY'")
+                .query(Long.class).single());
+        add(metrics,"SW-02","SHARED_DAILY_INTERVAL_REPLAY_ROWS","SHARED_BACKTEST_LEDGER",now,
+            jdbc.sql("SELECT count(*) FROM paper_backtest_run WHERE data_source='MARKET_CANDLE' AND interval='ONE_DAY'")
+                .query(Long.class).single());
+        // F&O V102 is only one custody family, not proof for all 43 strategies or source rights.
+        add(metrics,"FO-02","STORED_OHLCV_OI_SESSION_ROWS","FNO_V102_SOURCE_CUSTODY",now,
+            jdbc.sql("SELECT count(*) FROM fno_verified_completed_ohlcv_oi_session WHERE retain_until>=CURRENT_DATE")
+                .query(Long.class).single());
+        var preparation=fno.progress();
+        if("PREPARATION_ONLY".equals(preparation.state()) && preparation.totalBatches()!=null) {
+            Instant observed=Instant.parse(preparation.generatedAt());
+            metrics.add(new Metric("FO-02","PREPARATION_BATCHES_TOTAL","FNO_PREPARATION_CHECKPOINT",
+                "PREPARATION_ONLY",preparation.totalBatches().longValue(),observed));
+            metrics.add(new Metric("FO-02","PREPARATION_BATCHES_DONE_OR_EMPTY","FNO_PREPARATION_CHECKPOINT",
+                "PREPARATION_ONLY",preparation.completedBatches().longValue(),observed));
+        } else {
+            metrics.add(new Metric("FO-02","PREPARATION_BATCHES_TOTAL","FNO_PREPARATION_CHECKPOINT",
+                "STALE".equals(preparation.state())?"STALE":"UNAVAILABLE",null,now));
+        }
+        for(String[] row:List.of(new String[]{"INTRADAY","P06-05","P07-01"},
+                new String[]{"SWING","SW-07","SW-08"},new String[]{"LONG_TERM","LT-05","LT-06"})) {
+            add(metrics,row[1],"MIND_PAPER_CYCLES","OWNER_MIND_PAPER_LEDGER",now,
+                jdbc.sql("""
+                    SELECT count(*) FROM mind_paper_cycle c JOIN customer_trading_room r
+                    ON r.id=c.room_id AND r.user_id=c.user_id
+                    WHERE c.user_id=:owner AND r.market_scope='EQUITY' AND r.focus=:focus
+                    """).param("owner",owner).param("focus",row[0]).query(Long.class).single());
+            add(metrics,row[2],"MIND_PAPER_FILLED_CYCLES","OWNER_MIND_PAPER_LEDGER",now,
+                jdbc.sql("""
+                    SELECT count(*) FROM mind_paper_cycle c JOIN customer_trading_room r
+                    ON r.id=c.room_id AND r.user_id=c.user_id
+                    WHERE c.user_id=:owner AND r.market_scope='EQUITY' AND r.focus=:focus AND c.outcome='FILLED'
+                    """).param("owner",owner).param("focus",row[0]).query(Long.class).single());
+        }
+        add(metrics,"FO-08","FNO_PAPER_CYCLE_EVENTS","OWNER_FNO_PAPER_LEDGER",now,
+            jdbc.sql("SELECT count(*) FROM mind_fno_paper_cycle_event WHERE user_id=:owner")
+                .param("owner",owner).query(Long.class).single());
+        add(metrics,"FO-08","FNO_PAPER_EVENTS_WITH_FILL","OWNER_FNO_PAPER_LEDGER",now,
+            jdbc.sql("SELECT count(*) FROM mind_fno_paper_cycle_event WHERE user_id=:owner AND fill_id IS NOT NULL")
+                .param("owner",owner).query(Long.class).single());
+        add(metrics,"P08-04","LIVE_INTRADAY_UNRECONCILED_ORDERS","OWNER_LIVE_EQUITY_CUSTODY",now,
+            jdbc.sql("SELECT count(*) FROM customer_live_equity_order WHERE user_id=:owner AND state IN ('SUBMITTING','UNKNOWN','ACKNOWLEDGED','PARTIALLY_FILLED')")
+                .param("owner",owner).query(Long.class).single());
+        for(String[] combination:List.of(new String[]{"EQUITY","INTRADAY"},new String[]{"EQUITY","SWING"},
+                new String[]{"EQUITY","LONG_TERM"},new String[]{"FNO","INTRADAY"},new String[]{"FNO","SWING"})) {
+            for(String mode:List.of("PAPER","LIVE")) {
+                add(metrics,"RM-01","ROOMS_"+combination[0]+"_"+combination[1]+"_"+mode,"OWNER_ROOM_REGISTRY",now,
+                    jdbc.sql("SELECT count(*) FROM customer_trading_room WHERE user_id=:owner AND market_scope=:scope AND focus=:focus AND mode=:mode")
+                    .param("owner",owner).param("scope",combination[0]).param("focus",combination[1]).param("mode",mode)
+                    .query(Long.class).single());
+            }
+        }
+        add(metrics,"RM-02","LEGACY_OR_UNSUPPORTED_ROOM_COMBINATIONS","OWNER_ROOM_REGISTRY",now,
+            jdbc.sql("""
+                SELECT count(*) FROM customer_trading_room WHERE user_id=:owner AND NOT
+                ((market_scope='EQUITY' AND focus IN ('INTRADAY','SWING','LONG_TERM'))
+                 OR (market_scope='FNO' AND focus IN ('INTRADAY','SWING')))
+                """).param("owner",owner).query(Long.class).single());
+        // Missing independent strategy-eligibility adapters are explicit, not a synthetic zero.
+        for(String ticket:List.of("P02-06","SW-03","FO-05","LT-04"))
+            metrics.add(new Metric(ticket,"INDEPENDENT_CERTIFICATION","CERTIFICATION_REGISTRY","NOT_CONNECTED",null,now));
+        // Commit the whole observation set atomically; failed refresh leaves timestamped prior evidence.
+        jdbc.sql("DELETE FROM trading_delivery_observation WHERE owner_subject=:subject")
+            .param("subject",subject).update();
+        for(Metric m:metrics) {
+            jdbc.sql("""
+                INSERT INTO trading_delivery_observation(owner_subject,ticket_id,metric,source,state,metric_count,observed_at)
+                VALUES(:subject,:ticket,:metric,:source,:state,:count,:at)
+                """).param("subject",subject).param("ticket",m.ticket()).param("metric",m.metric())
+                .param("source",m.source()).param("state",m.state())
+                .param("count",m.count(),java.sql.Types.BIGINT)
+                .param("at",java.sql.Timestamp.from(m.at())).update();
+        }
+        return true;
+    }
+    private static void add(List<Metric> metrics,String ticket,String metric,String source,Instant at,long count) {
+        metrics.add(new Metric(ticket,metric,source,"OBSERVED",count,at));
+    }
+}
