@@ -63,6 +63,67 @@ public class OwnerPrivateIntradayRepository {
                 || values == null || values.size() > 2000) {
             throw new IllegalArgumentException("Invalid owner intraday rows");
         }
+        upsertValues(owner, token, symbol, interval, at, values);
+        jdbc.update("""
+                UPDATE owner_private_intraday_cursor
+                   SET status=?,completed_through=?,received_rows=?,error_code=NULL
+                 WHERE owner_subject=? AND exchange='NSE' AND symbol_token=? AND interval=?
+                """, values.isEmpty() ? "EMPTY" : "SUCCEEDED",
+                through, values.size(), owner,token,interval);
+    }
+
+    /** Atomic durable claim for a fixed historical window, separate from live rolling claims. */
+    public boolean claimHistory(String owner, String token, String interval,
+            LocalDate from, LocalDate through, Instant now) {
+        check(owner, token, interval);
+        return jdbc.query("""
+                INSERT INTO owner_private_intraday_history_window
+                  (owner_subject,exchange,symbol_token,interval,date_from,date_through,attempted_at,status)
+                VALUES (?,'NSE',?,?,?,?,?,'RUNNING')
+                ON CONFLICT(owner_subject,exchange,symbol_token,interval,date_from,date_through)
+                DO UPDATE SET attempted_at=EXCLUDED.attempted_at,status='RUNNING',error_code=NULL
+                 WHERE owner_private_intraday_history_window.status <> 'SUCCEEDED'
+                   AND owner_private_intraday_history_window.attempted_at < ?
+                RETURNING symbol_token
+                """, (rs, i) -> rs.getString(1),
+                owner, token, interval, from, through, utc(now), utc(now.minus(Duration.ofHours(12)))).size() == 1;
+    }
+
+    @Transactional
+    public void saveHistory(String owner, String token, String symbol, String interval,
+            LocalDate from, LocalDate through, Instant now,
+            List<HistoricalCandleParser.CandleValues> values, int expected, int present) {
+        check(owner, token, interval);
+        if (symbol == null || !symbol.matches("[A-Z0-9&._-]{1,100}") || values == null
+                || values.size() > 2000 || expected < 1 || present < 0 || present > expected) {
+            throw new IllegalArgumentException("Invalid private history evidence");
+        }
+        int changed = jdbc.update("""
+                UPDATE owner_private_intraday_history_window
+                   SET status=?,expected_slots=?,present_slots=?,error_code=NULL
+                 WHERE owner_subject=? AND exchange='NSE' AND symbol_token=? AND interval=?
+                   AND date_from=? AND date_through=? AND attempted_at=? AND status='RUNNING'
+                """, expected == present ? "SUCCEEDED" : "INCOMPLETE", expected, present,
+                owner, token, interval, from, through, utc(now));
+        if (changed != 1) throw new IllegalStateException("Private history claim no longer active");
+        upsertValues(owner, token, symbol, interval, now, values);
+    }
+
+    public void failHistory(String owner, String token, String interval,
+            LocalDate from, LocalDate through, Instant now, String reasonCode) {
+        check(owner, token, interval);
+        String safe = reasonCode != null && reasonCode.matches("[A-Z0-9_]{1,64}")
+                ? reasonCode : "PROVIDER_FAILURE_UNSPECIFIED";
+        jdbc.update("""
+                UPDATE owner_private_intraday_history_window
+                   SET status='FAILED',error_code=?
+                 WHERE owner_subject=? AND exchange='NSE' AND symbol_token=? AND interval=?
+                   AND date_from=? AND date_through=? AND attempted_at=? AND status='RUNNING'
+                """, safe, owner, token, interval, from, through, utc(now));
+    }
+
+    private void upsertValues(String owner, String token, String symbol, String interval, Instant at,
+            List<HistoricalCandleParser.CandleValues> values) {
         for (var candle : values) {
             jdbc.update("""
                     INSERT INTO owner_private_intraday_candle
@@ -77,12 +138,6 @@ public class OwnerPrivateIntradayRepository {
                     candle.open(),candle.high(),candle.low(),candle.close(),
                     candle.volume(),utc(at));
         }
-        jdbc.update("""
-                UPDATE owner_private_intraday_cursor
-                   SET status=?,completed_through=?,received_rows=?,error_code=NULL
-                 WHERE owner_subject=? AND exchange='NSE' AND symbol_token=? AND interval=?
-                """, values.isEmpty() ? "EMPTY" : "SUCCEEDED",
-                through, values.size(), owner,token,interval);
     }
 
     /**
