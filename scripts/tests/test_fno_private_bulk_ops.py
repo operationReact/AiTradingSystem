@@ -87,7 +87,7 @@ class BootstrapContractTest(unittest.TestCase):
             "x"*12000+"\nFNO_BULK_SMOKE:NO_VALID_ROWS;"
             "complete=0;total=3;rows=0;calls=12\n"))
         self.assertEqual((0,3,0,12),ops.parse_smoke_counters(
-            "FNO_BULK_SMOKE:NO_VALID_ROWS;complete=0;total=3;rows=0;calls=12\\r\\n"))
+            "FNO_BULK_SMOKE:NO_VALID_ROWS;complete=0;total=3;rows=0;calls=12\r\n"))
         self.assertEqual(
             "FNO_BULK_SMOKE_COUNTERS:complete=0;total=3;rows=0;calls=12",
             ops.smoke_counter_marker(
