@@ -27,6 +27,8 @@ import 'data/scenario_evidence_repository.dart';
 import 'features/trading_control/data/trading_control_repository.dart';
 import 'features/trading_rooms/domain/trading_room_draft.dart';
 import 'features/mintick_mind/presentation/mind_workspace_page.dart';
+import 'features/market_data_ingestion/data/market_ingestion_repository.dart';
+import 'features/market_data_ingestion/presentation/market_ingestion_dashboard_page.dart';
 import 'features/mintick_mind/data/mind_readiness_repository.dart';
 import 'features/mintick_mind/data/mind_fno_research_repository.dart';
 import 'features/mintick_mind/data/mind_fno_live_proposal_repository.dart';
@@ -392,6 +394,9 @@ class _TradingAppState extends State<TradingApp> {
               repository: HttpNewsAdminHealthRepository(_api),
               coverageRepository: HttpHistoricalNewsCoverageRepository(_api),
             ),
+        '/admin/market-ingestion': (_) => widget.session.isCustomerAuthenticated
+            ? _overviewPage()
+            : MarketIngestionDashboardPage(repository: HttpMarketIngestionRepository(_api)),
         '/notifications': (_) => widget.session.isCustomerAuthenticated ? _customerState('Notifications') : OperationsEvidencePage(repository: _operationsEvidence, section: OperationsEvidenceSection.notifications),
         '/audit': (_) => OperationsEvidencePage(repository: _operationsEvidence, section: OperationsEvidenceSection.audit),
         '/history-monitor': (_) => widget.session.isCustomerAuthenticated
@@ -411,6 +416,8 @@ class _TradingAppState extends State<TradingApp> {
               onSignOut: _signOut,
               onHistoryMonitor: widget.session.isCustomerAuthenticated
                   ? () => _navigate('/history-monitor') : null,
+              onMarketIngestion: widget.session.isCustomerAuthenticated
+                  ? null : () => _navigate('/admin/market-ingestion'),
               onUpstoxAnalyticsProgress: widget.session.isCustomerAuthenticated
                   ? () => _navigate('/upstox-analytics-progress') : null,
               tradingControlRepository: widget.session.isCustomerAuthenticated ? null : HttpTradingControlRepository(_api),
@@ -931,6 +938,7 @@ class _DesktopProductRail extends StatelessWidget {
             _RailAction(label: 'Account', icon: Icons.person_outline_rounded, active: selectedRoute == '/account', onTap: () => onNavigate('/account')),
           if (!isCustomer) _RailAction(label: 'Model control', icon: Icons.hub_rounded, active: selectedRoute == '/admin/models', onTap: () => onNavigate('/admin/models')),
           if (!isCustomer) _RailAction(label: 'Experiments', icon: Icons.science_outlined, active: selectedRoute == '/admin/experiments', onTap: () => onNavigate('/admin/experiments')),
+          if (!isCustomer) _RailAction(label: 'Market ingestion', icon: Icons.cloud_sync_outlined, active: selectedRoute == '/admin/market-ingestion', onTap: () => onNavigate('/admin/market-ingestion')),
           if (!isCustomer) _RailAction(label: 'Emergency controls', icon: Icons.shield_rounded, active: selectedRoute == '/admin/model-emergency', onTap: () => onNavigate('/admin/model-emergency')),
           const Spacer(),
           _RailAction(label: 'Settings', icon: Icons.settings_rounded, active: selectedRoute == '/settings', onTap: () => onNavigate('/settings')),
@@ -1003,6 +1011,7 @@ class _MoreProductSheet extends StatelessWidget {
     ('/backtests', Icons.science_rounded, 'Backtests', 'Review strategy simulations'),
     ('/admin/models', Icons.hub_rounded, 'Model control', 'ADMIN model registry and PAPER/SHADOW evidence'),
     ('/admin/experiments', Icons.science_outlined, 'Experiments', 'Review immutable research specs and queued jobs'),
+    ('/admin/market-ingestion', Icons.cloud_sync_outlined, 'Market ingestion', 'Live daily candle import status for Nifty cap stocks'),
     ('/admin/model-emergency', Icons.shield_rounded, 'Emergency model controls', 'Reduce model influence with audited confirmation'),
     ('/notifications', Icons.notifications_rounded, 'Notifications', 'Important account and trading updates'),
     ('/settings', Icons.tune_rounded, 'Settings', 'Trading mode, execution mode and appearance'),
