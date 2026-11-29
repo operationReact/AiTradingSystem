@@ -28,7 +28,7 @@ import org.springframework.stereotype.Component;
 /** Optional one-way status mirror. Never fetches Notion data into the canonical ledger.
  * Only already-recorded ticket receipts can drive a status write. */
 @Component
-@ConditionalOnProperty(name="minttick.delivery.notion-sync-enabled",havingValue="true")
+@ConditionalOnProperty(name="MINTTICK_DELIVERY_NOTION_SYNC_ENABLED",havingValue="true")
 public class TradingDeliveryNotionSyncWorker {
     private static final Logger LOG=LoggerFactory.getLogger(TradingDeliveryNotionSyncWorker.class);
     private static final Pattern PAGE=Pattern.compile("^https://app\\.notion\\.com/(?:p/)?([a-f0-9]{32})(?:\\?pvs=204)?$");
@@ -69,7 +69,7 @@ public class TradingDeliveryNotionSyncWorker {
             if(!match.matches()) continue;
             String payload=json.writeValueAsString(projection(ticket));
             String hash=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
-                .digest(payload.getBytes(StandardCharsets.UTF_8)));
+                .digest((ticket.status()+"|"+ticket.blocker()+"|"+ticket.definitionVersion()+"|"+ticket.receipt().sequence()).getBytes(StandardCharsets.UTF_8)));
             var previous=jdbc.sql("""
                 SELECT projection_hash,status,last_attempt_at FROM trading_delivery_notion_sync WHERE ticket_id=:ticket
                 """).param("ticket",ticket.id()).query((rs,n)->new SyncState(
