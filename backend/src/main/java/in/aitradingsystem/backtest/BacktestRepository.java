@@ -181,6 +181,35 @@ public class BacktestRepository {
             .update();
     }
 
+    /** Strategy, data source, coverage and certification evidence for one persisted run. */
+    public record RunEvidence(UUID id, String strategyCode, String strategyVersion, String evaluationEngine,
+                              String interval, LocalDate fromDate, LocalDate toDate, String dataSource,
+                              String squareOffTime, String certificationStatus, String certificationReasons,
+                              String coverage, int tradeCount, BigDecimal netPnl, BigDecimal totalFees,
+                              BigDecimal maxDrawdownPercent, BigDecimal profitFactor) {}
+
+    public java.util.Optional<RunEvidence> evidence(UUID id) {
+        return client.sql("""
+            SELECT id, strategy_code, strategy_version, evaluation_engine, interval, from_date, to_date,
+                   data_source, square_off_time, certification_status,
+                   certification_reasons::text AS certification_reasons, coverage::text AS coverage,
+                   trade_count, net_pnl, total_fees, max_drawdown_percent, profit_factor
+              FROM paper_backtest_run
+             WHERE id = :id
+            """)
+            .param("id", id)
+            .query((rs, row) -> new RunEvidence(
+                rs.getObject("id", UUID.class), rs.getString("strategy_code"),
+                rs.getString("strategy_version"), rs.getString("evaluation_engine"),
+                rs.getString("interval"), rs.getDate("from_date").toLocalDate(),
+                rs.getDate("to_date").toLocalDate(), rs.getString("data_source"),
+                rs.getString("square_off_time"), rs.getString("certification_status"),
+                rs.getString("certification_reasons"), rs.getString("coverage"),
+                rs.getInt("trade_count"), rs.getBigDecimal("net_pnl"), rs.getBigDecimal("total_fees"),
+                rs.getBigDecimal("max_drawdown_percent"), rs.getBigDecimal("profit_factor")))
+            .optional();
+    }
+
     public BacktestRunSummary requireRun(UUID id) {
         return client.sql("SELECT * FROM paper_backtest_run WHERE id = :id")
             .param("id", id)

@@ -48,6 +48,7 @@ public class PaperBacktestService {
     private final ScannerBacktestCatalog scanners;
     private final StrategyBacktestEngine strategyEngine;
     private final LocalTime squareOffTime;
+    private final OwnerPrivateCandleDataset ownerDataset;
 
     @Autowired
     public PaperBacktestService(
@@ -66,11 +67,12 @@ public class PaperBacktestService {
         @Value("${app.strategy.stop-buffer-percent:0.5}") BigDecimal stopBufferPercent,
         ScannerBacktestCatalog scanners,
         StrategyBacktestEngine strategyEngine,
-        @Value("${app.backtest.square-off-time:15:15}") String squareOffTime
+        @Value("${app.backtest.square-off-time:15:15}") String squareOffTime,
+        OwnerPrivateCandleDataset ownerDataset
     ) {
         this(instruments, marketData, quality, backtests, analyticsRepository, engine, risk, audit, clock,
                 fastPeriod, slowPeriod, targetRiskReward, stopBufferPercent, false,
-                scanners, strategyEngine, LocalTime.parse(squareOffTime));
+                scanners, strategyEngine, LocalTime.parse(squareOffTime), ownerDataset);
     }
 
     /** Unit-fixture constructor: production always injects the market-data quality gate. */
@@ -79,14 +81,15 @@ public class PaperBacktestService {
         Clock clock, int fastPeriod, int slowPeriod, BigDecimal targetRiskReward, BigDecimal stopBufferPercent) {
         this(instruments, marketData, null, backtests, null, engine, risk, audit, clock,
                 fastPeriod, slowPeriod, targetRiskReward, stopBufferPercent, true,
-                null, null, LocalTime.of(15, 15));
+                null, null, LocalTime.of(15, 15), null);
     }
 
     private PaperBacktestService(InstrumentMasterService instruments, MarketDataRepository marketData,
         MarketDataQualityService quality, BacktestRepository backtests, BacktestAnalyticsRepository analyticsRepository,
         SmaBacktestEngine engine, RiskProperties risk, AuditService audit, Clock clock, int fastPeriod, int slowPeriod,
         BigDecimal targetRiskReward, BigDecimal stopBufferPercent, boolean fixtureBypass,
-        ScannerBacktestCatalog scanners, StrategyBacktestEngine strategyEngine, LocalTime squareOffTime) {
+        ScannerBacktestCatalog scanners, StrategyBacktestEngine strategyEngine, LocalTime squareOffTime,
+        OwnerPrivateCandleDataset ownerDataset) {
         this.instruments = instruments;
         this.marketData = marketData;
         this.quality = quality;
@@ -109,6 +112,7 @@ public class PaperBacktestService {
         this.strategyEngine = strategyEngine;
         if (squareOffTime == null) throw new IllegalArgumentException("square-off time is required");
         this.squareOffTime = squareOffTime;
+        this.ownerDataset = ownerDataset;
     }
 
     /**
@@ -152,7 +156,10 @@ public class PaperBacktestService {
         LocalDate to = request.toDate();
         Instant fromInclusive = from.atStartOfDay(MARKET_ZONE).toInstant();
         Instant toExclusive = to.plusDays(1).atStartOfDay(MARKET_ZONE).toInstant();
-        List<MarketCandle> candles = marketData.backtestCandles(
+        boolean owner = OwnerPrivateCandleDataset.isOwnerDataset(request.dataset());
+        OwnerPrivateCandleDataset.Loaded ownerLoaded = owner
+            ? requireOwnerDataset().load(instrument, request.interval(), from, to) : null;
+        List<MarketCandle> candles = owner ? ownerLoaded.candles() : marketData.backtestCandles(
             instrument.id(), request.interval().name(), fromInclusive, toExclusive, MAX_CANDLES + 1);
         if (candles.size() > MAX_CANDLES) {
             throw new BacktestException("TOO_MANY_CANDLES",
@@ -167,7 +174,7 @@ public class PaperBacktestService {
             throw new BacktestException("INVALID_CANDLE_SERIES",
                 "Stored candles failed structural validation: " + structural.reason());
         }
-        if (quality != null && !quality.eligibleForResearch(quality.evaluate(instrument.id(), request.interval(), fromInclusive, toExclusive))) {
+        if (!owner && quality != null && !quality.eligibleForResearch(quality.evaluate(instrument.id(), request.interval(), fromInclusive, toExclusive))) {
             throw new BacktestException("DATA_QUALITY_NOT_ELIGIBLE",
                 "Stored candles failed the market-data quality gate for this backtest window");
         }
@@ -193,6 +200,7 @@ public class PaperBacktestService {
             result.maxDrawdownPercent(), result.profitFactor(), now);
         backtests.save(summary, result.trades());
 
+        String dataSourceLabel = owner ? OwnerPrivateCandleDataset.SOURCE_OWNER_PRIVATE : "MARKET_CANDLE";
         int sessions = (int) candles.stream()
             .map(c -> c.candleTime().atZone(MARKET_ZONE).toLocalDate()).distinct().count();
         List<String> reasons = new java.util.ArrayList<>();
@@ -206,7 +214,7 @@ public class PaperBacktestService {
             + ",\"lastCandle\":\"" + candles.getLast().candleTime() + "\""
             + ",\"minimumSessionsForCertification\":" + CERTIFICATION_MIN_SESSIONS + "}";
         backtests.recordStrategyEvidence(summary.id(), code, STRATEGY_ENGINE, squareOffTime.toString(),
-            "MARKET_CANDLE", certification,
+            dataSourceLabel, certification,
             "[" + reasons.stream().map(r -> "\"" + r + "\"").collect(java.util.stream.Collectors.joining(",")) + "]",
             coverageJson);
 
@@ -231,6 +239,45 @@ public class PaperBacktestService {
         return new PaperBacktestDetail(summary, result.trades());
     }
 
+    private OwnerPrivateCandleDataset requireOwnerDataset() {
+        if (ownerDataset == null) {
+            throw new BacktestException("DATASET_NOT_AUTHORIZED",
+                "The owner-private dataset is not available in this deployment");
+        }
+        return ownerDataset;
+    }
+
+    private static int sessionsOf(List<MarketCandle> candles) {
+        return (int) candles.stream().map(c -> c.candleTime().atZone(MARKET_ZONE).toLocalDate()).distinct().count();
+    }
+
+    /** Owner-dataset evidence: explicit coverage, provenance and the same certification gate as every run. */
+    private void recordOwnerEvidence(UUID runId, String code, String engine, String squareOffTime,
+                                     OwnerPrivateCandleDataset.Coverage coverage, int sessions) {
+        String certification = sessions < CERTIFICATION_MIN_SESSIONS
+            ? "PRELIMINARY_INSUFFICIENT_COVERAGE" : "NOT_CERTIFIED";
+        List<String> reasons = new java.util.ArrayList<>();
+        if (sessions < CERTIFICATION_MIN_SESSIONS) reasons.add("COVERAGE_BELOW_MINIMUM_SESSIONS");
+        reasons.add("OUT_OF_SAMPLE_NOT_EVALUATED");
+        reasons.add("WALK_FORWARD_NOT_EVALUATED");
+        String coverageJson = "{\"dataset\":\"" + OwnerPrivateCandleDataset.DATASET_OWNER_PRIVATE + "\""
+            + ",\"sessions\":" + sessions
+            + ",\"sessionsExpected\":" + coverage.sessionsExpected()
+            + ",\"sessionsComplete\":" + coverage.sessionsComplete()
+            + ",\"expectedSlots\":" + coverage.expectedSlots()
+            + ",\"candles\":" + coverage.presentCandles()
+            + ",\"missingSlots\":" + coverage.missingSlots()
+            + ",\"unexpectedCandles\":" + coverage.unexpectedCandles()
+            + ",\"zeroVolumeCandles\":" + coverage.zeroVolumeCandles()
+            + ",\"firstCandle\":\"" + coverage.firstCandle() + "\""
+            + ",\"lastCandle\":\"" + coverage.lastCandle() + "\""
+            + ",\"minimumSessionsForCertification\":" + CERTIFICATION_MIN_SESSIONS + "}";
+        backtests.recordStrategyEvidence(runId, code, engine, squareOffTime,
+            OwnerPrivateCandleDataset.SOURCE_OWNER_PRIVATE, certification,
+            "[" + reasons.stream().map(r -> "\"" + r + "\"").collect(java.util.stream.Collectors.joining(",")) + "]",
+            coverageJson);
+    }
+
     private PaperBacktestDetail runSma(PaperBacktestRequest request) {
         Instrument instrument;
         try {
@@ -243,7 +290,10 @@ public class PaperBacktestService {
         LocalDate to = request.toDate();
         Instant fromInclusive = from.atStartOfDay(MARKET_ZONE).toInstant();
         Instant toExclusive = to.plusDays(1).atStartOfDay(MARKET_ZONE).toInstant();
-        List<MarketCandle> candles = marketData.backtestCandles(
+        boolean owner = OwnerPrivateCandleDataset.isOwnerDataset(request.dataset());
+        OwnerPrivateCandleDataset.Loaded ownerLoaded = owner
+            ? requireOwnerDataset().load(instrument, request.interval(), from, to) : null;
+        List<MarketCandle> candles = owner ? ownerLoaded.candles() : marketData.backtestCandles(
             instrument.id(), request.interval().name(), fromInclusive, toExclusive, MAX_CANDLES + 1);
         if (candles.size() > MAX_CANDLES) {
             throw new BacktestException("TOO_MANY_CANDLES",
@@ -258,7 +308,7 @@ public class PaperBacktestService {
             throw new BacktestException("INVALID_CANDLE_SERIES",
                 "Stored candles failed structural validation: " + structural.reason());
         }
-        if (quality != null && !quality.eligibleForResearch(quality.evaluate(instrument.id(), request.interval(), fromInclusive, toExclusive))) {
+        if (!owner && quality != null && !quality.eligibleForResearch(quality.evaluate(instrument.id(), request.interval(), fromInclusive, toExclusive))) {
             throw new BacktestException("DATA_QUALITY_NOT_ELIGIBLE",
                 "Stored candles failed the market-data quality gate for this backtest window");
         }
@@ -281,6 +331,10 @@ public class PaperBacktestService {
             result.maxDrawdownPercent(), result.profitFactor(), now);
 
         backtests.save(summary, result.trades());
+        if (owner) {
+            recordOwnerEvidence(summary.id(), SmaBacktestEngine.STRATEGY_VERSION, "SMA_BACKTEST_ENGINE", null,
+                ownerLoaded.coverage(), sessionsOf(candles));
+        }
         if (analyticsRepository != null) {
             BacktestMetricsCalculator.Calculated calculated = BacktestMetricsCalculator.calculate(candles, result.trades(), capital);
             analyticsRepository.save(summary.id(), calculated.analytics(), calculated.equityPoints());
@@ -298,6 +352,10 @@ public class PaperBacktestService {
             "maxDrawdownPercent", result.maxDrawdownPercent()
         ));
         return new PaperBacktestDetail(summary, result.trades());
+    }
+
+    public java.util.Optional<BacktestRepository.RunEvidence> evidence(UUID id) {
+        return backtests.evidence(id);
     }
 
     public PaperBacktestDetail get(UUID id) {
@@ -335,6 +393,10 @@ public class PaperBacktestService {
         if (request.strategyCode() != null && !request.strategyCode().isBlank()
                 && !request.strategyCode().trim().matches("[A-Z][A-Z0-9_]{1,63}")) {
             throw new BacktestException("INVALID_STRATEGY_CODE", "Strategy code must be an uppercase registry code");
+        }
+        if (!OwnerPrivateCandleDataset.isKnownDataset(request.dataset())) {
+            throw new BacktestException("INVALID_DATASET",
+                "Dataset must be MARKET_CANDLE or OWNER_PRIVATE_BROKER");
         }
         if (request.initialCapital() != null
                 && (request.initialCapital().compareTo(new BigDecimal("10000")) < 0

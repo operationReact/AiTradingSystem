@@ -2,6 +2,7 @@ package in.aitradingsystem.api;
 
 import in.aitradingsystem.backtest.BacktestApiService;
 import in.aitradingsystem.backtest.BacktestException;
+import in.aitradingsystem.backtest.BacktestRepository;
 import in.aitradingsystem.backtest.BacktestRunSummary;
 import in.aitradingsystem.backtest.BacktestValidationSummary;
 import in.aitradingsystem.backtest.PaperBacktestDetail;
@@ -62,6 +63,13 @@ public class PaperBacktestController {
     @PostMapping
     public PaperBacktestDetail run(@Valid @RequestBody PaperBacktestRequest request) {
         return observed(request.instrumentId(), () -> backtests.run(request));
+    }
+
+    /** Persisted strategy, data-source, coverage and certification evidence for one run. */
+    @GetMapping("/{id}/evidence")
+    public BacktestRepository.RunEvidence evidence(@PathVariable UUID id) {
+        return backtests.evidence(id).orElseThrow(() -> new org.springframework.web.server.ResponseStatusException(
+            org.springframework.http.HttpStatus.NOT_FOUND, "Backtest run not found"));
     }
 
     @GetMapping("/{id}")
