@@ -128,7 +128,7 @@ class LiveEquityOperatorApiIT extends AbstractPostgresIT {
     void acknowledgedOrderWithABrokerIdCannotBeReleasedByOperator() {
         UUID owner = customer();
         UUID room = liveAngelRoom(owner);
-        UUID order = seedOrder(owner, room, "ACKNOWLEDGED", "AO-LIVE-1");
+        UUID order = seedOrder(owner, room, "ACKNOWLEDGED", "AO-" + UUID.randomUUID().toString().substring(0, 12));
 
         assertThatThrownBy(() -> operator.resolveNotPlaced(order, "ops-ticket-402", "evidence"))
             .isInstanceOf(ResponseStatusException.class)

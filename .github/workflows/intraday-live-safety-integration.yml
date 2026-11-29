@@ -4,12 +4,14 @@ on:
   pull_request:
     branches:
       - dev
+      - main
     paths:
       - "backend/**"
       - ".github/workflows/intraday-live-safety-integration.yml"
   push:
     branches:
       - work/intraday-live-readiness-20261126
+      - release/intraday-live-equity-20261129
     paths:
       - "backend/**"
       - ".github/workflows/intraday-live-safety-integration.yml"

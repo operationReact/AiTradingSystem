@@ -98,7 +98,8 @@ class CustomerLiveEquityReconciliationIT extends AbstractPostgresIT {
         UUID orderId = seedReconcilableOrder(owner, room, tag);
         var seen = orders.loadForReconcile(owner, room, orderId);
         // Another writer records a newer state after the snapshot but before apply.
-        jdbc.sql("UPDATE customer_live_equity_order SET state='ACKNOWLEDGED', broker_order_id='UPCHG1' WHERE id=:id")
+        jdbc.sql("UPDATE customer_live_equity_order SET state='ACKNOWLEDGED', broker_order_id=:bid WHERE id=:id")
+            .param("bid", "UPCHG" + UUID.randomUUID().toString().substring(0, 8))
             .param("id", orderId).update();
         var resolution = LiveEquityReconciler.reconcile(new LiveEquityReconciler.Expected(
             "UPSTOX", tag, "NSE", "RELIANCE", "BUY", 10, new BigDecimal("100.00"), null),

@@ -2,7 +2,7 @@ name: Flutter client foundation and first slice
 
 on:
   pull_request:
-    branches: [dev]
+    branches: [dev, main]
     paths:
       - 'apps/trading_client/**'
       - '.github/workflows/flutter-client.yml'
