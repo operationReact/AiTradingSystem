@@ -51,6 +51,7 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
   String? _pendingKey;
   Map<String, dynamic>? _preview;
   String? _quoteStatus;
+  CustomerCandle? _storedBar;
 
   @override
   void initState() {
@@ -101,6 +102,7 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
       _stock = chosen;
       _quote = null;
       _quoteStatus = null;
+      _storedBar = null;
       _limit.clear();
       _invalidate();
     });
@@ -111,7 +113,7 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
   Future<void> _verifyQuote() async {
     final stock = _stock;
     if (stock == null || _busy) return;
-    setState(() { _busy = true; _quote = null; _quoteStatus = null; _error = null; _preview = null; });
+    setState(() { _busy = true; _quote = null; _quoteStatus = null; _storedBar = null; _error = null; _preview = null; });
     try {
       final value = await widget.market.liveQuote(stock.id);
       if (!mounted || _stock?.id != stock.id) return;
@@ -123,6 +125,7 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
           value.ltp == null || value.exchangeAt == null ||
           !value.ltp!.isFinite || value.ltp! <= 0) {
         setState(() => _quoteStatus = value.status);
+        await _loadStoredBar(stock);
         return;
       }
       setState(() {
@@ -135,10 +138,30 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
         }
       });
     } catch (_) {
-      if (mounted) { setState(() =>
-        _quoteStatus = 'UNAVAILABLE'); }
+      if (mounted && _stock?.id == stock.id) {
+        setState(() => _quoteStatus = 'UNAVAILABLE');
+        await _loadStoredBar(stock);
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _loadStoredBar(InstrumentRecord stock) async {
+    // Historical data is for display only: never populate _quote, the limit
+    // field, or the live-order eligibility from a candle close.
+    final now = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+    String date(DateTime value) => value.toIso8601String().substring(0, 10);
+    try {
+      final page = await widget.market.candles(
+        instrumentId: stock.id, interval: 'FIVE_MINUTE',
+        fromDate: date(now.subtract(const Duration(days: 7))), toDate: date(now));
+      if (!mounted || _stock?.id != stock.id ||
+          page.instrumentId != stock.id || page.interval != 'FIVE_MINUTE') return;
+      final bars = [...page.items]..sort((a, b) => a.candleTime.compareTo(b.candleTime));
+      if (bars.isNotEmpty) setState(() => _storedBar = bars.last);
+    } catch (_) {
+      // An empty or unauthorized archive must never produce a price.
     }
   }
 
@@ -532,6 +555,12 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
                 : _quote!.status == 'LIVE'
                   ? 'LIVE · ₹${_quote!.ltp}'
                   : 'LAST RECORDED · ₹${_quote!.ltp}'),
+              if (_quote == null && _storedBar != null) ...[
+                _TicketValue('Last stored 5m close', _money(_storedBar!.close)),
+                _TicketValue('Stored bar time (IST)',
+                  _storedBar!.candleTime.toUtc().add(const Duration(hours: 5, minutes: 30))
+                    .toIso8601String().substring(0, 16).replaceFirst('T', ' ')),
+              ],
               if (_quote?.exchangeAt != null)
                 _TicketValue('Quote time (IST)',
                   _quote!.exchangeAt!.toUtc().add(const Duration(hours: 5, minutes: 30))
