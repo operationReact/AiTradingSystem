@@ -350,6 +350,26 @@ public class InstrumentMasterRepository {
         return rows.size() == 1 ? java.util.Optional.of(rows.get(0)) : java.util.Optional.empty();
     }
 
+    /**
+     * Active NSE cash-equity rows whose canonical trading symbol is {@code baseSymbol-EQ}. Returns at
+     * most {@code limit} rows so callers can distinguish none, one and several without picking a row.
+     */
+    public List<Instrument> findActiveNseCashEquitiesByBaseSymbol(String baseSymbol, int limit) {
+        return jdbc.query("""
+                SELECT i.instrument_id, i.exchange_segment, i.exchange, i.symbol_token, i.trading_symbol,
+                       i.instrument_name, i.instrument_type, i.expiry, i.strike, i.lot_size, i.tick_size,
+                       i.catalogue_version
+                  FROM instrument_master i
+                  JOIN instrument_catalogue_state s
+                    ON s.singleton_id = 1 AND s.active_version = i.catalogue_version
+                 WHERE i.exchange_segment = 'NSE_CM' AND i.exchange = 'NSE'
+                   AND i.trading_symbol = ? AND i.active = TRUE
+                   AND i.expiry IS NULL
+                 ORDER BY i.instrument_id
+                 LIMIT ?
+                """, instrumentMapper, baseSymbol + "-EQ", limit);
+    }
+
     public CatalogueSummary catalogueSummary() {
         return jdbc.query("""
                 SELECT s.active_version, s.activated_at,

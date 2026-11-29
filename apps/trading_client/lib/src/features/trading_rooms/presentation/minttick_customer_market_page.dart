@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 
 import '../../../data/instrument_repository.dart';
 import '../../market_intelligence/data/market_news_repository.dart';
+import '../../mintick_mind/data/mind_news_article_repository.dart';
+import '../../mintick_mind/data/mind_news_decision_repository.dart';
 import '../../market_intelligence/data/market_event_repository.dart';
 import '../../market_intelligence/data/market_event_detail_repository.dart';
 import '../../market_intelligence/presentation/market_intelligence_page.dart';
@@ -43,10 +45,13 @@ class MintTickCustomerMarketPage extends StatefulWidget {
     required this.repository, this.onConnectBroker,
     this.rooms, this.fnoDiscovery, this.onOpenFnoRoom,
     this.onCreateFnoRoom, this.marketNewsRepository,
-    this.marketEventRepository, this.marketEventDetailRepository, super.key,
+    this.marketEventRepository, this.marketEventDetailRepository,
+    this.mindNewsArticleRepository, this.mindNewsDecisionRepository, super.key,
   });
   final CustomerMarketRepository repository;
   final MarketNewsRepository? marketNewsRepository;
+  final MindNewsArticleRepository? mindNewsArticleRepository;
+  final MindNewsDecisionRepository? mindNewsDecisionRepository;
   final MarketEventRepository? marketEventRepository;
   final MarketEventDetailRepository? marketEventDetailRepository;
   final VoidCallback? onConnectBroker;
@@ -203,6 +208,8 @@ class _MintTickCustomerMarketPageState extends State<MintTickCustomerMarketPage>
       builder: (_) => MarketIntelligencePage(
         repository: repository, eventRepository: widget.marketEventRepository,
         eventDetailRepository: widget.marketEventDetailRepository,
+        newsArticleRepository: widget.mindNewsArticleRepository,
+        newsDecisionRepository: widget.mindNewsDecisionRepository,
       ),
     ));
   }

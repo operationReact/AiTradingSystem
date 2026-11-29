@@ -6,6 +6,9 @@ import 'package:url_launcher/url_launcher.dart';
 import '../data/market_news_repository.dart';
 import '../data/market_event_repository.dart';
 import '../data/market_event_detail_repository.dart';
+import '../../mintick_mind/data/mind_news_article_repository.dart';
+import '../../mintick_mind/data/mind_news_decision_repository.dart';
+import '../../mintick_mind/presentation/mind_article_assessment_page.dart';
 import 'market_event_timeline_page.dart';
 
 /// Read-only, source-attributed news surface. This view deliberately does not
@@ -13,13 +16,15 @@ import 'market_event_timeline_page.dart';
 class MarketIntelligencePage extends StatefulWidget {
   const MarketIntelligencePage({
     required this.repository, this.eventRepository, this.eventDetailRepository,
-    this.initialSymbol, super.key,
+    this.initialSymbol, this.newsArticleRepository, this.newsDecisionRepository, super.key,
   });
 
   final MarketNewsRepository repository;
   final MarketEventRepository? eventRepository;
   final MarketEventDetailRepository? eventDetailRepository;
   final String? initialSymbol;
+  final MindNewsArticleRepository? newsArticleRepository;
+  final MindNewsDecisionRepository? newsDecisionRepository;
 
   @override
   State<MarketIntelligencePage> createState() => _MarketIntelligencePageState();
@@ -342,6 +347,26 @@ class _MarketIntelligencePageState extends State<MarketIntelligencePage> {
                   const SizedBox(height: 12),
                   Text('Observed by MintTick · ${_ist(article.ingestedAt)}',
                     style: Theme.of(sheetContext).textTheme.labelSmall),
+                  if (article.analysisStatus == 'ANALYZED' &&
+                      widget.newsArticleRepository != null &&
+                      widget.newsDecisionRepository != null) ...[
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      key: ValueKey('market-news-ask-mind-${article.id}'),
+                      onPressed: () {
+                        Navigator.of(sheetContext).pop();
+                        Navigator.of(context).push(MaterialPageRoute<void>(
+                          builder: (_) => MindArticleAssessmentPage(
+                            articleId: article.id,
+                            resolutionRepository: widget.newsArticleRepository!,
+                            decisionRepository: widget.newsDecisionRepository!,
+                          ),
+                        ));
+                      },
+                      icon: const Icon(Icons.psychology_alt_outlined, size: 17),
+                      label: const Text('Ask Mind about affected stocks'),
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   TextButton.icon(
                     onPressed: () => unawaited(_openOriginal(article.url)),

@@ -2,6 +2,27 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:trading_client/src/features/market_intelligence/data/market_news_repository.dart';
 import 'package:trading_client/src/features/market_intelligence/presentation/market_intelligence_page.dart';
+import 'package:trading_client/src/features/mintick_mind/data/mind_news_article_repository.dart';
+import 'package:trading_client/src/features/mintick_mind/data/mind_news_decision_repository.dart';
+
+class _UnavailableArticleResolution implements MindNewsArticleRepository {
+  String? requestedArticleId;
+
+  @override
+  Future<MindNewsArticleResolution> resolutionFor({required String articleId}) async {
+    requestedArticleId = articleId;
+    throw StateError('Fixture resolution unavailable');
+  }
+}
+
+class _UnusedMindDecision implements MindNewsDecisionRepository {
+  @override
+  Future<MindNewsDecision> decisionFor({
+    required int instrumentId,
+    required DateTime asOf,
+    int? strategyDirection,
+  }) async => throw StateError('No decision expected');
+}
 
 class _FixtureNews implements MarketNewsRepository {
   _FixtureNews({this.fail = false, this.empty = false});
@@ -15,6 +36,17 @@ class _FixtureNews implements MarketNewsRepository {
   Future<List<MarketNewsSource>> sources() async => const [];
 
   @override
+  Future<NewsDrivenMindScan> runNewsDrivenScan({String interval = 'FIVE_MINUTE', int limit = 100}) async =>
+      const NewsDrivenMindScan(id: '00000000-0000-4000-8000-000000000001',
+          status: 'SUCCEEDED', scannedCount: 1, candidateCount: 0);
+
+  @override
+  Future<List<NewsDrivenMindCandidate>> newsDrivenCandidates(String runId) async => const [];
+
+  @override
+  Future<List<NewsDrivenMindDecision>> newsDrivenDecisions(String runId) async => const [];
+
+  @override
   Future<MarketNewsPage> articles({required int page, int size = 20, String? symbol}) async {
     calls++;
     lastSymbol = symbol;
@@ -23,7 +55,7 @@ class _FixtureNews implements MarketNewsRepository {
       page: page, size: size, totalItems: empty ? 0 : 1,
       items: empty ? const [] : [
         MarketNewsArticle(
-          id: 'fixture-1',
+          id: '11111111-1111-4111-8111-111111111111',
           title: 'Synthetic corporate filing headline',
           source: 'TEST PUBLISHER',
           url: 'https://example.test/fictional-announcement',
@@ -81,6 +113,27 @@ void main() {
     expect(find.text('MintTick Mind · stock impact assessment'), findsOneWidget);
     expect(find.textContaining('Affected symbols: TCS'), findsOneWidget);
     expect(find.textContaining('not a price or return forecast'), findsOneWidget);
+  });
+
+  testWidgets('market intelligence article hands off to Mind assessment when wired', (tester) async {
+    final resolver = _UnavailableArticleResolution();
+    await tester.pumpWidget(MaterialApp(
+      home: MarketIntelligencePage(
+        repository: _FixtureNews(),
+        newsArticleRepository: resolver,
+        newsDecisionRepository: _UnusedMindDecision(),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Synthetic corporate filing headline'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('market-news-ask-mind-11111111-1111-4111-8111-111111111111')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Mind assessment'), findsOneWidget);
+    expect(find.textContaining('cannot be assessed right now'), findsOneWidget);
+    expect(resolver.requestedArticleId, '11111111-1111-4111-8111-111111111111');
   });
 
   testWidgets('empty collection is distinct from unavailable source', (tester) async {
