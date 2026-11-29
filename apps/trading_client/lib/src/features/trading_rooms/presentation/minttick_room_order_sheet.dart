@@ -245,7 +245,7 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
       case 'REGISTERED_STATIC_IP_NOT_VERIFIED':
         return 'Broker registered IP is not verified';
       case 'INSUFFICIENT_BROKER_AVAILABLE_FUNDS':
-        return 'Insufficient broker cash for this order';
+        return 'Insufficient broker funds for this order';
       case 'BROKER_AVAILABLE_FUNDS_NOT_VERIFIED':
         return 'Available broker funds could not be verified';
       case 'ROOM_BROKER_ASSIGNMENT_NOT_CONFIGURED':
@@ -528,7 +528,8 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
                 )),
               ]),
               _TicketValue('Price source', _quote == null
-                ? 'Unavailable' : _quote!.status == 'LIVE'
+                ? (_quoteStatus ?? (_busy ? 'Checking' : 'Unavailable')).replaceAll('_', ' ')
+                : _quote!.status == 'LIVE'
                   ? 'LIVE · ₹${_quote!.ltp}'
                   : 'LAST RECORDED · ₹${_quote!.ltp}'),
               if (_quote?.exchangeAt != null)
@@ -547,7 +548,7 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
                 _TicketValue('Available virtual cash',
                   _money(widget.wallet == null ? null : widget.wallet!.availableCashPaise / 100))
               else ...[
-                _TicketValue('Available broker cash',
+                _TicketValue('Available broker funds',
                   _preview?['brokerCashVerified'] == true
                     ? _money(_preview?['availableBrokerFunds']) : 'Not verified'),
                 _TicketValue('Margin / charges', 'Not quoted'),
