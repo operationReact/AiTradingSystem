@@ -37,6 +37,7 @@ import org.springframework.stereotype.Component;
 public final class OwnerPrivateCandleDataset {
     public static final String DATASET_MARKET = "MARKET_CANDLE";
     public static final String DATASET_OWNER_PRIVATE = "OWNER_PRIVATE_BROKER";
+    public static final String DATASET_CONTINUOUS_RESEARCH = "OWNER_PRIVATE_CONTINUOUS_RESEARCH";
     public static final String SOURCE_OWNER_PRIVATE = "ANGEL_ONE_OWNER_PRIVATE";
     private static final Set<HistoricalCandleInterval> AVAILABLE_INTERVALS =
         EnumSet.of(HistoricalCandleInterval.FIVE_MINUTE, HistoricalCandleInterval.ONE_HOUR);
@@ -55,7 +56,9 @@ public final class OwnerPrivateCandleDataset {
         Instant firstCandle,
         Instant lastCandle) {}
 
-    public record Loaded(List<MarketCandle> candles, Coverage coverage) {}
+    public record Loaded(List<MarketCandle> candles, Coverage coverage, int excludedClosingBars) {
+        public Loaded(List<MarketCandle> candles, Coverage coverage) { this(candles, coverage, 0); }
+    }
 
     private final JdbcClient jdbc;
     private final MarketSessionCalendar calendar;
@@ -70,11 +73,15 @@ public final class OwnerPrivateCandleDataset {
 
     /** True when the request names the owner-private dataset. Blank or market means the shared store. */
     public static boolean isOwnerDataset(String dataset) {
-        return DATASET_OWNER_PRIVATE.equals(dataset);
+        return DATASET_OWNER_PRIVATE.equals(dataset) || isContinuousResearch(dataset);
+    }
+
+    public static boolean isContinuousResearch(String dataset) {
+        return DATASET_CONTINUOUS_RESEARCH.equals(dataset);
     }
 
     public static boolean isKnownDataset(String dataset) {
-        return dataset == null || dataset.isBlank() || DATASET_MARKET.equals(dataset) || DATASET_OWNER_PRIVATE.equals(dataset);
+        return dataset == null || dataset.isBlank() || DATASET_MARKET.equals(dataset) || isOwnerDataset(dataset);
     }
 
     public boolean bound() {
@@ -89,6 +96,11 @@ public final class OwnerPrivateCandleDataset {
      *                           DATA_COVERAGE_INCOMPLETE when any expected slot is missing or any candle is unexpected
      */
     public Loaded load(Instrument instrument, HistoricalCandleInterval interval, LocalDate from, LocalDate to) {
+        return load(instrument,interval,from,to,false);
+    }
+
+    public Loaded load(Instrument instrument, HistoricalCandleInterval interval, LocalDate from, LocalDate to,
+                       boolean continuousResearch) {
         if (!bound()) {
             throw new BacktestException("DATASET_NOT_AUTHORIZED",
                 "The owner-private dataset is not available: no owner binding is configured");
@@ -102,6 +114,12 @@ public final class OwnerPrivateCandleDataset {
                 "The owner-private dataset is available for NSE instruments only");
         }
 
+        if (continuousResearch && (interval != HistoricalCandleInterval.FIVE_MINUTE
+                || !in.aitradingsystem.marketdata.CashContinuousSessionPolicy.earlierAuctionRegime(from)
+                || !in.aitradingsystem.marketdata.CashContinuousSessionPolicy.earlierAuctionRegime(to))) {
+            throw new BacktestException("CONTINUOUS_RESEARCH_WINDOW_UNSUPPORTED",
+                "The restricted research dataset supports five-minute data only during 2026-08-03 through 2026-12-06.");
+        }
         Instant fromInclusive = from.atStartOfDay(java.time.ZoneId.of("Asia/Kolkata")).toInstant();
         Instant toExclusive = to.plusDays(1).atStartOfDay(java.time.ZoneId.of("Asia/Kolkata")).toInstant();
         List<MarketCandle> candles = jdbc.sql("""
@@ -131,7 +149,16 @@ public final class OwnerPrivateCandleDataset {
                 rs.getTimestamp("fetched_at").toInstant()))
             .list();
 
-        Coverage coverage = coverage(candles, interval, from, to);
+        int excluded=0;
+        if (continuousResearch) {
+            List<MarketCandle> retained = new ArrayList<>();
+            for (var candle : candles) {
+                if (isExcludedClosingBar(candle)) excluded++;
+                else retained.add(candle);
+            }
+            candles=List.copyOf(retained);
+        }
+        Coverage coverage = coverage(candles, interval, from, to, continuousResearch);
         if (coverage.missingSlots() > 0 || coverage.unexpectedCandles() > 0 || coverage.zeroVolumeCandles() > 0
                 || coverage.sessionsExpected() == 0 || candles.isEmpty()) {
             throw new BacktestException("DATA_COVERAGE_INCOMPLETE",
@@ -142,15 +169,33 @@ public final class OwnerPrivateCandleDataset {
                 + ", zero-volume candles " + coverage.zeroVolumeCandles()
                 + ". No candles were synthesized or substituted.");
         }
-        return new Loaded(candles, coverage);
+        return new Loaded(candles, coverage, excluded);
     }
 
     Coverage coverage(List<MarketCandle> candles, HistoricalCandleInterval interval, LocalDate from, LocalDate to) {
+        return coverage(candles,interval,from,to,false);
+    }
+
+    private boolean isExcludedClosingBar(MarketCandle candle) {
+        var local=candle.candleTime().atZone(java.time.ZoneId.of("Asia/Kolkata"));
+        var time=local.toLocalTime();
+        return calendar.isTradingDay(local.toLocalDate())
+            && (time.equals(java.time.LocalTime.of(15,15))
+                || time.equals(java.time.LocalTime.of(15,20))
+                || time.equals(java.time.LocalTime.of(15,25)));
+    }
+
+    Coverage coverage(List<MarketCandle> candles, HistoricalCandleInterval interval, LocalDate from, LocalDate to,
+                      boolean continuousResearch) {
         Set<Instant> expected = new HashSet<>();
         List<LocalDate> sessions = new ArrayList<>();
         java.util.Map<LocalDate, Integer> expectedPerSession = new java.util.HashMap<>();
         for (LocalDate day = from; !day.isAfter(to); day = day.plusDays(1)) {
             List<ExpectedCandleSlot> slots = calendar.expectedSlots(day, interval);
+            if (continuousResearch) {
+                slots=slots.stream().filter(slot -> slot.timestamp().atZone(java.time.ZoneId.of("Asia/Kolkata"))
+                    .toLocalTime().isBefore(in.aitradingsystem.marketdata.CashContinuousSessionPolicy.COMMON_CAS_CLOSE)).toList();
+            }
             if (slots.isEmpty()) continue;
             sessions.add(day);
             expectedPerSession.put(day, slots.size());
