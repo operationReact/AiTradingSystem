@@ -218,7 +218,7 @@ def parse_smoke_counters(raw):
     found=re.findall(
         r"^FNO_BULK_SMOKE(?:_COUNTERS:|:[A-Z_]+;)"
         r"complete=(\d{1,5});total=(\d{1,5});"
-        r"rows=(\d{1,5});calls=(\d{1,3})$",raw,re.M)
+        r"rows=(\d{1,5});calls=(\d{1,5})$",raw,re.M)
     if len(found)!=1:
         return None
     try:
@@ -226,7 +226,7 @@ def parse_smoke_counters(raw):
     except ValueError:
         return None
     complete,total,rows,calls=values
-    if any(x>20000 for x in values[:3]) or calls>600:
+    if any(x>20000 for x in values[:3]) or calls>20000:
         return None
     return values
 
