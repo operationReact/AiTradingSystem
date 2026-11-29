@@ -635,7 +635,10 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> {
       },
       child: Scaffold(
       backgroundColor: MindPalette.background,
-      floatingActionButton: !wide && (widget.embeddedInProductShell || _route == 'overview')
+      // The product shell owns the phone-level More navigation. Keep the Mind
+      // screen switcher in its own header, but do not stack a second launcher
+      // over the bottom navigation when this workspace is embedded.
+      floatingActionButton: !wide && !widget.embeddedInProductShell && _route == 'overview'
         ? Padding(padding:EdgeInsets.only(bottom: widget.embeddedInProductShell ? 0 : 66),
             child:FloatingActionButton.small(
               tooltip:'All MintTick Mind screens',
@@ -804,7 +807,9 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> {
   Widget _surface(String heading, String subtitle, List<Widget> children, {String? backTo}) =>
     Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:1120),
       child:ListView(key:ValueKey('mind-screen-' + _route),
-        padding:const EdgeInsets.fromLTRB(14,16,14,30),
+        padding: _route == 'news-analyzer'
+            ? const EdgeInsets.fromLTRB(16, 10, 16, 20)
+            : const EdgeInsets.fromLTRB(14,16,14,30),
         children:[
           if (designReferenceRoutes.contains(_route)) Padding(
             padding:const EdgeInsets.only(bottom:10),
