@@ -63,7 +63,16 @@ public class IndianCashMarketCalendar implements MarketSessionCalendar {
         if (instant == null) return true;
         var s = session(instant.atZone(ZONE).toLocalDate());
         return s.tradingDay()
-            && !instant.isBefore(s.close().minusMinutes(15).toInstant());
+            && !instant.isBefore(ZonedDateTime.of(s.tradeDate(),
+                CashContinuousSessionPolicy.commonClose(s).minusMinutes(15),ZONE).toInstant());
+    }
+
+    /** Cash intraday execution must not enter the closing auction. */
+    public boolean cashContinuousSessionClosed(Instant instant) {
+        if (instant==null) return true;
+        var s=session(instant.atZone(ZONE).toLocalDate());
+        return !s.tradingDay() || !instant.isBefore(ZonedDateTime.of(s.tradeDate(),
+            CashContinuousSessionPolicy.commonClose(s),ZONE).toInstant());
     }
 
     @Override
