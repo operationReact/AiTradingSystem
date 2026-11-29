@@ -27,7 +27,10 @@ public class LambdaAngelOneMarketDataProvider implements MarketDataProvider {
 
     /** Stable reason codes the market-feed Lambda returns that the backend may report as-is. */
     static final java.util.Set<String> PASSTHROUGH_CODES = java.util.Set.of(
-            "PROVIDER_REJECTED", "PROVIDER_INVALID_RESPONSE", "INTERNAL_FAILURE", "PROVIDER_INVALID_REQUEST");
+            "PROVIDER_REJECTED", "PROVIDER_INVALID_RESPONSE", "INTERNAL_FAILURE", "PROVIDER_INVALID_REQUEST",
+            // Secret-free request/session codes the Lambda emits; collapsing them hid which layer failed.
+            "SESSION_EXPIRED", "INVALID_CANDLE_REQUEST", "INVALID_INSTRUMENT", "INVALID_REQUEST",
+            "DISALLOWED_OPERATION");
     private final LambdaClient lambda;
     private final ObjectMapper mapper;
     private final HistoricalCandleParser parser;
