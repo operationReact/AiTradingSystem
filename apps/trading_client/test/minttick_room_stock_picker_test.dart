@@ -67,8 +67,10 @@ class _FakeMarket extends Fake implements HttpCustomerMarketRepository {
   @override
   Future<CustomerLiveQuote> liveQuote(int instrumentId) async {
     final symbol = instrumentId == _sbin.id ? _sbin : _reliance;
-    if (noTick) return CustomerLiveQuote(instrumentId: instrumentId,
-      exchange: symbol.exchange, tradingSymbol: symbol.tradingSymbol, status: 'MARKET_CLOSED');
+    if (noTick) {
+      return CustomerLiveQuote(instrumentId: instrumentId,
+        exchange: symbol.exchange, tradingSymbol: symbol.tradingSymbol, status: 'MARKET_CLOSED');
+    }
     return CustomerLiveQuote(
       instrumentId: instrumentId, exchange: 'NSE',
       tradingSymbol: symbol.tradingSymbol,
