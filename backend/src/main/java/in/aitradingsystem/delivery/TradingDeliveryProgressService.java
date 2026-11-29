@@ -40,8 +40,9 @@ public class TradingDeliveryProgressService {
     public record Phase(String program, String phase, int total, long verified, long blocked) {}
     public record Program(String program, int total, long verified, long blocked, long inProgress,
         List<Phase> phases) {}
+    public record Observation(String program, String metric, long count, String source) {}
     public record Snapshot(String contractVersion, Instant generatedAt, List<Program> programs,
-        List<Ticket> tickets, boolean tradingAuthority) {}
+        List<Ticket> tickets, List<Observation> observations, boolean tradingAuthority) {}
 
     private record Definition(String id, String program, String phase, String title,
         String acceptance, String notionUrl, int version) {}
@@ -57,6 +58,31 @@ public class TradingDeliveryProgressService {
     @Transactional(readOnly=true, isolation=Isolation.REPEATABLE_READ)
     public Snapshot snapshot() {
         return readSnapshot();
+    }
+
+    /** Query the existing worker's committed checkpoints, not fabricated phase percentages.
+     * The owner subject has already been checked against the JWT by the customer controller.
+     * These observations never count as accepted tickets or strategy certification. */
+    @Transactional(readOnly=true, isolation=Isolation.REPEATABLE_READ)
+    public Snapshot ownerSnapshot(String subject) {
+        if(subject==null || subject.isBlank()) throw new IllegalArgumentException("Owner required");
+        var snapshot=readSnapshot();
+        var observations=jdbc.sql("""
+            SELECT status,count(*) FROM owner_private_intraday_history_window
+             WHERE owner_subject=:subject GROUP BY status
+            """).param("subject",subject).query((rs,n)->new Observation("INTRADAY",
+                "HISTORY_WINDOWS_"+rs.getString(1),rs.getLong(2),"OWNER_PRIVATE_HISTORY_CHECKPOINT")).list();
+        // Zero is an actual count after a successful owner-scoped query, not an error fallback.
+        Map<String,Observation> byMetric=new HashMap<>();
+        observations.forEach(o->byMetric.put(o.metric(),o));
+        List<Observation> normalized=new ArrayList<>();
+        for(String status:List.of("RUNNING","SUCCEEDED","INCOMPLETE","FAILED")) {
+            String metric="HISTORY_WINDOWS_"+status;
+            normalized.add(byMetric.getOrDefault(metric,new Observation("INTRADAY",metric,0,
+                "OWNER_PRIVATE_HISTORY_CHECKPOINT")));
+        }
+        return new Snapshot(snapshot.contractVersion(),snapshot.generatedAt(),snapshot.programs(),
+            snapshot.tickets(),List.copyOf(normalized),false);
     }
 
     private Snapshot readSnapshot() {
@@ -88,7 +114,7 @@ public class TradingDeliveryProgressService {
             programs.add(new Program(program,selected.size(),count(selected,"VERIFIED"),
                 count(selected,"BLOCKED"),count(selected,"IN_PROGRESS")+count(selected,"REVIEW"),phases));
         }
-        return new Snapshot("trading.delivery.v1",clock.instant(),List.copyOf(programs),List.copyOf(tickets),false);
+        return new Snapshot("trading.delivery.v1",clock.instant(),List.copyOf(programs),List.copyOf(tickets),List.of(),false);
     }
 
     private static long count(List<Ticket> rows,String state) {
@@ -150,7 +176,9 @@ public class TradingDeliveryProgressService {
             snap.tickets().forEach(t->index.put(t.id(),t));
             if(ticket.dependsOn().stream().anyMatch(id->!"VERIFIED".equals(index.get(id).status())))
                 throw conflict("Prerequisite acceptance required");
-            if(ticket.receipt()==null || !"REVIEW".equals(ticket.receipt().state()))
+            if(ticket.receipt()==null || !"REVIEW".equals(ticket.receipt().state()) ||
+                    ticket.receipt().definitionVersion()!=input.definitionVersion() ||
+                    !ticket.receipt().revision().equals(input.revision()))
                 throw conflict("Review evidence must precede acceptance");
         }
         return jdbc.sql("""
