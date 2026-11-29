@@ -26,11 +26,12 @@ public class CustomerTradingDeliveryProgressController {
         if(ownerSubject.isBlank() || !(authentication instanceof JwtAuthenticationToken jwt) ||
             !ownerSubject.equals(jwt.getToken().getSubject()) ||
             jwt.getToken().getIssuer()==null ||
-            jwt.getAuthorities().stream().noneMatch(a->"ROLE_CUSTOMER".equals(a.getAuthority())) ||
-            identities.find("cognito",jwt.getToken().getIssuer().toString(),jwt.getToken().getSubject())
-                .filter(a->"ACTIVE".equals(a.status())&&"CUSTOMER".equals(a.role())).isEmpty()) {
+            jwt.getAuthorities().stream().noneMatch(a->"ROLE_CUSTOMER".equals(a.getAuthority()))) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Owner access required");
         }
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.ownerSnapshot(ownerSubject));
+        var owner=identities.find("cognito",jwt.getToken().getIssuer().toString(),jwt.getToken().getSubject())
+            .filter(a->"ACTIVE".equals(a.status())&&"CUSTOMER".equals(a.role()))
+            .orElseThrow(()->new ResponseStatusException(HttpStatus.FORBIDDEN,"Owner access required"));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.ownerSnapshot(ownerSubject,owner.id()));
     }
 }
