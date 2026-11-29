@@ -123,9 +123,9 @@ public class TradingDeliveryObservationService {
             .param("subject",subject).update();
         for(Metric m:metrics) {
             jdbc.sql("""
-                INSERT INTO trading_delivery_observation(owner_subject,ticket_id,metric,source,state,metric_count,observed_at)
-                VALUES(:subject,:ticket,:metric,:source,:state,:count,:at)
-                """).param("subject",subject).param("ticket",m.ticket()).param("metric",m.metric())
+                INSERT INTO trading_delivery_observation(owner_subject,owner_id,ticket_id,metric,source,state,metric_count,observed_at)
+                VALUES(:subject,:owner,:ticket,:metric,:source,:state,:count,:at)
+                """).param("subject",subject).param("owner",owner).param("ticket",m.ticket()).param("metric",m.metric())
                 .param("source",m.source()).param("state",m.state())
                 .param("count",m.count(),java.sql.Types.BIGINT)
                 .param("at",java.sql.Timestamp.from(m.at())).update();
