@@ -116,21 +116,21 @@ Verified on `main` at `6a26f107c` (PAPER release of `b6159dd`), repository plus 
 The manifest's 232 entries include F&O, options and fundamentals; only the seven codes above are intraday equity.
 
 ### Per-strategy readiness matrix (code evidence)
-| Code | Evaluator | Historical replay / walk-forward | Out-of-sample | Backtest engine | PAPER cycle | Unit tests (refs) | Certified |
+| Code | Evaluator | Historical replay / walk-forward | Out-of-sample | Backtest engine | PAPER cycle | Test files referencing the code | Certified |
 |---|---|---|---|---|---|---|---|
-| SMA_TREND_VOLUME_V1 | SmaBacktestEngine | WalkForwardValidationService | PaperBacktestValidationService (code only) | yes | yes | SmaBacktestEngineTest (8) | no |
-| OPENING_RANGE_BREAKOUT_V1 | scanner class | MindOrbWalkForwardService, MindOpeningRangeReplayService | MindOrbOutOfSampleEvaluator | ScannerBacktestAdapter NOT wired | yes | 7 | no |
-| MA_RECLAIM_V1 | scanner class | MindMaWalkForwardService | MindMaWalkForwardEvaluator | ScannerBacktestAdapter NOT wired | yes | 17 | no |
-| VWAP_MOMENTUM_V1 | scanner class | none | none | NOT wired | yes | 1 | no |
-| VOLUME_BREAKOUT_V1 | scanner class | none | none | NOT wired | yes | 5 | no |
-| RSI_REVERSAL_V1 | scanner class | none | none | NOT wired | yes | 1 | no |
-| NEWS_IMPACT_V1 | news scanner | none | none | n/a | yes | 0 by code name | no |
+| SMA_TREND_VOLUME_V1 | SmaBacktestEngine | WalkForwardValidationService | PaperBacktestValidationService (code only) | yes | yes | 8 files (incl. SmaBacktestEngineTest) | no |
+| OPENING_RANGE_BREAKOUT_V1 | scanner class | MindOrbWalkForwardService, MindOpeningRangeReplayService | MindOrbOutOfSampleEvaluator | ScannerBacktestAdapter NOT wired | yes | 7 files | no |
+| MA_RECLAIM_V1 | scanner class | MindMaWalkForwardService | MindMaWalkForwardEvaluator | ScannerBacktestAdapter NOT wired | yes | 17 files | no |
+| VWAP_MOMENTUM_V1 | scanner class | none | none | NOT wired | yes | 1 file | no |
+| VOLUME_BREAKOUT_V1 | scanner class | none | none | NOT wired | yes | 5 files | no |
+| RSI_REVERSAL_V1 | scanner class | none | none | NOT wired | yes | 1 file | no |
+| NEWS_IMPACT_V1 | news scanner | none | none | n/a | yes | 0 files | no |
 
 ### Defects and gaps found
 - `ScannerBacktestAdapter` is never constructed in production code, so the five scanner strategies cannot run through the backtest engine. Gap: wiring is missing.
 - `PaperBacktestService` supports only `SmaBacktestEngine`.
 - VWAP_MOMENTUM_V1, VOLUME_BREAKOUT_V1, RSI_REVERSAL_V1 and NEWS_IMPACT_V1 have no historical replay, walk-forward or out-of-sample evaluator.
-- `NEWS_IMPACT_V1` has no test referencing the code by name.
+- No test file references `NEWS_IMPACT_V1` by name.
 
 ### Persisted evaluation evidence (production, read-only counts)
 | Table | Rows |
