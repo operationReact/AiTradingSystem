@@ -161,35 +161,36 @@ public final class OwnerPrivateCandleDataset {
         int unexpected = 0;
         int zeroVolume = 0;
         java.util.Map<LocalDate, Integer> presentPerSession = new java.util.HashMap<>();
-        java.util.Set<LocalDate> sessionsWithUnexpected = new java.util.HashSet<>();
+        java.util.Set<LocalDate> invalidSessions = new java.util.HashSet<>();
         for (MarketCandle candle : candles) {
-            present.add(candle.candleTime());
             LocalDate day = candle.candleTime().atZone(java.time.ZoneId.of("Asia/Kolkata")).toLocalDate();
-            if (!expected.contains(candle.candleTime())) {
+            boolean unique = present.add(candle.candleTime());
+            if (!expected.contains(candle.candleTime()) || !unique) {
                 unexpected++;
-                sessionsWithUnexpected.add(day);
+                invalidSessions.add(day);
             } else {
                 presentPerSession.merge(day, 1, Integer::sum);
             }
-            if (candle.volume() == 0) zeroVolume++;
+            if (candle.volume() <= 0) {
+                zeroVolume++;
+                invalidSessions.add(day);
+            }
         }
 
         int missing = 0;
+        int complete = 0;
         List<LocalDate> incomplete = new ArrayList<>();
         for (LocalDate day : sessions) {
             int have = presentPerSession.getOrDefault(day, 0);
             int want = expectedPerSession.get(day);
             int absent = want - have;
             missing += absent;
-            if (absent > 0 || sessionsWithUnexpected.contains(day)) {
+            if (absent > 0 || invalidSessions.contains(day)) {
                 if (incomplete.size() < MAX_LISTED_INCOMPLETE_SESSIONS) incomplete.add(day);
+            } else {
+                complete++;
             }
         }
-        // Candles on non-trading days are unexpected and are counted in `unexpected` above.
-        int complete = sessions.size() - (int) sessions.stream()
-            .filter(day -> presentPerSession.getOrDefault(day, 0) < expectedPerSession.get(day)
-                || sessionsWithUnexpected.contains(day)).count();
-
         return new Coverage(sessions.size(), complete, expected.size(), candles.size(), missing,
             unexpected, zeroVolume, List.copyOf(incomplete),
             candles.isEmpty() ? null : candles.getFirst().candleTime(),
