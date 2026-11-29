@@ -20,6 +20,10 @@ permissions:
 # is intentionally manual-only in flutter-connected-runtime.yml on this private
 # repository and should run only for truly native-sensitive changes, the final
 # phase head, release candidates, or explicit investigation.
+#
+# Analyze and tests run in one job, and the release Web build runs in its own
+# job. Each job has its own five-minute budget, so a long test run cannot cancel
+# the build. All three mandatory commands still run on every pull request.
 jobs:
   analyze-test-web:
     runs-on: ubuntu-latest
@@ -46,4 +50,19 @@ jobs:
           path: apps/trading_client/test-results.json
           if-no-files-found: ignore
           retention-days: 3
+
+  web-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: apps/trading_client
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.0'
+          channel: stable
+          cache: true
+      - run: flutter pub get
       - run: flutter build web --release --no-wasm-dry-run --dart-define=API_BASE_URL=/
