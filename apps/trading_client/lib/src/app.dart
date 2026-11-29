@@ -183,7 +183,13 @@ class _TradingAppState extends State<TradingApp> {
           }
           return Stack(
             children: [
-              Positioned.fill(bottom: 64, child: child ?? const SizedBox.shrink()),
+              // SafeArea adds the phone's gesture/home-indicator inset to the
+              // bar. Reserve it here as well so scroll content cannot sit
+              // underneath the bottom navigation.
+              Positioned.fill(
+                bottom: 64 + MediaQuery.paddingOf(context).bottom,
+                child: child ?? const SizedBox.shrink(),
+              ),
               Positioned(
                 left: 0,
                 right: 0,
@@ -814,9 +820,8 @@ class _MobileProductNavigation extends StatelessWidget {
       key: const ValueKey('product-mobile-navigation'),
       color: theme.colorScheme.surface,
       elevation: 0,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(32),
-        side: BorderSide(color: theme.colorScheme.outlineVariant),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       clipBehavior: Clip.antiAlias,
       child: SafeArea(
@@ -854,15 +859,18 @@ class _MobileProductNavigation extends StatelessWidget {
                   },
                   // Flat selection: green icon, white label; no filled pill,
                   // gradient, halo or glow. Matches the owner-approved reference.
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 1, vertical: 5),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(selected ? item.$2 : item.$1, size: 22, color: selected ? theme.colorScheme.primary : theme.colorScheme.onSurfaceVariant),
-                        const SizedBox(height: 2),
-                        Text(item.$3, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: isCustomer ? 10.5 : 11.5, fontWeight: selected ? FontWeight.w800 : FontWeight.w600, color: selected ? theme.colorScheme.onSurface : theme.colorScheme.onSurfaceVariant)),
-                      ],
+                  child: Semantics(
+                    selected: selected,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 1, vertical: 5),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(selected ? item.$2 : item.$1, size: 22, color: selected ? theme.colorScheme.primary : theme.colorScheme.onSurfaceVariant),
+                          const SizedBox(height: 2),
+                          Text(item.$3, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: isCustomer ? 10.5 : 11.5, fontWeight: selected ? FontWeight.w800 : FontWeight.w600, color: selected ? theme.colorScheme.onSurface : theme.colorScheme.onSurfaceVariant)),
+                        ],
+                      ),
                     ),
                   ),
                 ),
