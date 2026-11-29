@@ -58,4 +58,35 @@ class OwnerPrivateCandleDatasetUnitTest {
         assertThat(OwnerPrivateCandleDataset.isKnownDataset("owner_private_broker")).isFalse();
         assertThat(OwnerPrivateCandleDataset.isKnownDataset("market_candle")).isFalse();
     }
+    @Test
+    void zeroVolumeAndDuplicateSlotsDoNotCountAsCompleteSessions() {
+        var day = LocalDate.of(2026, 11, 2);
+        var t = java.time.Instant.parse("2026-11-02T03:45:00Z");
+        var interval = HistoricalCandleInterval.FIVE_MINUTE;
+        org.mockito.Mockito.when(calendar.expectedSlots(day, interval)).thenReturn(java.util.List.of(
+            new in.aitradingsystem.marketdata.ExpectedCandleSlot(t, interval),
+            new in.aitradingsystem.marketdata.ExpectedCandleSlot(t.plusSeconds(300), interval)));
+        var dataset = new OwnerPrivateCandleDataset(jdbc, calendar, "owner-sub");
+        var first = bar(t, 100);
+        var zero = bar(t.plusSeconds(300), 0);
+        var good = bar(t.plusSeconds(300), 100);
+        var badVolume = dataset.coverage(java.util.List.of(first, zero), interval, day, day);
+        assertThat(badVolume.sessionsComplete()).isZero();
+        assertThat(badVolume.incompleteSessions()).containsExactly(day);
+        assertThat(badVolume.zeroVolumeCandles()).isEqualTo(1);
+        var duplicate = dataset.coverage(java.util.List.of(first, first), interval, day, day);
+        assertThat(duplicate.sessionsComplete()).isZero();
+        assertThat(duplicate.missingSlots()).isEqualTo(1);
+        assertThat(duplicate.unexpectedCandles()).isEqualTo(1);
+        assertThat(dataset.coverage(java.util.List.of(first, good), interval, day, day).sessionsComplete()).isEqualTo(1);
+    }
+
+    private static in.aitradingsystem.marketdata.MarketCandle bar(java.time.Instant at, long volume) {
+        var instrument=nseInstrument();
+        var price=java.math.BigDecimal.valueOf(100);
+        return new in.aitradingsystem.marketdata.MarketCandle(0L, instrument.id(),
+            instrument.exchange(), instrument.tradingSymbol(), instrument.symbolToken(),
+            instrument.catalogueVersion(), "FIVE_MINUTE", at,
+            price,price,price,price,volume,"ANGEL_ONE_OWNER_PRIVATE",at.plusSeconds(300));
+    }
 }
