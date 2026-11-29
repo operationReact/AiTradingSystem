@@ -52,11 +52,20 @@ _CACHE = {"secrets": None, "secrets_loaded_at": 0.0, "jwt": None, "jwt_expires":
 _LAST_CALL = 0.0
 
 class FeedError(Exception):
-    def __init__(self, code, unavailable_fields=()):
+    def __init__(self, code, unavailable_fields=(), detail=None):
         super().__init__(code)
         self.code = code
         # Field identifiers only; never store or return the SSM secret values.
         self.unavailable_fields = tuple(unavailable_fields)
+        # Secret-free diagnostics: fixed stage names, HTTP status integers and exception class names.
+        self.detail = dict(detail or {})
+
+STAGE_BY_PATH = {LOGIN_PATH: "login", LTP_PATH: "quote", CANDLE_PATH: "candles", PROFILE_PATH: "profile"}
+
+def _attach_stage(exc, stage):
+    if "stage" not in exc.detail:
+        exc.detail["stage"] = stage
+    return exc
 
 def _secrets():
     now = time.monotonic()
@@ -107,6 +116,12 @@ def _pace():
     _LAST_CALL = time.monotonic()
 
 def _post(path, payload, jwt, credentials):
+    try:
+        return _post_inner(path, payload, jwt, credentials)
+    except FeedError as exc:
+        raise _attach_stage(exc, STAGE_BY_PATH.get(path, "post")) from None
+
+def _post_inner(path, payload, jwt, credentials):
     if path not in (LOGIN_PATH, LTP_PATH, CANDLE_PATH):
         raise FeedError("DISALLOWED_OPERATION")
     _pace()
@@ -128,10 +143,10 @@ def _post(path, payload, jwt, credentials):
         if exc.code == 401 and jwt:
             raise FeedError("SESSION_EXPIRED") from None
         if exc.code in (403, 429):
-            raise FeedError("PROVIDER_RATE_LIMITED") from None
-        raise FeedError("PROVIDER_UNAVAILABLE") from None
-    except (URLError, TimeoutError, OSError):
-        raise FeedError("PROVIDER_UNAVAILABLE") from None
+            raise FeedError("PROVIDER_RATE_LIMITED", detail={"upstreamStatus": exc.code}) from None
+        raise FeedError("PROVIDER_UNAVAILABLE", detail={"upstreamStatus": exc.code}) from None
+    except (URLError, TimeoutError, OSError) as exc:
+        raise FeedError("PROVIDER_UNAVAILABLE", detail={"transport": type(exc).__name__}) from None
     try:
         result = json.loads(content)
         if not isinstance(result, dict) or not isinstance(result.get("status"), bool):
@@ -150,6 +165,12 @@ def _post(path, payload, jwt, credentials):
         raise FeedError("PROVIDER_INVALID_RESPONSE") from None
 
 def _get(path, jwt, credentials):
+    try:
+        return _get_inner(path, jwt, credentials)
+    except FeedError as exc:
+        raise _attach_stage(exc, STAGE_BY_PATH.get(path, "account")) from None
+
+def _get_inner(path, jwt, credentials):
     # Only broker-account reads or profile verification.
     if path not in {*ACCOUNT_PATHS.values(), PROFILE_PATH} or not jwt:
         raise FeedError("DISALLOWED_OPERATION")
@@ -170,10 +191,10 @@ def _get(path, jwt, credentials):
         if exc.code == 401:
             raise FeedError("SESSION_EXPIRED") from None
         if exc.code in (403, 429):
-            raise FeedError("PROVIDER_RATE_LIMITED") from None
-        raise FeedError("PROVIDER_UNAVAILABLE") from None
-    except (URLError, TimeoutError, OSError):
-        raise FeedError("PROVIDER_UNAVAILABLE") from None
+            raise FeedError("PROVIDER_RATE_LIMITED", detail={"upstreamStatus": exc.code}) from None
+        raise FeedError("PROVIDER_UNAVAILABLE", detail={"upstreamStatus": exc.code}) from None
+    except (URLError, TimeoutError, OSError) as exc:
+        raise FeedError("PROVIDER_UNAVAILABLE", detail={"transport": type(exc).__name__}) from None
     try:
         result = json.loads(payload)
         if not isinstance(result, dict) or result.get("status") is not True:
@@ -323,6 +344,10 @@ def handler(event, context):
             return _broker_read(event, credentials)
         except FeedError as exc:
             response = {"ok": False, "code": exc.code}
+            # Additive, secret-free diagnostics. The backend reads only ok/code/source.
+            for key in ("stage", "upstreamStatus", "transport"):
+                if key in exc.detail:
+                    response[key] = exc.detail[key]
             # Status is IAM-invoked privately. Report only fixed symbolic field
             # identifiers so the operator can repair exact SSM names/types.
             if isinstance(event, dict) and event.get("operation") == "status" and (

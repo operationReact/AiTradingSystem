@@ -115,6 +115,49 @@ class ReadOnlyFeedTests(unittest.TestCase):
         self.assertNotIn("not-real", str(result))
         self.assertNotIn("JBSWY", str(result))
 
+    def test_login_http_failure_reports_stage_and_upstream_status_only(self):
+        from urllib.error import HTTPError
+        boom = HTTPError(feed.API_ROOT + feed.LOGIN_PATH, 500, "x", {}, None)
+        feed._CACHE["jwt"] = None
+        with patch.object(feed, "_secrets", return_value=DUMMY), \
+             patch.object(feed, "_totp", return_value="123456"), \
+             patch.object(feed, "urlopen", side_effect=boom):
+            result = feed.handler({"operation": "broker-connect"}, None)
+        self.assertEqual(result, {"ok": False, "code": "PROVIDER_UNAVAILABLE",
+                                  "stage": "login", "upstreamStatus": 500})
+        self.assertNotIn("JBSWY", str(result))
+        self.assertNotIn("not-real", str(result))
+
+    def test_quote_transport_failure_reports_exception_class_not_message(self):
+        from urllib.error import URLError
+        feed._CACHE["jwt"] = "cached-jwt-for-test"
+        feed._CACHE["jwt_expires"] = 9e15
+        failure = URLError("getaddrinfo failed for apiconnect.angelone.in")
+        with patch.object(feed, "_secrets", return_value=DUMMY), \
+             patch.object(feed, "urlopen", side_effect=failure):
+            result = feed.handler({"operation": "quote", "exchange": "NSE",
+                "tradingSymbol": "RELIANCE-EQ", "symbolToken": "2885"}, None)
+        self.assertEqual(result, {"ok": False, "code": "PROVIDER_UNAVAILABLE",
+                                  "stage": "quote", "transport": "URLError"})
+        self.assertNotIn("angelone.in", str(result))
+        feed._CACHE["jwt"] = None
+        feed._CACHE["jwt_expires"] = 0.0
+
+    def test_candles_rate_limit_keeps_code_and_adds_stage(self):
+        from urllib.error import HTTPError
+        feed._CACHE["jwt"] = "cached-jwt-for-test"
+        feed._CACHE["jwt_expires"] = 9e15
+        boom = HTTPError(feed.API_ROOT + feed.CANDLE_PATH, 429, "x", {}, None)
+        with patch.object(feed, "_secrets", return_value=DUMMY), \
+             patch.object(feed, "urlopen", side_effect=boom):
+            result = feed.handler({"operation": "candles", "exchange": "NSE",
+                "symbolToken": "2885", "interval": "ONE_DAY",
+                "fromDate": "2026-11-17 09:15", "toDate": "2026-11-27 15:30"}, None)
+        self.assertEqual(result, {"ok": False, "code": "PROVIDER_RATE_LIMITED",
+                                  "stage": "candles", "upstreamStatus": 429})
+        feed._CACHE["jwt"] = None
+        feed._CACHE["jwt_expires"] = 0.0
+
     def test_owner_connect_rejects_broker_profile_mismatch(self):
         with patch.object(feed, "_secrets", return_value=DUMMY), \
              patch.object(feed, "_read_account", return_value={"clientcode": "OTHER"}):
