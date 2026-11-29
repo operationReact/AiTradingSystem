@@ -13,6 +13,7 @@ import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -85,14 +86,26 @@ public class LiveEquityOperatorController {
     }
 
     public record RiskPolicyApprovalRequest(
+            @Min(1) long reviewedVersion,
             @NotBlank @Size(max = 200) String approvalReference,
             @NotBlank @Size(max = 200) String operatorReference) {}
 
-    /** Records the owner's approval; LIVE claims stay blocked until this succeeds. */
+    /** Current stored values and version, for the owner to review before approving. */
+    @GetMapping("/customers/{customerId}/risk-policy")
+    public ResponseEntity<LiveEquityOperatorService.RiskPolicyView> riskPolicy(@PathVariable UUID customerId) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+            .body(operator.riskPolicy(customerId));
+    }
+
+    /**
+     * Records the owner's approval of the exact reviewed version; LIVE claims stay
+     * blocked until this succeeds for the current version.
+     */
     @PostMapping("/customers/{customerId}/risk-policy/approval")
     public ResponseEntity<ActionResult> approveRiskPolicy(@PathVariable UUID customerId,
             @Valid @RequestBody RiskPolicyApprovalRequest input) {
-        operator.approveRiskPolicy(customerId, input.approvalReference(), input.operatorReference());
+        operator.approveRiskPolicy(customerId, input.reviewedVersion(), input.approvalReference(),
+            input.operatorReference());
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
             .body(new ActionResult("APPROVED", customerId));
     }

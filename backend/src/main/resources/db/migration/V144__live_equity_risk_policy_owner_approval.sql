@@ -6,13 +6,19 @@
 -- PENDING in the operator service. The database enforces that an APPROVED row
 -- carries an approval reference and timestamp.
 --
+-- policy_version lets an approval apply to the exact values the owner reviewed:
+-- a concurrent value change bumps the version, so a stale approval matches no row.
+
 -- Additive and non-destructive: no existing value is changed or removed.
 
 ALTER TABLE customer_live_equity_risk_policy
     ADD COLUMN approval_status VARCHAR(16) NOT NULL DEFAULT 'PENDING'
         CHECK (approval_status IN ('PENDING', 'APPROVED')),
     ADD COLUMN approval_reference VARCHAR(200),
-    ADD COLUMN approved_at TIMESTAMPTZ;
+    ADD COLUMN approved_at TIMESTAMPTZ,
+    -- Incremented by every write to the values. An approval names the version the
+    -- owner reviewed and is applied only if that exact version is still stored.
+    ADD COLUMN policy_version BIGINT NOT NULL DEFAULT 1 CHECK (policy_version >= 1);
 
 ALTER TABLE customer_live_equity_risk_policy
     ADD CONSTRAINT ck_risk_policy_approval_evidence CHECK (
