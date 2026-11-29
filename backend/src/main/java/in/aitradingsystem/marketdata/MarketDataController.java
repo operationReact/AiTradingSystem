@@ -33,10 +33,13 @@ import org.springframework.web.bind.annotation.RestController;
 public class MarketDataController {
     private final HistoricalCandleService service;
     private final InstrumentMasterService instruments;
+    private final MarketDataIngestionProgressService ingestionProgress;
 
-    public MarketDataController(HistoricalCandleService service, InstrumentMasterService instruments) {
+    public MarketDataController(HistoricalCandleService service, InstrumentMasterService instruments,
+            MarketDataIngestionProgressService ingestionProgress) {
         this.service = service;
         this.instruments = instruments;
+        this.ingestionProgress = ingestionProgress;
     }
 
     @PostMapping("/instruments/sync")
@@ -71,6 +74,14 @@ public class MarketDataController {
             @Min(1) long instrumentId,
             @NotNull @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fromDate,
             @NotNull @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate toDate) {}
+
+    /** Read-only operator view of persisted daily-candle coverage for a bounded universe snapshot. */
+    @PostMapping("/ingestion/progress")
+    @PreAuthorize("hasAnyRole('ADMIN', 'OPERATOR')")
+    public MarketDataIngestionProgressService.Response ingestionProgress(
+            @RequestBody MarketDataIngestionProgressService.Request request) {
+        return ingestionProgress.read(request);
+    }
 
     /**
      * Admin/operator-only provider probe. It returns at most 10 calendar days and never persists candles.
@@ -118,7 +129,8 @@ public class MarketDataController {
         HttpStatus status = switch (ex.code()) {
             case "BACKFILL_NOT_FOUND" -> HttpStatus.NOT_FOUND;
             case "BACKFILL_ALREADY_RUNNING", "BACKFILL_NOT_RESUMABLE" -> HttpStatus.CONFLICT;
-            case "INVALID_DATE_RANGE", "FUTURE_DATE_NOT_ALLOWED", "DATE_RANGE_TOO_LARGE",
+            case "INVALID_DATE_RANGE", "INVALID_INGESTION_PROGRESS_REQUEST",
+                 "INVALID_INGESTION_PROGRESS_TARGET", "FUTURE_DATE_NOT_ALLOWED", "DATE_RANGE_TOO_LARGE",
                  "INVALID_INSTRUMENT_ID", "INVALID_INTERVAL", "INVALID_PAGE", "INVALID_PAGE_SIZE",
                  "INVALID_LIMIT", "PREVIEW_RANGE_TOO_LARGE", "PREVIEW_NSE_EQUITY_ONLY" -> HttpStatus.BAD_REQUEST;
             default -> HttpStatus.UNPROCESSABLE_ENTITY;
