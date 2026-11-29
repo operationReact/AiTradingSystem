@@ -12,7 +12,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Admin-only, bounded daily backfill through the server-side SSM-backed owner feed. */
+/** Admin/operator-only, bounded daily backfill through the server-side SSM-backed owner feed. */
 @RestController
 @Validated
 @RequestMapping("/api/market-data/candles")
@@ -30,7 +30,7 @@ public class OwnerDailyCandleBackfillController {
 
     /** Persists only validated provider candles; never submits or authorizes a trade. */
     @PostMapping("/owner-daily-backfills")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'OPERATOR')")
     public CandleBackfillRun start(@Valid @RequestBody Request request) {
         return service.start(request.instrumentId(), request.fromDate(), request.toDate());
     }
