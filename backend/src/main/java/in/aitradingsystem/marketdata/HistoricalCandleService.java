@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -52,6 +53,14 @@ public class HistoricalCandleService {
         this.maxChunksPerRun = maxChunksPerRun;
     }
 
+    /** Optional, read-only preview source. When absent the configured backfill provider is used. */
+    private DailyPreviewSource dailyPreviewSource;
+
+    @Autowired(required = false)
+    void setDailyPreviewSource(DailyPreviewSource dailyPreviewSource) {
+        this.dailyPreviewSource = dailyPreviewSource;
+    }
+
     @PostConstruct
     void recoverInterruptedRuns() {
         repository.recoverInterruptedRuns();
@@ -60,6 +69,56 @@ public class HistoricalCandleService {
     public CandleBackfillRun start(long instrumentId, HistoricalCandleInterval interval,
                                    LocalDate fromDate, LocalDate toDate) {
         return startWithProvider(instrumentId, interval, fromDate, toDate, provider);
+    }
+
+    /**
+     * Fetches a bounded daily sample through the configured provider without creating a run or writing
+     * any candle rows. This is a provider/response-shape probe, not a data-coverage or corporate-action
+     * certification.
+     */
+    public DailyCandlePreview previewDaily(long instrumentId, LocalDate fromDate, LocalDate toDate) {
+        validateRange(fromDate, toDate);
+        long days = ChronoUnit.DAYS.between(fromDate, toDate) + 1;
+        if (days > 10) {
+            throw new MarketDataException("PREVIEW_RANGE_TOO_LARGE",
+                    "A non-persisting daily preview is limited to 10 calendar days");
+        }
+        Instrument instrument = instruments.requireActiveInstrument(instrumentId);
+        if (!"NSE".equals(instrument.exchange())
+                || instrument.tradingSymbol() == null
+                || !instrument.tradingSymbol().endsWith("-EQ")) {
+            throw new MarketDataException("PREVIEW_NSE_EQUITY_ONLY",
+                    "Daily preview currently supports active NSE cash-equity instruments only");
+        }
+
+        String from = LocalDateTime.of(fromDate, MARKET_OPEN).format(PROVIDER_DATE);
+        String to = LocalDateTime.of(toDate, MARKET_CLOSE).format(PROVIDER_DATE);
+        DailyPreviewSource source = dailyPreviewSource;
+        List<HistoricalCandleParser.CandleValues> values = source != null
+                ? source.dailyCandles(instrument.exchange(), instrument.symbolToken(), from, to)
+                : provider.historicalCandles(instrument.exchange(), instrument.symbolToken(),
+                        HistoricalCandleInterval.ONE_DAY.name(), from, to);
+        String sourceName = source != null ? source.source() : provider.source();
+        if (values == null) {
+            throw new MarketDataException("INVALID_PROVIDER_RESPONSE",
+                    "The market-data provider returned no candle collection");
+        }
+        validateTimestamps(values, fromDate, toDate);
+        Instant previous = null;
+        for (HistoricalCandleParser.CandleValues value : values) {
+            if (previous != null && !value.candleTime().isAfter(previous)) {
+                throw new MarketDataException("CANDLE_NOT_CHRONOLOGICAL",
+                        "The provider returned daily candles out of chronological order");
+            }
+            previous = value.candleTime();
+        }
+        List<DailyCandlePreview.Candle> candles = values.stream()
+                .map(value -> new DailyCandlePreview.Candle(value.candleTime(), value.open(), value.high(),
+                        value.low(), value.close(), value.volume()))
+                .toList();
+        return new DailyCandlePreview(instrument.id(), instrument.exchange(), instrument.tradingSymbol(),
+                HistoricalCandleInterval.ONE_DAY.name(), fromDate, toDate, sourceName, false,
+                candles.size(), candles.isEmpty() ? "NO_CANDLES" : "STRUCTURALLY_VALID", candles);
     }
 
     /** Owner-only adapter selection; the public backfill API always uses the default provider. */
