@@ -12,6 +12,7 @@ class SettingsPage extends StatelessWidget {
     this.tradingControlRepository,
     this.onSignOut,
     this.onHistoryMonitor,
+    this.onMarketIngestion,
     this.onUpstoxAnalyticsProgress,
     super.key,
   });
@@ -21,6 +22,7 @@ class SettingsPage extends StatelessWidget {
   final TradingControlRepository? tradingControlRepository;
   final Future<void> Function()? onSignOut;
   final VoidCallback? onHistoryMonitor;
+  final VoidCallback? onMarketIngestion;
   final VoidCallback? onUpstoxAnalyticsProgress;
 
   @override
@@ -105,6 +107,19 @@ class SettingsPage extends StatelessWidget {
                   subtitle: const Text('Owner-only Angel One download and scheduler progress.'),
                   trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: onHistoryMonitor,
+                ),
+              ),
+            ],
+            if (onMarketIngestion != null) ...[
+              const SizedBox(height: 12),
+              Card(
+                child: ListTile(
+                  key: const ValueKey('settings-market-ingestion'),
+                  leading: const Icon(Icons.cloud_sync_outlined),
+                  title: const Text('Market Data Ingestion'),
+                  subtitle: const Text('Monitor daily candle collection across Nifty large, mid and small cap stocks.'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: onMarketIngestion,
                 ),
               ),
             ],
