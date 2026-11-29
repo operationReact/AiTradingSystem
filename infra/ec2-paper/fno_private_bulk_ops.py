@@ -226,7 +226,7 @@ def parse_smoke_counters(raw):
     except ValueError:
         return None
     complete,total,rows,calls=values
-    if any(x>20000 for x in values[:3]) or calls>12:
+    if any(x>20000 for x in values[:3]) or calls>600:
         return None
     return values
 
@@ -353,7 +353,7 @@ def host():
     if not (0<done<=total<=20000 and rows>0 and 0<calls<=12):
         print(receipt("SMOKE_FAILED"),flush=True)
         print("FNO_BULK_SMOKE_FAILURE:SMOKE_COUNTERS_INVALID",flush=True)
-        if all(0<=value<=20000 for value in (done,total,rows)) and 0<=calls<=12:
+        if all(0<=value<=20000 for value in (done,total,rows)) and 0<=calls<=600:
             print(f"FNO_BULK_SMOKE_COUNTERS:complete={done};total={total};"
                   f"rows={rows};calls={calls}",flush=True)
         return 2
