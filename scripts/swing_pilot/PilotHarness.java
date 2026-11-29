@@ -10,14 +10,21 @@ public class PilotHarness {
     static BigDecimal bd(String v) { return new BigDecimal(v); }
 
     public static void main(String[] args) throws Exception {
+        if (args.length != 1) throw new IllegalArgumentException("usage: PilotHarness <ohlcv.csv>");
         Path csv = Path.of(args[0]);
         UUID cat = UUID.fromString("5dc1457a-ebee-4f04-8f16-e5defb6546a4");
         List<MarketCandle> candles = new ArrayList<>();
         long id = 1;
+        LocalDate previousDate = null;
         for (String line : Files.readAllLines(csv)) {
             if (line.isBlank()) continue;
             String[] f = line.split(",");
+            if (f.length != 6) throw new IllegalArgumentException("expected six CSV columns: date,open,high,low,close,volume");
             LocalDate d = LocalDate.parse(f[0]);
+            if (previousDate != null && !d.isAfter(previousDate)) {
+                throw new IllegalArgumentException("CSV dates must be unique and strictly chronological");
+            }
+            previousDate = d;
             Instant t = d.minusDays(1).atTime(18, 30).toInstant(ZoneOffset.UTC); // IST midnight, stored as prior day 18:30Z
             candles.add(new MarketCandle(id++, 417378L, "NSE", "RELIANCE-EQ", "2885", cat, "ONE_DAY", t,
                     bd(f[1]), bd(f[2]), bd(f[3]), bd(f[4]), Long.parseLong(f[5]), "ANGEL_ONE_SMARTAPI", t));
@@ -34,15 +41,19 @@ public class PilotHarness {
                 new SwingCmfZeroCrossStrategy(), new SwingMfiReclaimStrategy(), new SwingKeltnerLowerReclaimStrategy(),
                 new SwingEmaCrossStrategy(), new SwingWeekHigh52BreakoutStrategy(), new SwingIchimokuCloudBreakoutStrategy(),
                 new SwingParabolicSarFlipStrategy());
-        System.out.println("code\tversion\tcandles\tin_window_signals\ttrades\twins\tlosses\tnet_pnl\ttotal_return\tmax_drawdown\tfees");
+        System.out.println("code\tversion\tevaluation_bars\tentry_window_candidates\ttrades\twins\tlosses\tnet_pnl\ttotal_return\tmax_drawdown\tfees");
         for (ScannerStrategy s : strategies) {
             int signals = 0;
-            for (int i = 0; i < candles.size(); i++) {
-                MarketCandle c = candles.get(i);
-                if (c.candleTime().isBefore(evalStart)) continue;
-                if (i < s.minimumCandles() - 1) continue;
+            for (int entryIndex = 1; entryIndex < candles.size(); entryIndex++) {
+                MarketCandle entryCandle = candles.get(entryIndex);
+                if (entryCandle.candleTime().isBefore(evalStart)) continue;
+                // Count the same prior-completed-bar candidates that could enter on this in-window bar.
+                // This is a raw candidate count; the engine may still reject liquidity/bracket/overlap.
+                int completedBars = entryIndex;
+                if (completedBars < s.minimumCandles()) continue;
+                MarketCandle signalCandle = candles.get(entryIndex - 1);
                 ScanContext ctx = new ScanContext(417378L, "RELIANCE-EQ", "NSE", "ONE_DAY",
-                        c.candleTime().plusSeconds(6 * 3600), new ArrayList<>(candles.subList(0, i + 1)));
+                        signalCandle.candleTime().plusSeconds(6 * 3600), new ArrayList<>(candles.subList(0, entryIndex)));
                 if (s.evaluate(ctx).isPresent()) signals++;
             }
             GenericBacktestRun run = engine.evaluate(new ScannerBacktestAdapter(s), candles, config, evalStart,
