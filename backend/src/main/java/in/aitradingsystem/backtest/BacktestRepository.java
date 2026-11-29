@@ -102,8 +102,9 @@ public class BacktestRepository {
             .param("interval", run.interval())
             .param("fromDate", run.fromDate())
             .param("toDate", run.toDate())
-            .param("fast", run.fastPeriod())
-            .param("slow", run.slowPeriod())
+            // Zero means "not an SMA run": scanner strategies store NULL periods.
+            .param("fast", run.fastPeriod() == 0 ? null : run.fastPeriod())
+            .param("slow", run.slowPeriod() == 0 ? null : run.slowPeriod())
             .param("strategyVersion", run.strategyVersion())
             .param("capital", run.initialCapital())
             .param("riskPercent", run.riskPerTradePercent())
@@ -149,6 +150,64 @@ public class BacktestRepository {
                     ps.setString(14, trade.exitReason());
                 });
         }
+    }
+
+    /**
+     * Additive evidence for strategy-specific runs. SMA runs keep the column defaults and never call this.
+     * {@code reasonsJson} and {@code coverageJson} must be JSON arrays/objects produced by the caller.
+     */
+    public void recordStrategyEvidence(UUID runId, String strategyCode, String engine, String squareOffTime,
+                                       String dataSource, String certificationStatus,
+                                       String reasonsJson, String coverageJson) {
+        client.sql("""
+            UPDATE paper_backtest_run
+               SET strategy_code = :strategyCode,
+                   evaluation_engine = :engine,
+                   square_off_time = :squareOffTime,
+                   data_source = :dataSource,
+                   certification_status = :certificationStatus,
+                   certification_reasons = CAST(:reasons AS jsonb),
+                   coverage = CAST(:coverage AS jsonb)
+             WHERE id = :id
+            """)
+            .param("id", runId)
+            .param("strategyCode", strategyCode)
+            .param("engine", engine)
+            .param("squareOffTime", squareOffTime)
+            .param("dataSource", dataSource)
+            .param("certificationStatus", certificationStatus)
+            .param("reasons", reasonsJson)
+            .param("coverage", coverageJson)
+            .update();
+    }
+
+    /** Strategy, data source, coverage and certification evidence for one persisted run. */
+    public record RunEvidence(UUID id, String strategyCode, String strategyVersion, String evaluationEngine,
+                              String interval, LocalDate fromDate, LocalDate toDate, String dataSource,
+                              String squareOffTime, String certificationStatus, String certificationReasons,
+                              String coverage, int tradeCount, BigDecimal netPnl, BigDecimal totalFees,
+                              BigDecimal maxDrawdownPercent, BigDecimal profitFactor) {}
+
+    public java.util.Optional<RunEvidence> evidence(UUID id) {
+        return client.sql("""
+            SELECT id, strategy_code, strategy_version, evaluation_engine, interval, from_date, to_date,
+                   data_source, square_off_time, certification_status,
+                   certification_reasons::text AS certification_reasons, coverage::text AS coverage,
+                   trade_count, net_pnl, total_fees, max_drawdown_percent, profit_factor
+              FROM paper_backtest_run
+             WHERE id = :id
+            """)
+            .param("id", id)
+            .query((rs, row) -> new RunEvidence(
+                rs.getObject("id", UUID.class), rs.getString("strategy_code"),
+                rs.getString("strategy_version"), rs.getString("evaluation_engine"),
+                rs.getString("interval"), rs.getDate("from_date").toLocalDate(),
+                rs.getDate("to_date").toLocalDate(), rs.getString("data_source"),
+                rs.getString("square_off_time"), rs.getString("certification_status"),
+                rs.getString("certification_reasons"), rs.getString("coverage"),
+                rs.getInt("trade_count"), rs.getBigDecimal("net_pnl"), rs.getBigDecimal("total_fees"),
+                rs.getBigDecimal("max_drawdown_percent"), rs.getBigDecimal("profit_factor")))
+            .optional();
     }
 
     public BacktestRunSummary requireRun(UUID id) {

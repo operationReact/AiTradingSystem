@@ -10,6 +10,7 @@ import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import org.springframework.stereotype.Component;
 
 /**
  * Deterministic, long-only intraday backtest for any {@link BacktestStrategy}, including
@@ -28,6 +29,7 @@ import java.util.List;
  * <p>The engine performs no broker call, reads no live price and writes nothing. It reuses
  * strategy logic from the scanner classes and does not duplicate it.
  */
+@Component
 public final class StrategyBacktestEngine {
     static final ZoneId IST = ZoneId.of("Asia/Kolkata");
     private static final BigDecimal HUNDRED = new BigDecimal("100");
