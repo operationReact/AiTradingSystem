@@ -85,13 +85,18 @@ public class OwnerPrivateIntradayRepository {
                 through, values.size(), owner,token,interval);
     }
 
-    public void failed(String owner, String token, String interval) {
+    /**
+     * Records the sanitized upstream reason for a failed window. The code is a stable identifier (for example
+     * HTTP_403 or AB1021), never provider text, a token or a stack trace.
+     */
+    public void failed(String owner, String token, String interval, String reasonCode) {
         check(owner,token,interval);
+        String safe = reasonCode != null && reasonCode.matches("[A-Z0-9_]{1,64}") ? reasonCode : "PROVIDER_FAILURE_UNSPECIFIED";
         jdbc.update("""
                 UPDATE owner_private_intraday_cursor
-                   SET status='FAILED',error_code='PROVIDER_UNAVAILABLE'
+                   SET status='FAILED',error_code=?
                  WHERE owner_subject=? AND exchange='NSE' AND symbol_token=? AND interval=?
-                """,owner,token,interval);
+                """,safe,owner,token,interval);
     }
 
     public List<CustomerMarketCandleController.CustomerCandle> candles(
