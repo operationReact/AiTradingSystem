@@ -79,17 +79,24 @@ class DeliveryProgram {
   final List<DeliveryPhase> phases;
 }
 
+class DeliveryObservation {
+  const DeliveryObservation(this.program, this.metric, this.count, this.source);
+  final String program, metric, source;
+  final int count;
+}
+
 class DeliverySnapshot {
-  const DeliverySnapshot(this.generatedAt, this.programs, this.tickets);
+  const DeliverySnapshot(this.generatedAt, this.programs, this.tickets, this.observations);
   final DateTime generatedAt;
   final Map<String, DeliveryProgram> programs;
   final List<DeliveryTicket> tickets;
+  final List<DeliveryObservation> observations;
 
   factory DeliverySnapshot.parse(Object? raw) {
     if (raw is! Map<String, dynamic> ||
         raw['contractVersion'] != 'trading.delivery.v1' ||
         raw['tradingAuthority'] != false || raw['programs'] is! List ||
-        raw['tickets'] is! List) {
+        raw['tickets'] is! List || raw['observations'] is! List) {
       throw const FormatException('Unsupported delivery progress contract');
     }
     final stamp = DateTime.tryParse(_requiredText(raw['generatedAt']));
@@ -159,7 +166,23 @@ class DeliverySnapshot {
     if (programs.length != _programs.length) {
       throw const FormatException('Incomplete delivery program inventory');
     }
-    return DeliverySnapshot(stamp, Map.unmodifiable(programs), List.unmodifiable(tickets));
+    final observations = <DeliveryObservation>[];
+    final observationKeys = <String>{};
+    for (final rawObservation in raw['observations'] as List) {
+      if (rawObservation is! Map<String, dynamic> ||
+          !_programs.contains(rawObservation['program'])) {
+        throw const FormatException('Invalid source observation');
+      }
+      final observation = DeliveryObservation(
+        rawObservation['program'] as String, _requiredText(rawObservation['metric']),
+        _count(rawObservation['count']), _requiredText(rawObservation['source']));
+      if (!observationKeys.add('${observation.program}:${observation.metric}')) {
+        throw const FormatException('Duplicate source observation');
+      }
+      observations.add(observation);
+    }
+    return DeliverySnapshot(stamp, Map.unmodifiable(programs), List.unmodifiable(tickets),
+      List.unmodifiable(observations));
   }
 }
 
@@ -329,6 +352,22 @@ class _TradingDeliveryProgressPageState extends State<TradingDeliveryProgressPag
                     trailing: const Icon(Icons.chevron_right),
                     onTap: () => setState(() => _selected = 'SHARED'),
                   )),
+                const SizedBox(height: 12),
+                Card(child: Padding(padding: const EdgeInsets.all(12), child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('Observed source progress', style: Theme.of(context).textTheme.titleMedium),
+                    if (!data.observations.any((o) => o.program == _selected))
+                      const Text('Source evidence adapter not connected yet. No certification or coverage count claimed.'),
+                    for (final observation in data.observations.where((o) => o.program == _selected))
+                      Padding(padding: const EdgeInsets.only(top: 5),
+                        child: Row(children: [
+                          Expanded(child: Text(observation.metric.replaceAll('_', ' '),
+                            style: Theme.of(context).textTheme.bodySmall)),
+                          Text('${observation.count}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                        ])),
+                    if (_selected == 'INTRADAY')
+                      const Text('Actual history checkpoint rows; a successful window is not a certified strategy.'),
+                  ]))),
                 const SizedBox(height: 12),
                 Text('Phase acceptance criteria', style: Theme.of(context).textTheme.titleMedium),
                 for (final phase in program.phases)
