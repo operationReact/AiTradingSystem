@@ -181,3 +181,14 @@ Failure codes: PROVIDER_UNAVAILABLE 7, NOT_CONFIGURED 3, HTTP_403 1. No intraday
 | First certification | NOT ACHIEVED | no strategy has an accepted certification record |
 
 No certification is claimed. Certification stays at 0 until persisted evaluation records exist and pass the acceptance rules.
+
+## Session 2026-11-29: historical ingestion root causes (verified)
+| Code | Where it is produced | Production evidence | Conclusion |
+|---|---|---|---|
+| PROVIDER_UNAVAILABLE (7 FIVE_MINUTE runs) | `LambdaAngelOneMarketDataProvider`: any Lambda reply with an unlisted reason code becomes this generic code and the Lambda's own reason is dropped | all 7 runs started 2026-11-18 00:08–02:39 UTC, before the current release | Lambda reason was not observable. Path superseded by the owner SSM feed; the reason is now lost by design and must be logged as a code. |
+| HTTP_403 (1 daily run) | `AngelOneApiClient.parseHttpResponse`: 403 is classified as RATE_LIMITED, per the in-code note that SmartAPI documents 403 for provider rate limits | 2026-11-29 12:17 UTC, before the 12:19 restart | Provider rate limit, not an entitlement failure. |
+| NOT_CONFIGURED (3 daily runs) | `AngelOneSessionManager.requireConfigured`: env-based credentials absent in the running container | 2026-11-29 12:05 UTC | The env-based backfill path has no credentials on PAPER. The owner SSM path is the only configured broker source. |
+
+External reference (SmartAPI forum, read in this session): published `getCandleData` limits are 3 requests/second, 180/minute and 5,000/hour. Users report HTTP 403 "exceeding access rate" and AB1021 at rates well below these caps (forum posts 19204, 19218, 19227; topic 4387). Ingestion must therefore use conservative pacing and cooldown after any 403.
+
+No historical candles were fabricated. The real FIVE_MINUTE dataset is `owner_private_intraday_candle` (5 symbols, 15 sessions). `PaperBacktestService` reads only `market_candle`, so it cannot use that dataset yet.
