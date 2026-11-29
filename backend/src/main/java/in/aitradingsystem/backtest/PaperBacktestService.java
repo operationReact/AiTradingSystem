@@ -213,10 +213,16 @@ public class PaperBacktestService {
             + ",\"firstCandle\":\"" + candles.getFirst().candleTime() + "\""
             + ",\"lastCandle\":\"" + candles.getLast().candleTime() + "\""
             + ",\"minimumSessionsForCertification\":" + CERTIFICATION_MIN_SESSIONS + "}";
-        backtests.recordStrategyEvidence(summary.id(), code, STRATEGY_ENGINE, squareOffTime.toString(),
-            dataSourceLabel, certification,
-            "[" + reasons.stream().map(r -> "\"" + r + "\"").collect(java.util.stream.Collectors.joining(",")) + "]",
-            coverageJson);
+        if (owner) {
+            // Owner runs record the explicit owner coverage (dataset, complete-session counts, provenance).
+            recordOwnerEvidence(summary.id(), code, STRATEGY_ENGINE, squareOffTime.toString(),
+                ownerLoaded.coverage(), sessions);
+        } else {
+            backtests.recordStrategyEvidence(summary.id(), code, STRATEGY_ENGINE, squareOffTime.toString(),
+                dataSourceLabel, certification,
+                "[" + reasons.stream().map(r -> "\"" + r + "\"").collect(java.util.stream.Collectors.joining(",")) + "]",
+                coverageJson);
+        }
 
         if (analyticsRepository != null) {
             BacktestMetricsCalculator.Calculated calculated = BacktestMetricsCalculator.calculate(candles, result.trades(), capital);
