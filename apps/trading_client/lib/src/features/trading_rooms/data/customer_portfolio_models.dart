@@ -13,6 +13,7 @@ class PortfolioInstrument {
     this.marketValue,
     this.averagePrice,
     this.pnl,
+    this.previousClose,
   });
 
   final String broker;
@@ -24,6 +25,17 @@ class PortfolioInstrument {
   final num? marketValue;
   final num? averagePrice;
   final num? pnl;
+  final num? previousClose;
+
+  /// Price movement on current holding quantity; not realized daily P&L.
+  num? get dayMovement {
+    final qty = quantity, last = lastPrice, close = previousClose;
+    if (position || qty == null || qty < 0 || last == null || last <= 0 ||
+        close == null || close <= 0) {
+      return null;
+    }
+    return qty * (last - close);
+  }
 
   /// No externally held quantity is assumed to be a MintTick execution.
   String get provenance => 'BROKER REPORTED';
@@ -68,6 +80,10 @@ class PortfolioInstrument {
         marketValue: providedValue ?? inferredValue,
         averagePrice: _number(_first(value, [
           'averageprice', 'average_price', 'averagePrice', 'buy_avg', 'buyAvg',
+        ])),
+        previousClose: position ? null : _number(_first(value, [
+          'previous_close', 'previousClose', 'prev_close', 'prevClose',
+          'close_price', 'closePrice',
         ])),
         pnl: _number(_first(value, [
           'pnl', 'unrealised', 'unrealised_pnl', 'unrealized_pnl', 'profit_and_loss',

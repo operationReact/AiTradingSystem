@@ -99,7 +99,8 @@ void main() {
     expect(find.text('₹20,000.00'), findsAtLeastNWidgets(1));
     await tester.tap(find.byKey(const ValueKey('room-tab-mind')));
     await tester.pumpAndSettle();
-    expect(find.text('Room engine'), findsOneWidget);
+    expect(find.text('Manual paper wallet'), findsOneWidget);
+    expect(find.text('Mind room runtime'), findsOneWidget);
     expect(find.text('NOT VERIFIED'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

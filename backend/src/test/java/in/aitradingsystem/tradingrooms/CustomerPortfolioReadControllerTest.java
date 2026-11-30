@@ -15,7 +15,7 @@ class CustomerPortfolioReadControllerTest {
         JsonNode raw = mapper.readTree("""
             {"data":{"holdings":[
               {"tradingsymbol":"RELIANCE-EQ","quantity":"3","ltp":"1543.25",
-               "averageprice":"1200.00","pnl":"1029.75"},
+               "averageprice":"1200.00","pnl":"1029.75","previousClose":"1500.00"},
               {"trading_symbol":"SBIN","quantity":2,"last_price":670.5}
             ]}}
             """);
@@ -25,6 +25,8 @@ class CustomerPortfolioReadControllerTest {
         assertEquals("RELIANCE-EQ", rows.get(0).symbol());
         assertEquals(new BigDecimal("4629.75"), rows.get(0).marketValue());
         assertEquals("BROKER_REPORTED", rows.get(0).provenance());
+        assertEquals(new BigDecimal("1500.00"), rows.get(0).previousClose());
+        assertNull(rows.get(1).previousClose());
         assertEquals(new BigDecimal("1341.00"), rows.get(1).marketValue());
     }
 
