@@ -35,6 +35,15 @@ class StrategyApiIT extends AbstractPostgresIT {
 
     @BeforeEach
     void resetAndSeedInstrument() {
+        // Registry fixture is shared across the suite; this test needs the strategy uncertified.
+        jdbc.update("""
+                UPDATE intraday_strategy_eligibility
+                   SET evaluation_status='PENDING', certification_status='NOT_CERTIFIED', backtest_result=NULL,
+                       oos_result=NULL, paper_ready=FALSE, live_ready=FALSE, certification_policy_version=NULL,
+                       evidence_refs='[]', certification_expires_at=NULL, decision_rationale=NULL,
+                       certified_at=NULL, certified_by=NULL
+                 WHERE strategy_id='strategy.STR-001'
+                """);
         jdbc.update("DELETE FROM strategy_signal");
         jdbc.update("DELETE FROM market_data_quality");
         jdbc.update("DELETE FROM market_candle");
