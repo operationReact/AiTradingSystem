@@ -160,6 +160,20 @@ class CustomerPaperFnoOrderServiceIT extends AbstractPostgresIT {
             EXPIRY,"BUY",1,new BigDecimal("101")));
         jdbc.sql("UPDATE customer_trading_room SET focus='LONG_TERM' WHERE id=:id")
             .param("id",paper).update();
+        var config = new org.springframework.mock.env.MockEnvironment()
+            .withProperty("minttick.upstox-fno.paper-enabled", "true")
+            .withProperty("minttick.upstox-fno.v3-feed-enabled", "true")
+            .withProperty("minttick.upstox-fno.display-rights-verified", "true")
+            .withProperty("minttick.upstox-fno.paper-usage-rights-verified", "true");
+        var capabilities = new CustomerPaperFnoCapabilityController(jdbc,
+            mock(in.aitradingsystem.user.CustomerIdentityStore.class), config);
+        var closeOnly = capabilities.internalCapability(owner, paper);
+        assertThat(closeOnly.readOnlyConfigured()).isTrue();
+        assertThat(closeOnly.closeOnlyConfigured()).isTrue();
+        assertThat(closeOnly.paperConfigured()).isFalse();
+        assertThatThrownBy(() -> capabilities.internalCapability(customer(), paper))
+            .isInstanceOf(ResponseStatusException.class)
+            .satisfies(e -> assertThat(((ResponseStatusException)e).getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND));
         var retry=tx(()->s.submit(owner,paper,"legacy_horizon_buy1",CONTRACT,
             EXPIRY,"BUY",1,new BigDecimal("101")));
         assertThat(retry.id()).isEqualTo(first.id());
