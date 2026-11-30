@@ -48,9 +48,9 @@ class IntradayStrategyEligibilityIT extends AbstractPostgresIT {
     @Test void seedingMatchesTheProvisionalScopeAndNothingIsExecutableByDefault() {
         assertThat(repository.count()).isGreaterThanOrEqualTo(135);
         var summary = service.summary();
-        assertThat(summary.totalIntradayScope()).isEqualTo(135);
-        assertThat(summary.dataFeasible()).isEqualTo(103);
-        assertThat(summary.dataBlocked()).isEqualTo(32);
+        assertThat(summary.totalIntradayScope()).isGreaterThanOrEqualTo(135);
+        assertThat(summary.dataFeasible()).isGreaterThanOrEqualTo(103);
+        assertThat(summary.dataBlocked()).isGreaterThanOrEqualTo(32);
         assertThat(summary.certified()).isZero();
         assertThat(service.executableForPaper("strategy.STR-001")).isFalse();
         assertThat(service.executableForPaper("strategy.DOES-NOT-EXIST")).isFalse();

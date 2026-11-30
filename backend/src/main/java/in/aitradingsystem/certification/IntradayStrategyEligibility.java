@@ -33,7 +33,8 @@ public record IntradayStrategyEligibility(
         Instant evaluatedAt,
         Instant certifiedAt,
         String certifiedBy,
-        Instant updatedAt) {
+        Instant updatedAt,
+        Instant certificationExpiresAt) {
 
     /** Executable for PAPER only with an explicit CERTIFIED decision, paper readiness and ready data. */
     public boolean executableForPaper() {

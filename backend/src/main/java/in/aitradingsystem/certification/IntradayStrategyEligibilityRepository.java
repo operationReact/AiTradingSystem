@@ -58,14 +58,21 @@ public class IntradayStrategyEligibilityRepository {
                    evaluation_status=:ev, certification_status=:cs, certification_policy_version=:pol,
                    backtest_result=:bt, oos_result=:oos, blocking_reasons=:block, evidence_refs=:evi,
                    evaluated_at=clock_timestamp(), updated_at=clock_timestamp()
-                 WHERE strategy_id=:id
+                 WHERE strategy_id=:id AND certification_status <> 'CERTIFIED'
                 """)
             .param("ev", evaluationStatus).param("cs", certificationStatus).param("pol", policyVersion)
             .param("bt", backtestResult).param("oos", oosResult)
             .param("block", blockingReasons == null ? "" : blockingReasons)
             .param("evi", toJson(evidenceRefs)).param("id", strategyId)
             .update();
-        if (changed != 1) throw new IllegalStateException("Eligibility row missing for " + strategyId);
+        if (changed != 1) {
+            // Evaluation never overwrites a CERTIFIED decision: that evidence was approved, and a new
+            // evaluation must go through RECERTIFICATION_REQUIRED by an operator instead.
+            boolean exists = jdbc.sql("SELECT count(*) FROM intraday_strategy_eligibility WHERE strategy_id=:id")
+                .param("id", strategyId).query(Long.class).single() > 0;
+            throw new IllegalStateException(exists ? "CERTIFIED_STRATEGY_REQUIRES_RECERTIFICATION"
+                : "ELIGIBILITY_ROW_MISSING");
+        }
     }
 
     /** Load the approved-policy state for a version, or empty when no such policy row exists. */
@@ -96,8 +103,7 @@ public class IntradayStrategyEligibilityRepository {
                  WHERE strategy_id=:id
                 """)
             .param("cs", certificationStatus).param("pol", policyVersion).param("paper", paperReady)
-            .param("why", rationale).param("exp", expiresAt == null ? null
-                : java.sql.Timestamp.from(expiresAt), java.sql.Types.TIMESTAMP_WITH_TIMEZONE)
+            .param("why", rationale).param("exp", expiresAt == null ? null : java.sql.Timestamp.from(expiresAt))
             .param("by", certifiedBy).param("id", strategyId)
             .update();
         if (changed != 1) throw new IllegalStateException("Eligibility row missing for " + strategyId);
@@ -115,8 +121,7 @@ public class IntradayStrategyEligibilityRepository {
                 """)
             .param("id", strategyId).param("from", fromStatus).param("to", toStatus)
             .param("pol", policyVersion).param("actor", actor).param("why", rationale)
-            .param("exp", expiresAt == null ? null : java.sql.Timestamp.from(expiresAt),
-                java.sql.Types.TIMESTAMP_WITH_TIMEZONE)
+            .param("exp", expiresAt == null ? null : java.sql.Timestamp.from(expiresAt))
             .param("evi", evidenceSnapshotJson).param("paper", paperGranted)
             .update();
     }
@@ -164,7 +169,8 @@ public class IntradayStrategyEligibilityRepository {
             rs.getString("oos_result"), rs.getBoolean("paper_ready"), rs.getBoolean("live_ready"),
             rs.getString("blocking_reasons"), evidence,
             instant(rs, "evaluated_at"), instant(rs, "certified_at"),
-            rs.getString("certified_by"), instant(rs, "updated_at"));
+            rs.getString("certified_by"), instant(rs, "updated_at"),
+            instant(rs, "certification_expires_at"));
     }
 
     private static java.time.Instant instant(java.sql.ResultSet rs, String col) throws java.sql.SQLException {

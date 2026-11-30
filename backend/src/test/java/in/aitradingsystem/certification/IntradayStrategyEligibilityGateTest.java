@@ -11,7 +11,7 @@ class IntradayStrategyEligibilityGateTest {
         return new IntradayStrategyEligibility("strategy.STR-001", "SMA Cross", "Trend Following",
             "EQUITY", List.of("INTRADAY", "SWING"), true, "ELIGIBLE_PROPOSED", "TESTED",
             "OHLCV candles", dataReadiness, "COMPLETED", certStatus, "p00-03.v1", "PASS", "PASS",
-            paperReady, liveReady, "", List.of(), null, null, null, null);
+            paperReady, liveReady, "", List.of(), null, null, null, null, null);
     }
 
     @Test void completedEvaluationAwaitingPolicyIsNeverExecutable() {

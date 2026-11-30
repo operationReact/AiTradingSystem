@@ -6,12 +6,29 @@ import in.aitradingsystem.support.AbstractPostgresIT;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 class CertificationJobServiceIT extends AbstractPostgresIT {
     @Autowired CertificationJobService jobs;
     @Autowired IntradayStrategyEligibilityService eligibility;
+    @Autowired JdbcTemplate jdbc;
+
+    @BeforeEach void resetFixtures() {
+        // Shared test database: other ITs may leave fixture strategies in any state. Reset ONLY the fixed
+        // test strategy ids, in test code, so each case starts from a known baseline.
+        eligibility.seedFromClassification();
+        jdbc.update("""
+                UPDATE intraday_strategy_eligibility
+                   SET evaluation_status='PENDING', certification_status='NOT_CERTIFIED', backtest_result=NULL,
+                       oos_result=NULL, paper_ready=FALSE, live_ready=FALSE, certification_policy_version=NULL,
+                       evidence_refs='[]', blocking_reasons='', evaluated_at=NULL, certified_at=NULL,
+                       certified_by=NULL, certification_expires_at=NULL, decision_rationale=NULL
+                 WHERE strategy_id IN ('strategy.STR-001','strategy.STR-002')
+                """);
+    }
 
     @Test void unsupportedStrategyEvaluatesToBlockedAndUpdatesRegistry() {
         eligibility.seedFromClassification();

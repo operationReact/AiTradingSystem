@@ -196,11 +196,13 @@ public class CertificationJobService {
                 policyVersion, outcome.failureCode() == null ? "" : outcome.failureCode(),
                 backtestRunId == null ? List.of() : List.of("backtest:" + backtestRunId));
         } catch (RuntimeException e) {
-            // A missing registry row (strategy outside the seeded scope) is recorded as a failure code,
-            // never silently dropped; the item still reflects its disposition.
-            LOG.warn("Eligibility update skipped for {}: {}", strategyId, e.getMessage());
-            jdbc.sql("UPDATE intraday_certification_job_item SET failure_code='ELIGIBILITY_ROW_MISSING' WHERE job_id=:j AND strategy_id=:s")
-                .param("j", jobId).param("s", strategyId).update();
+            // The refusal is recorded with its specific reason (never silently dropped, never a generic
+            // label): a missing registry row, or an attempt to overwrite an approved CERTIFIED decision.
+            String code = e.getMessage() != null && e.getMessage().matches("[A-Z_]{1,80}")
+                    ? e.getMessage() : "ELIGIBILITY_WRITE_FAILED";
+            LOG.warn("Eligibility update refused for {}: {}", strategyId, code);
+            jdbc.sql("UPDATE intraday_certification_job_item SET failure_code=:c WHERE job_id=:j AND strategy_id=:s")
+                .param("c", code).param("j", jobId).param("s", strategyId).update();
         }
     }
 
