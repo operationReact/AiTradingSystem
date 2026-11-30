@@ -864,7 +864,7 @@ class _MintTickRoomProductionWorkspaceState
     final rows = isPaper ? _paperOrders.length : _liveIntents.length;
     return Column(children: [
       _PageTitle('Order history', trailing: '$rows', onRefresh: _loadHistory),
-      const _RowColumns(),
+      if (!isPaper) const _RowColumns(),
       if (_historyLoading) const LinearProgressIndicator(minHeight: 2),
       Expanded(child: _historyError != null
         ? Center(child: Text(_historyError!))
@@ -874,11 +874,16 @@ class _MintTickRoomProductionWorkspaceState
           : ListView.builder(itemCount: rows, itemBuilder: (context, index) {
             if (isPaper) {
               final order = _paperOrders[index];
-              return _DataLine(
-                primary: order.tradingSymbol,
-                secondary: '${order.quantity} × ₹${order.fillPrice}',
-                middle: order.side,
-                right: 'PAPER FILL');
+              return _OrderReceiptRow(
+                symbol: order.tradingSymbol,
+                side: order.side,
+                quantity: order.quantity,
+                price: portfolioRupees(order.fillPrice),
+                amount: portfolioRupees(order.notionalPaise / 100),
+                state: 'PAPER FILL',
+                detail: 'Fee ${portfolioRupees(order.feesPaise / 100)} · '
+                    '${order.exchangeAt.toUtc().add(const Duration(hours: 5, minutes: 30)).toIso8601String().substring(0, 16).replaceFirst('T', ' ')} IST',
+              );
             }
             final intent = _liveIntents[index];
             return _DataLine(
@@ -970,9 +975,13 @@ class _MintTickRoomProductionWorkspaceState
       mainAxisSize: MainAxisSize.min, children: [
       _PageTitle('MintTick Mind', trailing: 'READ ONLY',
         onRefresh: widget.onRefresh),
-      const _DataLine(primary: 'Room engine',
-        secondary: 'No verified engine telemetry',
-        middle: '', right: 'NOT VERIFIED'),
+      _DataLine(primary: live ? 'Room engine' : 'Manual paper wallet',
+        secondary: live ? 'No verified engine telemetry' : 'Server-reported wallet state; not Mind automation',
+        middle: '', right: live || widget.wallet == null ? 'NOT VERIFIED'
+          : widget.wallet!.halted ? 'PAUSED' : 'RESUMED'),
+      if (!live)
+        const _DataLine(primary: 'Mind automation',
+          secondary: 'Requires separate runtime evidence', middle: '', right: 'NOT VERIFIED'),
       _DataLine(primary: 'Execution state',
         secondary: 'Backend broker and policy readiness',
         middle: '', right: read == null ? 'UNKNOWN'
@@ -1002,8 +1011,8 @@ class _MintTickRoomProductionWorkspaceState
             ),
           ),
       const _DataLine(primary: 'Capital & risk',
-        secondary: 'Authoritative MintTick Mind / server',
-        middle: '', right: 'AUTOMATIC'),
+        secondary: 'Risk and order checks are server-controlled',
+        middle: '', right: 'SERVER POLICY'),
       if (live) ...[
         _DataLine(
           primary: 'Broker session',
@@ -1033,8 +1042,9 @@ class _MintTickRoomProductionWorkspaceState
         child: Text('Risk and position sizes are controlled by the server.',
           style: type.bodySmall?.copyWith(
             color: Theme.of(context).colorScheme.onSurfaceVariant))),
-      Text('Preflight blockers: ${read?.blockers.length ?? 'not verified'}',
-        style: type.labelSmall),
+      Align(alignment: Alignment.centerLeft, child: Text(
+        'Preflight blockers: ${read?.blockers.length ?? 'not verified'}',
+        style: type.titleSmall)),
       // The server already provides the exact reasons. Never show only a
       // count or turn an unverified broker/risk state into a green indicator.
       for (final blocker in read?.blockers ?? const <String>[])
@@ -1043,7 +1053,12 @@ class _MintTickRoomProductionWorkspaceState
           child: Align(
             alignment: Alignment.centerLeft,
             child: Text(
-              blocker.replaceAll('_', ' '),
+              switch (blocker) {
+                'CUSTOMER_PAPER_ORDER_ENGINE_NOT_ENABLED' =>
+                  'Paper order engine is disabled by server configuration.',
+                'EXECUTION_DISABLED' => 'Execution is disabled by server policy.',
+                _ => blocker.replaceAll('_', ' '),
+              },
               key: ValueKey('mind-preflight-blocker-$blocker'),
               style: type.bodySmall?.copyWith(
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -1235,16 +1250,52 @@ class _DataLine extends StatelessWidget {
             Text(primary, maxLines: 1, overflow: TextOverflow.ellipsis,
               style: type.bodySmall?.copyWith(fontWeight: FontWeight.w700)),
             const SizedBox(height: 3),
-            Text(secondary, maxLines: 1, overflow: TextOverflow.ellipsis,
+            Text(secondary, maxLines: 3,
               style: type.labelSmall?.copyWith(
                 fontSize: 10, color: colors.onSurfaceVariant)),
           ])),
         Expanded(flex: 5, child: Text(middle, maxLines: 1,
           overflow: TextOverflow.ellipsis, style: type.bodySmall)),
         Expanded(flex: 8, child: Text(right, textAlign: TextAlign.right,
-          maxLines: 1, overflow: TextOverflow.ellipsis,
+          maxLines: 3,
           style: type.bodySmall?.copyWith(fontWeight: FontWeight.w700))),
       ]),
+    );
+  }
+}
+
+class _OrderReceiptRow extends StatelessWidget {
+  const _OrderReceiptRow({required this.symbol, required this.side,
+    required this.quantity, required this.price, required this.amount,
+    required this.state, required this.detail});
+  final String symbol, side, price, amount, state, detail;
+  final int quantity;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: MintTickSurface(
+        padding: const EdgeInsets.all(10),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Expanded(child: Text(symbol, style: theme.textTheme.titleSmall)),
+            Text(amount, style: theme.textTheme.titleSmall),
+          ]),
+          const SizedBox(height: 4),
+          Row(children: [
+            Expanded(child: Text('$side · $quantity × $price',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: side == 'BUY' ? scheme.primary : scheme.onSurface))),
+            Text(state, style: theme.textTheme.labelSmall),
+          ]),
+          const SizedBox(height: 5),
+          Text(detail, style: theme.textTheme.labelSmall?.copyWith(
+            color: scheme.onSurfaceVariant)),
+        ]),
+      ),
     );
   }
 }
