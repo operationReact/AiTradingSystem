@@ -59,6 +59,7 @@ import 'features/trading_rooms/data/customer_execution_repository.dart';
 import 'features/trading_rooms/presentation/minttick_customer_portfolio.dart';
 import 'features/trading_rooms/data/customer_room_repository.dart';
 import 'features/trading_rooms/data/customer_paper_fno_repository.dart';
+import 'features/trading_rooms/data/customer_upstox_fno_live_repository.dart';
 import 'features/trading_rooms/data/customer_fno_discovery_repository.dart';
 import 'features/trading_rooms/data/customer_paper_trading_repository.dart';
 import 'features/trading_rooms/data/customer_trade_intent_repository.dart';
@@ -369,6 +370,10 @@ class _TradingAppState extends State<TradingApp> {
                 upstoxRepository: HttpCustomerUpstoxRepository(_api),
                 portfolioRepository: HttpCustomerPortfolioRepository(_api),
                 paperTradingRepository: HttpCustomerPaperTradingRepository(_api),
+                marketRepository: HttpCustomerMarketRepository(_api),
+                fnoRepository: CustomerPaperFnoRepository(_api),
+                executionRepository: HttpCustomerExecutionRepository(_api),
+                liveFnoRepository: CustomerUpstoxFnoLiveRepository(_api),
                 onRooms: () => _navigate('/rooms'),
                 onBroker: () => _navigate('/brokers'),
               )

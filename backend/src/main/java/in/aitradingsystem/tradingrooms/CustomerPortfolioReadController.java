@@ -44,7 +44,7 @@ public final class CustomerPortfolioReadController {
     public record HoldingRow(String symbol, String name,
                              BigDecimal quantity, BigDecimal lastPrice,
                              BigDecimal marketValue, BigDecimal averagePrice,
-                             BigDecimal pnl, String provenance) {}
+                             BigDecimal pnl, BigDecimal previousClose, String provenance) {}
 
     public record PortfolioRecords(
         String broker, String kind, Instant fetchedAt, boolean truncated,
@@ -157,6 +157,8 @@ public final class CustomerPortfolioReadController {
                     "buy_avg", "buyAvg"),
                 decimal(row, "pnl", "unrealised", "unrealised_pnl",
                     "unrealized_pnl", "profit_and_loss"),
+                position ? null : decimal(row, "previous_close", "previousClose",
+                    "prev_close", "prevClose", "close_price", "closePrice"),
                 "BROKER_REPORTED"));
             if (result.size() >= MAX_ROWS) break;
         }

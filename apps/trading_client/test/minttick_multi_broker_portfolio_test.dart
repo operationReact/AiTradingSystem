@@ -65,6 +65,41 @@ class _Upstox extends Fake implements HttpCustomerUpstoxRepository {
 }
 
 void main() {
+  testWidgets('portfolio tabs are all visible and estimated P&L uses verified cost',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 740);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final mode = TradingWorkspaceMode()..select('LIVE');
+    final store = TradingRoomDraftStore();
+    addTearDown(mode.dispose);
+    addTearDown(store.dispose);
+    final upstox = _Upstox()..holdingsResponse = [
+      {'trading_symbol': 'SBIN', 'quantity': 2, 'last_price': 120,
+        'average_price': 100},
+    ];
+    await tester.pumpWidget(MaterialApp(
+      theme: buildTheme(Brightness.dark),
+      home: MintTickCustomerPortfolioPage(
+        mode: mode, rooms: store, paperRepository: _Rooms(),
+        brokerRepository: _Angel(), upstoxRepository: upstox,
+        onRooms: () {}, onBroker: () {},
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('₹200.00'), findsOneWidget);
+    expect(find.text('₹40.00'), findsOneWidget);
+    expect(find.text('100.0%'), findsOneWidget);
+    for (final tab in ['Overall', 'MintTick managed', 'Broker accounts']) {
+      expect(find.text(tab).hitTestable(), findsOneWidget);
+    }
+    await tester.tap(find.text('MintTick managed'));
+    await tester.pumpAndSettle();
+    expect(find.text('No verified live MintTick executions yet.'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('missing Angel One data exposes Upstox verified subtotal, not total',
       (tester) async {
     final mode = TradingWorkspaceMode()..select('LIVE');
