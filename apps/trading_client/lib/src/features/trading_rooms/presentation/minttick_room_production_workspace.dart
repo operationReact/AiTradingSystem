@@ -979,11 +979,16 @@ class _MintTickRoomProductionWorkspaceState
         secondary: live ? 'No verified engine telemetry' : 'Server-reported wallet state; not Mind automation',
         middle: '', right: live || widget.wallet == null ? 'NOT VERIFIED'
           : widget.wallet!.halted ? 'PAUSED' : 'RESUMED'),
-      if (!live)
-        const _DataLine(primary: 'Mind automation',
+      if (!live) ...[
+        _DataLine(primary: 'Global paper automation configuration',
+          secondary: 'Server setting only; does not prove a room engine is running', middle: '',
+          right: read?.globalAutomatedPaper == null ? 'UNKNOWN'
+            : read!.globalAutomatedPaper! ? 'CONFIGURED' : 'NOT CONFIGURED'),
+        const _DataLine(primary: 'Mind room runtime',
           secondary: 'Requires separate runtime evidence', middle: '', right: 'NOT VERIFIED'),
-      _DataLine(primary: 'Execution state',
-        secondary: 'Backend broker and policy readiness',
+      ],
+      _DataLine(primary: live ? 'Execution state' : 'Generic execution preflight',
+        secondary: live ? 'Backend broker and policy readiness' : 'Separate from manual virtual order service',
         middle: '', right: read == null ? 'UNKNOWN'
           : read.executionEnabled ? 'READY' : 'BLOCKED'),
       if (live && widget.room.marketScope != 'FNO')
@@ -1055,8 +1060,9 @@ class _MintTickRoomProductionWorkspaceState
             child: Text(
               switch (blocker) {
                 'CUSTOMER_PAPER_ORDER_ENGINE_NOT_ENABLED' =>
-                  'Paper order engine is disabled by server configuration.',
-                'EXECUTION_DISABLED' => 'Execution is disabled by server policy.',
+                  'Generic paper preflight is not supported. Manual virtual fills use a separate wallet service.',
+                'EXECUTION_DISABLED' => live ? 'Live dispatch is disabled by server policy.'
+                  : 'Generic execution is disabled; this does not disable manual virtual fills.',
                 _ => blocker.replaceAll('_', ' '),
               },
               key: ValueKey('mind-preflight-blocker-$blocker'),
