@@ -1,5 +1,5 @@
 {
-  "application": "MintTick",
+  "application":"MintTick",
   "environment": "dev",
   "aws_account": "098859530205",
   "site": "www.minttick.com",
