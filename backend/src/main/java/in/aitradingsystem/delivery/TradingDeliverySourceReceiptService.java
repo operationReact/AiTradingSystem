@@ -107,6 +107,10 @@ public class TradingDeliverySourceReceiptService {
         return first(ticketId,new Source(sourceId,at,"RUN:"+sourceId),observerRevision,reason,producerRevision,adapter);
     }
 
+    int externalSource(String ticketId,UUID sourceId,Instant at,String ref,String revision,String adapter,String reason) {
+        return first(ticketId,new Source(sourceId,at,ref),revision,reason,revision,adapter);
+    }
+
     private int first(String ticketId, Source source, String revision, String reason,
             String sourceRevision,String adapter) {
         var ticket=progress.snapshot().tickets().stream().filter(t->ticketId.equals(t.id())).findFirst()
