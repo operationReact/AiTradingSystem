@@ -124,7 +124,7 @@ public class TradingDeliveryNotionSyncWorker {
             String status=code==200?"SYNCED":(code==400||code==401||code==403||code==404||code==409?"BLOCKED":"RETRY");
             jdbc.sql("""
                 INSERT INTO trading_delivery_notion_sync(ticket_id,projection_hash,last_attempt_at,last_success_at,status)
-                VALUES(:ticket,:hash,:now,CASE WHEN :status='SYNCED' THEN :now ELSE NULL END,:status)
+                VALUES(:ticket,:hash,:now,CASE WHEN :status='SYNCED' THEN CAST(:now AS timestamptz) ELSE NULL END,:status)
                 ON CONFLICT(ticket_id) DO UPDATE SET
                     projection_hash=EXCLUDED.projection_hash,last_attempt_at=EXCLUDED.last_attempt_at,
                     last_success_at=COALESCE(EXCLUDED.last_success_at,trading_delivery_notion_sync.last_success_at),
