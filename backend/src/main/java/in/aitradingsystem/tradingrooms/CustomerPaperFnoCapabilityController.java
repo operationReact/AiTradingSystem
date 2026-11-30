@@ -39,8 +39,12 @@ public final class CustomerPaperFnoCapabilityController {
     }
 
     public record Capability(String status, boolean readOnlyConfigured,
-            boolean paperConfigured, boolean liveExecutionAuthorized,
+            boolean paperConfigured, boolean closeOnlyConfigured, boolean liveExecutionAuthorized,
             List<String> blockerCodes) {
+        public Capability(String status, boolean readOnlyConfigured, boolean paperConfigured,
+                boolean liveExecutionAuthorized, List<String> blockerCodes) {
+            this(status, readOnlyConfigured, paperConfigured, false, liveExecutionAuthorized, blockerCodes);
+        }
         public Capability {
             blockerCodes = List.copyOf(blockerCodes);
         }
@@ -93,13 +97,16 @@ public final class CustomerPaperFnoCapabilityController {
         // Market data is a distinct entitlement from virtual order execution.
         // A permitted read-only real exchange display must not be coupled to
         // PAPER use rights; unverified display rights still block all quotes.
-        boolean readOnly = supportedFocus && v3 && displayRights;
+        boolean readOnly = v3 && displayRights;
         // This only means the local configuration permits a PAPER attempt.
         // It is NEVER evidence of a listed contract, fresh quote, broker
         // entitlement, sufficient cash, or approval to execute an order.
-        boolean paperConfigured = readOnly && paper && paperRights;
+        boolean paperConfigured = supportedFocus && readOnly && paper && paperRights;
+        // Legacy horizons can reduce existing exposure only. The order service
+        // still checks held quantity, ownership, cash/halts, rights and quotes.
+        boolean closeOnlyConfigured = !supportedFocus && readOnly && paper && paperRights;
         String status = blockers.isEmpty() ? "SOURCE_CHECK_REQUIRED" : blockers.getFirst();
-        return new Capability(status, readOnly, paperConfigured, false, blockers);
+        return new Capability(status, readOnly, paperConfigured, closeOnlyConfigured, false, blockers);
     }
 
     private UUID owner(Authentication authentication) {

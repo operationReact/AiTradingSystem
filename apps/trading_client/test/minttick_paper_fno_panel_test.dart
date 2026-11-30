@@ -213,7 +213,13 @@ void main() {
   testWidgets('unsupported horizon blocks new buys while retaining sell-to-close',
       (tester) async {
     final repo = _FakeRepo(marketResult: market(),
-      positionResult: [heldPosition()], ordersResult: [buyFill()]);
+      positionResult: [heldPosition()], ordersResult: [buyFill()],
+      capabilityResult: CustomerFnoCapability.decode({
+        'status': 'ROOM_HORIZON_UNSUPPORTED', 'readOnlyConfigured': true,
+        'paperConfigured': false, 'closeOnlyConfigured': true,
+        'liveExecutionAuthorized': false,
+        'blockerCodes': ['ROOM_HORIZON_UNSUPPORTED'],
+      }));
     await pump(tester, repo, horizon: 'UNSUPPORTED');
     expect(find.textContaining('Unsupported F&O horizon'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('paper-fno-leg-NSE_FO|NIFTY24CE')));
@@ -225,6 +231,24 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.widget<FilledButton>(button).onPressed, isNotNull);
     expect(repo.submits, isEmpty);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(repo.submits.single['side'], 'SELL');
+  });
+
+  test('close-only capability rejects contradictory rights or new-order authority', () {
+    final value = <String, dynamic>{
+      'status': 'ROOM_HORIZON_UNSUPPORTED', 'readOnlyConfigured': true,
+      'paperConfigured': false, 'closeOnlyConfigured': true,
+      'liveExecutionAuthorized': false, 'blockerCodes': ['ROOM_HORIZON_UNSUPPORTED'],
+    };
+    expect(CustomerFnoCapability.decode(value).closeOnlyConfigured, isTrue);
+    for (final field in ['paperConfigured', 'liveExecutionAuthorized']) {
+      expect(() => CustomerFnoCapability.decode({...value, field: true}), throwsFormatException);
+    }
+    expect(() => CustomerFnoCapability.decode({...value, 'readOnlyConfigured': false}), throwsFormatException);
+    expect(() => CustomerFnoCapability.decode({...value, 'blockerCodes': [
+      'ROOM_HORIZON_UNSUPPORTED', 'PAPER_USE_RIGHTS_NOT_VERIFIED']}), throwsFormatException);
   });
 
   testWidgets('F&O positions tab does not load market data or a buy ticket',
