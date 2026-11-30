@@ -234,7 +234,7 @@ class _MintTickCustomerPortfolioPageState
     });
     try {
       if (widget.mode.isPaper) {
-        if (!widget.rooms.loaded) await widget.rooms.load();
+        await widget.rooms.load();
         if (widget.rooms.lastError != null) {
           throw StateError('Paper room list unavailable');
         }
@@ -719,7 +719,7 @@ class _MintTickCustomerPortfolioPageState
       (_managedOrders?.values ?? const <List<LiveEquityOrder>?>[])
           .expand((orders) => orders ?? const <LiveEquityOrder>[])
           .where((order) => order.filledQuantity > 0 && order.brokerOrderId != null &&
-              order.broker != null && order.status != LiveEquityOrderStatus.unknown &&
+              const {'ANGEL_ONE', 'UPSTOX'}.contains(order.broker) && order.status != LiveEquityOrderStatus.unknown &&
               order.status != LiveEquityOrderStatus.submitting).toList();
 
   Widget _liveOverview() {
@@ -936,7 +936,7 @@ class _MintTickCustomerPortfolioPageState
     var pnl = 0;
     for (final a in _paperAccounts) {
       if (a.room.marketScope != 'FNO') {
-        if (a.positions == null) return null;
+        if (a.positions == null || a.positions!.length >= 300) return null;
         for (final p in a.positions!.where((p) => p.quantity > 0)) {
           final mark = _paperMarks[p.instrumentId];
           final stamp = mark?.exchangeAt;
@@ -946,7 +946,7 @@ class _MintTickCustomerPortfolioPageState
         }
       }
       if (a.room.marketScope != 'EQUITY') {
-        if (a.fnoPositions == null) return null;
+        if (a.fnoPositions == null || a.fnoPositions!.length >= 100) return null;
         for (final p in a.fnoPositions!.where((p) => p.quantity > 0)) {
           if (!p.priceFresh || p.indicativeUnrealizedPnlPaise == null) return null;
           pnl += p.indicativeUnrealizedPnlPaise!;
@@ -1311,9 +1311,9 @@ class _ObservationPainter extends CustomPainter {
         : p.date.difference(points.first.date).inDays / duration);
       final y = range == 0 ? size.height / 2
         : 5 + (size.height - 10) * (1 - (p.value - minValue) / range);
-      final dot = Offset(x, y);
+      final dot = Offset(x.toDouble(), y.toDouble());
       dots.add(dot);
-      if (i == 0) { path.moveTo(x, y); } else { path.lineTo(x, y); }
+      if (i == 0) { path.moveTo(dot.dx, dot.dy); } else { path.lineTo(dot.dx, dot.dy); }
     }
     canvas.drawPath(path, Paint()..color = ink..strokeWidth = 2
       ..style = PaintingStyle.stroke..strokeJoin = StrokeJoin.round);
