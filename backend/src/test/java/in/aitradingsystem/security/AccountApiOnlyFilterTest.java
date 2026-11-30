@@ -248,6 +248,16 @@ class AccountApiOnlyFilterTest {
         assertBlocked("POST","/api/admin/market-data/upstox-analytics/fno/live/start");
     }
 
+    @Test
+    void deliveryDashboardOnlyAllowsExactReadRoute() throws Exception {
+        String path="/api/customer/mind/v1/delivery-progress";
+        assertPasses("GET",path);
+        assertPasses("OPTIONS",path);
+        assertBlocked("POST",path);
+        assertBlocked("GET",path+"/raw");
+        assertBlocked("POST","/api/operator/trading-delivery/tickets/P00-01/evidence");
+    }
+
     private void assertPasses(String method, String path) throws Exception {
         var request = new MockHttpServletRequest(method, path);
         var response = new MockHttpServletResponse();

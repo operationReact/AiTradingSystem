@@ -78,6 +78,8 @@ services:
       ANGELONE_CLIENT_MAC_ADDRESS: ${ANGELONE_CLIENT_MAC_ADDRESS:-}
       # Exact Cognito owner-subject binding; not an API key or broker credential.
       MINTTICK_ANGEL_ONE_OWNER_SUB: ${MINTTICK_ANGEL_ONE_OWNER_SUB:-}
+      MINTTICK_DELIVERY_NOTION_SYNC_ENABLED: ${MINTTICK_DELIVERY_NOTION_SYNC_ENABLED:-false}
+      MINTTICK_DELIVERY_NOTION_TOKEN: ${MINTTICK_DELIVERY_NOTION_TOKEN:-}
       # Upstox OAuth can read only three allowlisted SSM credentials via the
       # EC2 instance role after IAM review. Off by default. When enabled,
       # the backend ignores the legacy environment credentials entirely.

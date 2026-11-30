@@ -48,6 +48,7 @@ import 'features/mintick_mind/data/mind_prospective_signals_repository.dart';
 import 'features/mintick_mind/data/mind_prospective_outcomes_repository.dart';
 import 'features/mintick_mind/data/mind_prospective_evidence_completeness_repository.dart';
 import 'features/mintick_mind/data/mind_progress_repository.dart';
+import 'features/trading_delivery/trading_delivery_progress_page.dart';
 import 'features/mintick_mind/data/mind_paper_cycle_repository.dart';
 import 'features/mintick_mind/data/mind_paper_portfolio_repository.dart';
 import 'features/mintick_mind/data/mind_paper_journal_repository.dart';
@@ -234,6 +235,9 @@ class _TradingAppState extends State<TradingApp> {
       ),
       routes: {
         '/': (_) => _guardedOverviewPage(),
+        '/trading-progress': (_) => widget.session.isCustomerAuthenticated
+            ? TradingDeliveryProgressPage(repository: HttpTradingDeliveryProgressRepository(_api))
+            : _overviewPage(),
         '/mind': (_) => widget.session.isCustomerAuthenticated
             ? MintickMindWorkspacePage(
                 embeddedInProductShell: true,
@@ -924,6 +928,7 @@ class _DesktopProductRail extends StatelessWidget {
             _RailAction(label: 'Trading Rooms', icon: Icons.layers_rounded, active: selectedRoute == '/rooms', onTap: () => onNavigate('/rooms')),
           _RailAction(label: 'Markets', icon: Icons.candlestick_chart_rounded, active: selectedRoute == '/market', onTap: () => onNavigate('/market')),
           if (isCustomer) _RailAction(label: 'MintTick Mind', icon: Icons.psychology_outlined, active: selectedRoute == '/mind', onTap: () => onNavigate('/mind')),
+          if (isCustomer) _RailAction(label: 'Trading Progress', icon: Icons.analytics_outlined, active: selectedRoute == '/trading-progress', onTap: () => onNavigate('/trading-progress')),
           if (!isCustomer)
             _RailAction(label: 'AI Research', icon: Icons.auto_awesome_rounded, active: selectedRoute == '/research', onTap: () => onNavigate('/research')),
           _RailAction(label: 'Portfolio', icon: Icons.account_balance_wallet_rounded, active: selectedRoute == '/portfolio', onTap: () => onNavigate('/portfolio')),
@@ -1014,6 +1019,7 @@ class _MoreProductSheet extends StatelessWidget {
 
   static const _customerDestinations = <(String, IconData, String, String)>[
     ('/rooms', Icons.layers_outlined, 'Trading Rooms', 'Your room plans'),
+    ('/trading-progress', Icons.analytics_outlined, 'Trading Progress', 'Equity, F&O and shared delivery evidence'),
     ('/brokers', Icons.account_balance_outlined, 'Connected brokers', 'Angel One and Upstox'),
     ('/mind', Icons.psychology_outlined, 'MintTick Mind', 'Prototype UI with mock-only strategy data'),
     ('/activity', Icons.history_rounded, 'Mind activity', 'Decisions and audit history'),
