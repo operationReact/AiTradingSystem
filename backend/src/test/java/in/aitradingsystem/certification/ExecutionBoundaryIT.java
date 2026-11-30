@@ -104,6 +104,18 @@ class ExecutionBoundaryIT extends AbstractPostgresIT {
         assertThat(guard.check(ExecutionContext.LIVE, "SMA_TREND_VOLUME_V1").allowed()).isFalse();
     }
 
+    /** Do not leave a certified fixture behind for other suites that share this database. */
+    @org.junit.jupiter.api.AfterEach void restoreUncertifiedFixture() {
+        jdbc.update("""
+                UPDATE intraday_strategy_eligibility
+                   SET evaluation_status='PENDING', certification_status='NOT_CERTIFIED', backtest_result=NULL,
+                       oos_result=NULL, paper_ready=FALSE, live_ready=FALSE, certification_policy_version=NULL,
+                       evidence_refs='[]', certification_expires_at=NULL, decision_rationale=NULL,
+                       certified_at=NULL, certified_by=NULL
+                 WHERE strategy_id='strategy.STR-001'
+                """);
+    }
+
     private PaperOrderService runAutomatedWith(String signalId) {
         return runAutomatedWith(signalId, "SMA_TREND_VOLUME_V1");
     }

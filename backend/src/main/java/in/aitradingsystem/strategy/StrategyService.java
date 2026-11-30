@@ -1,5 +1,7 @@
 package in.aitradingsystem.strategy;
 
+import in.aitradingsystem.certification.ExecutionContext;
+import in.aitradingsystem.certification.ExecutionEligibilityGuard;
 import in.aitradingsystem.instrument.Instrument;
 import in.aitradingsystem.instrument.InstrumentMasterService;
 import in.aitradingsystem.marketdata.CandleSeriesValidator;
@@ -36,7 +38,13 @@ public class StrategyService {
     private final BigDecimal targetRiskReward;
     private final BigDecimal stopBufferPercent;
     private final int maxSignalAgeMinutes;
+    private final ExecutionEligibilityGuard guard;
 
+    /**
+     * Production constructor. The signal status is derived from the same execution-boundary guard that gates
+     * automated PAPER orders: a signal is EXECUTABLE_AUTOMATED_PAPER only when its strategy is certified for that
+     * context. It is never executable merely because a strategy was scanned.
+     */
     @Autowired
     public StrategyService(
             InstrumentMasterService instruments,
@@ -48,23 +56,49 @@ public class StrategyService {
             @Value("${app.strategy.slow-period:20}") int slowPeriod,
             @Value("${app.strategy.target-risk-reward:2}") BigDecimal targetRiskReward,
             @Value("${app.strategy.stop-buffer-percent:0.5}") BigDecimal stopBufferPercent,
-            @Value("${app.strategy.max-signal-age-minutes:1440}") int maxSignalAgeMinutes) {
-        this(instruments, candles, quality, signalRepository, clock, fastPeriod, slowPeriod,
-                targetRiskReward, stopBufferPercent, maxSignalAgeMinutes, false);
+            @Value("${app.strategy.max-signal-age-minutes:1440}") int maxSignalAgeMinutes,
+            ExecutionEligibilityGuard guard) {
+        this(instruments, candles, quality, signalRepository, clock, fastPeriod, slowPeriod, targetRiskReward,
+                stopBufferPercent, maxSignalAgeMinutes, guard, false);
     }
 
-    /** Unit-fixture constructor: production always injects the market-data quality gate. */
+    /** Without an execution guard every signal stays a non-executable candidate (fail-closed). */
+    public StrategyService(
+            InstrumentMasterService instruments,
+            MarketDataRepository candles,
+            MarketDataQualityService quality,
+            StrategySignalRepository signalRepository,
+            Clock clock,
+            int fastPeriod,
+            int slowPeriod,
+            BigDecimal targetRiskReward,
+            BigDecimal stopBufferPercent,
+            int maxSignalAgeMinutes) {
+        this(instruments, candles, quality, signalRepository, clock, fastPeriod, slowPeriod, targetRiskReward,
+                stopBufferPercent, maxSignalAgeMinutes, null, false);
+    }
+
+    /** Unit-fixture constructor: no market-data quality gate and no execution guard. */
     StrategyService(InstrumentMasterService instruments, MarketDataRepository candles,
             StrategySignalRepository signalRepository, Clock clock, int fastPeriod, int slowPeriod,
             BigDecimal targetRiskReward, BigDecimal stopBufferPercent, int maxSignalAgeMinutes) {
         this(instruments, candles, null, signalRepository, clock, fastPeriod, slowPeriod,
-                targetRiskReward, stopBufferPercent, maxSignalAgeMinutes, true);
+                targetRiskReward, stopBufferPercent, maxSignalAgeMinutes, null, true);
+    }
+
+    /** Unit-fixture constructor with an execution guard and no quality gate (tests of signal status only). */
+    StrategyService(InstrumentMasterService instruments, MarketDataRepository candles,
+            StrategySignalRepository signalRepository, Clock clock, int fastPeriod, int slowPeriod,
+            BigDecimal targetRiskReward, BigDecimal stopBufferPercent, int maxSignalAgeMinutes,
+            ExecutionEligibilityGuard guard) {
+        this(instruments, candles, null, signalRepository, clock, fastPeriod, slowPeriod,
+                targetRiskReward, stopBufferPercent, maxSignalAgeMinutes, guard, true);
     }
 
     private StrategyService(InstrumentMasterService instruments, MarketDataRepository candles,
             MarketDataQualityService quality, StrategySignalRepository signalRepository, Clock clock,
             int fastPeriod, int slowPeriod, BigDecimal targetRiskReward, BigDecimal stopBufferPercent,
-            int maxSignalAgeMinutes, boolean fixtureBypass) {
+            int maxSignalAgeMinutes, ExecutionEligibilityGuard guard, boolean fixtureBypass) {
         if (fastPeriod < 2 || slowPeriod <= fastPeriod || slowPeriod > 500) {
             throw new IllegalArgumentException("Strategy periods must satisfy 2 <= fastPeriod < slowPeriod <= 500");
         }
@@ -90,6 +124,18 @@ public class StrategyService {
         this.targetRiskReward = targetRiskReward;
         this.stopBufferPercent = stopBufferPercent;
         this.maxSignalAgeMinutes = maxSignalAgeMinutes;
+        this.guard = guard;
+    }
+
+    /**
+     * Status of a persisted or returned signal. EXECUTABLE_AUTOMATED_PAPER only when the registry allows the
+     * automated PAPER context for this strategy; otherwise CANDIDATE_NOT_EXECUTABLE. The order path re-checks
+     * the same guard at execution time, so a stale status can never authorize an order on its own.
+     */
+    String signalStatus() {
+        if (guard == null) return "CANDIDATE_NOT_EXECUTABLE";
+        return guard.check(ExecutionContext.AUTOMATED_PAPER, STRATEGY).allowed()
+                ? "EXECUTABLE_AUTOMATED_PAPER" : "CANDIDATE_NOT_EXECUTABLE";
     }
 
     public StrategyEvaluation evaluate(long instrumentId, HistoricalCandleInterval interval) {
@@ -171,7 +217,7 @@ public class StrategyService {
                                 + ":" + last.candleTime() + ":" + STRATEGY).getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString(),
                         instrument.id(), instrument.tradingSymbol(), instrument.exchange(), interval.name(), action, STRATEGY,
                         close, stop, target, fast, slow, volumeAvg, latestVolume, confidence, List.copyOf(reasons),
-                        last.source(), now, last.candleTime(), "CANDIDATE_NOT_EXECUTABLE");
+                        last.source(), now, last.candleTime(), signalStatus());
                 if (persist) signalRepository.save(signal, instrument.symbolToken());
             }
         }
