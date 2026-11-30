@@ -171,7 +171,7 @@ class TradingDeliveryProgressIT extends AbstractPostgresIT {
                 assertThat(o.state()).isEqualTo("NOT_CONNECTED");
                 assertThat(o.count()).isNull();
             });
-        jdbc.sql("UPDATE trading_delivery_github_control SET status='AVAILABLE' WHERE id=1").update();
+        jdbc.sql("UPDATE trading_delivery_github_control SET status='AVAILABLE',last_checked_at=clock_timestamp() WHERE id=1").update();
         assertThat(observations.capture(owner)).isTrue();
         var refreshed=service.ownerSnapshot(owner,customer.id()).observations();
         assertThat(refreshed).filteredOn(o->o.metric().equals("GITHUB_SOURCE_CONNECTION"))
@@ -180,6 +180,35 @@ class TradingDeliveryProgressIT extends AbstractPostgresIT {
                 assertThat(o.count()).isEqualTo(1L);
             });
         assertThat(refreshed).anyMatch(o->o.metric().equals("REGISTERED_TICKET_DEFINITIONS") && Long.valueOf(93L).equals(o.count()));
+
+        // A new dashboard capture cannot renew a provider result that has aged out.
+        jdbc.sql("UPDATE trading_delivery_github_control SET last_checked_at=clock_timestamp()-interval '16 minutes' WHERE id=1").update();
+        assertThat(observations.capture(owner)).isTrue();
+        assertThat(service.ownerSnapshot(owner,customer.id()).observations())
+            .filteredOn(o->o.metric().equals("GITHUB_SOURCE_CONNECTION"))
+            .singleElement().satisfies(o->{
+                assertThat(o.state()).isEqualTo("STALE");
+                assertThat(o.count()).isNull();
+            });
+        // A failed provider request is not equivalent to an unconfigured connection.
+        jdbc.sql("UPDATE trading_delivery_github_control SET status='RATE_LIMITED',last_checked_at=clock_timestamp() WHERE id=1").update();
+        assertThat(observations.capture(owner)).isTrue();
+        assertThat(service.ownerSnapshot(owner,customer.id()).observations())
+            .filteredOn(o->o.metric().equals("GITHUB_SOURCE_CONNECTION"))
+            .singleElement().satisfies(o->{
+                assertThat(o.state()).isEqualTo("UNAVAILABLE");
+                assertThat(o.count()).isNull();
+            });
+        // A successful provider result restores the connection observation.
+        jdbc.sql("UPDATE trading_delivery_github_control SET status='AVAILABLE',last_checked_at=clock_timestamp() WHERE id=1").update();
+        assertThat(observations.capture(owner)).isTrue();
+        assertThat(service.ownerSnapshot(owner,customer.id()).observations())
+            .filteredOn(o->o.metric().equals("GITHUB_SOURCE_CONNECTION"))
+            .singleElement().satisfies(o->{
+                assertThat(o.state()).isEqualTo("OBSERVED");
+                assertThat(o.count()).isEqualTo(1L);
+            });
+        assertThat(service.snapshot().tradingAuthority()).isFalse();
     }
 
     @Test void roomInventoryIncludesLegacyAndUnsupportedWithoutCrossOwnerLeakage() {

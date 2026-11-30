@@ -151,10 +151,18 @@ public class TradingDeliveryObservationService {
             add(metrics,"SH-06",kind+"_SOURCES","DELIVERY_EXTERNAL_SOURCE_LEDGER",now,
                 jdbc.sql("SELECT count(*) FROM trading_delivery_external_source WHERE source_kind=:kind")
                     .param("kind",kind).query(Long.class).single());
-        String githubStatus=jdbc.sql("SELECT status FROM trading_delivery_github_control WHERE id=1").query(String.class).single();
-        boolean githubAvailable="AVAILABLE".equals(githubStatus);
-        metrics.add(new Metric("SH-04","GITHUB_SOURCE_CONNECTION","GITHUB_PROVIDER",
-            githubAvailable?"OBSERVED":"NOT_CONNECTED",githubAvailable?1L:null,now));
+        // A cached provider result must retain its original check timestamp.
+        // Dashboard polling cannot turn an old provider result into new evidence.
+        var github=jdbc.sql("SELECT status,last_checked_at FROM trading_delivery_github_control WHERE id=1")
+            .query((rs,n)->{
+                String status=rs.getString(1);
+                var checked=rs.getTimestamp(2);
+                boolean available="AVAILABLE".equals(status) && checked!=null;
+                String state=available?"OBSERVED":("NOT_CONNECTED".equals(status)?"NOT_CONNECTED":"UNAVAILABLE");
+                return new Metric("SH-04","GITHUB_SOURCE_CONNECTION","GITHUB_PROVIDER",
+                    state,available?1L:null,checked==null?now:checked.toInstant());
+            }).single();
+        metrics.add(github);
         for(String syncState:List.of("SYNCED","BLOCKED","RETRY")) {
             add(metrics,"SH-05","NOTION_MIRROR_"+syncState,"DELIVERY_NOTION_SYNC_LEDGER",now,
                 jdbc.sql("SELECT count(*) FROM trading_delivery_notion_sync WHERE status=:state")
