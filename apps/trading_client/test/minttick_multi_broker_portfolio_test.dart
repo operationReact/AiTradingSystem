@@ -214,6 +214,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('SBIN'), findsOneWidget);
     expect(find.textContaining('BROKER REPORTED'), findsWidgets);
+    expect(find.byKey(const ValueKey('holdings-search')), findsOneWidget);
+    expect(find.byKey(const ValueKey('holdings-refresh')), findsOneWidget);
+    await tester.enterText(find.byKey(const ValueKey('holdings-search')), 'not-present');
+    await tester.pumpAndSettle();
+    expect(find.text('No matching instruments.'), findsOneWidget);
+    await tester.enterText(find.byKey(const ValueKey('holdings-search')), 'SBIN');
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('holding-UPSTOX-SBIN')), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const ValueKey('holding-UPSTOX-SBIN')));
+    await tester.tap(find.byKey(const ValueKey('holding-UPSTOX-SBIN')));
+    await tester.pumpAndSettle();
+    expect(find.text('Current holdings value'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
