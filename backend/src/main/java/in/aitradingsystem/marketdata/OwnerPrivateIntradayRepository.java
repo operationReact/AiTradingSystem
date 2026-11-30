@@ -154,6 +154,14 @@ public class OwnerPrivateIntradayRepository {
                 """,safe,owner,token,interval);
     }
 
+    /**
+     * Returns at most {@link #MAX_READ_ROWS} rows ascending by time. The read fetches one extra row so
+     * callers can detect an overflowing range and fail closed rather than present a truncated archive
+     * as complete.
+     */
+    public static final int MAX_RESPONSE_ROWS = 500;
+    static final int MAX_READ_ROWS = MAX_RESPONSE_ROWS + 1;
+
     public List<CustomerMarketCandleController.CustomerCandle> candles(
             String owner, String token, String interval, Instant from, Instant until) {
         check(owner,token,interval);
@@ -163,14 +171,14 @@ public class OwnerPrivateIntradayRepository {
                   FROM owner_private_intraday_candle
                  WHERE owner_subject=? AND exchange='NSE' AND symbol_token=?
                    AND interval=? AND candle_time>=? AND candle_time<?
-                 ORDER BY candle_time ASC LIMIT 500
+                 ORDER BY candle_time ASC LIMIT ?
                 """, (rs,i)-> new CustomerMarketCandleController.CustomerCandle(
                     rs.getObject("candle_time",OffsetDateTime.class).toInstant(),
                     rs.getBigDecimal("open_price"),rs.getBigDecimal("high_price"),
                     rs.getBigDecimal("low_price"),rs.getBigDecimal("close_price"),
                     rs.getLong("volume"),"ANGEL_ONE_OWNER_PRIVATE",
                     rs.getObject("fetched_at",OffsetDateTime.class).toInstant()),
-                owner,token,interval,utc(from),utc(until));
+                owner,token,interval,utc(from),utc(until),MAX_READ_ROWS);
     }
 
     private static OffsetDateTime utc(Instant instant) {

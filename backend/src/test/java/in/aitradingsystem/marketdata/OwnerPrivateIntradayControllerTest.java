@@ -54,6 +54,40 @@ class OwnerPrivateIntradayControllerTest {
             any(),any());
     }
 
+    private static List<CustomerMarketCandleController.CustomerCandle> candles(int count) {
+        var start=java.time.Instant.parse("2026-11-12T03:45:00Z");
+        var out=new java.util.ArrayList<CustomerMarketCandleController.CustomerCandle>(count);
+        for (int i=0;i<count;i++) {
+            out.add(new CustomerMarketCandleController.CustomerCandle(
+                start.plusSeconds(300L*i),BigDecimal.ONE,BigDecimal.TEN,BigDecimal.ONE,BigDecimal.TEN,
+                1L,"ANGEL_ONE_OWNER_PRIVATE",start));
+        }
+        return out;
+    }
+
+    @Test void rangeWithinResponseLimitIsReturnedWithExactCounts() {
+        seedInstrument();
+        when(repository.candles(eq("owner-only"),eq("2885"),eq("FIVE_MINUTE"),any(),any()))
+            .thenReturn(candles(500));
+        var page=controller().candles(jwt("owner-only"),42L,
+            "FIVE_MINUTE",LocalDate.of(2026,11,12),LocalDate.of(2026,11,19)).getBody();
+        assertThat(page).isNotNull();
+        assertThat(page.items()).hasSize(500);
+        assertThat(page.totalItems()).isEqualTo(500);
+        assertThat(page.hasNext()).isFalse();
+    }
+
+    @Test void overflowingArchiveRangeFailsClosedInsteadOfPresentingTruncatedData() {
+        seedInstrument();
+        when(repository.candles(eq("owner-only"),eq("2885"),eq("FIVE_MINUTE"),any(),any()))
+            .thenReturn(candles(OwnerPrivateIntradayRepository.MAX_RESPONSE_ROWS + 1));
+        assertThatThrownBy(()->controller().candles(jwt("owner-only"),42L,
+            "FIVE_MINUTE",LocalDate.of(2026,11,12),LocalDate.of(2026,11,19)))
+            .isInstanceOf(ResponseStatusException.class)
+            .satisfies(ex->assertThat(((ResponseStatusException)ex).getStatusCode())
+                .isEqualTo(HttpStatus.BAD_REQUEST));
+    }
+
     @Test void invalidOrOversizedQueriesFailBeforeArchiveRead() {
         assertThatThrownBy(()->controller().candles(jwt("owner-only"),42L,
             "ONE_DAY",LocalDate.of(2026,11,12),LocalDate.of(2026,11,19)))

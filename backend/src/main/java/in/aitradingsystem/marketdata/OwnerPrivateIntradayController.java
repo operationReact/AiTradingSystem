@@ -70,6 +70,11 @@ public final class OwnerPrivateIntradayController {
         var rows=archive.candles(ownerSubject,token,interval,
             fromDate.atStartOfDay(IST).toInstant(),
             toDate.plusDays(1).atStartOfDay(IST).toInstant());
+        // Fail closed: a truncated archive must never be presented as a complete range.
+        if (rows.size()>OwnerPrivateIntradayRepository.MAX_RESPONSE_ROWS) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                "Requested range has more than 500 archived candles; narrow the date range");
+        }
         var page=new CustomerMarketCandleController.CustomerCandlePage(
             instrumentId,interval,rows,0,500,rows.size(),false);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(page);
