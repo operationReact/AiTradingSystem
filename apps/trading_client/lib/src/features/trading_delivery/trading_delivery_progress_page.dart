@@ -26,12 +26,18 @@ class DeliveryTicket {
     required this.id, required this.program, required this.phase,
     required this.title, required this.acceptance, required this.notionUrl,
     required this.status, required this.dependsOn, this.blocker,
-    this.receipt,
+    this.receipt, this.stageEvidence = const [],
   });
   final String id, program, phase, title, acceptance, notionUrl, status;
   final List<String> dependsOn;
   final String? blocker;
   final Map<String, dynamic>? receipt;
+  final List<Map<String, dynamic>> stageEvidence;
+
+  // Evidence is a recorded activity, not an assertion that a stage passed.
+  bool get hasEvidence => receipt != null || stageEvidence.isNotEmpty;
+  bool hasKind(String kind) => stageEvidence.any((e) => e['kind'] == kind) ||
+      receipt?['receiptKind'] == kind;
 
   factory DeliveryTicket.parse(Object? raw) {
     if (raw is! Map<String, dynamic> || !_programs.contains(raw['program']) ||
@@ -56,12 +62,29 @@ class DeliveryTicket {
          receipt['receiptKind'] != 'REVIEW')) {
       throw const FormatException('Accepted ticket without reviewed evidence');
     }
+    final stages = <Map<String, dynamic>>[];
+    final kinds = <String>{};
+    final rawStages = raw['stageEvidence'] ?? const [];
+    if (rawStages is! List) throw const FormatException('Invalid stage evidence');
+    for (final stage in rawStages) {
+      if (stage is! Map<String, dynamic> ||
+          !const ['CI','DATA','RUNTIME','REVIEW'].contains(stage['kind']) ||
+          !kinds.add(stage['kind'] as String) ||
+          !const ['IN_PROGRESS','BLOCKED','REVIEW','VERIFIED','REOPENED'].contains(stage['state']) ||
+          stage['evidenceRef'] is! String || stage['revision'] is! String ||
+          stage['reasonCode'] is! String ||
+          DateTime.tryParse('${stage['observedAt']}') == null) {
+        throw const FormatException('Invalid stage evidence');
+      }
+      stages.add(Map.unmodifiable(stage));
+    }
     return DeliveryTicket(id: id, program: raw['program'] as String,
       phase: _requiredText(raw['phase']), title: _requiredText(raw['title']),
       acceptance: _requiredText(raw['acceptance']), notionUrl: url,
       status: raw['status'] as String,
       dependsOn: List.unmodifiable((raw['dependsOn'] as List).map(_requiredText)),
-      blocker: raw['blocker'] as String?, receipt: receipt as Map<String, dynamic>?);
+      blocker: raw['blocker'] as String?, receipt: receipt as Map<String, dynamic>?,
+      stageEvidence: List.unmodifiable(stages));
   }
 }
 
@@ -309,11 +332,32 @@ class _TradingDeliveryProgressPageState extends State<TradingDeliveryProgressPag
     ]),
   );
 
-  Widget _ticket(DeliveryTicket t, List<DeliveryObservation> observations) {
+  String _statusLabel(String status) => switch(status) {
+    'IN_PROGRESS' => 'In progress',
+    'REVIEW' => 'Under review',
+    'VERIFIED' => 'Accepted',
+    'BLOCKED' => 'Blocked',
+    _ => 'Backlog',
+  };
+
+  Widget _evidenceSummary(DeliveryTicket t, List<DeliveryObservation> observations) {
+    final observed = observations.where((o) => o.ticketId == t.id && o.state == 'OBSERVED').length;
+    final labels = <String>[
+      if (t.hasKind('CI')) 'CI',
+      if (t.hasKind('DATA')) 'Data',
+      if (t.hasKind('RUNTIME')) 'Runtime',
+      if (t.hasKind('REVIEW')) 'Review receipt',
+      if (observed > 0) '$observed live metrics',
+    ];
+    return Text(labels.isEmpty ? 'No evidence recorded' : 'Evidence: ${labels.join(' · ')}',
+      style: Theme.of(context).textTheme.labelSmall);
+  }
+
+  Widget _ticket(DeliveryTicket t, List<DeliveryObservation> observations, {bool showTitle = true}) {
     final receipt = t.receipt;
     return Padding(padding: const EdgeInsets.symmetric(vertical: 6),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (showTitle) Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Expanded(child: Text('${t.id} · ${t.title}', style: const TextStyle(fontWeight: FontWeight.w600))),
           const SizedBox(width: 8),
           Text(t.status.replaceAll('_',' '), style: TextStyle(fontSize: 11,
@@ -330,6 +374,14 @@ class _TradingDeliveryProgressPageState extends State<TradingDeliveryProgressPag
           SelectableText(receipt['evidenceRef'] as String, style: Theme.of(context).textTheme.labelSmall),
           Text('Revision: ${receipt['revision']}', style: Theme.of(context).textTheme.labelSmall),
         ] else Text('No evidence recorded', style: Theme.of(context).textTheme.labelSmall),
+        for (final stage in t.stageEvidence) ...[
+          const SizedBox(height: 5),
+          Text('${stage['kind']} · ${stage['state']} · ${_time(DateTime.parse(stage['observedAt'] as String))}',
+            style: Theme.of(context).textTheme.labelSmall),
+          Text('${stage['reasonCode']}'.replaceAll('_', ' '), style: Theme.of(context).textTheme.bodySmall),
+          SelectableText('${stage['evidenceRef']} · ${stage['revision']}',
+            style: Theme.of(context).textTheme.labelSmall),
+        ],
         for (final observation in observations.where((o) => o.ticketId == t.id))
           _observation(observation),
         SelectableText('Notion: ${t.notionUrl}', style: Theme.of(context).textTheme.labelSmall),
@@ -344,6 +396,10 @@ class _TradingDeliveryProgressPageState extends State<TradingDeliveryProgressPag
     final observed = data?.observations.where((o) => o.program == _selected ||
       (_selected == 'LONG_TERM' && o.ticketId == 'SW-01')).toList() ?? const <DeliveryObservation>[];
     final scheme = Theme.of(context).colorScheme;
+    final rows = data?.tickets.where((t) => t.program == _selected).toList() ?? const <DeliveryTicket>[];
+    final reviewing = rows.where((t) => t.status == 'REVIEW').length;
+    final active = rows.where((t) => t.status == 'IN_PROGRESS').length;
+    final evidenced = rows.where((t) => t.hasEvidence).length;
     return Scaffold(
       appBar: AppBar(title: const Text('Trading Progress'), actions: [
         IconButton(key: const ValueKey('delivery-refresh'), tooltip: 'Refresh progress',
@@ -371,15 +427,22 @@ class _TradingDeliveryProgressPageState extends State<TradingDeliveryProgressPag
                   const SizedBox(height: 8),
                   Row(children: [
                     _metric('Verified / total', '${program.verified}/${program.total}'),
-                    _metric('In progress', '${program.inProgress}'),
+                    _metric('In progress', '$active'),
+                    _metric('Under review', '$reviewing'),
                     _metric('Blocked', '${program.blocked}'),
                   ]),
                   const SizedBox(height: 8),
-                  LinearProgressIndicator(value: program.total == 0 ? 0 : program.verified / program.total),
+                  Text('Evidence recorded · $evidenced/${program.total} tickets',
+                    style: Theme.of(context).textTheme.labelMedium),
+                  const SizedBox(height: 4),
+                  LinearProgressIndicator(minHeight: 4,
+                    value: program.total == 0 ? 0 : evidenced / program.total,
+                    color: scheme.tertiary),
                   const SizedBox(height: 8),
                   Text('Database snapshot · ${_time(data.generatedAt)}', style: Theme.of(context).textTheme.labelSmall),
                   const SizedBox(height: 6),
-                  const Text('Reviewed delivery tickets only. Strategy certification, market data coverage, PAPER and LIVE readiness require separate evidence. This dashboard cannot authorize trades.'),
+                  Text('Evidence activity is not formal acceptance or trading readiness.',
+                    style: Theme.of(context).textTheme.bodySmall),
                 ]))),
                 if (_selected != 'SHARED' && shared != null)
                   Card(child: ListTile(
@@ -407,7 +470,22 @@ class _TradingDeliveryProgressPageState extends State<TradingDeliveryProgressPag
                     const Text('Source counts reflect committed observations, not independent strategy certification or trading readiness.'),
                   ]))),
                 const SizedBox(height: 12),
-                Text('Phase acceptance criteria', style: Theme.of(context).textTheme.titleMedium),
+                Text('Ticket progress and acceptance', style: Theme.of(context).textTheme.titleMedium),
+                if (_selected == 'SHARED')
+                  for (final ticket in rows)
+                    Card(margin: const EdgeInsets.symmetric(vertical: 3), child: ExpansionTile(
+                      key: ValueKey('delivery-ticket-${ticket.id}'),
+                      tilePadding: const EdgeInsets.symmetric(horizontal: 12),
+                      title: Text('${ticket.id} · ${ticket.title}', style: Theme.of(context).textTheme.bodyMedium),
+                      subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text(_statusLabel(ticket.status), style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                          color: _statusColor(context, ticket.status), fontWeight: FontWeight.w700)),
+                        _evidenceSummary(ticket, observed),
+                      ]),
+                      childrenPadding: const EdgeInsets.fromLTRB(12,0,12,8),
+                      children: [_ticket(ticket, data.observations, showTitle: false)],
+                    )),
+                if (_selected != 'SHARED')
                 for (final phase in program.phases)
                   Card(child: ExpansionTile(
                     key: ValueKey('delivery-phase-${phase.name}'),

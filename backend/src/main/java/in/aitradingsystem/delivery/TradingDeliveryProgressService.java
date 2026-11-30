@@ -36,7 +36,17 @@ public class TradingDeliveryProgressService {
         String state, String receiptKind, String evidenceRef, String revision, String reasonCode) {}
     public record Ticket(String id, String program, String phase, String title, String acceptance,
         String notionUrl, int definitionVersion, List<String> dependsOn, String status,
-        String blocker, Receipt receipt) {}
+        String blocker, Receipt receipt, List<StageEvidence> stageEvidence) {
+        public Ticket(String id, String program, String phase, String title, String acceptance,
+            String notionUrl, int definitionVersion, List<String> dependsOn, String status,
+            String blocker, Receipt receipt) {
+            this(id,program,phase,title,acceptance,notionUrl,definitionVersion,dependsOn,status,
+                blocker,receipt,List.of());
+        }
+    }
+    /** Latest receipt of each kind for the current definition. Historical evidence is not acceptance. */
+    public record StageEvidence(String kind,String state,String evidenceRef,String revision,
+        String reasonCode,Instant observedAt) {}
     public record Phase(String program, String phase, int total, long verified, long blocked) {}
     public record Program(String program, int total, long verified, long blocked, long inProgress,
         List<Phase> phases) {}
@@ -100,9 +110,20 @@ public class TradingDeliveryProgressService {
         jdbc.sql("SELECT DISTINCT ON (ticket_id) "+RECEIPT_COLUMNS+
             " FROM trading_delivery_event ORDER BY ticket_id,sequence_id DESC")
             .query(TradingDeliveryProgressService::receipt).list().forEach(e->latest.put(e.ticketId(),e));
+        Map<String,List<StageEvidence>> evidence=new HashMap<>();
+        jdbc.sql("""
+            SELECT DISTINCT ON (e.ticket_id,e.receipt_kind) e.ticket_id,e.receipt_kind,e.state,
+                e.evidence_ref,e.revision,e.reason_code,e.observed_at
+              FROM trading_delivery_event e JOIN trading_delivery_ticket t USING(ticket_id)
+             WHERE e.definition_version=t.definition_version
+             ORDER BY e.ticket_id,e.receipt_kind,e.sequence_id DESC
+            """).query((rs,n)->Map.entry(rs.getString("ticket_id"),new StageEvidence(
+                rs.getString("receipt_kind"),rs.getString("state"),rs.getString("evidence_ref"),
+                rs.getString("revision"),rs.getString("reason_code"),rs.getTimestamp("observed_at").toInstant())))
+            .list().forEach(e->evidence.computeIfAbsent(e.getKey(),k->new ArrayList<>()).add(e.getValue()));
         Map<String,Ticket> resolved=new HashMap<>();
         List<Ticket> tickets=new ArrayList<>();
-        for (var d:definitions) tickets.add(resolve(d.id(),byId,deps,latest,resolved,new HashSet<>()));
+        for (var d:definitions) tickets.add(resolve(d.id(),byId,deps,latest,evidence,resolved,new HashSet<>()));
         List<Program> programs=new ArrayList<>();
         for (String program:List.of("INTRADAY","SWING","FNO","LONG_TERM","SHARED")) {
             var selected=tickets.stream().filter(t->t.program().equals(program)).toList();
@@ -121,7 +142,8 @@ public class TradingDeliveryProgressService {
     }
 
     private static Ticket resolve(String id,Map<String,Definition> definitions,Map<String,List<String>> deps,
-        Map<String,Receipt> latest,Map<String,Ticket> memo,Set<String> visiting) {
+        Map<String,Receipt> latest,Map<String,List<StageEvidence>> evidence,
+        Map<String,Ticket> memo,Set<String> visiting) {
         if (memo.containsKey(id)) return memo.get(id);
         Definition d=definitions.get(id);
         if (d==null || !visiting.add(id)) throw new IllegalStateException("Invalid delivery dependency registry");
@@ -133,7 +155,7 @@ public class TradingDeliveryProgressService {
             state="BLOCKED"; blocker="DEFINITION_CHANGED";
         }
         for(String dependency:dependencies) {
-            Ticket required=resolve(dependency,definitions,deps,latest,memo,visiting);
+            Ticket required=resolve(dependency,definitions,deps,latest,evidence,memo,visiting);
             // A newer acceptance/reopening of a prerequisite invalidates old dependent approval.
             if("VERIFIED".equals(state) && (!"VERIFIED".equals(required.status()) ||
                     required.receipt()==null || required.receipt().sequence()>e.sequence())) {
@@ -142,7 +164,7 @@ public class TradingDeliveryProgressService {
         }
         visiting.remove(id);
         Ticket result=new Ticket(id,d.program(),d.phase(),d.title(),d.acceptance(),d.notionUrl(),
-            d.version(),dependencies,state,blocker,e);
+            d.version(),dependencies,state,blocker,e,List.copyOf(evidence.getOrDefault(id,List.of())));
         memo.put(id,result);
         return result;
     }

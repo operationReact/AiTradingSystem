@@ -45,6 +45,20 @@ void main() {
     expect(() => DeliverySnapshot.parse(inconsistent), throwsFormatException);
   });
 
+  test('stage receipts are visible without accepting a ticket', () {
+    final data = fixture();
+    final row = (data['tickets'] as List).last as Map<String, dynamic>;
+    row['stageEvidence'] = [{
+      'kind':'CI','state':'IN_PROGRESS','evidenceRef':'https://github.com/operationReact/AiTradingSystem/pull/2190',
+      'revision':'abc','reasonCode':'CI_RECORDED','observedAt':DateTime.now().toUtc().toIso8601String(),
+    }];
+    final parsed = DeliverySnapshot.parse(data);
+    expect(parsed.tickets.last.hasKind('CI'), isTrue);
+    expect(parsed.tickets.last.hasEvidence, isTrue);
+    expect(parsed.programs['SHARED']!.verified, 0);
+    expect(parsed.tickets.last.status, 'BACKLOG');
+  });
+
   testWidgets('shows independent program progress and real source observations', (tester) async {
     final repo = _Repo();
     await tester.pumpWidget(MaterialApp(home: TradingDeliveryProgressPage(repository: repo)));
