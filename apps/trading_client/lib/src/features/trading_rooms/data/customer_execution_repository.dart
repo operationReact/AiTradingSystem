@@ -125,7 +125,12 @@ class HttpCustomerExecutionRepository {
       '/api/customer/trading-rooms/$roomId/live/equity/orders',
     );
     if (raw is! List) throw const FormatException('Invalid LIVE order history');
-    return List.unmodifiable(raw.map(LiveEquityOrder.decode));
+    final orders = raw.map(LiveEquityOrder.decode).toList();
+    if (orders.any((order) => order.roomId != roomId) ||
+        orders.map((order) => order.id).toSet().length != orders.length) {
+      throw const FormatException('LIVE order history identity mismatch');
+    }
+    return List.unmodifiable(orders);
   }
 
   Future<LiveEquityOrder> reconcileLiveOrder({
@@ -203,11 +208,13 @@ class LiveEquityOrder {
     required this.limitPrice,
     required this.state,
     required this.filledQuantity,
+    this.brokerOrderId,
   });
 
   final String id, roomId, broker, tradingSymbol, side, state;
   final int instrumentId, quantity, filledQuantity;
   final num limitPrice;
+  final String? brokerOrderId;
 
   bool get requiresReconciliation =>
       const {'SUBMITTING', 'UNKNOWN', 'ACKNOWLEDGED', 'PARTIALLY_FILLED'}.contains(state);
@@ -227,8 +234,18 @@ class LiveEquityOrder {
         raw['quantity'] is! int ||
         raw['limitPrice'] is! num ||
         !states.contains(raw['state']) ||
-        raw['filledQuantity'] is! int) {
+        raw['filledQuantity'] is! int ||
+        (raw['brokerOrderId'] != null && raw['brokerOrderId'] is! String)) {
       throw const FormatException('Invalid LIVE equity order');
+    }
+    final quantity = raw['quantity'] as int;
+    final filled = raw['filledQuantity'] as int;
+    final limitPrice = raw['limitPrice'] as num;
+    if (quantity <= 0 || filled < 0 || filled > quantity ||
+        !limitPrice.isFinite || limitPrice <= 0 ||
+        (raw['instrumentId'] as int) <= 0 ||
+        (raw['id'] as String).isEmpty || (raw['roomId'] as String).isEmpty) {
+      throw const FormatException('Invalid LIVE equity order quantities or identity');
     }
     return LiveEquityOrder(
       id: raw['id'] as String,
@@ -240,7 +257,8 @@ class LiveEquityOrder {
       quantity: raw['quantity'] as int,
       limitPrice: raw['limitPrice'] as num,
       state: raw['state'] as String,
-      filledQuantity: raw['filledQuantity'] as int,
+      filledQuantity: filled,
+      brokerOrderId: raw['brokerOrderId'] as String?,
     );
   }
 }
