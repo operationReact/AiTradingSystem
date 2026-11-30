@@ -65,7 +65,9 @@ class TradingDeliveryNotionRecoveryIT extends AbstractPostgresIT {
         String page="""
             {"object":"page","id":"42736a82-8cb6-8181-b0f0-dd82bb34a2e1","archived":false,
              "in_trash":false,"properties":{"Ticket":{"type":"rich_text","rich_text":[
-             {"type":"text","plain_text":"SH-01"}]}}}
+             {"type":"text","plain_text":"SH-01"}]},
+             "Status":{"type":"select","select":null},
+             "Evidence":{"type":"rich_text","rich_text":[]}}}
             """;
         HttpClient available=mock(HttpClient.class);
         doReturn(response(200,page,Map.of()),response(200,"",Map.of()))
@@ -86,7 +88,7 @@ class TradingDeliveryNotionRecoveryIT extends AbstractPostgresIT {
         // A remote edit is repaired without importing the external status.
         var drifted=json.readTree(page);
         var properties=(com.fasterxml.jackson.databind.node.ObjectNode)drifted.path("properties");
-        properties.putObject("Status").put("type","status").putObject("status").put("name","Verified");
+        properties.putObject("Status").put("type","select").putObject("select").put("name","Verified");
         properties.putObject("Evidence").put("type","rich_text").putArray("rich_text")
             .addObject().put("type","text").put("plain_text","external edit");
         HttpClient drift=mock(HttpClient.class);
@@ -101,9 +103,9 @@ class TradingDeliveryNotionRecoveryIT extends AbstractPostgresIT {
         // Matching projections are checked without a duplicate PATCH.
         var ticket=progress.snapshot().tickets().stream().filter(t->t.id().equals("SH-01"))
             .findFirst().orElseThrow();
-        var desired=json.valueToTree(TradingDeliveryNotionSyncWorker.projection(ticket));
-        ((com.fasterxml.jackson.databind.node.ObjectNode)properties.at("/Status/status"))
-            .put("name",desired.at("/properties/Status/status/name").asText());
+        var desired=json.valueToTree(TradingDeliveryNotionSyncWorker.projection(ticket,"select"));
+        ((com.fasterxml.jackson.databind.node.ObjectNode)properties.at("/Status/select"))
+            .put("name",desired.at("/properties/Status/select/name").asText());
         ((com.fasterxml.jackson.databind.node.ObjectNode)properties.at("/Evidence/rich_text/0"))
             .put("plain_text",desired.at("/properties/Evidence/rich_text/0/text/content").asText());
         HttpClient current=mock(HttpClient.class);
@@ -128,5 +130,18 @@ class TradingDeliveryNotionRecoveryIT extends AbstractPostgresIT {
             .findFirst().orElseThrow().status()).isEqualTo("IN_PROGRESS");
         assertThat(jdbc.sql("SELECT count(*) FROM trading_delivery_event WHERE ticket_id='SH-01'")
             .query(Long.class).single()).isEqualTo(1L);
+
+        // Correct ticket identity but incompatible property types: fail closed.
+        ((com.fasterxml.jackson.databind.node.ObjectNode)properties.at("/Ticket/rich_text/0"))
+            .put("plain_text","SH-01");
+        ((com.fasterxml.jackson.databind.node.ObjectNode)properties.path("Status")).put("type","number");
+        HttpClient incompatible=mock(HttpClient.class);
+        doReturn(response(200,json.writeValueAsString(drifted),Map.of()))
+            .when(incompatible).send(any(HttpRequest.class),any(HttpResponse.BodyHandler.class));
+        var eighth=worker(incompatible,now.plusSeconds(601+64800+1801));
+        try { eighth.synchronize(); } finally { eighth.close(); }
+        verify(incompatible,times(1)).send(any(HttpRequest.class),any(HttpResponse.BodyHandler.class));
+        assertThat(jdbc.sql("SELECT status FROM trading_delivery_notion_sync WHERE ticket_id='SH-01'")
+            .query(String.class).single()).isEqualTo("BLOCKED");
     }
 }
