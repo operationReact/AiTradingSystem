@@ -82,9 +82,8 @@ public class TradingDeliveryNotionSyncWorker {
             if(ticket.receipt()==null) continue; // Do not overwrite planning-only Notion statuses.
             var match=PAGE.matcher(ticket.notionUrl());
             if(!match.matches()) continue;
-            String payload=json.writeValueAsString(projection(ticket));
             String hash=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
-                .digest(("identity-v2|"+match.group(1)+"|"+ticket.status()+"|"+ticket.blocker()+"|"+ticket.definitionVersion()+"|"+ticket.receipt().sequence()).getBytes(StandardCharsets.UTF_8)));
+                .digest(("identity-v3|"+match.group(1)+"|"+ticket.status()+"|"+ticket.blocker()+"|"+ticket.definitionVersion()+"|"+ticket.receipt().sequence()).getBytes(StandardCharsets.UTF_8)));
             var previous=jdbc.sql("""
                 SELECT projection_hash,status,last_attempt_at FROM trading_delivery_notion_sync WHERE ticket_id=:ticket
                 """).param("ticket",ticket.id()).query((rs,n)->new SyncState(
@@ -110,12 +109,21 @@ public class TradingDeliveryNotionSyncWorker {
                     if(!matchesTicketPage(remote,match.group(1),ticket.id())) {
                         code=409;
                         LOG.warn("Trading delivery Notion ticket identity mismatch: {}",ticket.id());
-                    } else if(!matchesProjection(remote,json.readTree(payload))) {
-                        var request=pageRequest(page).header("Content-Type","application/json")
-                            .method("PATCH",HttpRequest.BodyPublishers.ofString(payload)).build();
-                        var patched=http.send(request,HttpResponse.BodyHandlers.discarding());
-                        code=patched.statusCode();
-                        retryHeader=patched.headers().firstValue("Retry-After").orElse(null);
+                    } else {
+                        String type=mirrorStatusType(remote);
+                        if(type==null) {
+                            code=409;
+                            LOG.warn("Trading delivery Notion schema mismatch: {}",ticket.id());
+                        } else {
+                            String payload=json.writeValueAsString(projection(ticket,type));
+                            if(!matchesProjection(remote,json.readTree(payload))) {
+                                var request=pageRequest(page).header("Content-Type","application/json")
+                                    .method("PATCH",HttpRequest.BodyPublishers.ofString(payload)).build();
+                                var patched=http.send(request,HttpResponse.BodyHandlers.discarding());
+                                code=patched.statusCode();
+                                retryHeader=patched.headers().firstValue("Retry-After").orElse(null);
+                            }
+                        }
                     }
                 }
             } catch(InterruptedException interrupted) {
@@ -176,15 +184,29 @@ public class TradingDeliveryNotionSyncWorker {
         return ticketId.equals(value.toString());
     }
 
+    /** Only the expected writable schema may be used. Both Notion board styles are supported. */
+    static String mirrorStatusType(JsonNode page) {
+        JsonNode properties=page.path("properties");
+        JsonNode status=properties.path("Status");
+        String type=status.path("type").asText();
+        JsonNode evidence=properties.path("Evidence");
+        if(!java.util.Set.of("status","select").contains(type)
+                || !(status.path(type).isObject() || status.path(type).isNull())
+                || !"rich_text".equals(evidence.path("type").asText())
+                || !evidence.path("rich_text").isArray()) return null;
+        return type;
+    }
+
     /** Compare only the two properties owned by the one-way mirror. A current page
      * needs no PATCH, while drift is repaired exclusively from the canonical receipt. */
     static boolean matchesProjection(JsonNode remote,JsonNode desired) {
         JsonNode actual=remote.path("properties");
         JsonNode expected=desired.path("properties");
         JsonNode status=actual.path("Status");
-        if(!"status".equals(status.path("type").asText())
-                || !expected.at("/Status/status/name").asText().equals(status.at("/status/name").asText()))
-            return false;
+        String type=mirrorStatusType(remote);
+        if(type==null || !expected.path("Status").path(type).path("name").isTextual()
+                || !expected.path("Status").path(type).path("name").asText()
+                    .equals(status.path(type).path("name").asText())) return false;
         JsonNode evidence=actual.path("Evidence");
         JsonNode parts=evidence.path("rich_text");
         if(!"rich_text".equals(evidence.path("type").asText()) || !parts.isArray() || parts.isEmpty())
@@ -198,6 +220,12 @@ public class TradingDeliveryNotionSyncWorker {
     }
 
     static Map<String,Object> projection(TradingDeliveryProgressService.Ticket ticket) {
+        return projection(ticket,"status");
+    }
+
+    static Map<String,Object> projection(TradingDeliveryProgressService.Ticket ticket,String type) {
+        if(!java.util.Set.of("status","select").contains(type))
+            throw new IllegalArgumentException("Unsupported mirror status property");
         var receipt=ticket.receipt();
         if(receipt==null) throw new IllegalArgumentException("No recorded receipt");
         String status=switch(ticket.status()) {
@@ -211,7 +239,7 @@ public class TradingDeliveryNotionSyncWorker {
             +receipt.evidenceRef()+" | "+receipt.revision()+" | "+receipt.observedAt()
             +" | "+(ticket.blocker()==null?receipt.reasonCode():ticket.blocker());
         // Exactly two database properties, never page content, credentials, market data or account details.
-        return Map.of("properties",Map.of("Status",Map.of("status",Map.of("name",status)),
+        return Map.of("properties",Map.of("Status",Map.of(type,Map.of("name",status)),
             "Evidence",Map.of("rich_text",java.util.List.of(Map.of("type","text",
                 "text",Map.of("content",evidence))))));
     }

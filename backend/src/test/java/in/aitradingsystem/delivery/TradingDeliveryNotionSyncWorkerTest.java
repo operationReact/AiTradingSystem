@@ -57,5 +57,21 @@ class TradingDeliveryNotionSyncWorkerTest {
         assertThat(projected.at("/properties/Status/status/name").asText()).isEqualTo("Blocked");
         assertThat(projected.at("/properties/Evidence/rich_text/0/text/content").asText())
             .contains("DB receipt 42","DEPENDENCY_REVIEW_REQUIRED:SH-01");
+        for(String type:List.of("status","select")) {
+            var remote=page("SH-02");
+            var props=(ObjectNode)remote.path("properties");
+            props.putObject("Status").put("type",type).putObject(type).put("name","Blocked");
+            var desired=json.valueToTree(TradingDeliveryNotionSyncWorker.projection(ticket,type));
+            props.putObject("Evidence").put("type","rich_text").putArray("rich_text").addObject()
+                .put("type","text").put("plain_text",desired.at("/properties/Evidence/rich_text/0/text/content").asText());
+            assertThat(TradingDeliveryNotionSyncWorker.mirrorStatusType(remote)).isEqualTo(type);
+            assertThat(desired.at("/properties/Status/"+type+"/name").asText()).isEqualTo("Blocked");
+            assertThat(TradingDeliveryNotionSyncWorker.matchesProjection(remote,desired)).isTrue();
+            ((ObjectNode)props.path("Status").path(type)).put("name","Verified");
+            assertThat(TradingDeliveryNotionSyncWorker.matchesProjection(remote,desired)).isFalse();
+            ((ObjectNode)props.path("Evidence")).put("type","number");
+            assertThat(TradingDeliveryNotionSyncWorker.mirrorStatusType(remote)).isNull();
+        }
+        assertThat(TradingDeliveryNotionSyncWorker.mirrorStatusType(page("SH-02"))).isNull();
     }
 }
