@@ -259,6 +259,16 @@ public class CustomerUpstoxOAuthService {
     }
 
     public AccountData funds(UUID user) { return read(user, api::funds); }
+    /** Official required-margin read for one intraday order on the customer's own live session. */
+    public AccountData orderMargin(UUID user, UpstoxApiClient.MarginInstrument instrument) {
+        return read(user, token -> api.orderMargin(token, instrument));
+    }
+    /** Official brokerage and tax estimate read for one order on the customer's own live session. */
+    public AccountData brokerageCharges(UUID user, String instrumentToken, int quantity, String product,
+                                        String transactionType, java.math.BigDecimal price) {
+        return read(user, token -> api.brokerageCharges(token, instrumentToken, quantity, product,
+            transactionType, price));
+    }
     public AccountData holdings(UUID user) { return read(user, api::holdings); }
     public AccountData positions(UUID user) { return read(user, api::positions); }
     public AccountData orders(UUID user) { return read(user, api::orders); }
