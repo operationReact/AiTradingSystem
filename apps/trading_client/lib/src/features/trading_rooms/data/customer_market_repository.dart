@@ -1427,20 +1427,9 @@ class HttpCustomerMarketRepository implements CustomerMarketRepository,
     if ((interval == 'FIVE_MINUTE' || interval == 'ONE_HOUR') &&
         page.items.isEmpty) {
       try {
-        final archived = await api.getJson(
-          '/api/customer/owner-history/v1/intraday-candles',
-          query: {
-            'instrumentId': '$instrumentId',
-            'interval': interval,
-            'fromDate': fromDate,
-            'toDate': toDate,
-          }, timeout: const Duration(seconds: 8));
-        if (archived is Map<String, dynamic>) {
-          final ownerPage = CustomerCandlePage.fromJson(archived);
-          if (ownerPage.instrumentId == instrumentId &&
-              ownerPage.interval == interval && ownerPage.items.isNotEmpty) {
-            return ownerPage;
-          }
+        final ownerPage = await _ownerIntradayArchive(instrumentId, interval, fromDate, toDate);
+        if (ownerPage != null && ownerPage.items.isNotEmpty) {
+          return ownerPage;
         }
       } catch (_) {
         // Private data is absent or caller is not the configured owner.
@@ -1472,6 +1461,60 @@ class HttpCustomerMarketRepository implements CustomerMarketRepository,
       }
     }
     return page;
+  }
+
+  /// Owner-private intraday archive, fully loaded across cursor-paginated server pages.
+  ///
+  /// The server returns at most 500 candles per page and a `hasNext` flag; the next page is
+  /// requested with `cursor` set to the ISO-8601 time of the last candle already held (exclusive).
+  /// Pages carry no overlapping timestamps, so merging is gap- and duplicate-free. The loop is
+  /// bounded by [_ownerArchiveMaxPages] to cap request count and memory; if the archive is larger,
+  /// the returned page keeps `hasNext: true` so callers can tell the view is capped, not complete.
+  static const int _ownerArchiveMaxPages = 12;
+
+  Future<CustomerCandlePage?> _ownerIntradayArchive(
+      int instrumentId, String interval, String fromDate, String toDate) async {
+    final merged = <CustomerCandle>[];
+    final seen = <int>{};
+    String? cursor;
+    var cappedWithMore = false;
+    for (var requested = 0; requested < _ownerArchiveMaxPages; requested++) {
+      final query = <String, String>{
+        'instrumentId': '$instrumentId',
+        'interval': interval,
+        'fromDate': fromDate,
+        'toDate': toDate,
+      };
+      if (cursor != null) query['cursor'] = cursor;
+      final archived = await api.getJson(
+          '/api/customer/owner-history/v1/intraday-candles',
+          query: query, timeout: const Duration(seconds: 8));
+      if (archived is! Map<String, dynamic>) {
+        throw const FormatException('Invalid owner intraday archive response');
+      }
+      final pageData = CustomerCandlePage.fromJson(archived);
+      if (pageData.instrumentId != instrumentId || pageData.interval != interval) {
+        throw const FormatException('Owner intraday archive identity mismatch');
+      }
+      for (final bar in pageData.items) {
+        // Exclusive cursor guarantees no cross-page overlap; guard regardless.
+        if (seen.add(bar.candleTime.toUtc().microsecondsSinceEpoch)) merged.add(bar);
+      }
+      if (!pageData.hasNext || pageData.items.isEmpty) {
+        cappedWithMore = false;
+        break;
+      }
+      cursor = pageData.items.last.candleTime.toUtc().toIso8601String();
+      cappedWithMore = true;
+    }
+    if (merged.isEmpty) return null;
+    merged.sort((a, b) => a.candleTime.compareTo(b.candleTime));
+    return CustomerCandlePage(
+      instrumentId: instrumentId,
+      interval: interval,
+      items: merged,
+      hasNext: cappedWithMore,
+    );
   }
 
   @override

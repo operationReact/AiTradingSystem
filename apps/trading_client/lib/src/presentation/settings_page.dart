@@ -12,6 +12,7 @@ class SettingsPage extends StatelessWidget {
     this.tradingControlRepository,
     this.onSignOut,
     this.onHistoryMonitor,
+    this.onIntradayCoverage,
     this.onMarketIngestion,
     this.onUpstoxAnalyticsProgress,
     super.key,
@@ -22,6 +23,7 @@ class SettingsPage extends StatelessWidget {
   final TradingControlRepository? tradingControlRepository;
   final Future<void> Function()? onSignOut;
   final VoidCallback? onHistoryMonitor;
+  final VoidCallback? onIntradayCoverage;
   final VoidCallback? onMarketIngestion;
   final VoidCallback? onUpstoxAnalyticsProgress;
 
@@ -107,6 +109,19 @@ class SettingsPage extends StatelessWidget {
                   subtitle: const Text('Owner-only Angel One download and scheduler progress.'),
                   trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: onHistoryMonitor,
+                ),
+              ),
+            ],
+            if (onIntradayCoverage != null) ...[
+              const SizedBox(height: 12),
+              Card(
+                child: ListTile(
+                  key: const ValueKey('settings-intraday-coverage'),
+                  leading: const Icon(Icons.timeline_outlined),
+                  title: const Text('Intraday Coverage'),
+                  subtitle: const Text('Owner-only historical coverage per instrument, session and interval.'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: onIntradayCoverage,
                 ),
               ),
             ],

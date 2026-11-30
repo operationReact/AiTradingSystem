@@ -112,6 +112,56 @@ void main() {
       '/api/customer/owner-history/v1/intraday-candles']);
   });
 
+  test('owner-private intraday archive is fully paged across cursor pages', () async {
+    final cursors = <String?>[];
+    Map<String, dynamic> fiveMin(String iso, int close) => {
+      'candleTime': iso, 'open': 100, 'high': close + 10, 'low': 90,
+      'close': close, 'volume': 10000, 'source': 'ANGEL_ONE_OWNER_PRIVATE',
+      'fetchedAt': '2026-11-19T11:30:00Z',
+    };
+    final repo = HttpCustomerMarketRepository(AuthenticatedApiClient(
+      session: OperatorSession()..setOperatorKey('test-operator-key'),
+      client: MockClient((request) async {
+        if (request.url.path == '/api/customer/market-data/candles') {
+          return http.Response(jsonEncode({...candlePage(rows: []),
+            'interval': 'FIVE_MINUTE'}), 200);
+        }
+        expect(request.url.path, '/api/customer/owner-history/v1/intraday-candles');
+        final cursor = request.url.queryParameters['cursor'];
+        cursors.add(cursor);
+        if (cursor == null) {
+          return http.Response(jsonEncode({
+            'instrumentId': 42, 'interval': 'FIVE_MINUTE', 'hasNext': true,
+            'items': [fiveMin('2026-11-19T03:45:00Z', 101),
+                      fiveMin('2026-11-19T03:50:00Z', 102)],
+          }), 200);
+        }
+        if (cursor.startsWith('2026-11-19T03:50:00')) {
+          return http.Response(jsonEncode({
+            'instrumentId': 42, 'interval': 'FIVE_MINUTE', 'hasNext': true,
+            'items': [fiveMin('2026-11-19T03:55:00Z', 103),
+                      fiveMin('2026-11-19T04:00:00Z', 104)],
+          }), 200);
+        }
+        return http.Response(jsonEncode({
+          'instrumentId': 42, 'interval': 'FIVE_MINUTE', 'hasNext': false,
+          'items': [fiveMin('2026-11-19T04:05:00Z', 105)],
+        }), 200);
+      }), baseUri: Uri.parse('https://example.test'),
+    ));
+    final page = await repo.candles(instrumentId: 42,
+      interval: 'FIVE_MINUTE', fromDate: '2026-11-15', toDate: '2026-11-19');
+    // Every candle from all three pages, merged, in strict ascending order.
+    expect(page.items, hasLength(5));
+    expect(page.items.first.close, 101);
+    expect(page.items.last.close, 105);
+    expect(page.hasNext, isFalse);
+    // First request carries no cursor; each subsequent request advances it.
+    expect(cursors.first, isNull);
+    expect(cursors[1], startsWith('2026-11-19T03:50:00'));
+    expect(cursors.length, 3);
+  });
+
   test('owner-private intraday 403 never reveals owner data to other customers', () async {
     final repo = HttpCustomerMarketRepository(AuthenticatedApiClient(
       session: OperatorSession()..setOperatorKey('test-operator-key'),
