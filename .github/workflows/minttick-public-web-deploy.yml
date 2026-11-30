@@ -1,7 +1,7 @@
 name: MintTick - controlled LIVE Flutter Web release
 on:
   pull_request:
-    branches: [main]
+    branches: [dev, main]
     paths:
       - 'infra/minttick-domain/bootstrap-public-web.yml'
       - '.github/workflows/minttick-public-web-deploy.yml'
@@ -29,6 +29,14 @@ jobs:
           cfn-lint infra/minttick-domain/bootstrap-public-web.yml
           python3 - <<'PY'
           from pathlib import Path
+          import yaml
+          jobs = yaml.safe_load(Path(".github/workflows/minttick-public-web-deploy.yml").read_text())["jobs"]
+          approval = jobs["approve-live"]
+          publish = jobs["publish-live"]
+          assert approval["environment"] == "production" and approval["permissions"] == {}
+          assert "environment" not in publish and publish["needs"] == "approve-live"
+          assert publish["permissions"]["id-token"] == "write"
+          assert approval["if"] == publish["if"] and "refs/heads/main" in publish["if"]
           template=Path("infra/minttick-domain/bootstrap-public-web.yml").read_text()
           for required in (
               "Z007211128LFW2NUELIKC", "www.minttick.com",
@@ -44,12 +52,23 @@ jobs:
           assert "StringLike:" not in role and "refs/heads/*" not in role, "OIDC trust must remain exact"
           assert "Environment\n          Value: live" in template, "LIVE resources must be tagged as live"
           PY
-  publish-live:
+  approve-live:
     if: github.event_name == 'push' && github.repository == 'operationReact/AiTradingSystem' && github.ref == 'refs/heads/main'
     needs: validate-template
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 2
     environment: production
+    permissions: {}
+    steps:
+      - name: Confirm the production approval applies to this main release
+        run: test "$GITHUB_EVENT_NAME" = push && test "$GITHUB_REF" = refs/heads/main
+  publish-live:
+    if: github.event_name == 'push' && github.repository == 'operationReact/AiTradingSystem' && github.ref == 'refs/heads/main'
+    # The production approval has no AWS token. This job gets the main-branch
+    # OIDC subject required by the narrowly scoped publishing role.
+    needs: approve-live
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     permissions:
       contents: read
       id-token: write
@@ -113,7 +132,7 @@ jobs:
           set -euo pipefail
           test "$(aws sts get-caller-identity --query Account --output text)" = "098859530205"
           aws cloudformation describe-stacks --stack-name minttick-web-public \
-            --query "Stacks[0].StackStatus" --output text | grep -qx 'CREATE_COMPLETE'
+            --query "Stacks[0].StackStatus" --output text | grep -Eqx 'CREATE_COMPLETE|UPDATE_COMPLETE'
           bucket="$(aws cloudformation describe-stacks --stack-name minttick-web-public \
             --query "Stacks[0].Outputs[?OutputKey=='WebBucketName'].OutputValue|[0]" --output text)"
           distribution="$(aws cloudformation describe-stacks --stack-name minttick-web-public \
