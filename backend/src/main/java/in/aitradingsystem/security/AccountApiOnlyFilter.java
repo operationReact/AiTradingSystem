@@ -46,6 +46,10 @@ public final class AccountApiOnlyFilter extends OncePerRequestFilter {
         "/api/customer/market-data/full-quote-coverage",
         "/api/customer/market-data/board",
         "/api/customer/market-data/board/summary");
+    // Owner identity is checked independently by the private history controllers.
+    private static final Set<String> OWNER_INTRADAY_READS = Set.of(
+        "/api/customer/owner-history/v1/intraday-candles",
+        "/api/customer/owner-history/v1/intraday-coverage");
     private static final Set<String> PORTFOLIO_READS = Set.of(
         "/api/customer/portfolio/records",
         "/api/customer/home/v1/summary",
@@ -177,6 +181,8 @@ public final class AccountApiOnlyFilter extends OncePerRequestFilter {
             || (PORTFOLIO_READS.contains(path)
                 && Set.of("GET", "OPTIONS").contains(method))
             || (CUSTOMER_MARKET_READS.contains(path)
+                && Set.of("GET", "OPTIONS").contains(method))
+            || (OWNER_INTRADAY_READS.contains(path)
                 && Set.of("GET", "OPTIONS").contains(method))
             || (BROKER_WRITES.contains(path)
                 && Set.of("POST", "OPTIONS").contains(method))

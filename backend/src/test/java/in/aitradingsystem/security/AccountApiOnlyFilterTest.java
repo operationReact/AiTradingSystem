@@ -249,6 +249,20 @@ class AccountApiOnlyFilterTest {
     }
 
     @Test
+    void intradayArchiveAndCoverageOnlyAllowExactReadRoutes() throws Exception {
+        for (String endpoint : List.of("intraday-candles", "intraday-coverage")) {
+            String path = "/api/customer/owner-history/v1/" + endpoint;
+            assertPasses("GET", path);
+            assertPasses("OPTIONS", path);
+            for (String method : List.of("POST", "PUT", "DELETE", "PATCH")) {
+                assertBlocked(method, path);
+            }
+            assertBlocked("GET", path + "/raw");
+        }
+        assertBlocked("GET", "/api/customer/owner-history/v1/archive");
+    }
+
+    @Test
     void deliveryDashboardOnlyAllowsExactReadRoute() throws Exception {
         String path="/api/customer/mind/v1/delivery-progress";
         assertPasses("GET",path);

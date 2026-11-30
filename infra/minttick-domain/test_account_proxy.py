@@ -175,6 +175,39 @@ class AccountProxyTest(unittest.TestCase):
         self.assertEqual(json.loads(response["body"])["error"], "OWNER_ONLY")
         self.assertEqual(response["headers"]["cache-control"], "no-store")
 
+    def test_intraday_coverage_read_only_and_bounded_response(self):
+        path = proxy.INTRADAY_COVERAGE
+        self.assertTrue(proxy.allowed("GET", path))
+        for method, endpoint in (("POST", path), ("PUT", path), ("DELETE", path),
+                                 ("GET", path + "/raw")):
+            with mock.patch.object(proxy.urllib.request, "urlopen") as upstream:
+                self.assertEqual(proxy.handler(event(method, endpoint), None)["statusCode"], 404)
+                upstream.assert_not_called()
+        with mock.patch.object(proxy.urllib.request, "urlopen") as upstream:
+            self.assertEqual(proxy.handler(event("GET", path, jwt={"claims": {}}), None)["statusCode"], 401)
+            upstream.assert_not_called()
+        class LargeReply(Reply):
+            def __init__(self, size):
+                self.payload = json.dumps({"coverage": "x" * size}).encode()
+            def read(self, max_bytes):
+                return self.payload[:max_bytes]
+        request = event("GET", path)
+        request["rawQueryString"] = "fromDate=2026-09-01&toDate=2026-11-30"
+        with mock.patch.object(proxy.urllib.request, "urlopen", return_value=LargeReply(200000)) as upstream:
+            response = proxy.handler(request, None)
+            self.assertEqual(response["statusCode"], 200)
+            self.assertEqual(response["headers"]["cache-control"], "no-store")
+            self.assertEqual(upstream.call_args.args[0].full_url, proxy.BACKEND + path + "?" + request["rawQueryString"])
+            self.assertEqual(upstream.call_args.args[0].headers.get("Authorization"), "Bearer public-test-token")
+        with mock.patch.object(proxy.urllib.request, "urlopen", return_value=LargeReply(200000)):
+            self.assertEqual(proxy.handler(event("GET", "/api/customer/owner-history/v1/progress"), None)["statusCode"], 502)
+        with mock.patch.object(proxy.urllib.request, "urlopen", return_value=LargeReply(proxy.MAX_COVERAGE_RESPONSE)):
+            self.assertEqual(proxy.handler(event("GET", path), None)["statusCode"], 502)
+        rejection = proxy.urllib.error.HTTPError(proxy.BACKEND + path, 403, "Forbidden", {},
+                                                  io.BytesIO(b'{"error":"OWNER_ONLY"}'))
+        with mock.patch.object(proxy.urllib.request, "urlopen", side_effect=rejection):
+            self.assertEqual(proxy.handler(event("GET", path), None)["statusCode"], 403)
+
     def test_owner_history_daily_chart_is_owner_checked_read_only(self):
         # Lambda authenticates Cognito; backend enforces exact owner subject,
         # instrument identity, bounded date range and private archive integrity.
