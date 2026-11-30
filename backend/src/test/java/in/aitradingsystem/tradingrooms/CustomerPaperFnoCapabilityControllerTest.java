@@ -56,13 +56,21 @@ class CustomerPaperFnoCapabilityControllerTest {
     }
 
     @Test
-    void longTermAndUndefinedHorizonNeverAdmitOptionTrading() {
+    void legacyHorizonsPermitOnlyRightsGatedClosingAndNeverNewTrading() {
         for (var focus : new String[]{"LONG_TERM", "HELP_ME_CHOOSE", ""}) {
             var result = CustomerPaperFnoCapabilityController.assess(
                 focus, true, true, true, true);
             assertThat(result.status()).isEqualTo("ROOM_HORIZON_UNSUPPORTED");
-            assertThat(result.readOnlyConfigured()).isFalse();
+            assertThat(result.readOnlyConfigured()).isTrue();
             assertThat(result.paperConfigured()).isFalse();
+            assertThat(result.closeOnlyConfigured()).isTrue();
+            assertThat(result.liveExecutionAuthorized()).isFalse();
+            for (int missing = 0; missing < 4; missing++) {
+                var denied = CustomerPaperFnoCapabilityController.assess(focus,
+                    missing != 0, missing != 1, missing != 2, missing != 3);
+                assertThat(denied.closeOnlyConfigured()).isFalse();
+                assertThat(denied.paperConfigured()).isFalse();
+            }
         }
     }
 

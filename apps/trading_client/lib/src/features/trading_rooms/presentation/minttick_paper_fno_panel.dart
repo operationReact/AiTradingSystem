@@ -467,12 +467,15 @@ class _MintTickPaperFnoPanelState extends State<MintTickPaperFnoPanel>
   }
 
   bool get _canSubmit {
-    if (_side == 'BUY' && !widget.supportedHorizon) return false;
+    if (_side == 'BUY' && (!widget.supportedHorizon ||
+        _capability?.closeOnlyConfigured == true)) return false;
     final leg = _selected;
     final market = _market;
     // The position/order inventory must be verified before any new virtual
     // order. An unavailable read is not equivalent to an empty portfolio.
-    if (_capability?.paperConfigured != true ||
+    final permitted = _capability?.paperConfigured == true ||
+        (_side == 'SELL' && _capability?.closeOnlyConfigured == true);
+    if (!permitted ||
         _positionsLoading || _positionsError != null) {
       return false;
     }
