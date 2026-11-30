@@ -1,3 +1,4 @@
+import '../../../data/authenticated_api_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -45,6 +46,7 @@ class MintTickTradingRoomsPage extends StatefulWidget {
 
 class _MintTickTradingRoomsPageState extends State<MintTickTradingRoomsPage> {
   Future<List<CustomerRoomMetric>>? _dashboard;
+  bool _deletingDraft = false;
 
   @override
   void initState() {
@@ -76,6 +78,43 @@ class _MintTickTradingRoomsPageState extends State<MintTickTradingRoomsPage> {
     if (renamed && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Trading Room renamed.')));
+    }
+  }
+
+  Future<void> _deleteDraft(TradingRoomDraft room) async {
+    if (_deletingDraft) return;
+    setState(() => _deletingDraft = true);
+    try {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Delete draft room?'),
+          content: Text('Delete ${room.name}? Only empty drafts can be deleted.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Delete draft')),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+      await widget.store.deleteDraft(room.id);
+      if (!mounted) return;
+      setState(_refreshMetrics);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Draft room deleted.')));
+    } on ApiHttpFailure catch (failure) {
+      if (!mounted) return;
+      final message = failure.statusCode == 409
+          ? 'This room has saved configuration or retained records.'
+          : 'Draft deletion could not be confirmed. Refresh your rooms.';
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Draft deletion could not be confirmed. Refresh your rooms.')));
+    } finally {
+      if (mounted) setState(() => _deletingDraft = false);
     }
   }
 
@@ -191,6 +230,16 @@ class _MintTickTradingRoomsPageState extends State<MintTickTradingRoomsPage> {
                           padding: EdgeInsets.zero,
                           icon: const Icon(Icons.edit_outlined, size: 17),
                         ),
+                        if (room.status == 'DRAFT' && widget.store.repository is RoomDraftDeletion)
+                          IconButton(
+                            key: ValueKey('room-delete-${room.id}'),
+                            tooltip: 'Delete draft ${room.name}',
+                            onPressed: _deletingDraft ? null : () => _deleteDraft(room),
+                            visualDensity: VisualDensity.compact,
+                            constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+                            padding: EdgeInsets.zero,
+                            icon: const Icon(Icons.delete_outline, size: 17),
+                          ),
                         const Icon(Icons.chevron_right_rounded, size: 19),
                       ]),
                     ),

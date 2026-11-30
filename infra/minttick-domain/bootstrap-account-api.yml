@@ -651,7 +651,7 @@ Resources:
           - Content-Type
           - Idempotency-Key
           - X-Correlation-Id
-        AllowMethods: [GET, POST, OPTIONS]
+        AllowMethods: [GET, POST, DELETE, OPTIONS]
         MaxAge: 600
 
   CognitoJwtAuthorizer:
