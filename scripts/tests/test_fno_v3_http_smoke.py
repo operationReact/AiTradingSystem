@@ -22,6 +22,29 @@ class FnoHttpSmokeTest(unittest.TestCase):
         for bad in (None, 10, "", "CONNECTED; secret", "WRONG_STATE"):
             self.assertEqual(smoke.safe_status(bad), "UNAVAILABLE")
 
+    def test_research_probe_distinguishes_fixed_failure_categories(self):
+        self.assertEqual(smoke.research_receipt(403, None), "AUTH_DENIED")
+        self.assertEqual(smoke.research_receipt(404, None), "ROUTE_NOT_DEPLOYED")
+        self.assertEqual(smoke.research_receipt(0, None), "TRANSPORT_UNAVAILABLE")
+        self.assertEqual(smoke.research_receipt(503, None), "HTTP_5XX")
+        self.assertEqual(smoke.research_receipt(400, None), "HTTP_4XX")
+        self.assertEqual(smoke.research_receipt(200, {}), "INVALID_ROWS")
+
+    def test_research_probe_accepts_exact_eleven_futures_strategy_rows(self):
+        rows = [
+            {"strategyId": "strategy.STR-" + str(n),
+             "status": "NO_TRADE" if n == 170 else "BLOCKED",
+             "reasonCode": "MARKET_CLOSED" if n == 170 else "NO_DATA",
+             "contractsResolved": 1 if n == 170 else 0,
+             "freshQuotes": 0, "historySessions": 0}
+            for n in range(170, 181)
+        ]
+        receipt = smoke.research_receipt(200, rows)
+        self.assertTrue(receipt.startswith("STR-170=NO_TRADE:MARKET_CLOSED"))
+        self.assertIn("STR-180=BLOCKED:NO_DATA", receipt)
+        self.assertEqual(smoke.research_receipt(200, rows[:2]), "INVALID_ROWS")
+        rows[-1]["reasonCode"] = "Bearer secret"
+        self.assertEqual(smoke.research_receipt(200, rows), "INVALID_ROWS")
     def test_external_urls_and_queries_are_never_accepted(self):
         for path in ("https://evil.test", "//evil", "/route?x=1", "route"):
             with self.assertRaises(ValueError):
