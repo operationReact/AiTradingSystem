@@ -24,13 +24,16 @@ public final class IntradayCoverageCalculator {
     private IntradayCoverageCalculator() {}
 
     /** One trading session's coverage for one interval. {@code present} is the actual unique count. */
-    public record SessionCoverage(LocalDate date, int expected, int present) {
+    public record SessionCoverage(LocalDate date, int expected, int present, int offCalendar, int zeroVolume) {
+        public SessionCoverage(LocalDate date, int expected, int present) {
+            this(date, expected, present, 0, 0);
+        }
         public int missing() { return Math.max(0, expected - present); }
         public int duplicate() { return 0; }
         /** A session with every expected candle present (and none beyond, which would be a data fault). */
-        public boolean complete() { return expected > 0 && present == expected; }
+        public boolean complete() { return expected > 0 && present == expected && offCalendar == 0 && zeroVolume == 0; }
         /** Present exceeds the calendar expectation: a data-integrity fault, never eligible. */
-        public boolean anomalous() { return present > expected; }
+        public boolean anomalous() { return present > expected || offCalendar > 0; }
         /** Eligible for strategy warmup/backtesting only when the session is exactly complete. */
         public boolean eligible() { return complete(); }
     }
@@ -75,6 +78,30 @@ public final class IntradayCoverageCalculator {
         return new IntervalCoverage(interval, sessions);
     }
 
+    /** Exact-slot, positive-volume counts; zero-volume bars remain stored but are not qualifying. */
+    public record SlotQuality(int present, int offCalendar, int zeroVolume) {
+        public SlotQuality add(boolean expected, boolean positiveVolume) {
+            return !expected ? new SlotQuality(present, offCalendar + 1, zeroVolume)
+                    : positiveVolume ? new SlotQuality(present + 1, offCalendar, zeroVolume)
+                    : new SlotQuality(present, offCalendar, zeroVolume + 1);
+        }
+    }
+
+    public static IntervalCoverage qualifiedCoverage(String interval,
+            Map<LocalDate, Integer> expectedByDay, Map<LocalDate, SlotQuality> qualityByDay) {
+        var dates = new java.util.TreeSet<>(expectedByDay.keySet());
+        dates.addAll(qualityByDay.keySet());
+        var sessions = new ArrayList<SessionCoverage>();
+        for (LocalDate date : dates) {
+            int expected = expectedByDay.getOrDefault(date, 0);
+            var q = qualityByDay.getOrDefault(date, new SlotQuality(0, 0, 0));
+            if (expected > 0 || q.offCalendar() > 0) {
+                sessions.add(new SessionCoverage(date, expected, q.present(), q.offCalendar(), q.zeroVolume()));
+            }
+        }
+        return new IntervalCoverage(interval, sessions);
+    }
+
     /**
      * Deterministic eligible-snapshot identifier: a SHA-256 over a canonical, order-stable encoding of
      * the coverage inputs. Identical coverage yields an identical id; any change in expected or present
@@ -100,7 +127,7 @@ public final class IntradayCoverageCalculator {
         public String canonical() {
             var sb = new StringBuilder(token).append('|').append(interval).append('|');
             for (var s : coverage.sessions()) {
-                sb.append(s.date()).append(':').append(s.expected()).append('/').append(s.present()).append(';');
+                sb.append(s.date()).append(':').append(s.expected()).append('/').append(s.present()).append('/').append(s.offCalendar()).append('/').append(s.zeroVolume()).append(';');
             }
             return sb.toString();
         }

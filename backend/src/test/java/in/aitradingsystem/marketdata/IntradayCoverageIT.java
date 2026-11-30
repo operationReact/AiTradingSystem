@@ -101,6 +101,23 @@ class IntradayCoverageIT extends AbstractPostgresIT {
             assertEquals(0, report.fullyCoveredInstruments());
             assertEquals(1, report.partiallyCoveredInstruments());
             assertEquals(0, report.missingInstruments());
+
+            // An off-grid substitute and a zero-volume closing bar must not turn a partial
+            // session into an eligible one, even though its raw row count exceeds expected.
+            insert(owner, "FIVE_MINUTE", fiveSlots.getLast().timestamp().plusSeconds(60));
+            insert(owner, "FIVE_MINUTE", fiveSlots.getLast().timestamp());
+            jdbc.update("UPDATE owner_private_intraday_candle SET volume=0 WHERE owner_subject=? AND interval='FIVE_MINUTE' AND candle_time=?",
+                    owner, OffsetDateTime.ofInstant(fiveSlots.getLast().timestamp(), ZoneOffset.UTC));
+            var checked = service.ownerCoverage(owner, day, day, Instant.parse("2026-11-30T12:00:00Z"))
+                    .instruments().stream().filter(i -> "RELIANCE-EQ".equals(i.symbol())).findFirst().orElseThrow()
+                    .intervals().stream().filter(i -> "FIVE_MINUTE".equals(i.interval())).findFirst().orElseThrow()
+                    .sessions().getFirst();
+            assertEquals(fiveSlots.size() - 1, checked.present());
+            assertEquals(1, checked.missing());
+            assertEquals(1, checked.offCalendar());
+            assertEquals(1, checked.zeroVolume());
+            assertTrue(checked.anomalous());
+            assertFalse(checked.eligible());
         } finally {
             jdbc.update("DELETE FROM owner_private_intraday_candle WHERE owner_subject=?", owner);
             jdbc.update("DELETE FROM owner_private_intraday_cursor WHERE owner_subject=?", owner);

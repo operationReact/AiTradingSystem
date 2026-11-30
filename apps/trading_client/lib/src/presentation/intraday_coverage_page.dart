@@ -261,7 +261,9 @@ class _InstrumentCard extends StatelessWidget {
           const SizedBox(width: 8),
           Expanded(child: Text(session.date, style: Theme.of(context).textTheme.bodySmall)),
           Text('${session.present}/${session.expected}'
-              '${session.missing > 0 ? '  (−${session.missing})' : ''}',
+              '${session.missing > 0 ? '  (−${session.missing})' : ''}'
+              '${session.zeroVolume > 0 ? ' · zero vol ${session.zeroVolume}' : ''}'
+              '${session.offCalendar > 0 ? ' · off-grid ${session.offCalendar}' : ''}',
               style: Theme.of(context).textTheme.bodySmall),
         ],
       ),
