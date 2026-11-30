@@ -1,13 +1,15 @@
 import 'package:flutter/material.dart';
 
 import '../data/customer_home_summary_repository.dart';
+import '../data/customer_home_live_portfolio.dart';
+import '../data/customer_portfolio_models.dart';
+import '../data/customer_market_repository.dart';
 import '../../mintick_mind/data/mind_paper_portfolio_repository.dart';
 import '../../mintick_mind/data/mind_decision_history_repository.dart';
 import '../../mintick_mind/data/mind_progress_repository.dart';
 import '../domain/trading_room_draft.dart';
 import '../domain/trading_workspace_mode.dart';
 import 'minttick_customer_widgets.dart';
-import 'minttick_mode_switcher.dart';
 
 /// Approved compact Home layout backed only by authenticated customer evidence.
 /// No market-price guesses, simulated broker balances or order submission.
@@ -15,7 +17,7 @@ class MintTickHomeCommandCentre extends StatefulWidget {
   const MintTickHomeCommandCentre({
     required this.loadProfile, required this.summaryRepository,
     this.paperPortfolioRepository, this.mindHistoryRepository,
-    this.mindProgressRepository,
+    this.mindProgressRepository, this.livePortfolioRepository, this.marketRepository,
     required this.drafts, required this.mode,
     required this.onCreateRoom, required this.onOpenRoom,
     required this.onRooms, required this.onMarkets,
@@ -30,6 +32,8 @@ class MintTickHomeCommandCentre extends StatefulWidget {
   final MindPaperPortfolioRepository? paperPortfolioRepository;
   final MindDecisionHistoryRepository? mindHistoryRepository;
   final MindProgressRepository? mindProgressRepository;
+  final CustomerHomeLivePortfolioRepository? livePortfolioRepository;
+  final CustomerMarketOverviewRepository? marketRepository;
   final TradingRoomDraftStore drafts;
   final TradingWorkspaceMode mode;
   final VoidCallback onCreateRoom;
@@ -58,6 +62,9 @@ class _MintTickHomeCommandCentreState extends State<MintTickHomeCommandCentre> {
   MindPaperPortfolio? _paperPortfolio;
   MindDecisionHistory? _mindHistory;
   MindProgressDetail? _multibaggerProgress;
+  HomeLivePortfolio? _livePortfolio;
+  CustomerMarketOverview? _market;
+  bool _liveLoading = false;
   int _generation = 0;
 
   @override
@@ -125,35 +132,49 @@ class _MintTickHomeCommandCentreState extends State<MintTickHomeCommandCentre> {
       _summaryError = null;
       if (_summary?.mode != mode) _summary = null;
     });
-    try {
-      final result = await widget.summaryRepository.load(mode);
-      if (!mounted || request != _generation ||
-          result.mode != widget.mode.selected) {
-        return;
-      }
-      MindPaperPortfolio? portfolio;
-      MindDecisionHistory? history;
-      MindProgressDetail? multibagger;
-      if (mode == 'PAPER' && widget.paperPortfolioRepository != null) {
-        try { portfolio = await widget.paperPortfolioRepository!.load(); } catch (_) {}
-      }
-      if (widget.mindHistoryRepository != null) {
-        try { history = await widget.mindHistoryRepository!.load(); } catch (_) {}
-      }
-      if (widget.mindProgressRepository != null) {
-        try { multibagger = await widget.mindProgressRepository!.detail('screen.multibagger'); } catch (_) {}
-      }
-      if (!mounted || request != _generation || mode != widget.mode.selected) return;
-      setState(() { _summary = result; _paperPortfolio = portfolio; _mindHistory = history; _multibaggerProgress = multibagger; });
-    } catch (_) {
-      if (!mounted || request != _generation) return;
-      setState(() => _summaryError =
-          'Summary unavailable. No unverified totals will be displayed.');
-    } finally {
-      if (mounted && request == _generation) {
-        setState(() => _loadingSummary = false);
+    setState(() {
+      _livePortfolio = null;
+      _paperPortfolio = null;
+      _mindHistory = null;
+      _multibaggerProgress = null;
+      _market = null;
+      _liveLoading = mode == 'LIVE' && widget.livePortfolioRepository != null;
+    });
+    bool current() => mounted && request == _generation && mode == widget.mode.selected;
+    Future<void> read<T>(Future<T> Function() fetch, void Function(T) apply) async {
+      try {
+        final result = await fetch();
+        if (current()) setState(() => apply(result));
+      } catch (_) {
+        // Each source can fail independently; no fabricated replacement data.
       }
     }
+    Future<void> summary() async {
+      try {
+        final result = await widget.summaryRepository.load(mode);
+        if (current() && result.mode == mode) setState(() => _summary = result);
+      } catch (_) {
+        if (current()) setState(() => _summaryError = 'Room summary unavailable. Other sources are checked separately.');
+      }
+    }
+    Future<void> live() async {
+      final repository = widget.livePortfolioRepository;
+      if (mode != 'LIVE' || repository == null) return;
+      await read(repository.load, (value) => _livePortfolio = value);
+      if (current()) setState(() => _liveLoading = false);
+    }
+    await Future.wait<void>([
+      summary(), live(),
+      if (mode == 'PAPER' && widget.paperPortfolioRepository != null)
+        read(widget.paperPortfolioRepository!.load, (value) => _paperPortfolio = value),
+      if (widget.mindHistoryRepository != null)
+        read(widget.mindHistoryRepository!.load, (value) => _mindHistory = value),
+      if (widget.mindProgressRepository != null)
+        read(() => widget.mindProgressRepository!.detail('screen.multibagger'), (value) => _multibaggerProgress = value),
+      if (widget.marketRepository != null)
+        read(widget.marketRepository!.overview, (value) => _market = value),
+    ]);
+    if (current()) setState(() => _loadingSummary = false);
   }
 
   void _openRoom(String? id) {
@@ -182,13 +203,6 @@ class _MintTickHomeCommandCentreState extends State<MintTickHomeCommandCentre> {
         : 'Research ${evidence.status.toLowerCase()} · $time';
   }
 
-  String _cash(int paise) {
-    final rupees = formatPaperRupees(paise ~/ 100);
-    final fractional = paise % 100;
-    return fractional == 0 ? rupees :
-        '$rupees.${fractional.toString().padLeft(2, '0')}';
-  }
-
   Widget _heading(String title, String action, VoidCallback onTap) {
     final theme = Theme.of(context);
     return Row(children: [
@@ -213,18 +227,14 @@ class _MintTickHomeCommandCentreState extends State<MintTickHomeCommandCentre> {
     final colors = theme.colorScheme;
     return Material(
       key: key,
-      color: colors.surfaceContainerLow,
-      borderRadius: BorderRadius.circular(10),
+      color: Colors.transparent,
       child: InkWell(
         borderRadius: BorderRadius.circular(12),
         onTap: onTap,
         child: Container(
           constraints: const BoxConstraints(minHeight: 48),
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: colors.outlineVariant),
-          ),
+          decoration: BoxDecoration(border: Border(bottom: BorderSide(color: colors.outlineVariant))),
           child: Row(children: [
             Icon(icon, size: 18, color: colors.primary),
             const SizedBox(width: 10),
@@ -255,42 +265,111 @@ class _MintTickHomeCommandCentreState extends State<MintTickHomeCommandCentre> {
     );
   }
 
+  Widget _financialMetric(String label, num? value, {bool signed = false}) {
+    final theme = Theme.of(context);
+    final color = signed && value != null && value != 0
+        ? (value > 0 ? theme.colorScheme.primary : theme.colorScheme.error)
+        : theme.colorScheme.onSurface;
+    return Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(label, style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+      const SizedBox(height: 3),
+      Text(value == null ? '—' : '${signed && value > 0 ? '+' : ''}${portfolioRupees(value)}',
+        style: theme.textTheme.titleSmall?.copyWith(color: color, fontWeight: FontWeight.w800)),
+    ]));
+  }
+
+  Widget _portfolioCard(bool paper) {
+    final theme = Theme.of(context);
+    final p = _paperPortfolio;
+    final live = _livePortfolio;
+    final amount = paper ? (p?.equityPaise == null ? null : p!.equityPaise! / 100) : live?.value;
+    final pnl = paper ? (p?.unrealizedPnlPaise == null ? null :
+        (p!.realizedPnlPaise + p.unrealizedPnlPaise!) / 100) : live?.pnl;
+    final color = pnl == null || pnl == 0 ? theme.colorScheme.onSurface :
+        pnl > 0 ? theme.colorScheme.primary : theme.colorScheme.error;
+    final status = paper
+        ? (p == null ? 'Virtual portfolio unavailable' : '${p.staleOrMissingMarks} stale / missing marks')
+        : _liveLoading ? 'Reading broker accounts…'
+          : live == null ? 'Broker data unavailable'
+          : live.complete ? 'Broker-reported holdings · read-only'
+          : live.value != null ? 'Partial holdings subtotal · not complete'
+          : 'No verified holdings valuation';
+    return Material(
+      key: const ValueKey('home-portfolio-performance'),
+      color: theme.colorScheme.surfaceContainerLow,
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(onTap: widget.onPortfolio, borderRadius: BorderRadius.circular(12),
+        child: Container(padding: const EdgeInsets.all(11),
+          decoration: BoxDecoration(borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: color.withValues(alpha: .35))),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Expanded(child: Text(paper ? 'Paper portfolio' : 'Live holdings value',
+                style: theme.textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w700))),
+              const Icon(Icons.chevron_right_rounded, size: 18),
+            ]),
+            Text(portfolioRupees(amount), key: const ValueKey('home-portfolio-value'),
+              style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800)),
+            Text(status, style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+            const Divider(height: 16),
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              _financialMetric(paper ? 'Total P&L' : 'Unrealised P&L', pnl, signed: true),
+              _financialMetric(paper ? 'Realised P&L' : 'Holdings day change',
+                paper ? (p == null ? null : p.realizedPnlPaise / 100) : live?.dayMovement, signed: true),
+            ]),
+            if (!paper) ...[
+              const SizedBox(height: 8),
+              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                _financialMetric('Invested value', live?.cost),
+                _financialMetric('Available funds*', live?.cash),
+              ]),
+              if (live?.cash != null)
+                Text('*Broker-reported available funds, not total account equity.',
+                  style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+            ],
+          ])),
+      ),
+    );
+  }
+
+  Widget _marketStrip() {
+    final theme = Theme.of(context);
+    final indices = _market?.indices.where((i) =>
+      i.freshness != 'STALE' && (i.indexCode.contains('NIFTY') || i.indexCode.contains('SENSEX'))).take(2).toList() ?? [];
+    return InkWell(onTap: widget.onMarkets, child: Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: indices.isEmpty ? Row(children: [
+        const Icon(Icons.show_chart_rounded, size: 18),
+        const SizedBox(width: 6),
+        Expanded(child: Text('Market data · ${_summary == null ? 'Unavailable' : _recorded(_summary!.mind.market, market: true)}',
+          style: theme.textTheme.labelSmall)),
+        const Icon(Icons.chevron_right_rounded, size: 16),
+      ]) : Row(children: [
+        for (final i in indices) Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(i.displayName, style: theme.textTheme.labelSmall),
+          Text(i.ltp.toStringAsFixed(2), style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800)),
+          Text('${i.changePct >= 0 ? '+' : ''}${i.changePct.toStringAsFixed(2)}% · ${i.freshness == 'LIVE' && DateTime.now().difference(i.exchangeAt).abs() < const Duration(seconds: 30) ? 'Live' : 'Recorded'}',
+            style: theme.textTheme.labelSmall?.copyWith(color: i.changePct >= 0 ? theme.colorScheme.primary : theme.colorScheme.error)),
+        ])),
+      ]),
+    ));
+  }
+
   List<Widget> _verifiedContent(CustomerHomeSummary s) {
     final paper = s.mode == 'PAPER';
     final featured = s.rooms.featured;
-    final p = _paperPortfolio;
-    final pnl = p != null && p.unrealizedPnlPaise != null
-        ? p.realizedPnlPaise + p.unrealizedPnlPaise! : null;
-    final pnlColor = pnl == null ? null : pnl >= 0 ? const Color(0xFF42A879) : const Color(0xFFE16B6B);
     final candidates = _mindHistory?.decisions.take(2).toList() ?? const [];
     return [
-      // One compact performance module replaces the repeated metric/status cards.
-      Material(
-        key: const ValueKey('home-portfolio-performance'),
-        color: Theme.of(context).colorScheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(14),
-        child: InkWell(onTap: widget.onPortfolio, borderRadius: BorderRadius.circular(14),
-          child: Container(padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
-            decoration: BoxDecoration(borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: pnlColor?.withValues(alpha: .45) ?? Theme.of(context).colorScheme.outlineVariant)),
-            child: Row(children: [
-              Icon(pnl == null ? Icons.account_balance_wallet_outlined : pnl >= 0 ? Icons.trending_up_rounded : Icons.trending_down_rounded,
-                color: pnlColor ?? Theme.of(context).colorScheme.primary, size: 22),
-              const SizedBox(width: 10),
-              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(paper ? 'Paper portfolio' : 'Portfolio', style: Theme.of(context).textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w700)),
-                Text(pnl == null ? (paper ? 'P&L unavailable · marks not verified' : 'Open portfolio for broker values')
-                    : '${pnl >= 0 ? '+' : ''}${_cash(pnl)} total P&L · ${p!.staleOrMissingMarks == 0 ? 'marks current' : '${p.staleOrMissingMarks} stale / missing marks'}',
-                  maxLines: 1, overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(color: pnlColor ?? Theme.of(context).colorScheme.onSurfaceVariant)),
-              ])),
-              Text(p?.equityPaise == null ? '—' : _cash(p!.equityPaise!),
-                style: Theme.of(context).textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w800)),
-              const Icon(Icons.chevron_right_rounded, size: 18),
-            ])),
-        ),
-      ),
-      const SizedBox(height: 8),
+      if (!paper) InkWell(onTap: widget.onBroker, child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Row(children: [
+          Expanded(child: Text('Angel One · ${_livePortfolio?.angelOne.label ?? s.brokers.angelOne.toLowerCase().replaceAll('_', ' ')}',
+            style: Theme.of(context).textTheme.labelSmall)),
+          Expanded(child: Text('Upstox · ${_livePortfolio?.upstox.label ?? s.brokers.upstox.toLowerCase().replaceAll('_', ' ')}',
+            style: Theme.of(context).textTheme.labelSmall)),
+          const Icon(Icons.chevron_right_rounded, size: 16),
+        ]),
+      )),
       _heading('MintTick Mind', 'Explore', widget.onMind),
       if (candidates.isEmpty)
         _row('Mind findings', s.mind.research.status == 'UNAVAILABLE'
@@ -327,17 +406,10 @@ class _MintTickHomeCommandCentreState extends State<MintTickHomeCommandCentre> {
           const SizedBox(height: 5),
         ],
       const SizedBox(height: 5),
-      InkWell(onTap: widget.onMarkets, child: Padding(padding: const EdgeInsets.symmetric(vertical: 5), child: Row(children: [
-        Icon(Icons.show_chart_rounded, color: Theme.of(context).colorScheme.primary, size: 17),
-        const SizedBox(width: 7), Expanded(child: Text('Market data · ${_recorded(s.mind.market, market: true)}', maxLines: 1, overflow: TextOverflow.ellipsis,
-          style: Theme.of(context).textTheme.labelSmall?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant))),
-        Text('Markets', style: Theme.of(context).textTheme.labelSmall?.copyWith(color: Theme.of(context).colorScheme.primary, fontWeight: FontWeight.w700)),
-      ]))),
-      const SizedBox(height: 5),
-      Text('Virtual Paper values only. Mind candidates are research-only. Selecting Live does not enable order execution.',
+      Text(paper ? 'Virtual Paper values only. Selecting Live does not enable order execution.'
+          : 'Broker holdings only; excludes margin and open-position P&L. Selecting Live does not enable order execution.',
         style: Theme.of(context).textTheme.labelSmall?.copyWith(
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
-          height: 1.3)),
+          color: Theme.of(context).colorScheme.onSurfaceVariant, height: 1.3)),
     ];
   }
 
@@ -365,24 +437,31 @@ class _MintTickHomeCommandCentreState extends State<MintTickHomeCommandCentre> {
             icon: const Icon(Icons.refresh_rounded),
             label: const Text('Retry account verification')),
         ] else ...[
-          MintTickEyebrow('${widget.mode.selected} · Trading workspace'),
-          const SizedBox(height: 4),
           Row(children: [
-            Expanded(child: Text('Your trading overview',
-              key: const ValueKey('home-compact-title'),
-              style: theme.textTheme.titleLarge?.copyWith(
-                fontSize: 23, fontWeight: FontWeight.w800))),
-            IconButton(
-              key: const ValueKey('home-refresh-summary'),
-              tooltip: 'Refresh verified Home summary',
-              visualDensity: VisualDensity.compact,
-              onPressed: _loadingSummary ? null : _refresh,
-              icon: const Icon(Icons.refresh_rounded, size: 21),
+            const Expanded(child: Text('Overview', key: ValueKey('home-compact-title'),
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800))),
+            SegmentedButton<String>(
+              key: const ValueKey('paper-live-toggle'),
+              showSelectedIcon: false,
+              style: const ButtonStyle(visualDensity: VisualDensity.compact,
+                minimumSize: WidgetStatePropertyAll(Size(0, 38)),
+                padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 8))),
+              segments: const [
+                ButtonSegment(value: 'PAPER', label: Text('Paper')),
+                ButtonSegment(value: 'LIVE', label: Text('Live')),
+              ],
+              selected: {widget.mode.selected},
+              onSelectionChanged: (values) => widget.mode.select(values.first),
             ),
+            IconButton(key: const ValueKey('home-refresh-summary'),
+              tooltip: 'Refresh verified Home summary',
+              onPressed: _loadingSummary ? null : _refresh,
+              icon: const Icon(Icons.refresh_rounded, size: 20)),
           ]),
-          const SizedBox(height: 8),
-          MintTickModeSwitcher(mode: widget.mode),
-          const SizedBox(height: 11),
+          const SizedBox(height: 4),
+          _marketStrip(),
+          const SizedBox(height: 4),
+          _portfolioCard(widget.mode.isPaper),
           if (_loadingSummary && _summary == null)
             const LinearProgressIndicator(minHeight: 2),
           if (_summaryError != null) ...[

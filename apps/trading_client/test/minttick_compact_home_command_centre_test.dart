@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:trading_client/src/features/trading_rooms/data/customer_home_summary_repository.dart';
+import 'package:trading_client/src/features/trading_rooms/data/customer_home_live_portfolio.dart';
+import 'package:trading_client/src/features/trading_rooms/data/customer_portfolio_models.dart';
 import 'package:trading_client/src/features/trading_rooms/domain/trading_room_draft.dart';
 import 'package:trading_client/src/features/trading_rooms/domain/trading_workspace_mode.dart';
 import 'package:trading_client/src/features/trading_rooms/presentation/minttick_home_command_centre.dart';
@@ -57,6 +59,26 @@ final _profile = {
 };
 
 void main() {
+  test('live holdings total and P&L require verified broker rows', () {
+    const angel = HomeBrokerSnapshot(true, [
+      PortfolioInstrument(broker: 'ANGEL_ONE', symbol: 'ABC', quantity: 2,
+        position: false, marketValue: 240, averagePrice: 100,
+        lastPrice: 120, previousClose: 110),
+    ], 50);
+    const disconnected = HomeBrokerSnapshot(false, null, null);
+    const unknown = HomeBrokerSnapshot(null, null, null);
+    const complete = HomeLivePortfolio(angel, disconnected);
+    expect(complete.value, 240);
+    expect(complete.pnl, 40);
+    expect(complete.dayMovement, 20);
+    expect(complete.cash, 50);
+    const partial = HomeLivePortfolio(angel, unknown);
+    expect(partial.value, 240);
+    expect(partial.complete, isFalse);
+    expect(partial.pnl, isNull);
+    expect(partial.cash, isNull);
+  });
+
   test('read model rejects unknown balances or order permission', () {
     final raw = _summary('PAPER');
     raw['liveExecutionEnabled'] = true;
