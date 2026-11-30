@@ -101,8 +101,18 @@ class ConnectedAutomatedPaperLifecycleIT extends AbstractApprovalPaperIT {
             "CANDIDATE_EXECUTABLE");
         signals.save(signal, token);
 
+        // This test exercises PAPER lifecycle mechanics (order, risk, position, stop-loss exit), NOT
+        // certification. The execution-boundary gate is covered by ExecutionEligibilityRulesTest and the
+        // registry IT. The guard here is an explicit fixture so the lifecycle can run without inserting
+        // any certification evidence into the database.
+        var lifecycleFixtureGuard = org.mockito.Mockito.mock(
+            in.aitradingsystem.certification.ExecutionEligibilityGuard.class);
+        org.mockito.Mockito.when(lifecycleFixtureGuard.check(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any())).thenReturn(
+            new in.aitradingsystem.certification.ExecutionEligibilityRules.Decision(true,
+                "PAPER_LIFECYCLE_FIXTURE_NOT_CERTIFICATION", false));
         AutomatedPaperOrderService entry = new AutomatedPaperOrderService(
-            authority, signals, orders, audit, 2, 1);
+            authority, signals, orders, audit, lifecycleFixtureGuard, 2, 1);
         AutomatedPaperOrderService.RunResult entryRun = entry.runOnce();
 
         assertThat(entryRun.automationEnabled()).isTrue();

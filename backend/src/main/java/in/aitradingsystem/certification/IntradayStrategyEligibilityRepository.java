@@ -2,7 +2,6 @@ package in.aitradingsystem.certification;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -19,7 +18,7 @@ public class IntradayStrategyEligibilityRepository {
         this.json = json;
     }
 
-    /** Insert or update only the seeded definition columns; never touches evaluation fields. */
+    /** Insert or update only the seeded definition columns; never touches evaluation or certification. */
     public void upsertDefinition(String strategyId, String name, String family, String assetClass,
             List<String> horizons, boolean inScope, String classification, String implementationStatus,
             String dataRequirements, String dataReadiness) {
@@ -44,34 +43,87 @@ public class IntradayStrategyEligibilityRepository {
     }
 
     /**
-     * Record a certification outcome from the orchestrator. Paper/live readiness is derived from the
-     * outcome and never set true without a PASS (also enforced by table CHECK constraints).
+     * Record an EVALUATION outcome from the orchestrator. This never certifies and never sets readiness:
+     * it writes the evaluation state, the evaluation facts and a non-CERTIFIED certification state
+     * (e.g. POLICY_PENDING / EVIDENCE_INSUFFICIENT / DATA_BLOCKED). Certification is a separate decision.
      */
-    public void recordEvaluation(String strategyId, String policyVersion, String backtestResult,
-            String oosResult, String certificationStatus, boolean paperReady, boolean liveReady,
+    public void recordEvaluationOutcome(String strategyId, String evaluationStatus,
+            String certificationStatus, String backtestResult, String oosResult, String policyVersion,
             String blockingReasons, List<String> evidenceRefs) {
-        String evidence;
-        try {
-            evidence = json.writeValueAsString(evidenceRefs == null ? List.of() : evidenceRefs);
-        } catch (JsonProcessingException e) {
-            throw new IllegalArgumentException("Invalid evidence refs", e);
+        if ("CERTIFIED".equals(certificationStatus)) {
+            throw new IllegalArgumentException("Evaluation cannot set CERTIFIED; use recordCertificationDecision");
         }
         int changed = jdbc.sql("""
                 UPDATE intraday_strategy_eligibility SET
-                   certification_policy_version=:pol, backtest_result=:bt, oos_result=:oos,
-                   certification_status=:status, paper_ready=:paper, live_ready=:live,
-                   blocking_reasons=:block, evidence_refs=:ev,
+                   evaluation_status=:ev, certification_status=:cs, certification_policy_version=:pol,
+                   backtest_result=:bt, oos_result=:oos, blocking_reasons=:block, evidence_refs=:evi,
                    evaluated_at=clock_timestamp(), updated_at=clock_timestamp()
-                 WHERE strategy_id=:id
+                 WHERE strategy_id=:id AND certification_status <> 'CERTIFIED'
                 """)
-            .param("pol", policyVersion).param("bt", backtestResult).param("oos", oosResult)
-            .param("status", certificationStatus).param("paper", paperReady).param("live", liveReady)
-            .param("block", blockingReasons == null ? "" : blockingReasons).param("ev", evidence)
-            .param("id", strategyId)
+            .param("ev", evaluationStatus).param("cs", certificationStatus).param("pol", policyVersion)
+            .param("bt", backtestResult).param("oos", oosResult)
+            .param("block", blockingReasons == null ? "" : blockingReasons)
+            .param("evi", toJson(evidenceRefs)).param("id", strategyId)
             .update();
         if (changed != 1) {
-            throw new IllegalStateException("Eligibility row missing for " + strategyId);
+            // Evaluation never overwrites a CERTIFIED decision: that evidence was approved, and a new
+            // evaluation must go through RECERTIFICATION_REQUIRED by an operator instead.
+            boolean exists = jdbc.sql("SELECT count(*) FROM intraday_strategy_eligibility WHERE strategy_id=:id")
+                .param("id", strategyId).query(Long.class).single() > 0;
+            throw new IllegalStateException(exists ? "CERTIFIED_STRATEGY_REQUIRES_RECERTIFICATION"
+                : "ELIGIBILITY_ROW_MISSING");
         }
+    }
+
+    /** Load the approved-policy state for a version, or empty when no such policy row exists. */
+    public Optional<CertificationDecisionGate.Policy> findPolicy(String policyVersion) {
+        if (policyVersion == null) return Optional.empty();
+        return jdbc.sql("""
+                SELECT status, acceptance_thresholds IS NOT NULL AS thresholds, approved_by, max_validity_days
+                  FROM intraday_certification_policy WHERE policy_version=:v
+                """).param("v", policyVersion)
+            .query((rs, n) -> new CertificationDecisionGate.Policy(rs.getString(1), rs.getBoolean(2),
+                rs.getString(3), (Integer) rs.getObject(4)))
+            .optional();
+    }
+
+    /**
+     * Apply a gated certification decision to the row. Called only by the service after the pure gate
+     * passed, inside the same transaction as {@link #appendAudit}.
+     */
+    public void applyDecision(String strategyId, String certificationStatus, String policyVersion,
+            boolean paperReady, String certifiedBy, java.time.Instant expiresAt, String rationale) {
+        int changed = jdbc.sql("""
+                UPDATE intraday_strategy_eligibility SET
+                   certification_status=:cs, certification_policy_version=:pol,
+                   paper_ready=:paper, live_ready=FALSE, decision_rationale=:why,
+                   certification_expires_at=:exp,
+                   certified_at=CASE WHEN :cs = 'CERTIFIED' THEN clock_timestamp() ELSE certified_at END,
+                   certified_by=:by, updated_at=clock_timestamp()
+                 WHERE strategy_id=:id
+                """)
+            .param("cs", certificationStatus).param("pol", policyVersion).param("paper", paperReady)
+            .param("why", rationale).param("exp", expiresAt == null ? null : java.sql.Timestamp.from(expiresAt))
+            .param("by", certifiedBy).param("id", strategyId)
+            .update();
+        if (changed != 1) throw new IllegalStateException("Eligibility row missing for " + strategyId);
+    }
+
+    /** Append-only audit of a certification decision (the table rejects UPDATE and DELETE). */
+    public void appendAudit(String strategyId, String fromStatus, String toStatus, String policyVersion,
+            String actor, String rationale, java.time.Instant expiresAt, String evidenceSnapshotJson,
+            boolean paperGranted) {
+        jdbc.sql("""
+                INSERT INTO intraday_certification_decision_audit
+                  (strategy_id,from_certification_status,to_certification_status,policy_version,actor,
+                   rationale,expires_at,evidence_snapshot,paper_ready_granted,live_ready_granted)
+                VALUES (:id,:from,:to,:pol,:actor,:why,:exp,:evi,:paper,FALSE)
+                """)
+            .param("id", strategyId).param("from", fromStatus).param("to", toStatus)
+            .param("pol", policyVersion).param("actor", actor).param("why", rationale)
+            .param("exp", expiresAt == null ? null : java.sql.Timestamp.from(expiresAt))
+            .param("evi", evidenceSnapshotJson).param("paper", paperGranted)
+            .update();
     }
 
     public Optional<IntradayStrategyEligibility> find(String strategyId) {
@@ -80,15 +132,21 @@ public class IntradayStrategyEligibilityRepository {
     }
 
     public List<IntradayStrategyEligibility> findIntradayScope() {
-        return jdbc.sql("""
-                SELECT * FROM intraday_strategy_eligibility WHERE intraday_in_scope=TRUE
-                 ORDER BY strategy_id
-                """).query(this::map).list();
+        return jdbc.sql("SELECT * FROM intraday_strategy_eligibility WHERE intraday_in_scope=TRUE ORDER BY strategy_id")
+            .query(this::map).list();
     }
 
     public long count() {
         Long n = jdbc.sql("SELECT count(*) FROM intraday_strategy_eligibility").query(Long.class).single();
         return n == null ? 0 : n;
+    }
+
+    private String toJson(List<String> refs) {
+        try {
+            return json.writeValueAsString(refs == null ? List.of() : refs);
+        } catch (JsonProcessingException e) {
+            throw new IllegalArgumentException("Invalid evidence refs", e);
+        }
     }
 
     private IntradayStrategyEligibility map(java.sql.ResultSet rs, int rowNum) throws java.sql.SQLException {
@@ -101,19 +159,23 @@ public class IntradayStrategyEligibilityRepository {
         } catch (JsonProcessingException e) {
             evidence = List.of();
         }
-        java.sql.Timestamp evaluated = rs.getTimestamp("evaluated_at");
-        java.sql.Timestamp updated = rs.getTimestamp("updated_at");
         return new IntradayStrategyEligibility(
             rs.getString("strategy_id"), rs.getString("name"), rs.getString("family"),
             rs.getString("asset_class"), horizons, rs.getBoolean("intraday_in_scope"),
             rs.getString("intraday_classification"), rs.getString("implementation_status"),
             rs.getString("data_requirements"), rs.getString("data_readiness"),
+            rs.getString("evaluation_status"), rs.getString("certification_status"),
             rs.getString("certification_policy_version"), rs.getString("backtest_result"),
-            rs.getString("oos_result"), rs.getString("certification_status"),
-            rs.getBoolean("paper_ready"), rs.getBoolean("live_ready"),
+            rs.getString("oos_result"), rs.getBoolean("paper_ready"), rs.getBoolean("live_ready"),
             rs.getString("blocking_reasons"), evidence,
-            evaluated == null ? null : evaluated.toInstant(),
-            updated == null ? null : updated.toInstant());
+            instant(rs, "evaluated_at"), instant(rs, "certified_at"),
+            rs.getString("certified_by"), instant(rs, "updated_at"),
+            instant(rs, "certification_expires_at"));
+    }
+
+    private static java.time.Instant instant(java.sql.ResultSet rs, String col) throws java.sql.SQLException {
+        java.sql.Timestamp ts = rs.getTimestamp(col);
+        return ts == null ? null : ts.toInstant();
     }
 
     private static List<String> splitCsv(String csv) {

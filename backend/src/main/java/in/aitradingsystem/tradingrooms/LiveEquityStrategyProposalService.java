@@ -44,12 +44,27 @@ public class LiveEquityStrategyProposalService {
 
     public LiveEquityStrategyProposalService(JdbcClient jdbc, MindPaperCycleService cycles,
             LiveEquityOrderCoordinator coordinator, CustomerExecutionReadinessService readiness,
-            Clock clock) {
+            Clock clock, in.aitradingsystem.certification.ExecutionEligibilityGuard guard) {
         this.jdbc = jdbc;
         this.cycles = cycles;
         this.coordinator = coordinator;
         this.readiness = readiness;
         this.clock = clock;
+        this.guard = java.util.Objects.requireNonNull(guard, "guard");
+    }
+
+    private final in.aitradingsystem.certification.ExecutionEligibilityGuard guard;
+
+    /**
+     * LIVE execution boundary for a Mind-derived strategy. Certification and LIVE permission are required;
+     * the refusal is a conflict with the stable reason, and no proposal or order is created or dispatched.
+     */
+    private void requireLiveEligible(String strategyCode) {
+        var gate = guard.check(in.aitradingsystem.certification.ExecutionContext.LIVE, strategyCode);
+        if (!gate.allowed()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                "Strategy is not eligible for LIVE execution: " + gate.reason());
+        }
     }
 
     public record Proposal(UUID id, UUID liveRoomId, UUID sourcePaperRoomId, UUID sourceCycleId,
@@ -84,6 +99,7 @@ public class LiveEquityStrategyProposalService {
                 "Owner's recent PAPER strategy cycle not found"));
         Instant now = clock.instant();
         requireEligibleCycle(cycle, now);
+        requireLiveEligible(cycle.strategyCode());
 
         UUID proposalId = UUID.randomUUID();
         jdbc.sql("""
@@ -128,6 +144,7 @@ public class LiveEquityStrategyProposalService {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                 "Strategy proposal expired; run a new PAPER cycle");
         }
+        requireLiveEligible(proposal.strategyCode());
         if (proposal.liveOrderId() != null) {
             CustomerLiveEquityOrderService.Order prior = jdbc.sql("""
                 SELECT id,room_id,broker,instrument_id,trading_symbol,exchange,side,quantity,
