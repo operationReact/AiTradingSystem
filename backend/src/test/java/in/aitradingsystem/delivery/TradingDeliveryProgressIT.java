@@ -61,6 +61,23 @@ class TradingDeliveryProgressIT extends AbstractPostgresIT {
         assertThat(ticket("P00-02").receipt().sequence()).isEqualTo(accepted2.sequence());
     }
 
+    @Test void stageEvidenceRetainsLatestOfEachKindWithoutGrantingAcceptance() {
+        var ci=service.record("SH-01",request(0,"IN_PROGRESS","CI",UUID.randomUUID()));
+        var runtime=service.record("SH-01",request(ci.sequence(),"IN_PROGRESS","RUNTIME",UUID.randomUUID()));
+        var data=service.record("SH-01",request(runtime.sequence(),"REVIEW","DATA",UUID.randomUUID()));
+        var row=ticket("SH-01");
+        assertThat(row.status()).isEqualTo("REVIEW");
+        assertThat(row.receipt()).isEqualTo(data);
+        assertThat(row.stageEvidence()).extracting(TradingDeliveryProgressService.StageEvidence::kind)
+            .containsExactly("CI","DATA","RUNTIME");
+        assertThat(service.snapshot().programs().stream().filter(p->p.program().equals("SHARED"))
+            .findFirst().orElseThrow().verified()).isZero();
+        var reopened=service.record("SH-01",request(data.sequence(),"REOPENED","REVIEW",UUID.randomUUID()));
+        assertThat(ticket("SH-01").status()).isEqualTo("BACKLOG");
+        assertThat(ticket("SH-01").receipt()).isEqualTo(reopened);
+        assertThat(ticket("SH-01").stageEvidence()).hasSize(4);
+    }
+
     @Test void prerequisiteReacceptedAfterReviewRequiresFreshReview() {
         var prerequisiteReview=review("SH-01",0);
         var prerequisiteAccepted=accept("SH-01",prerequisiteReview.sequence());
