@@ -37,12 +37,14 @@ class CustomerBrokerAutoRestore {
   CustomerBrokerAutoRestore({
     required this.angelOne,
     required this.upstox,
+    this.useRestoreEndpoint = false,
     this.retryDelays = const [Duration(milliseconds: 400), Duration(milliseconds: 1200)],
     Future<void> Function(Duration delay)? wait,
   }) : _wait = wait ?? Future<void>.delayed;
 
   final HttpCustomerAngelOneRepository angelOne;
   final HttpCustomerUpstoxRepository upstox;
+  final bool useRestoreEndpoint;
 
   /// Backoff before each retry of a transient failure. Total attempts = length + 1.
   final List<Duration> retryDelays;
@@ -86,7 +88,7 @@ class CustomerBrokerAutoRestore {
       if (!connected && status.available) {
         try {
           if (await upstox.configuredLoginAvailable()) {
-            status = await upstox.connectConfigured();
+            status = await (useRestoreEndpoint ? upstox.restoreConfigured() : upstox.connectConfigured());
             connected = status.connected;
           }
         } catch (_) {
@@ -123,7 +125,8 @@ class CustomerBrokerAutoRestore {
             : BrokerRestoreState.reconnectRequired);
       }
 
-      final connected = await _withRetry(angelOne.connectConfigured);
+      final connected = await _withRetry(useRestoreEndpoint
+          ? angelOne.restoreConfigured : angelOne.connectConfigured);
       if (connected.connected) {
         return const _AngelOutcome(BrokerRestoreState.connected);
       }

@@ -81,6 +81,9 @@ class HttpCustomerAngelOneRepository {
   }
 
   Future<CustomerAngelOneConnection> connectConfigured() async =>
+      _status(await api.postJson('$_root/connect-configured', query: {'resume': 'true'}));
+
+  Future<CustomerAngelOneConnection> restoreConfigured() async =>
       _status(await api.postJson('$_root/connect-configured'));
 
   Future<CustomerAngelOneConnection> connect({

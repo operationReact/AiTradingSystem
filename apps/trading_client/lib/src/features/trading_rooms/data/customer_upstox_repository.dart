@@ -60,7 +60,10 @@ class HttpCustomerUpstoxRepository {
   /// No PIN, TOTP seed, API key or one-time code ever crosses Flutter.
   Future<CustomerUpstoxStatus> connectConfigured() async =>
       CustomerUpstoxStatus.fromJson(
-        await api.postJson('$_root/connect-configured'));
+        await api.postJson('$_root/connect-configured', query: {'resume': 'true'}));
+
+  Future<CustomerUpstoxStatus> restoreConfigured() async =>
+      CustomerUpstoxStatus.fromJson(await api.postJson('$_root/connect-configured'));
 
 
 

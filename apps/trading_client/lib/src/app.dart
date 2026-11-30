@@ -453,6 +453,7 @@ class _TradingAppState extends State<TradingApp> {
       try {
         await _api.postJson(
           '/api/customer/brokers/angel-one/disconnect',
+          query: {'signOut': 'true'},
           timeout: const Duration(seconds: 3),
         );
       } catch (_) {
@@ -476,6 +477,7 @@ class _TradingAppState extends State<TradingApp> {
       try {
         await _api.postJson(
           '/api/customer/brokers/upstox/disconnect',
+          query: {'signOut': 'true'},
           timeout: const Duration(seconds: 3),
         );
       } catch (_) {
@@ -663,6 +665,7 @@ class _TradingAppState extends State<TradingApp> {
       await CustomerBrokerAutoRestore(
         angelOne: HttpCustomerAngelOneRepository(_api),
         upstox: HttpCustomerUpstoxRepository(_api),
+        useRestoreEndpoint: true,
       ).restore();
     } catch (_) {
       // Broker outage never blocks Cognito sign-in, Home or Paper Rooms.
