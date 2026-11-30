@@ -3,6 +3,7 @@ package in.aitradingsystem.delivery;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import in.aitradingsystem.support.AbstractPostgresIT;
@@ -13,6 +14,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.test.context.transaction.TestTransaction;
+import org.springframework.http.MediaType;
 
 @Transactional
 class TradingDeliveryProgressIT extends AbstractPostgresIT {
@@ -302,6 +305,43 @@ class TradingDeliveryProgressIT extends AbstractPostgresIT {
             """).param("receipt",receipt.sequence()).query(Long.class).single()).isEqualTo(1L);
         assertThat(sourceReceipts.capture(REV)).isZero();
         assertThat(service.snapshot().tradingAuthority()).isFalse();
+    }
+
+    @Test void rolledBackReceiptCannotBeReplayedAsCommittedEvidence() {
+        UUID key=UUID.randomUUID();
+        var first=service.record("SH-01",request(0,"IN_PROGRESS","CI",key));
+        assertThat(ticket("SH-01").receipt()).isEqualTo(first);
+        TestTransaction.flagForRollback();
+        TestTransaction.end();
+        TestTransaction.start();
+        assertThat(ticket("SH-01").receipt()).isNull();
+        assertThat(jdbc.sql("SELECT count(*) FROM trading_delivery_event WHERE receipt_key=:key")
+            .param("key",key).query(Long.class).single()).isZero();
+        var retry=service.record("SH-01",request(0,"IN_PROGRESS","CI",key));
+        assertThat(service.record("SH-01",request(0,"IN_PROGRESS","CI",key))).isEqualTo(retry);
+        assertThat(retry.sequence()).isNotEqualTo(first.sequence());
+        assertThat(ticket("SH-01").status()).isEqualTo("IN_PROGRESS");
+    }
+
+    @Test void conflictingReceiptKeyCannotRewriteEvidence() {
+        UUID key=UUID.randomUUID();
+        service.record("SH-01",request(0,"IN_PROGRESS","CI",key));
+        assertThatThrownBy(()->service.record("SH-01",request(0,"REVIEW","CI",key)))
+            .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
+            .hasMessageContaining("Receipt key already used");
+    }
+
+    @Test void unauthenticatedOperatorWriteCannotAppendEvidence() throws Exception {
+        String key=UUID.randomUUID().toString();
+        String body="""
+            {"receiptKey":"%s","expectedSequence":0,"definitionVersion":1,"state":"IN_PROGRESS",
+             "receiptKind":"CI","evidenceRef":"%s","revision":"%s","reasonCode":"TEST_ONLY"}
+            """.formatted(key,REF,REV);
+        mvc.perform(post("/api/operator/trading-delivery/tickets/SH-01/evidence")
+            .contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isUnauthorized());
+        assertThat(jdbc.sql("SELECT count(*) FROM trading_delivery_event WHERE receipt_key=:key")
+            .param("key",UUID.fromString(key)).query(Long.class).single()).isZero();
     }
 
     @Test void unauthorizedCustomerReadIsNotPublic() throws Exception {

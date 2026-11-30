@@ -170,6 +170,14 @@ class CustomerTradingRoomRenameIT extends AbstractPostgresIT {
         UUID owner=customer();
         var controller=controller(owner);
         for(String mode:List.of("PAPER","LIVE")) {
+            assertThatThrownBy(()->controller.create(new CustomerTradingRoomController.CreateRoomRequest(
+                "Missing product "+mode,"SWING",20000L,"BALANCED",mode,null),authentication()))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(err->assertThat(((ResponseStatusException)err).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
+            assertThatThrownBy(()->controller.create(new CustomerTradingRoomController.CreateRoomRequest(
+                "Blank product "+mode,"SWING",20000L,"BALANCED",mode,""),authentication()))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(err->assertThat(((ResponseStatusException)err).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
             for(String focus:List.of("INTRADAY","SWING","LONG_TERM","HELP_ME_CHOOSE")) {
                 assertThatThrownBy(()->controller.create(new CustomerTradingRoomController.CreateRoomRequest(
                     "Ambiguous "+mode+focus,focus,20000L,"BALANCED",mode,"ALL"),authentication()))
