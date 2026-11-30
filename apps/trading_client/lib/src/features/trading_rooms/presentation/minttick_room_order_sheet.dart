@@ -52,6 +52,12 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
   Map<String, dynamic>? _preview;
   String? _quoteStatus;
   CustomerCandle? _storedBar;
+  List<LiveEquityOrder> _liveOrders = const [];
+  bool _historyVerified = false, _historyLoading = false, _reconciling = false;
+  String? _historyMessage;
+  List<LiveEquityOrder> get _unresolved => _liveOrders.where((o) => o.requiresReconciliation).toList();
+  bool get _historyBlocked => widget.mode == 'LIVE' && widget.liveEquityCapability?.executionEnabled == true &&
+      (!_historyVerified || _historyLoading || _reconciling || _unresolved.isNotEmpty);
 
   @override
   void initState() {
@@ -59,6 +65,7 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
     _side = widget.side;
     _stock = widget.initialInstrument;
     _paperEnabled = widget.wallet?.halted == false;
+    if (widget.mode == 'LIVE') _loadLiveHistory();
     if (_stock != null) {
       _verifyQuote();
     }
@@ -69,6 +76,53 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
     _qty.dispose();
     _limit.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadLiveHistory() async {
+    final execution = widget.execution;
+    if (!mounted || execution == null || widget.mode != 'LIVE' || _historyLoading) return;
+    setState(() { _historyLoading = true; _historyVerified = false; });
+    try {
+      final rows = await execution.liveOrders(widget.roomId);
+      if (rows.any((order) => order.roomId != widget.roomId)) {
+        throw const FormatException('Unexpected room history');
+      }
+      if (mounted) setState(() { _liveOrders = rows; _historyVerified = true; });
+    } catch (_) {
+      if (mounted) setState(() => _historyVerified = false);
+    } finally {
+      if (mounted) setState(() => _historyLoading = false);
+    }
+  }
+
+  Future<void> _reconcileOrder(LiveEquityOrder order) async {
+    final execution = widget.execution;
+    if (_busy || _reconciling || execution == null || !_historyVerified) return;
+    setState(() { _reconciling = true; _historyMessage = null; });
+    try {
+      final result = await execution.reconcileLiveOrder(roomId: widget.roomId, orderId: order.id);
+      if (result.id != order.id || result.roomId != widget.roomId ||
+          result.instrumentId != order.instrumentId || result.broker != order.broker) {
+        throw const FormatException('Unexpected reconciliation receipt');
+      }
+      await _loadLiveHistory();
+      if (!mounted) return;
+      setState(() {
+        _historyMessage = result.requiresReconciliation
+          ? 'Order remains open or unresolved. Review broker history.'
+          : 'Broker reconciliation: ${result.state} · ${result.filledQuantity}/${result.quantity} filled.';
+        if (_historyVerified && !result.requiresReconciliation && _unresolved.isEmpty && _unknown) {
+          _unknown = false;
+          _pendingKey = null;
+          _error = null;
+        }
+      });
+      await widget.onChanged();
+    } catch (_) {
+      if (mounted) setState(() => _historyMessage = 'Reconciliation could not be verified. Orders stay blocked.');
+    } finally {
+      if (mounted) setState(() => _reconciling = false);
+    }
   }
 
   String _key() {
@@ -321,7 +375,7 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
       ? '₹${value.toStringAsFixed(2)}' : 'Not verified';
 
   Future<void> _place() async {
-    if (_busy || _unknown || !_valid() || _quote?.status != 'LIVE') {
+    if (_busy || _unknown || _historyBlocked || !_valid() || _quote?.status != 'LIVE') {
       setState(() => _error = 'Select a verified stock, quantity and limit price.');
       return;
     }
@@ -436,6 +490,7 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
           : 'Order could not be verified. Check stock, quote, price and '
             'trading availability before retrying.';
       });
+      if (requestSent && widget.mode == 'LIVE') await _loadLiveHistory();
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -619,6 +674,33 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
                   onPressed: _busy ? null : _resume,
                   child: const Text('Enable manual Paper orders')),
               ],
+              if (!isPaper && !_historyVerified && liveReady)
+                Padding(padding: const EdgeInsets.only(top: 8), child: Row(children: [
+                  const Expanded(child: Text('LIVE order history not verified. New orders blocked.',
+                    key: ValueKey('room-live-history-unverified'))),
+                  TextButton(onPressed: _busy || _historyLoading || _reconciling ? null : _loadLiveHistory,
+                    child: const Text('Refresh history')),
+                ])),
+              if (!isPaper && _unresolved.isNotEmpty)
+                Container(key: const ValueKey('room-live-unresolved'),
+                  margin: const EdgeInsets.only(top: 8),
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(border: Border.all(color: colors.error),
+                    borderRadius: BorderRadius.circular(8)),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    const Text('Open or unresolved LIVE orders · reconcile first'),
+                    for (final order in _unresolved)
+                      Row(children: [
+                        Expanded(child: Text('${order.tradingSymbol} · ${order.state} · ${order.filledQuantity}/${order.quantity}')),
+                        TextButton(key: ValueKey('room-live-reconcile-${order.id}'),
+                          onPressed: _busy || _reconciling || !_historyVerified
+                            ? null : () => _reconcileOrder(order),
+                          child: const Text('Reconcile')),
+                      ]),
+                  ])),
+              if (_historyMessage != null)
+                Text(_historyMessage!, key: const ValueKey('room-live-reconcile-message'),
+                  style: type.bodySmall),
               if (_busy && !_awaitingConfirmation)
                 const LinearProgressIndicator(minHeight: 2),
               if (_error != null) Padding(padding: const EdgeInsets.only(top: 7),
@@ -632,7 +714,7 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
                 const SizedBox(width: 9),
                 Expanded(child: FilledButton(
                   key: const ValueKey('room-ticket-review'),
-                  onPressed: _busy || _unknown || !_valid() ||
+                  onPressed: _busy || _unknown || _historyBlocked || !_valid() ||
                     _quote?.status != 'LIVE' || (isPaper && !_paperEnabled) ? null : _place,
                   child: Text(isPaper ? 'Review Paper order' : 'Review LIVE order'))),
               ]),
