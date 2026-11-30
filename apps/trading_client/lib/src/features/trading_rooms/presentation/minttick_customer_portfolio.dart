@@ -102,6 +102,9 @@ class _MintTickCustomerPortfolioPageState
   List<_PaperAccount> _paperAccounts = [];
   Map<int, CustomerLiveQuote> _paperMarks = {};
   Map<String, List<LiveEquityOrder>?>? _managedOrders;
+  final Map<String, PortfolioHistory> _history = {};
+  final Set<String> _historyBusy = {};
+  final Map<String, String> _historyErrors = {};
 
   @override
   void initState() {
@@ -291,6 +294,7 @@ class _MintTickCustomerPortfolioPageState
         }
         if (!mounted || generation != _generation) return;
         setState(() { _paperAccounts = wallets; _paperMarks = marks; });
+        await _loadHistory('PAPER', observe: true);
       } else {
         final sources = await Future.wait([_angel(), _upstox()]);
         Map<String, List<LiveEquityOrder>?>? managed;
@@ -315,6 +319,8 @@ class _MintTickCustomerPortfolioPageState
             _selectedBroker = 'UPSTOX';
           }
         });
+        await Future.wait(sources.where((source) => source.connected)
+          .map((source) => _loadHistory(source.name, observe: true)));
       }
     } catch (_) {
       if (mounted && generation == _generation) {
@@ -629,6 +635,75 @@ class _MintTickCustomerPortfolioPageState
     );
   }
 
+  Future<void> _loadHistory(String scope, {bool observe = false}) async {
+    final repository = widget.portfolioRepository;
+    if (repository == null || _historyBusy.contains(scope)) return;
+    setState(() { _historyBusy.add(scope); _historyErrors.remove(scope); });
+    try {
+      PortfolioHistory result;
+      try {
+        result = await repository.history(scope, observe: observe);
+      } catch (_) {
+        if (!observe) rethrow;
+        result = await repository.history(scope);
+      }
+      if (!mounted) return;
+      setState(() {
+        _history[scope] = result;
+        if (observe && !result.captured) {
+          _historyErrors[scope] = 'Latest observation unavailable. Stored values are unchanged.';
+        }
+      });
+    } catch (_) {
+      if (mounted) setState(() => _historyErrors[scope] = 'History unavailable. Retry when connected.');
+    } finally {
+      if (mounted) setState(() => _historyBusy.remove(scope));
+    }
+  }
+
+  Widget _historyPanel(String scope, String label) {
+    final result = _history[scope];
+    final points = result?.points ?? const <PortfolioHistoryPoint>[];
+    final theme = Theme.of(context);
+    return _section(label, [
+      if (_historyBusy.contains(scope)) const LinearProgressIndicator(minHeight: 2),
+      if (points.isEmpty)
+        _notice('No recorded observations yet. Values accumulate from successful server reads.')
+      else ...[
+        Text(portfolioRupees(points.last.value), style: theme.textTheme.titleLarge),
+        Text('Latest stored observation · ${points.last.date.toIso8601String().substring(0, 10)}',
+          style: theme.textTheme.bodySmall),
+        if (points.length >= 2) ...[
+          const SizedBox(height: 10),
+          Semantics(
+            label: '${points.length} observed daily values from ${points.first.date.toIso8601String().substring(0, 10)} to ${points.last.date.toIso8601String().substring(0, 10)}',
+            child: SizedBox(height: 90, width: double.infinity, child: CustomPaint(
+              painter: _ObservationPainter(points, theme.colorScheme.primary,
+                theme.colorScheme.outlineVariant),
+            )),
+          ),
+          Row(children: [
+            Text(points.first.date.toIso8601String().substring(0, 10),
+              style: theme.textTheme.labelSmall),
+            const Spacer(),
+            Text(points.last.date.toIso8601String().substring(0, 10),
+              style: theme.textTheme.labelSmall),
+          ]),
+        ] else _notice('A second dated observation is needed to show a trend.'),
+      ],
+      if (_historyErrors[scope] != null) _notice(_historyErrors[scope]!, warning: true),
+      _notice(scope == 'PAPER'
+        ? 'Virtual cash and marked positions; options use indicative exit proceeds. Not a return series.'
+        : 'Observed broker holdings, excluding funds and margin. Deposits, trades and account changes can affect values. Not a return series.'),
+      Align(alignment: Alignment.centerRight, child: TextButton.icon(
+        onPressed: _historyBusy.contains(scope) || widget.portfolioRepository == null
+          ? null : () => _loadHistory(scope, observe: true),
+        icon: const Icon(Icons.refresh_rounded),
+        label: const Text('Record latest value'),
+      )),
+    ], icon: Icons.show_chart_rounded);
+  }
+
   num? _holdingDayMovement() {
     if (_totalHoldingValue() == null) return null;
     num total = 0;
@@ -725,6 +800,12 @@ class _MintTickCustomerPortfolioPageState
       ], icon: Icons.link_rounded, action: widget.onBroker,
           actionText: 'Manage'),
       const SizedBox(height: 10),
+      if (widget.portfolioRepository != null) ...[
+        for (final broker in _brokers.where((b) => b.connected)) ...[
+          _historyPanel(broker.name, '${_name(broker.name)} holdings history'),
+          const SizedBox(height: 10),
+        ],
+      ],
       _section('Portfolio breakdown', [
         _row('All holdings', count == null ? 'Unavailable' : '$count assets',
           Icons.inventory_2_outlined, () => _openInstruments(false)),
@@ -912,6 +993,10 @@ class _MintTickCustomerPortfolioPageState
         ]),
       ),
       const SizedBox(height: 10),
+      if (widget.portfolioRepository != null) ...[
+        _historyPanel('PAPER', 'Virtual portfolio history'),
+        const SizedBox(height: 10),
+      ],
       _section('Paper trading rooms', [
         if (cash > 0 && _paperAccounts.every((a) => a.wallet.availableCashPaise >= 0)) ...[
           const Text('Available cash allocation'),
@@ -1198,4 +1283,44 @@ class _MintTickCustomerPortfolioPageState
       ),
     ]);
   }
+}
+
+class _ObservationPainter extends CustomPainter {
+  _ObservationPainter(this.points, this.ink, this.grid);
+  final List<PortfolioHistoryPoint> points;
+  final Color ink, grid;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (points.length < 2 || size.width <= 0 || size.height <= 0) return;
+    final minValue = points.map((p) => p.value.toDouble()).reduce((a, b) => a < b ? a : b);
+    final maxValue = points.map((p) => p.value.toDouble()).reduce((a, b) => a > b ? a : b);
+    final range = maxValue - minValue;
+    final duration = points.last.date.difference(points.first.date).inDays;
+    final guide = Paint()..color = grid..strokeWidth = 1;
+    for (var i = 0; i < 3; i++) {
+      final y = 5 + (size.height - 10) * i / 2;
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), guide);
+    }
+    final path = Path();
+    final dots = <Offset>[];
+    for (var i = 0; i < points.length; i++) {
+      final p = points[i];
+      final x = 4 + (size.width - 8) * (duration == 0
+        ? i / (points.length - 1)
+        : p.date.difference(points.first.date).inDays / duration);
+      final y = range == 0 ? size.height / 2
+        : 5 + (size.height - 10) * (1 - (p.value - minValue) / range);
+      final dot = Offset(x, y);
+      dots.add(dot);
+      if (i == 0) { path.moveTo(x, y); } else { path.lineTo(x, y); }
+    }
+    canvas.drawPath(path, Paint()..color = ink..strokeWidth = 2
+      ..style = PaintingStyle.stroke..strokeJoin = StrokeJoin.round);
+    for (final dot in dots) { canvas.drawCircle(dot, 2, Paint()..color = ink); }
+  }
+
+  @override
+  bool shouldRepaint(covariant _ObservationPainter oldDelegate) =>
+      oldDelegate.points != points || oldDelegate.ink != ink || oldDelegate.grid != grid;
 }
