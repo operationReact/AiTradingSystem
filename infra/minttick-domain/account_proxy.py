@@ -44,6 +44,8 @@ EXACT = {
     ("GET", "/api/customer/brokers/upstox/orders"),
     ("GET", "/api/customer/brokers/upstox/registered-ips"),
     ("GET", "/api/customer/portfolio/records"),
+    ("GET", "/api/customer/portfolio/history"),
+    ("POST", "/api/customer/portfolio/history"),
     ("GET", "/api/customer/home/v1/summary"),
     ("GET", "/api/customer/home/v1/activity"),
     ("GET", "/api/customer/market-intelligence/articles"),
