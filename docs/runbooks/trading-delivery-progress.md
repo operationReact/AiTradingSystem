@@ -46,3 +46,15 @@ Every 120 seconds, the source receipt worker (only with a valid APP_BUILD_REVISI
 ## Remaining integration tickets (do not mark complete from this PR)
 
 SH-04: connect existing ingestion, genuine backtest/certification, Mind runtime, PAPER, broker readiness and release producers to versioned receipt ingress; verify the evidence references against the actual source records and independently reviewed outcomes. Connect swing and F&O source metrics, preserving their own source scopes. SH-05: reconcile Notion ticket statuses from persisted runtime receipts using stable ID and actual evidence, without introducing two authoritative status stores. SH-06: deploy guarded backend/web and exact API edge; verify DB migration, actual owner GET, mobile builds/device behavior, recovery and rollback. Add individual swing strategy tasks after scope freeze and F&O per-STR-170–212 evidence records; do not equate the 12 F&O phases with 43 strategy certifications.
+
+## Room inventory (RM-01 / RM-02)
+
+V64 and V94 permit 3 scopes × 4 focus values × 2 modes = 24 persisted combinations. Current Flutter room creation exposes five explicit products in each mode: Equity intraday, swing and long-term; F&O intraday and positional. Classification for inventory only:
+
+| Scope | Intraday | Swing | Long-term | Help me choose |
+|---|---|---|---|---|
+| EQUITY | Explicit | Explicit | Explicit | Ambiguous |
+| FNO | Explicit | Explicit | Unsupported | Ambiguous |
+| ALL | Legacy | Legacy | Legacy | Legacy/ambiguous |
+
+Each cell applies to PAPER and LIVE; none asserts broker authorization. V94 preserved legacy PAPER rooms as ALL; never rewrite or delete their IDs. The owner-scoped observation captures all 24 cells, including zeroes, and reconciles them to total rooms, 10 explicit, 12 legacy/ambiguous and 2 unsupported combination types. Legacy/ambiguous classification takes precedence over unsupported for ALL/HELP_ME_CHOOSE. This is read-only inventory, not enforcement or RM-02/RM-03 acceptance. Remaining gaps: server creation accepts broader combinations than the new Flutter selector, legacy equity default and F&O horizon fallback require explicit product compatibility review; exit paths must remain accessible. Full lifecycle tests and production evidence are pending.
