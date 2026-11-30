@@ -21,8 +21,8 @@ class TradingDeliveryOwnerSourceReceiptIT extends AbstractPostgresIT {
         UUID id=UUID.randomUUID();
         jdbc.sql("""
             INSERT INTO customer_trading_room(id,user_id,name,focus,planned_budget_inr,risk_preference,mode,market_scope)
-            VALUES(:id,:owner,'Source fixture','INTRADAY',10000,'BALANCED',:mode,'EQUITY')
-            """).param("id",id).param("owner",owner).param("mode",mode).update();
+            VALUES(:id,:owner,:name,'INTRADAY',10000,'BALANCED',:mode,'EQUITY')
+            """).param("id",id).param("owner",owner).param("name","Source "+id).param("mode",mode).update();
         return id;
     }
     private UUID cycle(UUID owner,UUID room) {
