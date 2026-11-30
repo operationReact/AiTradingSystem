@@ -109,6 +109,11 @@ public class CustomerTradingRoomController {
         if (!java.util.Set.of("EQUITY", "FNO", "ALL").contains(marketScope)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unknown market scope");
         }
+        // Explicit F&O long-term/undecided rooms have no supported order horizon.
+        // Existing persisted legacy rooms are still readable and are not migrated.
+        if ("FNO".equals(marketScope) && !java.util.Set.of("INTRADAY","SWING").contains(request.focus())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Select an explicit F&O intraday or positional room");
+        }
         UUID id = UUID.randomUUID();
         try {
             jdbc.sql("""

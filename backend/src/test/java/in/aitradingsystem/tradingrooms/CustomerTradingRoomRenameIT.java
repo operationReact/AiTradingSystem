@@ -140,6 +140,23 @@ class CustomerTradingRoomRenameIT extends AbstractPostgresIT {
     }
 
     @Test
+    void unsupportedExplicitFnoHorizonIsRejectedWithoutCreatingRoomOrWallet() {
+        UUID owner=customer();
+        var controller=controller(owner);
+        for(String mode:List.of("PAPER","LIVE")) {
+            for(String focus:List.of("LONG_TERM","HELP_ME_CHOOSE")) {
+                assertThatThrownBy(()->controller.create(new CustomerTradingRoomController.CreateRoomRequest(
+                    "Unsupported "+mode+" "+focus,focus,20000L,"BALANCED",mode,"FNO"),authentication()))
+                    .isInstanceOf(ResponseStatusException.class)
+                    .satisfies(err->assertThat(((ResponseStatusException)err).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
+            }
+        }
+        assertThat(controller.list(authentication())).isEmpty();
+        assertThat(jdbc.sql("SELECT count(*) FROM customer_paper_account WHERE user_id=:owner")
+            .param("owner",owner).query(Long.class).single()).isZero();
+    }
+
+    @Test
     void liveRoomRenameKeepsIdModeAndBudget() {
         UUID owner = customer();
         UUID id = room(owner, "LIVE");
