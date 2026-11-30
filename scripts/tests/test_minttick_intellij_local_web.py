@@ -54,7 +54,7 @@ class LocalWebContractTests(unittest.TestCase):
         self.assertIn("- http://localhost:5173", cors)
         self.assertIn("- https://www.minttick.com", cors)
         self.assertIn("- https://minttick.com", cors)
-        self.assertIn("AllowMethods: [GET, POST, OPTIONS]", cors)
+        self.assertIn("AllowMethods: [GET, POST, DELETE, OPTIONS]", cors)
         for header in ("Authorization", "Content-Type", "Idempotency-Key", "X-Correlation-Id"):
             self.assertIn("- " + header, cors)
         self.assertNotIn("AllowCredentials: true", cors)

@@ -111,8 +111,10 @@ class _MintTickTradingRoomsPageState extends State<MintTickTradingRoomsPage> {
           : 'Draft deletion could not be confirmed. Refresh your rooms.';
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
     } catch (_) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Draft deletion could not be confirmed. Refresh your rooms.')));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Draft deletion could not be confirmed. Refresh your rooms.')));
+      }
     } finally {
       if (mounted) setState(() => _deletingDraft = false);
     }
