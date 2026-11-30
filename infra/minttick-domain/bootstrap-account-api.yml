@@ -136,6 +136,7 @@ Resources:
               ("GET", "/api/customer/owner-history/v1/candles"),
               ("GET", "/api/customer/owner-history/v1/monthly-candles"),
               ("GET", "/api/customer/owner-history/v1/intraday-candles"),
+              ("GET", "/api/customer/owner-history/v1/intraday-coverage"),
               ("GET", "/api/customer/owner-upstox-analytics/v1/progress"),
               ("GET", "/api/customer/owner-upstox-analytics/v1/persisted-receipts"),
               ("GET", "/api/customer/market-data/instruments/status"),
@@ -197,6 +198,11 @@ Resources:
           MIND_CYCLE_INTERVALS = {"FIVE_MINUTE", "FIFTEEN_MINUTE", "ONE_HOUR", "ONE_DAY"}
           ALLOWED_RESPONSES = {200, 201, 202, 204, 400, 401, 403, 404, 409, 422, 428, 429, 500, 502, 503}
           MAX_BODY = 65536
+          MAX_RESPONSE = 131072
+          # Detailed owner-only coverage reports can exceed the ordinary edge response cap.
+          # Keep the larger budget exact-route scoped and bounded.
+          INTRADAY_COVERAGE = "/api/customer/owner-history/v1/intraday-coverage"
+          MAX_COVERAGE_RESPONSE = 1024 * 1024
           
           def reply(status, obj):
               return {"statusCode": status, "headers": {
@@ -593,13 +599,14 @@ Resources:
                   headers=upstream_headers,
                   method=method)
               callback_outcome = "UNVERIFIED"
+              response_limit = MAX_COVERAGE_RESPONSE if method == "GET" and path == INTRADAY_COVERAGE else MAX_RESPONSE
               try:
                   with urllib.request.urlopen(request, timeout=7) as upstream:
                       status = upstream.status
-                      payload = upstream.read(131073)
+                      payload = upstream.read(response_limit + 1)
               except urllib.error.HTTPError as exc:
                   status = exc.code
-                  payload = exc.read(131073)
+                  payload = exc.read(response_limit + 1)
                   if is_callback:
                       # Never reflect arbitrary headers: only internally-defined enum.
                       candidate = exc.headers.get("X-MintTick-Upstox-Outcome", "")
@@ -609,7 +616,7 @@ Resources:
                   if is_callback:
                       return callback_html(False, "BACKEND_UNAVAILABLE")
                   return reply(503, {"error": "PRIVATE_BACKEND_UNAVAILABLE"})
-              if len(payload) > 131072 or status not in ALLOWED_RESPONSES:
+              if len(payload) > response_limit or status not in ALLOWED_RESPONSES:
                   return reply(502, {"error": "INVALID_UPSTREAM_RESPONSE"})
               if is_health:
                   return reply(200 if status == 200 else 503,
