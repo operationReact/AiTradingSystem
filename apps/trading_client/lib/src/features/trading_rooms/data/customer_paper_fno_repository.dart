@@ -117,12 +117,14 @@ class CustomerFnoCapability {
     required this.status,
     required this.readOnlyConfigured,
     required this.paperConfigured,
+    this.closeOnlyConfigured = false,
     required this.blockerCodes,
   });
 
   final String status;
   final bool readOnlyConfigured;
   final bool paperConfigured;
+  final bool closeOnlyConfigured;
   final List<String> blockerCodes;
 
   static const _statuses = {
@@ -138,13 +140,16 @@ class CustomerFnoCapability {
     final status = value['status'];
     final readOnly = value['readOnlyConfigured'];
     final paper = value['paperConfigured'];
+    final closeOnly = value['closeOnlyConfigured'] ?? false;
     final live = value['liveExecutionAuthorized'];
     final rawCodes = value['blockerCodes'];
     if (status is! String || !_statuses.contains(status) ||
-        readOnly is! bool || paper is! bool || live != false ||
+        readOnly is! bool || paper is! bool || closeOnly is! bool || live != false ||
         rawCodes is! List || rawCodes.any((x) => x is! String ||
             !_statuses.contains(x) || x == 'SOURCE_CHECK_REQUIRED') ||
         (paper && !readOnly) ||
+        (closeOnly && (!readOnly || paper || status != 'ROOM_HORIZON_UNSUPPORTED' ||
+            rawCodes.length != 1 || rawCodes.single != 'ROOM_HORIZON_UNSUPPORTED')) ||
         (status == 'SOURCE_CHECK_REQUIRED' && rawCodes.isNotEmpty) ||
         (status != 'SOURCE_CHECK_REQUIRED' &&
             (rawCodes.isEmpty || rawCodes.first != status)) ||
@@ -155,6 +160,7 @@ class CustomerFnoCapability {
       status: status,
       readOnlyConfigured: readOnly,
       paperConfigured: paper,
+      closeOnlyConfigured: closeOnly,
       blockerCodes: List.unmodifiable(rawCodes.cast<String>()),
     );
   }

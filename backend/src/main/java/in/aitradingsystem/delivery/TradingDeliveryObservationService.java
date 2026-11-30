@@ -145,10 +145,15 @@ public class TradingDeliveryObservationService {
             jdbc.sql("SELECT count(DISTINCT ticket_id) FROM trading_delivery_event").query(Long.class).single());
         add(metrics,"SH-04","SOURCE_RUN_RECEIPTS","DELIVERY_RECEIPT_LEDGER",now,
             jdbc.sql("""
-                SELECT count(*) FROM trading_delivery_event
-                WHERE receipt_kind='DATA' AND state='IN_PROGRESS'
-                  AND reason_code IN ('AUTO_SHARED_DAILY_BACKFILL_OBSERVED','AUTO_INTRADAY_REPLAY_OBSERVED')
+                SELECT count(*) FROM trading_delivery_source_provenance
                 """).query(Long.class).single());
+        for(String kind:List.of("GITHUB_MERGED_PR","GITHUB_CI","GITHUB_DEPLOYMENT_WORKFLOW"))
+            add(metrics,"SH-06",kind+"_SOURCES","DELIVERY_EXTERNAL_SOURCE_LEDGER",now,
+                jdbc.sql("SELECT count(*) FROM trading_delivery_external_source WHERE source_kind=:kind")
+                    .param("kind",kind).query(Long.class).single());
+        String githubStatus=jdbc.sql("SELECT status FROM trading_delivery_github_control WHERE id=1").query(String.class).single();
+        metrics.add(new Metric("SH-04","GITHUB_SOURCE_CONNECTION","GITHUB_PROVIDER",
+            "AVAILABLE".equals(githubStatus)?"OBSERVED":"NOT_CONNECTED",null,now));
         for(String syncState:List.of("SYNCED","BLOCKED","RETRY")) {
             add(metrics,"SH-05","NOTION_MIRROR_"+syncState,"DELIVERY_NOTION_SYNC_LEDGER",now,
                 jdbc.sql("SELECT count(*) FROM trading_delivery_notion_sync WHERE status=:state")
