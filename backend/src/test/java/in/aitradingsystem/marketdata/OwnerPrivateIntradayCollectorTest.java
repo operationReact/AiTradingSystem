@@ -102,6 +102,38 @@ class OwnerPrivateIntradayCollectorTest {
             anyString(),contains("2026-11-20 15:30"));
     }
 
+    @Test void shortenedClosingHourIsPersistedOnlyAfterActualSessionSettlement() {
+        var calendar=mock(MarketSessionCalendar.class);
+        var day=LocalDate.of(2026,11,20);
+        var zone=java.time.ZoneId.of("Asia/Kolkata");
+        when(calendar.session(day)).thenReturn(new MarketSession(day,
+            day.atTime(9,15).atZone(zone),day.atTime(15,30).atZone(zone),true));
+        when(calendar.expectedSlots(day,HistoricalCandleInterval.ONE_HOUR)).thenReturn(java.util.List.of(
+            new ExpectedCandleSlot(Instant.parse("2026-11-20T09:45:00Z"),HistoricalCandleInterval.ONE_HOUR)));
+        when(feed.available()).thenReturn(true);
+        when(instruments.activeInstrumentBySymbol("NSE","RELIANCE-EQ")).thenReturn(
+            Optional.of(new Instrument(42,"NSE_CM","NSE","2885","RELIANCE-EQ",
+                "Reliance","EQ",null,null,1,new BigDecimal("0.05"),UUID.randomUUID())));
+        when(repository.claim(eq("my-owner"),eq("2885"),eq("ONE_HOUR"),any(),any(Duration.class))).thenReturn(true);
+        var source=new ObjectMapper().createArrayNode();
+        source.addArray().add("2026-11-20T15:15:00+05:30")
+            .add(100).add(110).add(90).add(105).add(12345);
+        source.addArray().add("2026-11-20T15:20:00+05:30")
+            .add(100).add(110).add(90).add(105).add(12345);
+        when(feed.historicalCandles(eq("NSE"),eq("2885"),eq("ONE_HOUR"),
+            anyString(),eq("2026-11-20 15:30"))).thenReturn(source);
+        var plan=new OwnerIntradayHistoryPlan(java.util.List.of(),java.util.List.of(),java.util.List.of());
+        for (String now : java.util.List.of("2026-11-20T10:01:00Z","2026-11-20T10:02:00Z")) {
+            new OwnerPrivateIntradayCollector(instruments,feed,new HistoricalCandleParser(),repository,
+                "my-owner",Clock.fixed(Instant.parse(now),ZoneOffset.UTC),calendar,plan).collectOne();
+        }
+        verify(repository).save(eq("my-owner"),eq("2885"),eq("RELIANCE-EQ"),eq("ONE_HOUR"),eq(day),
+            eq(Instant.parse("2026-11-20T10:01:00Z")),argThat(rows->rows.isEmpty()));
+        verify(repository).save(eq("my-owner"),eq("2885"),eq("RELIANCE-EQ"),eq("ONE_HOUR"),eq(day),
+            eq(Instant.parse("2026-11-20T10:02:00Z")),argThat(rows->rows.size()==1 &&
+                rows.getFirst().candleTime().equals(Instant.parse("2026-11-20T09:45:00Z"))));
+    }
+
     @Test void noOwnerIdentityNeverCallsProviderOrPersists() {
         when(feed.available()).thenReturn(true);
         new OwnerPrivateIntradayCollector(instruments,feed,new HistoricalCandleParser(),

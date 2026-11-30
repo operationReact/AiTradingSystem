@@ -111,11 +111,18 @@ public class OwnerPrivateIntradayCollector {
         ZonedDateTime local=now.atZone(IST);
         boolean weekday=local.getDayOfWeek()!=DayOfWeek.SATURDAY
                 && local.getDayOfWeek()!=DayOfWeek.SUNDAY;
-        boolean currentSessionCandidate=weekday
-                && !local.toLocalTime().isBefore(LocalTime.of(9,22))
-                && local.toLocalTime().isBefore(LocalTime.of(15,40));
-        boolean completedToday=weekday
-                && !local.toLocalTime().isBefore(LocalTime.of(15,40));
+        MarketSession session=calendar==null?null:calendar.session(local.toLocalDate());
+        boolean tradingDay=session==null?weekday:session.tradingDay();
+        LocalTime sessionOpen=session==null?LocalTime.of(9,15):session.open().toLocalTime();
+        LocalTime sessionClose=session==null?LocalTime.of(15,30):session.close().toLocalTime();
+        // Poll through the close settlement period so a final shortened hourly bar
+        // does not have to wait for the overnight 12-hour cooldown.
+        LocalTime pollingEnd=sessionClose.plusMinutes(40);
+        boolean currentSessionCandidate=tradingDay
+                && !local.toLocalTime().isBefore(sessionOpen.plusMinutes(7))
+                && local.toLocalTime().isBefore(pollingEnd);
+        boolean completedToday=tradingDay
+                && !local.toLocalTime().isBefore(pollingEnd);
         LocalDate through=currentSessionCandidate || completedToday
                 ? local.toLocalDate() : local.toLocalDate().minusDays(1);
         LocalDate from=through.minusDays(13);
@@ -136,18 +143,21 @@ public class OwnerPrivateIntradayCollector {
                     : Duration.ofHours(12);
             if (!repository.claim(ownerSubject,token,interval,now,minimumSpacing)) continue;
             try {
+                LocalTime throughClose=calendar==null?LocalTime.of(15,30):
+                    calendar.session(through).close().toLocalTime();
+                LocalTime requestEnd=currentSessionCandidate && local.toLocalTime().isBefore(throughClose)
+                    ?local.toLocalTime():throughClose;
                 var raw=feed.historicalCandles("NSE",token,interval,
                     LocalDateTime.of(from,LocalTime.of(9,15)).format(FORMAT),
-                    (currentSessionCandidate
-                        ? LocalDateTime.of(through,local.toLocalTime())
-                        : LocalDateTime.of(through,LocalTime.of(15,30)))
-                            .format(FORMAT));
+                    LocalDateTime.of(through,requestEnd).format(FORMAT));
                 var bars=parser.parse(raw);
                 if (bars.size()>2000) throw new IllegalStateException("Oversize source");
                 Instant previous=null;
                 var completed=new ArrayList<HistoricalCandleParser.CandleValues>();
                 Duration duration="FIVE_MINUTE".equals(interval)
                         ? Duration.ofMinutes(5) : Duration.ofHours(1);
+                var expectedByDate=new java.util.HashMap<LocalDate,Set<Instant>>();
+                var sessionsByDate=new java.util.HashMap<LocalDate,MarketSession>();
                 for (var bar:bars) {
                     var date=bar.candleTime().atZone(IST).toLocalDate();
                     var time=bar.candleTime().atZone(IST).toLocalTime();
@@ -158,12 +168,24 @@ public class OwnerPrivateIntradayCollector {
                         throw new IllegalStateException("Invalid private intraday timestamps");
                     }
                     previous=bar.candleTime();
-                    // Historical source can contain a still-forming bar.
-                    // Do not store until the full requested interval ended
-                    // with a further two-minute source-settlement margin.
-                    if (!bar.candleTime().plus(duration).isAfter(completenessCutoff)) {
-                        completed.add(bar);
+                    // Provider responses may contain auction or off-grid rows.
+                    // Preserve the valid real rows without importing those timestamps.
+                    Instant end=bar.candleTime().plus(duration);
+                    if (calendar!=null) {
+                        var expected=expectedByDate.computeIfAbsent(date,d->{
+                            Set<Instant> slots=new HashSet<>();
+                            for(var expectedSlot:calendar.expectedSlots(d,HistoricalCandleInterval.valueOf(interval))) {
+                                slots.add(expectedSlot.timestamp());
+                            }
+                            return slots;
+                        });
+                        if (!expected.contains(bar.candleTime())) continue;
+                        var daySession=sessionsByDate.computeIfAbsent(date,calendar::session);
+                        if (end.isAfter(daySession.close().toInstant())) end=daySession.close().toInstant();
                     }
+                    // The last interval may be shorter than its nominal duration.
+                    // The actual exchange close plus the settlement margin is authoritative.
+                    if (!end.isAfter(completenessCutoff)) completed.add(bar);
                 }
                 repository.save(ownerSubject,token,symbol,interval,through,now,completed);
                 providerFailures=0;
