@@ -699,6 +699,14 @@ Resources:
       AuthorizerId: !Ref CognitoJwtAuthorizer
       Target: !Join ['', ['integrations/', !Ref AccountIntegration]]
 
+  CustomerRoomDetailPreflight:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref AccountHttpApi
+      RouteKey: 'OPTIONS /api/customer/trading-rooms/{roomId}'
+      AuthorizationType: NONE
+      Target: !Join ['', ['integrations/', !Ref AccountIntegration]]
+
   CustomerRoomRoute:
     Type: AWS::ApiGatewayV2::Route
     Properties:

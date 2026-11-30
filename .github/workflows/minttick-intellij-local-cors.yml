@@ -143,3 +143,16 @@ jobs:
           done
           echo 'FAIL: live HTTPS API does not permit IntelliJ localhost preflight' >&2
           exit 2
+      - name: Verify browser draft deletion preflight and JWT protection
+        run: |
+          set -euo pipefail
+          path=https://api.minttick.com/api/customer/trading-rooms/00000000-0000-4000-8000-000000000000
+          headers="$(mktemp)"
+          trap 'rm -f "$headers"' EXIT
+          code="$(curl -sS --max-time 15 -D "$headers" -o /dev/null -w '%{http_code}' \
+            -X OPTIONS "$path" -H 'Origin: http://localhost:5173' \
+            -H 'Access-Control-Request-Method: DELETE' \
+            -H 'Access-Control-Request-Headers: authorization')"
+          [[ "$code" =~ ^20[04]$ ]]
+          grep -iq '^access-control-allow-methods:.*DELETE' "$headers"
+          test "$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' -X DELETE "$path")" = 401
