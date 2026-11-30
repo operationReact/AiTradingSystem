@@ -39,6 +39,10 @@ class CustomerTradingDeliveryProgressIT extends AbstractPostgresIT {
         var response=mvc.perform(get(PATH).with(customer(OWNER)))
             .andExpect(status().isOk()).andExpect(header().string("Cache-Control","no-store"))
             .andReturn().getResponse().getContentAsString();
+        // Optional test-only export consumed by the platform journey; no production data or JWTs.
+        String fixturePath=System.getenv("DELIVERY_ACCEPTANCE_FIXTURE");
+        if(fixturePath!=null&&!fixturePath.isBlank())
+            java.nio.file.Files.writeString(java.nio.file.Path.of(fixturePath),response);
         var doc=json.readTree(response);
         assertThat(doc.path("tickets").size()).isEqualTo(93);
         assertThat(doc.path("tradingAuthority").asBoolean(true)).isFalse();

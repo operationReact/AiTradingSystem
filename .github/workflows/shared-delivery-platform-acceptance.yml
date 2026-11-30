@@ -1,0 +1,147 @@
+name: Shared delivery platform acceptance (DB fixture)
+
+on:
+  push:
+    branches: [finalize/shared-platform-acceptance-20261130]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shared-delivery-platform-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  database-fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: aitrading
+          POSTGRES_USER: aitrading
+          POSTGRES_PASSWORD: aitrading
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U aitrading -d aitrading"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      ATS_TEST_POSTGRES_JDBC_URL: jdbc:postgresql://127.0.0.1:5432/aitrading
+      ATS_TEST_POSTGRES_USERNAME: aitrading
+      ATS_TEST_POSTGRES_PASSWORD: aitrading
+      DELIVERY_ACCEPTANCE_FIXTURE: /tmp/delivery-acceptance.json
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: backend/pom.xml
+      - working-directory: backend
+        run: mvn --batch-mode --no-transfer-progress -Dtest=CustomerTradingDeliveryProgressIT test
+      - name: Prepare non-secret test-only fixture for Flutter
+        run: |
+          python3 - <<'PY'
+          import json,base64,pathlib
+          data=pathlib.Path('/tmp/delivery-acceptance.json').read_bytes()
+          doc=json.loads(data)
+          assert len(doc['tickets'])==93 and doc['tradingAuthority'] is False
+          pathlib.Path('/tmp/delivery-defines.json').write_text(json.dumps({'DELIVERY_ACCEPTANCE_FIXTURE':base64.b64encode(data).decode()}))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shared-delivery-db-fixture
+          path: /tmp/delivery-defines.json
+          if-no-files-found: error
+          retention-days: 7
+  web:
+    needs: database-fixture
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: shared-delivery-db-fixture
+          path: /tmp
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.0'
+          channel: stable
+          cache: true
+      - working-directory: apps/trading_client
+        run: |
+          flutter pub get
+          flutter test --platform chrome --dart-define-from-file=/tmp/delivery-defines.json test/delivery_platform_acceptance_test.dart
+  android:
+    needs: database-fixture
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: shared-delivery-db-fixture
+          path: /tmp
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.0'
+          channel: stable
+          cache: true
+      - working-directory: apps/trading_client
+        run: |
+          rm -rf android
+          flutter create --platforms=android --project-name trading_client .
+          flutter pub get
+      - run: |
+          test -e /dev/kvm
+          sudo chmod 666 /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_6
+          emulator-boot-timeout: 300
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -no-metrics
+          script: cd apps/trading_client && flutter test integration_test/delivery_platform_acceptance_test.dart -d emulator-5554 --dart-define-from-file=/tmp/delivery-defines.json
+  ios:
+    needs: database-fixture
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: shared-delivery-db-fixture
+          path: /tmp
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.0'
+          channel: stable
+          cache: true
+      - working-directory: apps/trading_client
+        run: |
+          rm -rf ios
+          flutter create --platforms=ios --project-name trading_client .
+          flutter pub get
+          python3 - <<'PY' > /tmp/shared-simulator
+          import json, subprocess
+          devices=json.loads(subprocess.check_output(['xcrun','simctl','list','devices','available','-j']))
+          for group in devices['devices'].values():
+              for device in group:
+                  if device['name'].startswith('iPhone'):
+                      print(device['udid'])
+                      raise SystemExit(0)
+          raise SystemExit('No available iPhone simulator')
+          PY
+          xcrun simctl boot "$(cat /tmp/shared-simulator)" || true
+          xcrun simctl bootstatus "$(cat /tmp/shared-simulator)" -b
+      - working-directory: apps/trading_client
+        run: flutter test integration_test/delivery_platform_acceptance_test.dart -d "$(cat /tmp/shared-simulator)" --dart-define-from-file=/tmp/delivery-defines.json
