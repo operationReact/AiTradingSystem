@@ -1,6 +1,7 @@
 package in.aitradingsystem.delivery;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -57,6 +58,27 @@ class TradingDeliveryProgressIT extends AbstractPostgresIT {
         assertThat(ticket("P00-02").status()).isEqualTo("BLOCKED");
         assertThat(ticket("P00-03").status()).isEqualTo("BLOCKED");
         assertThat(ticket("P00-02").receipt().sequence()).isEqualTo(accepted2.sequence());
+    }
+
+    @Test void prerequisiteReacceptedAfterReviewRequiresFreshReview() {
+        var prerequisiteReview=review("SH-01",0);
+        var prerequisiteAccepted=accept("SH-01",prerequisiteReview.sequence());
+        var childReview=review("SH-02",0);
+
+        var reopened=service.record("SH-01",request(prerequisiteAccepted.sequence(),
+            "REOPENED","REVIEW",UUID.randomUUID()));
+        var newReview=review("SH-01",reopened.sequence());
+        accept("SH-01",newReview.sequence());
+
+        assertThatThrownBy(() -> accept("SH-02",childReview.sequence()))
+            .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
+            .hasMessageContaining("fresh review required");
+        assertThat(ticket("SH-02").receipt().sequence()).isEqualTo(childReview.sequence());
+        assertThat(ticket("SH-02").status()).isEqualTo("REVIEW");
+
+        var refreshed=review("SH-02",childReview.sequence());
+        accept("SH-02",refreshed.sequence());
+        assertThat(ticket("SH-02").status()).isEqualTo("VERIFIED");
     }
 
     @Test void idempotencyAndOwnerCheckpointIsolation() {
