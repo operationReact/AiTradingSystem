@@ -1,0 +1,237 @@
+package in.aitradingsystem.marketdata;
+
+import in.aitradingsystem.instrument.Instrument;
+import in.aitradingsystem.instrument.InstrumentMasterService;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+
+/**
+ * P01-03 / P01-05 historical coverage ledger. Derives, per target instrument, interval and trading
+ * session, the expected candle count (exchange calendar), the actual unique present count (archive),
+ * the missing count, session completeness and eligibility, failure reasons, retry state and freshness,
+ * plus a deterministic eligible-snapshot identifier.
+ *
+ * <p>Read-only. It never acquires data, never writes, and never confers trading authority. Coverage is
+ * derived from the candle rows themselves, not from a cached counter, so it cannot overstate progress.
+ * Target instruments that cannot be resolved in the instrument master are reported explicitly as
+ * {@code UNRESOLVED} rather than silently skipped.
+ */
+@Service
+public class IntradayCoverageService {
+    private static final ZoneId IST = ZoneId.of("Asia/Kolkata");
+    private static final List<String> INTERVALS = List.of("FIVE_MINUTE", "ONE_HOUR");
+
+    private final JdbcTemplate jdbc;
+    private final MarketSessionCalendar calendar;
+    private final InstrumentMasterService instruments;
+    private final List<String> targetSymbols;
+
+    public IntradayCoverageService(JdbcTemplate jdbc, MarketSessionCalendar calendar,
+            InstrumentMasterService instruments,
+            @Value("${OWNER_PRIVATE_INTRADAY_COVERAGE_SYMBOLS:RELIANCE-EQ,TCS-EQ,INFY-EQ,HDFCBANK-EQ,AXISBANK-EQ}")
+                String symbols) {
+        this.jdbc = jdbc;
+        this.calendar = calendar;
+        this.instruments = instruments;
+        this.targetSymbols = Arrays.stream(symbols.split(",", -1)).map(String::trim)
+                .filter(s -> !s.isBlank()).distinct().toList();
+    }
+
+    public record SessionDto(String date, int expected, int present, int missing, int duplicate,
+                             boolean complete, boolean eligible, boolean anomalous) {}
+    public record IntervalDto(String interval, int requestedSessions, int completeSessions,
+                              int eligibleSessions, int anomalousSessions, long expectedTotal,
+                              long presentTotal, long missingTotal, double coveragePercent,
+                              List<SessionDto> sessions) {}
+    public record FailureDto(String interval, String dateFrom, String dateThrough, String status,
+                             String errorCode) {}
+    public record InstrumentCoverageDto(Long instrumentId, String symbol, String token, String resolution,
+                                        List<IntervalDto> intervals, Map<String, String> retryStateByInterval,
+                                        String lastCandleTime, List<FailureDto> recentFailures) {}
+    public record CoverageReport(String schema, String fromDate, String toDate, String generatedAt,
+                                 int targetInstrumentCount, int resolvedInstrumentCount,
+                                 List<String> unresolvedSymbols, int fullyCoveredInstruments,
+                                 int partiallyCoveredInstruments, int missingInstruments,
+                                 int requestedSessions, int completeSessions, int eligibleSessions,
+                                 String eligibleSnapshotId, List<InstrumentCoverageDto> instruments) {}
+
+    /** Resolved or unresolved per-instrument inputs, with DB-fetched present counts and metadata. */
+    public record InstrumentSource(String symbol, Long instrumentId, String token, boolean resolved,
+                                   Map<String, Map<LocalDate, Integer>> presentByInterval,
+                                   Map<String, String> retryStateByInterval, String lastCandleTime,
+                                   List<FailureDto> recentFailures) {}
+
+    public CoverageReport ownerCoverage(String ownerSubject, LocalDate from, LocalDate to, Instant generatedAt) {
+        if (ownerSubject == null || ownerSubject.isBlank()) {
+            throw new IllegalArgumentException("Owner subject is required");
+        }
+        if (from == null || to == null || to.isBefore(from)) {
+            throw new IllegalArgumentException("Invalid coverage range");
+        }
+        Instant rangeStart = from.atStartOfDay(IST).toInstant();
+        Instant rangeEnd = to.plusDays(1).atStartOfDay(IST).toInstant();
+
+        var sources = new ArrayList<InstrumentSource>();
+        for (String symbol : targetSymbols) {
+            Instrument instrument = instruments.activeInstrumentBySymbol("NSE", symbol).orElse(null);
+            String token = instrument == null ? null : instrument.symbolToken();
+            boolean resolved = instrument != null && "NSE".equals(instrument.exchange())
+                    && symbol.equals(instrument.tradingSymbol())
+                    && token != null && token.matches("[0-9]{1,12}");
+            if (!resolved) {
+                sources.add(new InstrumentSource(symbol, instrument == null ? null : instrument.id(),
+                        token, false, Map.of(), Map.of(), null, List.of()));
+                continue;
+            }
+            var present = new HashMap<String, Map<LocalDate, Integer>>();
+            for (String interval : INTERVALS) {
+                present.put(interval, presentByDay(ownerSubject, token, interval, rangeStart, rangeEnd));
+            }
+            sources.add(new InstrumentSource(symbol, instrument.id(), token, true, present,
+                    retryStateByInterval(ownerSubject, token), lastCandleTime(ownerSubject, token),
+                    recentFailures(ownerSubject, token, from, to)));
+        }
+        return assemble(from, to, generatedAt, expectedByInterval(from, to), sources);
+    }
+
+    /** Expected candle count per trading session per interval, from the exchange calendar. */
+    public Map<String, Map<LocalDate, Integer>> expectedByInterval(LocalDate from, LocalDate to) {
+        var expectedByInterval = new HashMap<String, Map<LocalDate, Integer>>();
+        for (String interval : INTERVALS) {
+            var hci = HistoricalCandleInterval.valueOf(interval);
+            var expected = new HashMap<LocalDate, Integer>();
+            for (LocalDate day = from; !day.isAfter(to); day = day.plusDays(1)) {
+                if (!calendar.isTradingDay(day)) continue;
+                int slots = calendar.expectedSlots(day, hci).size();
+                if (slots > 0) expected.put(day, slots);
+            }
+            expectedByInterval.put(interval, expected);
+        }
+        return expectedByInterval;
+    }
+
+    /**
+     * Pure assembly of the coverage report from expected-by-interval and per-instrument sources. No DB
+     * or clock access, so the classification and rollup logic is fully unit-testable.
+     */
+    public static CoverageReport assemble(LocalDate from, LocalDate to, Instant generatedAt,
+            Map<String, Map<LocalDate, Integer>> expectedByInterval, List<InstrumentSource> sources) {
+        var instrumentDtos = new ArrayList<InstrumentCoverageDto>();
+        var unresolved = new ArrayList<String>();
+        var snapshotKeys = new ArrayList<IntradayCoverageCalculator.InstrumentIntervalKey>();
+        int fully = 0, partial = 0, missing = 0;
+        long requestedSessions = 0, completeSessions = 0, eligibleSessions = 0;
+
+        for (InstrumentSource source : sources) {
+            if (!source.resolved()) {
+                unresolved.add(source.symbol());
+                instrumentDtos.add(new InstrumentCoverageDto(source.instrumentId(), source.symbol(),
+                        source.token(), "UNRESOLVED", List.of(), Map.of(), null, List.of()));
+                continue;
+            }
+            var intervalDtos = new ArrayList<IntervalDto>();
+            long instrumentRequested = 0, instrumentEligible = 0;
+            for (String interval : INTERVALS) {
+                var present = source.presentByInterval().getOrDefault(interval, Map.of());
+                var cov = IntradayCoverageCalculator.coverage(interval,
+                        expectedByInterval.getOrDefault(interval, Map.of()), present);
+                snapshotKeys.add(new IntradayCoverageCalculator.InstrumentIntervalKey(source.token(), interval, cov));
+                intervalDtos.add(toDto(cov));
+                requestedSessions += cov.requestedSessions();
+                completeSessions += cov.completeSessions();
+                eligibleSessions += cov.eligibleSessions();
+                instrumentRequested += cov.requestedSessions();
+                instrumentEligible += cov.eligibleSessions();
+            }
+            if (source.lastCandleTime() == null && instrumentRequested > 0) missing++;
+            else if (instrumentRequested > 0 && instrumentEligible >= instrumentRequested) fully++;
+            else partial++;
+            instrumentDtos.add(new InstrumentCoverageDto(source.instrumentId(), source.symbol(),
+                    source.token(), "RESOLVED", intervalDtos, source.retryStateByInterval(),
+                    source.lastCandleTime(), source.recentFailures()));
+        }
+
+        String snapshotId = IntradayCoverageCalculator.eligibleSnapshotId(from + "/" + to, snapshotKeys);
+        return new CoverageReport("minttick.intraday.coverage.v1", from.toString(), to.toString(),
+                OffsetDateTime.ofInstant(generatedAt, ZoneOffset.UTC).toString(),
+                sources.size(), sources.size() - unresolved.size(), List.copyOf(unresolved),
+                fully, partial, missing,
+                (int) requestedSessions, (int) completeSessions, (int) eligibleSessions,
+                snapshotId, List.copyOf(instrumentDtos));
+    }
+
+    private Map<LocalDate, Integer> presentByDay(String owner, String token, String interval,
+            Instant from, Instant until) {
+        var result = new HashMap<LocalDate, Integer>();
+        jdbc.query("""
+                SELECT (candle_time AT TIME ZONE 'Asia/Kolkata')::date AS d, count(*) AS c
+                  FROM owner_private_intraday_candle
+                 WHERE owner_subject=? AND exchange='NSE' AND symbol_token=? AND interval=?
+                   AND candle_time>=? AND candle_time<?
+                 GROUP BY 1
+                """, (java.sql.ResultSet rs) -> {
+                    result.put(rs.getObject("d", LocalDate.class), rs.getInt("c"));
+                }, owner, token, interval, utc(from), utc(until));
+        return result;
+    }
+
+    private Map<String, String> retryStateByInterval(String owner, String token) {
+        var result = new HashMap<String, String>();
+        jdbc.query("""
+                SELECT interval,status FROM owner_private_intraday_cursor
+                 WHERE owner_subject=? AND exchange='NSE' AND symbol_token=?
+                """, (java.sql.ResultSet rs) -> {
+                    result.put(rs.getString("interval"), rs.getString("status"));
+                }, owner, token);
+        return result;
+    }
+
+    private String lastCandleTime(String owner, String token) {
+        OffsetDateTime last = jdbc.queryForObject("""
+                SELECT max(candle_time) FROM owner_private_intraday_candle
+                 WHERE owner_subject=? AND exchange='NSE' AND symbol_token=?
+                """, OffsetDateTime.class, owner, token);
+        return last == null ? null : last.toInstant().toString();
+    }
+
+    private List<FailureDto> recentFailures(String owner, String token, LocalDate from, LocalDate to) {
+        return jdbc.query("""
+                SELECT interval,date_from,date_through,status,error_code
+                  FROM owner_private_intraday_history_window
+                 WHERE owner_subject=? AND exchange='NSE' AND symbol_token=?
+                   AND status IN ('FAILED','INCOMPLETE')
+                   AND date_through>=? AND date_from<=?
+                 ORDER BY attempted_at DESC LIMIT 20
+                """, (rs, i) -> new FailureDto(rs.getString("interval"),
+                    rs.getObject("date_from", LocalDate.class).toString(),
+                    rs.getObject("date_through", LocalDate.class).toString(),
+                    rs.getString("status"), rs.getString("error_code")),
+                owner, token, from, to);
+    }
+
+    private static IntervalDto toDto(IntradayCoverageCalculator.IntervalCoverage cov) {
+        var sessions = new ArrayList<SessionDto>(cov.sessions().size());
+        for (var s : cov.sessions()) {
+            sessions.add(new SessionDto(s.date().toString(), s.expected(), s.present(), s.missing(),
+                    s.duplicate(), s.complete(), s.eligible(), s.anomalous()));
+        }
+        return new IntervalDto(cov.interval(), cov.requestedSessions(), cov.completeSessions(),
+                cov.eligibleSessions(), cov.anomalousSessions(), cov.expectedTotal(), cov.presentTotal(),
+                cov.missingTotal(), cov.coveragePercent(), sessions);
+    }
+
+    private static OffsetDateTime utc(Instant instant) {
+        return OffsetDateTime.ofInstant(instant, ZoneOffset.UTC);
+    }
+}

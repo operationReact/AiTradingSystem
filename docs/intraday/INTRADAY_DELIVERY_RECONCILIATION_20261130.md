@@ -143,3 +143,45 @@ Registry titles and dependencies are copied from V147 by a parser, not retyped. 
 | 48 | P10-02 | P10 Release | Final acceptance review and release sign-off | P05-04, P06-05, P07-03, P08-06, P10-01 |
 | 49 | P11-01 | P11 Recertification | Monitor drift, data quality and certification expiry | P02-06, P10-01 |
 | 50 | P11-02 | P11 Recertification | Versioned recertification and incident recovery | P11-01 |
+
+---
+
+# Addendum — batch 2 (coverage ledger, coverage API/UI, pagination)
+
+Date: 30 November 2026. Branch `claude/minttick-intraday-ownership-i2qd6r`, PR #2187.
+
+## A. Owner archive pagination (P01 data path)
+Superseded the interim 500-row `400` with deterministic cursor pagination (see §5, now updated). Backend unit tests green locally; repository SQL IT (`cursorPaginationReturnsEveryCandleOnceAcrossBoundaries`, 499/500/501/1050) and the Flutter three-page merge test run in CI.
+
+## B. P01-03 coverage ledger (new)
+`IntradayCoverageCalculator` (pure) derives, per instrument/interval/trading session: expected (exchange calendar), actual unique present (archive), missing, duplicate (structurally 0 — PK guarantees it), completeness, anomalous (present > expected), eligibility (exactly complete), interval rollups and a true coverage percentage. `IntradayCoverageService` resolves the target universe from the instrument master, **records unresolved symbols explicitly** instead of skipping them, derives present-per-IST-session counts from the candle table, attaches retry state, recent failed/incomplete windows and freshness, and emits a deterministic `eligibleSnapshotId` (SHA-256 over the coverage inputs). Eligible sessions are counted per instrument from complete sessions — **not from aggregate candle counts**, directly addressing the P01-03 gap in §3.
+
+- Verified locally: `IntradayCoverageCalculatorTest` (4), `IntradayCoverageAssemblyTest` (3) — pure logic, no DB.
+- CI-only: `IntradayCoverageIT` exercises the SQL (present grouping, failures, retry) on PostgreSQL.
+- Still required for P01-03 acceptance: real pilot ingestion producing ≥60 eligible sessions per required instrument. That needs the owner runtime and provider rights, not inspected here. The ledger now *measures* eligibility honestly; it does not manufacture it.
+
+## C. P01-05 coverage API + UI (new)
+`GET /api/customer/owner-history/v1/intraday-coverage` (owner-only, Cognito-subject scoped, read-only) returns the coverage report. Flutter: `IntradayCoverageRepository` + `IntradayCoveragePage` (reached from Settings → Intraday Coverage) render target/resolved, fully/partial/missing, requested/complete/eligible sessions, a coverage bar, per-instrument → per-interval → per-session drilldown, failures, retry state, freshness and the snapshot id. All counts come from PostgreSQL via the API; **no mock data and no host-exported JSON** is used for intraday coverage.
+
+- Verified locally: none (no Flutter SDK). `intraday_coverage_repository_test.dart` (parse + inconsistency rejection) and `flutter analyze` run in CI.
+- Deployment note: like the other `owner-history/v1` routes, the new endpoint is **not** in `AccountApiOnlyFilter`, so it is served on the owner deployment, not the account-only public edge. If the owner reaches the app through the account edge, that filter must add `GET /api/customer/owner-history/v1/intraday-coverage` — the same pre-existing condition as `intraday-candles`.
+
+## D. Honest status after batch 2
+- P01-03: IN_PROGRESS. Implementation + coverage ledger present and (logic) tested; eligibility is now measurable. Real ≥60-session pilot data and an operator REVIEW are still required.
+- P01-05: IN_PROGRESS. PostgreSQL-backed coverage API + drilldown UI implemented; CI must prove the Flutter build/tests on web, Android and iOS, and an operator REVIEW is still required.
+
+## E. Acceptance queue (requires authorized human operator and/or runtime)
+
+No receipts were posted. Each item below needs an authorized operator through `POST /api/operator/trading-delivery/tickets/{id}/evidence`; this agent does not self-approve or fabricate review evidence.
+
+| Ticket | Evidence to attach | Commit/PR | CI required | Remaining approval/runtime |
+|---|---|---|---|---|
+| P01-03 | Owner archive history + coverage ledger | PR #2187 (head of branch); impl PR #2140 merged `8aa098a0` | `Backend tests with PostgreSQL and Testcontainers` incl. `OwnerPrivateIntradayHistoryIT`, `IntradayCoverageIT` | Real ≥60 eligible sessions/instrument from owner runtime; operator REVIEW |
+| P01-05 | Coverage API + Flutter drilldown | PR #2187 | Backend CI + `Flutter client` (analyze + tests) + 3-platform build/runtime | Three-platform runtime evidence; operator REVIEW |
+
+CI receipt payload template (IN_PROGRESS, posted by operator only after CI is green on the branch head SHA):
+```json
+{"receiptKey":"<new UUID>","expectedSequence":0,"definitionVersion":1,"state":"IN_PROGRESS","receiptKind":"CI",
+ "evidenceRef":"https://github.com/operationReact/AiTradingSystem/pull/2187","revision":"<40-char head SHA of dev after merge>",
+ "reasonCode":"CI_GREEN_COVERAGE_LEDGER"}
+```
