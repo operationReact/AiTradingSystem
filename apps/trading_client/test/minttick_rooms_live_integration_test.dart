@@ -167,7 +167,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('FILLED'), findsOneWidget);
     expect(find.text('UNKNOWN'), findsOneWidget);
-    expect(find.text('UNKNOWN'), findsOneWidget);
 
     // Back to the trade desk. The chart's selected instrument feeds the ticket.
     await tester.tap(find.byKey(const ValueKey('room-tab-trade')));
@@ -192,6 +191,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(execution.reconciles, 1);
     expect(find.byKey(const ValueKey('room-live-unresolved')), findsNothing);
+    await tester.ensureVisible(find.byKey(const ValueKey('room-ticket-limit')));
+    await tester.enterText(find.byKey(const ValueKey('room-ticket-limit')), '250');
+    await tester.pumpAndSettle();
     expect(tester.widget<FilledButton>(
         find.byKey(const ValueKey('room-ticket-review'))).onPressed, isNotNull);
 
