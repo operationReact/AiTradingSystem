@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 
 import '../../../data/authenticated_api_client.dart';
 import '../data/customer_angel_one_repository.dart';
+import '../data/customer_execution_repository.dart';
+import '../data/customer_market_repository.dart';
+import '../data/customer_paper_fno_repository.dart';
 import '../data/customer_portfolio_models.dart';
 import '../data/customer_portfolio_repository.dart';
 import '../data/customer_room_repository.dart';
@@ -35,11 +38,14 @@ class _FundsSnapshot {
 }
 
 class _PaperAccount {
-  const _PaperAccount(this.room, this.wallet, {this.orders, this.positions});
+  const _PaperAccount(this.room, this.wallet, {this.orders, this.positions,
+    this.fnoPositions, this.fnoOrders});
   final TradingRoomDraft room;
   final CustomerPaperWallet wallet;
   final List<CustomerPaperOrder>? orders;
   final List<CustomerPaperPosition>? positions;
+  final List<CustomerFnoPosition>? fnoPositions;
+  final List<CustomerFnoFill>? fnoOrders;
   String symbol(int id) {
     for (final order in orders ?? const <CustomerPaperOrder>[]) {
       if (order.instrumentId == id) return order.tradingSymbol;
@@ -59,6 +65,9 @@ class MintTickCustomerPortfolioPage extends StatefulWidget {
     required this.upstoxRepository,
     this.portfolioRepository,
     this.paperTradingRepository,
+    this.marketRepository,
+    this.fnoRepository,
+    this.executionRepository,
     required this.onRooms,
     required this.onBroker,
     super.key,
@@ -71,6 +80,9 @@ class MintTickCustomerPortfolioPage extends StatefulWidget {
   final HttpCustomerUpstoxRepository upstoxRepository;
   final HttpCustomerPortfolioRepository? portfolioRepository;
   final HttpCustomerPaperTradingRepository? paperTradingRepository;
+  final HttpCustomerMarketRepository? marketRepository;
+  final CustomerPaperFnoRepository? fnoRepository;
+  final HttpCustomerExecutionRepository? executionRepository;
   final VoidCallback onRooms;
   final VoidCallback onBroker;
 
@@ -88,6 +100,8 @@ class _MintTickCustomerPortfolioPageState
   String _selectedBroker = 'ANGEL_ONE';
   List<_BrokerPortfolio> _brokers = [];
   List<_PaperAccount> _paperAccounts = [];
+  Map<int, CustomerLiveQuote> _paperMarks = {};
+  Map<String, List<LiveEquityOrder>?>? _managedOrders;
 
   @override
   void initState() {
@@ -228,31 +242,75 @@ class _MintTickCustomerPortfolioPageState
           funded.map((room) async {
             final wallet = await widget.paperRepository.paperAccount(room.id);
             final paper = widget.paperTradingRepository;
-            if (paper == null) return _PaperAccount(room, wallet);
+            final fno = widget.fnoRepository;
+            List<CustomerFnoPosition>? fnoPositions;
+            List<CustomerFnoFill>? fnoOrders;
+            if (room.marketScope != 'EQUITY' && fno != null) {
+              try { fnoPositions = await fno.positions(room.id); } catch (_) { fnoPositions = null; }
+              try { fnoOrders = await fno.orders(room.id); } catch (_) { fnoOrders = null; }
+            }
             // Preserve verified cash even when position or fill reads fail.
             List<CustomerPaperPosition>? positions;
             List<CustomerPaperOrder>? orders;
             try {
-              positions = await paper.positions(room.id);
+              if (room.marketScope != 'FNO' && paper != null) {
+                positions = await paper.positions(room.id);
+              }
             } catch (_) {
               positions = null;
             }
             try {
-              orders = await paper.orders(room.id);
+              if (room.marketScope != 'FNO' && paper != null) {
+                orders = await paper.orders(room.id);
+              }
             } catch (_) {
               orders = null;
             }
             return _PaperAccount(room, wallet,
-              positions: positions, orders: orders);
+              positions: positions, orders: orders,
+              fnoPositions: fnoPositions, fnoOrders: fnoOrders);
           }),
         );
         if (!mounted || generation != _generation) return;
-        setState(() => _paperAccounts = wallets);
+        final marks = <int, CustomerLiveQuote>{};
+        final ids = wallets.expand((a) => a.positions ?? const <CustomerPaperPosition>[])
+            .where((p) => p.quantity > 0).map((p) => p.instrumentId).toSet().toList();
+        final market = widget.marketRepository;
+        if (market != null) {
+          for (var i = 0; i < ids.length; i += 30) {
+            if (!mounted || generation != _generation) return;
+            try {
+              final snapshot = await market.snapshot(ids.sublist(i, (i + 30).clamp(0, ids.length).toInt()));
+              for (final row in snapshot.rows) {
+                if (row.status == 'LIVE' && row.ltp != null && row.exchangeAt != null) {
+                  marks[row.instrumentId] = row;
+                }
+              }
+            } catch (_) { /* Missing marks remain unavailable. */ }
+          }
+        }
+        if (!mounted || generation != _generation) return;
+        setState(() { _paperAccounts = wallets; _paperMarks = marks; });
       } else {
         final sources = await Future.wait([_angel(), _upstox()]);
+        Map<String, List<LiveEquityOrder>?>? managed;
+        final execution = widget.executionRepository;
+        if (execution != null) {
+          await widget.rooms.load();
+          if (widget.rooms.lastError == null) {
+            managed = {};
+            for (final room in widget.rooms.drafts.where((r) => r.mode == 'LIVE' && r.marketScope != 'FNO')) {
+              if (!mounted || generation != _generation) return;
+              try {
+                managed[room.name + ' · ' + room.id] = await execution.listLiveEquityOrders(room.id);
+              } catch (_) { managed[room.name + ' · ' + room.id] = null; }
+            }
+          }
+        }
         if (!mounted || generation != _generation) return;
         setState(() {
           _brokers = sources;
+          _managedOrders = managed;
           if (sources.first.connected == false && sources.last.connected) {
             _selectedBroker = 'UPSTOX';
           }
@@ -571,6 +629,24 @@ class _MintTickCustomerPortfolioPageState
     );
   }
 
+  num? _holdingDayMovement() {
+    if (_totalHoldingValue() == null) return null;
+    num total = 0;
+    for (final row in _records(false)) {
+      final movement = row.dayMovement;
+      if (movement == null) return null;
+      total += movement;
+    }
+    return total;
+  }
+
+  List<LiveEquityOrder> get _confirmedManagedFills =>
+      (_managedOrders?.values ?? const <List<LiveEquityOrder>?>[])
+          .expand((orders) => orders ?? const <LiveEquityOrder>[])
+          .where((order) => order.filledQuantity > 0 && order.brokerOrderId != null &&
+              order.broker != null && order.status != LiveEquityOrderStatus.unknown &&
+              order.status != LiveEquityOrderStatus.submitting).toList();
+
   Widget _liveOverview() {
     final scheme = Theme.of(context).colorScheme;
     final connected = _brokers.where((b) => b.connected).length;
@@ -580,6 +656,7 @@ class _MintTickCustomerPortfolioPageState
     final verifiedSubtotal = value == null ? _verifiedHoldingSubtotal() : null;
     final cost = _holdingCost();
     final gain = value != null && cost != null ? value - cost : null;
+    final movement = _holdingDayMovement();
     final partial = _brokers.any((b) => !b.statusKnown ||
         (b.connected && (b.holdings == null || b.positions == null)));
     return Column(children: [
@@ -612,6 +689,13 @@ class _MintTickCustomerPortfolioPageState
             _metric('Estimated unrealized P&L', portfolioRupees(gain),
               color: _pnlColor(gain)),
           ]),
+          const Divider(height: 12),
+          Row(children: [
+            _metric('Holdings day change', portfolioRupees(movement), color: _pnlColor(movement)),
+            _metric('Estimated return', gain != null && cost != null && cost > 0
+              ? '${(gain / cost * 100).toStringAsFixed(2)}%' : '—', color: _pnlColor(gain)),
+          ]),
+          _notice('Day change uses current quantities and previous close; not realized daily P&L.'),
           const Divider(height: 12),
           Row(children: [
             _metric('Holdings', count?.toString() ?? '—'),
@@ -653,8 +737,10 @@ class _MintTickCustomerPortfolioPageState
       _section('MintTick managed exposure', [
         Padding(
           padding: const EdgeInsets.only(top: 8, bottom: 4),
-          child: Text('No reconciled MintTick-initiated live fills are available. '
-              'Broker holdings must not be labeled managed without order evidence.',
+          child: Text(_confirmedManagedFills.isEmpty
+              ? 'No verified managed equity fills in the available history.'
+              : '${_confirmedManagedFills.length} broker-confirmed equity order receipts. '
+                'Current holdings are not attributed from receipts alone.',
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                 color: scheme.onSurfaceVariant, height: 1.35,
               )),
@@ -670,8 +756,21 @@ class _MintTickCustomerPortfolioPageState
       Center(child: Icon(Icons.analytics_outlined, size: 36,
         color: Theme.of(context).colorScheme.onSurfaceVariant)),
       const SizedBox(height: 8),
-      const Center(child: Text('No verified live MintTick executions yet.',
-        textAlign: TextAlign.center)),
+      if (_confirmedManagedFills.isEmpty)
+        const Center(child: Text('No verified live MintTick executions yet.',
+          textAlign: TextAlign.center)),
+      if (_managedOrders == null || _managedOrders!.values.any((rows) => rows == null))
+        _notice('Some managed equity order history is unavailable.', warning: true),
+      for (final order in _confirmedManagedFills)
+        _row(order.tradingSymbol, '${order.side} · ${order.filledQuantity} filled',
+          Icons.receipt_long_outlined, () => _open('Confirmed equity order', [
+            Text('Broker: ${_name(order.broker!)}'),
+            Text('Broker order ID: ${order.brokerOrderId}'),
+            Text('Room ID: ${order.roomId}'),
+            Text('Filled quantity: ${order.filledQuantity} / ${order.quantity}'),
+            Text('State: ${order.state}'),
+          ])),
+      _notice('Equity order history only. This does not prove current managed holdings or F&O exposure.'),
       _notice('Managed holdings are shown only after order and fill reconciliation.'),
       SizedBox(width: double.infinity, child: OutlinedButton.icon(
         onPressed: widget.onRooms,
@@ -752,6 +851,30 @@ class _MintTickCustomerPortfolioPageState
     ]);
   }
 
+  int? _paperUnrealized() {
+    var pnl = 0;
+    for (final a in _paperAccounts) {
+      if (a.room.marketScope != 'FNO') {
+        if (a.positions == null) return null;
+        for (final p in a.positions!.where((p) => p.quantity > 0)) {
+          final mark = _paperMarks[p.instrumentId];
+          final stamp = mark?.exchangeAt;
+          if (mark == null || mark.ltp == null || stamp == null ||
+              DateTime.now().difference(stamp).abs() > const Duration(seconds: 15)) return null;
+          pnl += (mark.ltp! * p.quantity * 100).round() - p.avgCostPaise * p.quantity;
+        }
+      }
+      if (a.room.marketScope != 'EQUITY') {
+        if (a.fnoPositions == null) return null;
+        for (final p in a.fnoPositions!.where((p) => p.quantity > 0)) {
+          if (!p.priceFresh || p.indicativeUnrealizedPnlPaise == null) return null;
+          pnl += p.indicativeUnrealizedPnlPaise!;
+        }
+      }
+    }
+    return pnl;
+  }
+
   Widget _paperContent() {
     final scheme = Theme.of(context).colorScheme;
     final cash = _paperAccounts.fold<int>(
@@ -760,6 +883,7 @@ class _MintTickCustomerPortfolioPageState
       0, (sum, account) => sum + account.wallet.reservedCashPaise);
     final realized = _paperAccounts.fold<int>(
       0, (sum, account) => sum + account.wallet.realizedPnlPaise);
+    final unrealized = _paperUnrealized();
     return Column(children: [
       MintTickSurface(accent: true, padding: const EdgeInsets.all(14), child:
         Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -779,6 +903,12 @@ class _MintTickCustomerPortfolioPageState
             const SizedBox(width: 9),
             _metric('Realized P&L', _formatPaise(realized), color: _pnlColor(realized)),
           ]),
+          const Divider(height: 12),
+          Row(children: [
+            _metric('Indicative unrealized P&L', unrealized == null ? '—' : _formatPaise(unrealized), color: _pnlColor(unrealized)),
+            _metric('Starting virtual cash', _formatPaise(_paperAccounts.fold<int>(0, (sum, a) => sum + a.wallet.initialCashPaise))),
+          ]),
+          if (unrealized == null) _notice('Open-position marks or inventory unavailable. Refresh during market hours.'),
         ]),
       ),
       const SizedBox(height: 10),
@@ -811,7 +941,12 @@ class _MintTickCustomerPortfolioPageState
       const SizedBox(height: 10),
       _section('Paper holdings', [
         for (final account in _paperAccounts) ...[
-          if (account.positions == null)
+          if (account.room.marketScope != 'EQUITY' && account.fnoPositions == null)
+            _notice('${account.room.name}: F&O positions unavailable.'),
+          for (final p in account.fnoPositions ?? const <CustomerFnoPosition>[])
+            _row('${p.optionType} · ${p.instrumentKey}', '${p.quantity} qty · ${account.room.name}',
+              Icons.candlestick_chart_rounded, () => _openPaperRoom(account)),
+          if (account.room.marketScope != 'FNO' && account.positions == null)
             Padding(padding: const EdgeInsets.symmetric(vertical: 6),
               child: Text('${account.room.name}: Holdings unavailable. '
                 'Refresh to retry.')),
@@ -833,7 +968,13 @@ class _MintTickCustomerPortfolioPageState
       const SizedBox(height: 10),
       _section('Recent Paper orders', [
         for (final account in _paperAccounts) ...[
-          if (account.orders == null)
+          if (account.room.marketScope != 'EQUITY' && account.fnoOrders == null)
+            _notice('${account.room.name}: F&O fills unavailable.'),
+          for (final order in (account.fnoOrders ?? const <CustomerFnoFill>[]).take(10))
+            _row('${order.side} ${order.optionType} · ${account.room.name}',
+              _formatPaise(order.notionalPaise), Icons.receipt_long_outlined,
+              () => _openPaperRoom(account)),
+          if (account.room.marketScope != 'FNO' && account.orders == null)
             Padding(padding: const EdgeInsets.symmetric(vertical: 5),
               child: Text('${account.room.name}: Order history unavailable.')),
           for (final order in (account.orders ?? const <CustomerPaperOrder>[]).take(10))
@@ -998,7 +1139,15 @@ class _MintTickCustomerPortfolioPageState
       )),
       const SizedBox(height: 12),
       const Text('Paper positions', style: TextStyle(fontWeight: FontWeight.w800)),
-      if (account.positions == null)
+      if (account.room.marketScope != 'EQUITY' && account.fnoPositions == null)
+        _notice('F&O position read unavailable. Refresh Portfolio.'),
+      for (final p in account.fnoPositions ?? const <CustomerFnoPosition>[])
+        _row(p.instrumentKey, '${p.quantity} qty · ${p.priceFresh && p.indicativeUnrealizedPnlPaise != null ? _formatPaise(p.indicativeUnrealizedPnlPaise!) : '—'}',
+          Icons.candlestick_chart_outlined, () => _open('Paper option position', [
+            Text('Instrument: ${p.instrumentKey}'), Text('Quantity: ${p.quantity}'),
+            Text('Cost basis: ${_formatPaise(p.costBasisPaise)}'),
+          ])),
+      if (account.room.marketScope != 'FNO' && account.positions == null)
         const MintTickInfoText('Position read unavailable. Refresh Portfolio.'),
       if (account.positions != null && account.positions!.isEmpty)
         const Text('No Paper holdings in this room.'),
@@ -1008,7 +1157,17 @@ class _MintTickCustomerPortfolioPageState
           Icons.candlestick_chart_outlined, () {}),
       const SizedBox(height: 12),
       const Text('Recent Paper fills', style: TextStyle(fontWeight: FontWeight.w800)),
-      if (account.orders == null)
+      if (account.room.marketScope != 'EQUITY' && account.fnoOrders == null)
+        _notice('F&O fills unavailable.'),
+      for (final order in (account.fnoOrders ?? const <CustomerFnoFill>[]).take(20))
+        _row('${order.side} ${order.instrumentKey}', _formatPaise(order.notionalPaise),
+          Icons.receipt_long_outlined, () => _open('Paper option fill', [
+            Text('Fill price: ${portfolioRupees(order.fillPrice)}'),
+            Text('Quantity: ${order.quantity}'),
+            Text('Fees: ${_formatPaise(order.estimatedFeesPaise)}'),
+            Text('Time: ${order.createdAt?.toLocal() ?? 'Unavailable'}'),
+          ])),
+      if (account.room.marketScope != 'FNO' && account.orders == null)
         const MintTickInfoText('Order history unavailable. Refresh Portfolio.'),
       if (account.orders != null && account.orders!.isEmpty)
         const Text('No confirmed virtual fills.'),
