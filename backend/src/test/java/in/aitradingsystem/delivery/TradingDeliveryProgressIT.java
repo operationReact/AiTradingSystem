@@ -115,6 +115,28 @@ class TradingDeliveryProgressIT extends AbstractPostgresIT {
             .allMatch(o->o.count()==null && "STALE".equals(o.state()));
     }
 
+    @Test void availableGithubSourceDoesNotRollBackOwnerObservationRefresh() {
+        String owner="delivery-github-"+UUID.randomUUID();
+        var customer=identities.provisionVerifiedIdentity("cognito","https://issuer.example/delivery-it",
+            owner,"Delivery fixture",owner+"@example.test");
+        assertThat(observations.capture(owner)).isTrue();
+        assertThat(service.ownerSnapshot(owner,customer.id()).observations())
+            .filteredOn(o->o.metric().equals("GITHUB_SOURCE_CONNECTION"))
+            .singleElement().satisfies(o->{
+                assertThat(o.state()).isEqualTo("NOT_CONNECTED");
+                assertThat(o.count()).isNull();
+            });
+        jdbc.sql("UPDATE trading_delivery_github_control SET status='AVAILABLE' WHERE id=1").update();
+        assertThat(observations.capture(owner)).isTrue();
+        var refreshed=service.ownerSnapshot(owner,customer.id()).observations();
+        assertThat(refreshed).filteredOn(o->o.metric().equals("GITHUB_SOURCE_CONNECTION"))
+            .singleElement().satisfies(o->{
+                assertThat(o.state()).isEqualTo("OBSERVED");
+                assertThat(o.count()).isEqualTo(1L);
+            });
+        assertThat(refreshed).anyMatch(o->o.metric().equals("REGISTERED_TICKET_DEFINITIONS") && Long.valueOf(93L).equals(o.count()));
+    }
+
     @Test void roomInventoryIncludesLegacyAndUnsupportedWithoutCrossOwnerLeakage() {
         String subject="room-inventory-"+UUID.randomUUID();
         String other=subject+"-other";
