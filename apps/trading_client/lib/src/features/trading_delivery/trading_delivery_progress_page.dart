@@ -241,11 +241,16 @@ class TradingDeliveryProgressPage extends StatefulWidget {
 }
 
 class _TradingDeliveryProgressPageState extends State<TradingDeliveryProgressPage> {
+  static const _snapshotLifetime = Duration(minutes: 2);
+  static const _loadTimeout = Duration(seconds: 20);
+  static const _signInRequired = 'Sign in again to view delivery progress.';
+
   DeliverySnapshot? _snapshot;
   String _selected = 'INTRADAY';
   bool _loading = false;
   String? _error;
   Timer? _timer;
+  Timer? _snapshotExpiry;
 
   @override
   void initState() {
@@ -257,36 +262,52 @@ class _TradingDeliveryProgressPageState extends State<TradingDeliveryProgressPag
   @override
   void dispose() {
     _timer?.cancel();
+    _snapshotExpiry?.cancel();
     super.dispose();
+  }
+
+  void _showUnavailable(String message) {
+    _snapshotExpiry?.cancel();
+    setState(() {
+      _snapshot = null;
+      _error = message;
+    });
   }
 
   Future<void> _refresh() async {
     if (!mounted || _loading) return;
     setState(() => _loading = true);
     try {
-      final data = await widget.repository.load();
+      final data = await widget.repository.load().timeout(_loadTimeout);
       if (!mounted) return;
       final age = DateTime.now().toUtc().difference(data.generatedAt.toUtc());
-      if (age > const Duration(minutes: 2) || age < const Duration(minutes: -2)) {
-        throw const FormatException('Stale delivery snapshot');
+      if (age >= _snapshotLifetime || age < -_snapshotLifetime) {
+        _showUnavailable('Progress snapshot is stale. Refresh to retry.');
+        return;
       }
-      setState(() { _snapshot = data; _error = null; });
+      // Limit the lifetime even if the next refresh stalls or the server clock is ahead.
+      _snapshotExpiry?.cancel();
+      _snapshotExpiry = Timer(
+        age.isNegative ? _snapshotLifetime : _snapshotLifetime - age,
+        () => _showUnavailable('Progress snapshot is stale. Refresh to retry.'),
+      );
+      setState(() {
+        _snapshot = data;
+        _error = null;
+      });
+    } on ApiAuthenticationRequired {
+      if (mounted) _showUnavailable(_signInRequired);
     } on ApiHttpFailure catch (failure) {
-      if (mounted) {
-        setState(() {
-          _snapshot = null;
-          _error = failure.statusCode == 403
-            ? 'This progress board is available only to the configured owner.'
-            : 'Progress unavailable (HTTP ${failure.statusCode}).';
-        });
-      }
+      if (!mounted) return;
+      _showUnavailable(switch (failure.statusCode) {
+        401 => _signInRequired,
+        403 => 'This progress board is available only to the configured owner.',
+        _ => 'Progress unavailable (HTTP ${failure.statusCode}).',
+      });
+    } on TimeoutException {
+      if (mounted) _showUnavailable('Progress refresh timed out. Refresh to retry.');
     } catch (_) {
-      if (mounted) {
-        setState(() {
-          _snapshot = null;
-          _error = 'Progress could not be verified. Refresh to retry.';
-        });
-      }
+      if (mounted) _showUnavailable('Progress could not be verified. Refresh to retry.');
     } finally {
       if (mounted) setState(() => _loading = false);
     }

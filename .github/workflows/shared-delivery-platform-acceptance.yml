@@ -125,7 +125,16 @@ jobs:
         with:
           flutter-version: '3.47.0'
           channel: stable
-          cache: true
+          cache: false
+      # Backport flutter/flutter#193142 to the pinned SDK for this simulator job.
+      - name: Apply the upstream iOS simulator log readiness fix
+        run: |
+          set -euo pipefail
+          sdk_file=packages/flutter_tools/lib/src/ios/simulators.dart
+          test "$(git hash-object "$FLUTTER_ROOT/$sdk_file")" = 8cac0a614e7b1beb0b5d3185e1b1b2eafb7b8255
+          git -C "$FLUTTER_ROOT" apply --check "$GITHUB_WORKSPACE/.github/patches/flutter-3.47-ios-simulator-log-readiness.patch"
+          git -C "$FLUTTER_ROOT" -c apply.whitespace=nowarn apply "$GITHUB_WORKSPACE/.github/patches/flutter-3.47-ios-simulator-log-readiness.patch"
+          rm -f "$FLUTTER_ROOT/bin/cache/flutter_tools.stamp"
       - working-directory: apps/trading_client
         run: |
           rm -rf ios
@@ -143,5 +152,7 @@ jobs:
           PY
           xcrun simctl boot "$(cat /tmp/shared-simulator)" || true
           xcrun simctl bootstatus "$(cat /tmp/shared-simulator)" -b
-      - working-directory: apps/trading_client
-        run: flutter test integration_test/delivery_platform_acceptance_test.dart -d "$(cat /tmp/shared-simulator)" --dart-define-from-file=/tmp/delivery-defines.json
+      - name: Run the dashboard acceptance journey on iOS
+        working-directory: apps/trading_client
+        timeout-minutes: 16
+        run: flutter test --verbose integration_test/delivery_platform_acceptance_test.dart -d "$(cat /tmp/shared-simulator)" --dart-define-from-file=/tmp/delivery-defines.json
