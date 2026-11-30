@@ -40,6 +40,20 @@ public class WalkForwardValidationService {
     }
 
     public WalkForwardDetail run(WalkForwardRequest request) {
+        // Preserve the existing public SMA/shared-data API contract.
+        return runBound(request,null,null,null);
+    }
+
+    /** Internal owner certification path; the caller supplies the persisted full-run identity. */
+    public WalkForwardDetail runForCertification(WalkForwardRequest request,String strategyCode,
+            String dataset,String strategyVersion) {
+        if(strategyCode==null || strategyCode.isBlank() || strategyVersion==null || strategyVersion.isBlank()
+                || dataset==null || dataset.isBlank() || !OwnerPrivateCandleDataset.isKnownDataset(dataset))
+            throw new BacktestException("OOS_IDENTITY_REQUIRED","Certification requires an explicit strategy, version and dataset");
+        return runBound(request,strategyCode,dataset,strategyVersion);
+    }
+
+    private WalkForwardDetail runBound(WalkForwardRequest request,String strategyCode,String dataset,String strategyVersion) {
         validate(request);
         Instrument instrument = instruments.requireActiveInstrument(request.instrumentId());
         List<WalkForwardWindowPlanner.Window> windows;
@@ -57,7 +71,8 @@ public class WalkForwardValidationService {
         Instant startedAt = clock.instant();
         BacktestWalkForwardRun run = new BacktestWalkForwardRun(
                 id, instrument.id(), instrument.exchange(), instrument.tradingSymbol(), request.interval().name(),
-                STRATEGY_CODE, SmaBacktestEngine.STRATEGY_VERSION,
+                strategyCode==null?STRATEGY_CODE:strategyCode,
+                strategyVersion==null?SmaBacktestEngine.STRATEGY_VERSION:strategyVersion,
                 request.fromDate(), request.toDate(), request.trainingWindowDays(), request.validationWindowDays(),
                 request.stepDays(), "RUNNING", startedAt, null, null);
         repository.create(run);
@@ -65,9 +80,13 @@ public class WalkForwardValidationService {
         try {
             for (WalkForwardWindowPlanner.Window window : windows) {
                 PaperBacktestDetail training = paperBacktests.run(new PaperBacktestRequest(
-                        instrument.id(), request.interval(), window.trainingFrom(), window.trainingTo(), request.initialCapital()));
+                        instrument.id(), request.interval(), window.trainingFrom(), window.trainingTo(), request.initialCapital(),strategyCode,dataset));
                 PaperBacktestDetail validation = paperBacktests.run(new PaperBacktestRequest(
-                        instrument.id(), request.interval(), window.validationFrom(), window.validationTo(), request.initialCapital()));
+                        instrument.id(), request.interval(), window.validationFrom(), window.validationTo(), request.initialCapital(),strategyCode,dataset));
+                if(strategyCode!=null) {
+                    verifyFoldIdentity(training,request,strategyCode,dataset,strategyVersion,window.trainingFrom(),window.trainingTo());
+                    verifyFoldIdentity(validation,request,strategyCode,dataset,strategyVersion,window.validationFrom(),window.validationTo());
+                }
                 repository.saveFold(new BacktestWalkForwardFold(
                         id, window.foldNumber(), training.run().id(), validation.run().id(),
                         window.trainingFrom(), window.trainingTo(), window.validationFrom(), window.validationTo(),
@@ -80,6 +99,22 @@ public class WalkForwardValidationService {
             repository.fail(id, clock.instant(), ex.getMessage());
             throw ex;
         }
+    }
+
+    private void verifyFoldIdentity(PaperBacktestDetail detail,WalkForwardRequest request,String code,
+            String dataset,String version,LocalDate from,LocalDate to) {
+        var run=detail.run();
+        var evidence=paperBacktests.evidence(run.id()).orElseThrow(()->
+            new BacktestException("OOS_EVIDENCE_MISSING","Persisted fold evidence is missing"));
+        String expectedSource=OwnerPrivateCandleDataset.isOwnerDataset(dataset)
+            ?OwnerPrivateCandleDataset.SOURCE_OWNER_PRIVATE:OwnerPrivateCandleDataset.DATASET_MARKET;
+        if(run.instrumentId()!=request.instrumentId() || !request.interval().name().equals(run.interval())
+                || !from.equals(run.fromDate()) || !to.equals(run.toDate()) || run.candlesEvaluated()<=0
+                || !code.equals(evidence.strategyCode()) || !version.equals(evidence.strategyVersion())
+                || !version.equals(run.strategyVersion()) || !expectedSource.equals(evidence.dataSource())
+                || !request.interval().name().equals(evidence.interval())
+                || !from.equals(evidence.fromDate()) || !to.equals(evidence.toDate()))
+            throw new BacktestException("OOS_EVIDENCE_MISMATCH","Persisted fold does not match the requested strategy and dataset");
     }
 
     public WalkForwardDetail get(UUID id) {
