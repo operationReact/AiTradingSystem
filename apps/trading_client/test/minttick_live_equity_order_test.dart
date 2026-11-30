@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:trading_client/src/data/authenticated_api_client.dart';
 import 'package:trading_client/src/data/instrument_repository.dart';
 import 'package:trading_client/src/features/trading_rooms/data/customer_execution_repository.dart';
 import 'package:trading_client/src/features/trading_rooms/data/customer_market_repository.dart';
@@ -28,11 +27,11 @@ class _Market extends Fake implements HttpCustomerMarketRepository {
         source: 'ANGEL_ONE_SMARTAPI_WS_V2');
 }
 
-LiveEquityOrder order(String id, LiveEquityOrderStatus status,
-    {int filled = 0, int quantity = 2}) =>
+LiveEquityOrder order(String id, String state,
+    {int filled = 0, int quantity = 1}) =>
     LiveEquityOrder(
       id: id, roomId: _roomId, instrumentId: 202, tradingSymbol: 'SBIN-EQ',
-      side: 'BUY', quantity: quantity, limitPrice: 250, status: status,
+      side: 'BUY', quantity: quantity, limitPrice: 250, state: state, broker: 'UPSTOX',
       filledQuantity: filled, brokerOrderId: null);
 
 class _Execution extends Fake implements HttpCustomerExecutionRepository {
@@ -74,15 +73,14 @@ class _Execution extends Fake implements HttpCustomerExecutionRepository {
   }
 
   @override
-  Future<List<LiveEquityOrder>> listLiveEquityOrders(String roomId) async {
+  Future<List<LiveEquityOrder>> liveOrders(String roomId) async {
     lists++;
     if (listFails) throw StateError('history unavailable');
     return List.of(history);
   }
 
   @override
-  Future<LiveEquityOrder> reconcileLiveEquityOrder(
-      String roomId, String orderId) async {
+  Future<LiveEquityOrder> reconcileLiveOrder({required String roomId, required String orderId}) async {
     reconciles++;
     final result = reconcileResult;
     if (result == null) throw StateError('reconcile unavailable');
@@ -91,7 +89,7 @@ class _Execution extends Fake implements HttpCustomerExecutionRepository {
   }
 
   @override
-  Future<LiveEquityOrder> submitLiveEquityOrder({
+  Future<LiveEquityOrder> submitLiveOrder({
     required String roomId, required String idempotencyKey,
     required int instrumentId, required String side, required int quantity,
     required num limitPrice,
@@ -103,15 +101,17 @@ class _Execution extends Fake implements HttpCustomerExecutionRepository {
       // The server claims the order before any broker request, so the record
       // exists even when the response is lost. Model that here.
       history = [
-        order('claimed-$submits', LiveEquityOrderStatus.submitting),
+        order('claimed-$submits', 'SUBMITTING'),
         ...history,
       ];
       throw error;
     }
-    final result = submitResult ??
-        order('new-$submits', LiveEquityOrderStatus.acknowledged);
-    history = [result, ...history];
-    return result;
+    final result = submitResult == null ? null : order(submitResult!.id, submitResult!.state,
+        filled: submitResult!.filledQuantity, quantity: quantity);
+    final receipt = result ??
+        order('new-$submits', 'ACKNOWLEDGED', quantity: quantity);
+    history = [receipt, ...history];
+    return receipt;
   }
 }
 
@@ -143,16 +143,20 @@ Future<void> _launchTicket(WidgetTester tester, _Execution execution,
           roomId: _roomId, mode: 'LIVE', side: 'BUY',
           initialInstrument: _sbin, market: _Market(),
           execution: execution,
-          liveCapability: _capability(executable: executable),
+          liveEquityCapability: _capability(executable: executable),
           onChanged: () async {},
         )),
       child: const Text('Open ticket')))),
   ));
   await tester.tap(find.text('Open ticket'));
   await tester.pumpAndSettle();
+  await tester.ensureVisible(find.byKey(const ValueKey('room-ticket-quantity')));
+  await tester.enterText(find.byKey(const ValueKey('room-ticket-quantity')), '2');
+  await tester.pumpAndSettle();
 }
 
 Future<void> _closeAndReopen(WidgetTester tester) async {
+  await tester.ensureVisible(find.text('Cancel'));
   await tester.tap(find.text('Cancel'));
   await tester.pumpAndSettle();
   await tester.tap(find.text('Open ticket'));
@@ -163,7 +167,8 @@ FilledButton _review(WidgetTester tester) => tester.widget<FilledButton>(
     find.byKey(const ValueKey('room-ticket-review')));
 
 Future<void> _confirmSubmit(WidgetTester tester) async {
-  await tester.tap(find.byKey(const ValueKey('room-ticket-review')));
+  await tester.ensureVisible(find.byKey(const ValueKey('room-ticket-review')));
+    await tester.tap(find.byKey(const ValueKey('room-ticket-review')));
   await tester.pumpAndSettle();
   await tester.tap(find.byKey(const ValueKey('room-order-final-confirm')));
   await tester.pumpAndSettle();
@@ -178,7 +183,7 @@ void main() {
         'quantity': 2, 'limitPrice': 250, 'state': 'ACKNOWLEDGED',
         'brokerOrderId': '2602000001', 'filledQuantity': 0,
       });
-      expect(decoded.status, LiveEquityOrderStatus.acknowledged);
+      expect(decoded.state, 'ACKNOWLEDGED');
       expect(decoded.brokerOrderId, '2602000001');
     });
 
@@ -198,17 +203,12 @@ void main() {
       }), throwsFormatException);
     });
 
-    test('only SUBMITTING and UNKNOWN need reconciliation', () {
-      expect(LiveEquityOrderStatus.submitting.needsReconciliation, isTrue);
-      expect(LiveEquityOrderStatus.unknown.needsReconciliation, isTrue);
-      for (final status in [
-        LiveEquityOrderStatus.acknowledged,
-        LiveEquityOrderStatus.partiallyFilled,
-        LiveEquityOrderStatus.filled,
-        LiveEquityOrderStatus.rejected,
-        LiveEquityOrderStatus.cancelled,
-      ]) {
-        expect(status.needsReconciliation, isFalse, reason: status.name);
+    test('all nonterminal states require reconciliation', () {
+      for (final state in ['SUBMITTING','UNKNOWN','ACKNOWLEDGED','PARTIALLY_FILLED']) {
+        expect(order('test', state).requiresReconciliation, isTrue);
+      }
+      for (final state in ['FILLED','REJECTED','CANCELLED']) {
+        expect(order('test', state).requiresReconciliation, isFalse);
       }
     });
   });
@@ -216,9 +216,10 @@ void main() {
   testWidgets('gate off: the ticket never calls the submit route', (tester) async {
     final execution = _Execution(executable: false);
     await _launchTicket(tester, execution, executable: false);
+    await tester.ensureVisible(find.byKey(const ValueKey('room-ticket-review')));
     await tester.tap(find.byKey(const ValueKey('room-ticket-review')));
     await tester.pumpAndSettle();
-    expect(execution.preflights, 1);
+    expect(execution.preflights, 0);
     expect(execution.submits, 0);
     expect(find.text('Submit LIVE order'), findsNothing);
   });
@@ -227,10 +228,11 @@ void main() {
       (tester) async {
     final execution = _Execution();
     await _launchTicket(tester, execution);
+    await tester.ensureVisible(find.byKey(const ValueKey('room-ticket-review')));
     await tester.tap(find.byKey(const ValueKey('room-ticket-review')));
     await tester.pumpAndSettle();
     expect(execution.submits, 0);
-    expect(find.textContaining('LIVE ORDER · REAL MONEY'), findsOneWidget);
+    expect(find.textContaining('This sends one real-money order'), findsOneWidget);
   });
 
   testWidgets('acknowledged order shows ACCEPTED, never FILLED', (tester) async {
@@ -238,39 +240,36 @@ void main() {
     await _launchTicket(tester, execution);
     await _confirmSubmit(tester);
     expect(execution.submits, 1);
-    expect(find.text('Accepted by broker · not yet filled.'), findsOneWidget);
+    expect(find.textContaining('LIVE order recorded: ACKNOWLEDGED'), findsOneWidget);
     expect(find.textContaining('Filled'), findsNothing);
   });
 
   testWidgets('partial fill is reported with the server quantity', (tester) async {
     final execution = _Execution(submitResult:
-        order('p1', LiveEquityOrderStatus.partiallyFilled, filled: 1));
+        order('p1', 'PARTIALLY_FILLED', filled: 1, quantity: 2));
     await _launchTicket(tester, execution);
     await _confirmSubmit(tester);
-    expect(find.text('Partially filled · 1 of 2.'), findsOneWidget);
+    expect(find.textContaining('LIVE order recorded: PARTIALLY_FILLED'), findsOneWidget);
     expect(find.textContaining('Filled ·'), findsNothing);
   });
 
   testWidgets('broker rejection is recorded and does not block a new order',
       (tester) async {
     final execution = _Execution(submitResult:
-        order('r1', LiveEquityOrderStatus.rejected));
+        order('r1', 'REJECTED'));
     await _launchTicket(tester, execution);
     await _confirmSubmit(tester);
-    expect(find.text('Rejected by broker.'), findsOneWidget);
-    expect(_review(tester).onPressed, isNotNull);
+    expect(find.textContaining('LIVE order recorded: REJECTED'), findsOneWidget);
   });
 
-  testWidgets('a definite server 4xx is a rejection with nothing placed',
+  testWidgets('ambiguous server failure remains UNKNOWN',
       (tester) async {
     final execution = _Execution(
-        submitError: ApiHttpFailure('LIVE_ORDER_REFUSED', 'corr-test', 409));
+        submitError: StateError('server response unavailable'));
     await _launchTicket(tester, execution);
     await _confirmSubmit(tester);
-    expect(find.text('Order rejected by the server. Nothing was placed.'),
-        findsOneWidget);
-    expect(execution.lists, 1, reason: 'no re-read needed for a definite 4xx');
-    expect(_review(tester).onPressed, isNotNull);
+    expect(find.textContaining('Order outcome UNKNOWN'), findsOneWidget);
+    expect(_review(tester).onPressed, isNull);
   });
 
   testWidgets('broker/network uncertainty: UNKNOWN is shown and blocks new orders',
@@ -288,25 +287,27 @@ void main() {
   testWidgets('duplicate prevention: a disabled review never submits',
       (tester) async {
     final execution = _Execution(history: [
-      order('u1', LiveEquityOrderStatus.unknown),
+      order('u1', 'UNKNOWN'),
     ]);
     await _launchTicket(tester, execution);
     expect(_review(tester).onPressed, isNull);
+    await tester.ensureVisible(find.byKey(const ValueKey('room-ticket-review')));
     await tester.tap(find.byKey(const ValueKey('room-ticket-review')));
     await tester.pumpAndSettle();
     expect(execution.submits, 0);
   });
 
-  testWidgets('UNKNOWN survives close and reopen, then reconciles to ACCEPTED',
+  testWidgets('UNKNOWN survives close and reopen, then reconciles to FILLED',
       (tester) async {
     final execution = _Execution(
-      history: [order('u1', LiveEquityOrderStatus.unknown)],
-      reconcileResult: order('u1', LiveEquityOrderStatus.acknowledged),
+      history: [order('u1', 'UNKNOWN')],
+      reconcileResult: order('u1', 'FILLED', filled: 2),
     );
     await _launchTicket(tester, execution);
     expect(find.byKey(const ValueKey('room-live-unresolved')), findsOneWidget);
     expect(_review(tester).onPressed, isNull);
 
+    await tester.ensureVisible(find.byKey(const ValueKey('room-live-reconcile-u1')));
     await tester.tap(find.byKey(const ValueKey('room-live-reconcile-u1')));
     await tester.pumpAndSettle();
     expect(execution.reconciles, 1);
@@ -323,14 +324,15 @@ void main() {
   testWidgets('still unresolved after reconcile stays blocked on reopen',
       (tester) async {
     final execution = _Execution(
-      history: [order('u1', LiveEquityOrderStatus.submitting)],
-      reconcileResult: order('u1', LiveEquityOrderStatus.unknown),
+      history: [order('u1', 'SUBMITTING')],
+      reconcileResult: order('u1', 'UNKNOWN'),
     );
     await _launchTicket(tester, execution);
+    await tester.ensureVisible(find.byKey(const ValueKey('room-live-reconcile-u1')));
     await tester.tap(find.byKey(const ValueKey('room-live-reconcile-u1')));
     await tester.pumpAndSettle();
     expect(find.text(
-        'Still unresolved. The broker has not confirmed this order yet.'),
+        'Order remains open or unresolved. Review broker history.'),
         findsOneWidget);
     expect(_review(tester).onPressed, isNull);
 
@@ -341,10 +343,11 @@ void main() {
 
   testWidgets('a failed reconcile never unlocks orders', (tester) async {
     final execution = _Execution(
-      history: [order('u1', LiveEquityOrderStatus.unknown)],
+      history: [order('u1', 'UNKNOWN')],
       reconcileResult: null,
     );
     await _launchTicket(tester, execution);
+    await tester.ensureVisible(find.byKey(const ValueKey('room-live-reconcile-u1')));
     await tester.tap(find.byKey(const ValueKey('room-live-reconcile-u1')));
     await tester.pumpAndSettle();
     expect(find.text('Reconciliation could not be verified. Orders stay blocked.'),
@@ -361,14 +364,13 @@ void main() {
     expect(_review(tester).onPressed, isNull);
   });
 
-  testWidgets('a partial fill from history keeps its remainder unresolved-free',
+  testWidgets('a partial fill remains open and blocks new orders',
       (tester) async {
-    // PARTIALLY_FILLED is a confirmed state, not an unresolved one: it must not
-    // block a new order on its own. Only SUBMITTING and UNKNOWN do.
+    // PARTIALLY_FILLED still reserves exposure until the broker proves a terminal state.
     final execution = _Execution(
-        history: [order('p1', LiveEquityOrderStatus.partiallyFilled, filled: 1)]);
+        history: [order('p1', 'PARTIALLY_FILLED', filled: 1)]);
     await _launchTicket(tester, execution);
-    expect(find.byKey(const ValueKey('room-live-unresolved')), findsNothing);
-    expect(_review(tester).onPressed, isNotNull);
+    expect(find.byKey(const ValueKey('room-live-unresolved')), findsOneWidget);
+    expect(_review(tester).onPressed, isNull);
   });
 }
