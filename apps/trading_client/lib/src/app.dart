@@ -365,6 +365,9 @@ class _TradingAppState extends State<TradingApp> {
                 upstoxRepository: HttpCustomerUpstoxRepository(_api),
                 portfolioRepository: HttpCustomerPortfolioRepository(_api),
                 paperTradingRepository: HttpCustomerPaperTradingRepository(_api),
+                marketRepository: HttpCustomerMarketRepository(_api),
+                fnoRepository: CustomerPaperFnoRepository(_api),
+                executionRepository: HttpCustomerExecutionRepository(_api),
                 onRooms: () => _navigate('/rooms'),
                 onBroker: () => _navigate('/brokers'),
               )
