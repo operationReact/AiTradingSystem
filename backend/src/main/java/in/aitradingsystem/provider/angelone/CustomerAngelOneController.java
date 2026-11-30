@@ -2,6 +2,8 @@ package in.aitradingsystem.provider.angelone;
 
 import in.aitradingsystem.audit.AuditService;
 import in.aitradingsystem.user.CustomerIdentityStore;
+import in.aitradingsystem.provider.OwnerBrokerAutoConnectionService;
+import org.springframework.web.bind.annotation.RequestParam;
 import in.aitradingsystem.config.AngelOneProperties;
 import java.time.Instant;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -34,6 +36,12 @@ import org.springframework.web.server.ResponseStatusException;
 @RequestMapping("/api/customer/brokers/angel-one")
 public class CustomerAngelOneController {
     private final CustomerIdentityStore identities;
+    private OwnerBrokerAutoConnectionService autoConnection;
+
+    @Autowired(required = false)
+    void setAutoConnection(OwnerBrokerAutoConnectionService service) {
+        this.autoConnection = service;
+    }
     private final CustomerAngelOneSessionService broker;
     private final AngelOneProperties configuredCredentials;
     private final OwnerAngelOneLambdaService lambdaBroker;
@@ -212,13 +220,22 @@ public class CustomerAngelOneController {
         return noStore(new OwnerLinkReference(token.getToken().getSubject()));
     }
 
-    @PostMapping("/connect-configured")
     public ResponseEntity<CustomerAngelOneSessionService.ConnectionStatus> connectConfigured(
             org.springframework.security.core.Authentication authentication) {
+        return connectConfigured(authentication, false);
+    }
+
+    @PostMapping("/connect-configured")
+    public ResponseEntity<CustomerAngelOneSessionService.ConnectionStatus> connectConfigured(
+            org.springframework.security.core.Authentication authentication,
+            @RequestParam(defaultValue = "false") boolean resume) {
         UUID userId = customer(authentication);
         if (!isAuthorizedOwner(authentication)) {
             audit("ANGEL_ONE_CONFIGURED_LOGIN_DENIED", userId, "NOT_OWNER");
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Owner-only broker connection");
+        }
+        if (autoConnection != null && autoConnection.manages(userId)) {
+            return noStore(autoConnection.connectAngel(userId, resume));
         }
         if (!configuredCredentials.credentialsConfigured()) {
             // Prefer the owner-only EC2 path after explicit EIP registration:
@@ -255,10 +272,20 @@ public class CustomerAngelOneController {
             && ownerCognitoSubject.equals(token.getToken().getSubject());
     }
 
-    @PostMapping("/disconnect")
     public ResponseEntity<CustomerAngelOneSessionService.ConnectionStatus> disconnect(
             org.springframework.security.core.Authentication authentication) {
+        return disconnect(authentication, false);
+    }
+
+    @PostMapping("/disconnect")
+    public ResponseEntity<CustomerAngelOneSessionService.ConnectionStatus> disconnect(
+            org.springframework.security.core.Authentication authentication,
+            @RequestParam(defaultValue = "false") boolean signOut) {
         UUID userId = customer(authentication);
+        if (isAuthorizedOwner(authentication) && autoConnection != null && autoConnection.manages(userId)) {
+            if (!signOut) autoConnection.pauseAngel(userId);
+            return noStore(autoConnection.angelStatus(userId));
+        }
         // Explicit customer revoke tears down the private stream immediately.
         if (liveQuotes != null) liveQuotes.disconnect(userId);
         if (lambdaBroker != null) lambdaBroker.disconnect(userId);
