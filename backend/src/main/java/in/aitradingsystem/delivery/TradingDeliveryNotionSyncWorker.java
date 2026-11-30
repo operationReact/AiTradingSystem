@@ -1,5 +1,6 @@
 package in.aitradingsystem.delivery;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PreDestroy;
 import java.net.URI;
@@ -25,8 +26,8 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-/** Optional one-way status mirror. Never fetches Notion data into the canonical ledger.
- * Only already-recorded ticket receipts can drive a status write. */
+/** Optional one-way status mirror. Reads page identity before writing; never imports
+ * Notion statuses into the canonical ledger. Only recorded ticket receipts drive writes. */
 @Component
 @ConditionalOnProperty(name="MINTTICK_DELIVERY_NOTION_SYNC_ENABLED",havingValue="true")
 public class TradingDeliveryNotionSyncWorker {
@@ -69,7 +70,7 @@ public class TradingDeliveryNotionSyncWorker {
             if(!match.matches()) continue;
             String payload=json.writeValueAsString(projection(ticket));
             String hash=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
-                .digest((ticket.status()+"|"+ticket.blocker()+"|"+ticket.definitionVersion()+"|"+ticket.receipt().sequence()).getBytes(StandardCharsets.UTF_8)));
+                .digest(("identity-v2|"+match.group(1)+"|"+ticket.status()+"|"+ticket.blocker()+"|"+ticket.definitionVersion()+"|"+ticket.receipt().sequence()).getBytes(StandardCharsets.UTF_8)));
             var previous=jdbc.sql("""
                 SELECT projection_hash,status,last_attempt_at FROM trading_delivery_notion_sync WHERE ticket_id=:ticket
                 """).param("ticket",ticket.id()).query((rs,n)->new SyncState(
@@ -81,17 +82,26 @@ public class TradingDeliveryNotionSyncWorker {
                 long wait="BLOCKED".equals(prior.status())?1800:300;
                 if(!"SYNCED".equals(prior.status()) && now.isBefore(prior.lastAttempt().plusSeconds(wait))) continue;
             }
-            var request=HttpRequest.newBuilder(URI.create("https://api.notion.com/v1/pages/"+match.group(1)))
-                .timeout(Duration.ofSeconds(12)).header("Authorization","Bearer "+token)
-                .header("Notion-Version","2026-03-11").header("Content-Type","application/json")
-                .method("PATCH",HttpRequest.BodyPublishers.ofString(payload)).build();
+            URI page=URI.create("https://api.notion.com/v1/pages/"+match.group(1));
             int code;
             try {
-                code=http.send(request,HttpResponse.BodyHandlers.discarding()).statusCode();
+                var identity=http.send(pageRequest(page).GET().build(),HttpResponse.BodyHandlers.ofString());
+                code=identity.statusCode();
+                if(code==200) {
+                    // A changed URL, deleted page, or wrong Ticket property must never receive a PATCH.
+                    if(!matchesTicketPage(json.readTree(identity.body()),match.group(1),ticket.id())) {
+                        code=409;
+                        LOG.warn("Trading delivery Notion ticket identity mismatch: {}",ticket.id());
+                    } else {
+                        var request=pageRequest(page).header("Content-Type","application/json")
+                            .method("PATCH",HttpRequest.BodyPublishers.ofString(payload)).build();
+                        code=http.send(request,HttpResponse.BodyHandlers.discarding()).statusCode();
+                    }
+                }
             } catch(InterruptedException interrupted) {
                 Thread.currentThread().interrupt(); return;
             } catch(java.io.IOException unavailable) { code=503; }
-            String status=code==200?"SYNCED":(code==400||code==401||code==403||code==404?"BLOCKED":"RETRY");
+            String status=code==200?"SYNCED":(code==400||code==401||code==403||code==404||code==409?"BLOCKED":"RETRY");
             jdbc.sql("""
                 INSERT INTO trading_delivery_notion_sync(ticket_id,projection_hash,last_attempt_at,last_success_at,status)
                 VALUES(:ticket,:hash,:now,CASE WHEN :status='SYNCED' THEN :now ELSE NULL END,:status)
@@ -103,6 +113,28 @@ public class TradingDeliveryNotionSyncWorker {
                 .param("now",java.sql.Timestamp.from(now)).param("status",status).update();
             if(++attempted>=4 || code==429 || code==401 || code==403) return;
         }
+    }
+
+    private HttpRequest.Builder pageRequest(URI page) {
+        return HttpRequest.newBuilder(page).timeout(Duration.ofSeconds(12))
+            .header("Authorization","Bearer "+token).header("Notion-Version","2026-03-11");
+    }
+
+    static boolean matchesTicketPage(JsonNode page,String pageId,String ticketId) {
+        if(page==null || !"page".equals(page.path("object").asText())
+                || !pageId.equals(page.path("id").asText().replace("-",""))
+                || !page.path("archived").isBoolean() || page.path("archived").asBoolean()
+                || page.path("in_trash").asBoolean(false)) return false;
+        JsonNode property=page.path("properties").path("Ticket");
+        JsonNode parts=property.path("rich_text");
+        if(!"rich_text".equals(property.path("type").asText()) || !parts.isArray() || parts.isEmpty())
+            return false;
+        StringBuilder value=new StringBuilder();
+        for(JsonNode part:parts) {
+            if(!"text".equals(part.path("type").asText()) || !part.path("plain_text").isTextual()) return false;
+            value.append(part.path("plain_text").asText());
+        }
+        return ticketId.equals(value.toString());
     }
 
     static Map<String,Object> projection(TradingDeliveryProgressService.Ticket ticket) {
