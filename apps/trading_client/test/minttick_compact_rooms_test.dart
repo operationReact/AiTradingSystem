@@ -106,7 +106,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('room-tab-mind')));
     await tester.pumpAndSettle();
     expect(find.text('MintTick Mind'), findsOneWidget);
-    expect(find.text('AUTOMATIC'), findsOneWidget);
+    expect(find.text('SERVER POLICY'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('room-tab-activity')));
     await tester.pumpAndSettle();

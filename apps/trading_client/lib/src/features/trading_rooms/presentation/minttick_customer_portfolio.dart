@@ -14,7 +14,6 @@ import '../data/customer_upstox_repository.dart';
 import '../domain/trading_room_draft.dart';
 import '../domain/trading_workspace_mode.dart';
 import 'minttick_customer_widgets.dart';
-import 'minttick_mode_switcher.dart';
 
 /// A broker-scoped snapshot. A failed read is never treated as a zero balance.
 class _BrokerPortfolio {
@@ -406,33 +405,35 @@ class _MintTickCustomerPortfolioPageState
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return MintTickCustomerScaffold(showHeader: false, children: [
-      const SizedBox(height: 4),
       Row(children: [
-        const Expanded(child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Portfolio', style: TextStyle(
-              fontSize: 25, fontWeight: FontWeight.w800,
-            )),
+        Expanded(child: Text('Portfolio', style: Theme.of(context).textTheme.titleLarge
+          ?.copyWith(fontWeight: FontWeight.w800))),
+        SegmentedButton<String>(
+          key: const ValueKey('paper-live-toggle'),
+          showSelectedIcon: false,
+          style: const ButtonStyle(
+            visualDensity: VisualDensity.compact,
+            padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 8)),
+            minimumSize: WidgetStatePropertyAll(Size(0, 38)),
+            tapTargetSize: MaterialTapTargetSize.padded,
+          ),
+          segments: const [
+            ButtonSegment(value: TradingWorkspaceMode.paper, label: Text('Paper')),
+            ButtonSegment(value: TradingWorkspaceMode.live, label: Text('Live')),
           ],
-        )),
+          selected: {widget.mode.selected},
+          onSelectionChanged: (value) => widget.mode.select(value.first),
+        ),
         IconButton(
           key: const ValueKey('portfolio-refresh'),
           onPressed: _loading ? null : _refresh,
           tooltip: 'Refresh portfolio',
-          icon: const Icon(Icons.refresh_rounded),
+          icon: const Icon(Icons.refresh_rounded, size: 20),
         ),
       ]),
-      const SizedBox(height: 3),
-      Text(widget.mode.isPaper
-        ? 'Virtual investments · Not real money'
-        : 'Broker investments · Read-only',
-        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-          color: scheme.onSurfaceVariant,
-        )),
-      const SizedBox(height: 8),
-      MintTickModeSwitcher(mode: widget.mode),
-      const SizedBox(height: 10),
+      Text(widget.mode.isPaper ? 'Virtual cash · Not real money' : 'Broker accounts · Read-only',
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant)),
+      const SizedBox(height: 5),
       if (!widget.mode.isPaper) _tabs(),
       if (_loading) ...[
         const SizedBox(height: 14),
@@ -455,7 +456,7 @@ class _MintTickCustomerPortfolioPageState
   Widget _tabs() {
     final scheme = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.only(bottom: 5),
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: scheme.surfaceContainerLow,
@@ -501,28 +502,32 @@ class _MintTickCustomerPortfolioPageState
       IconData icon = Icons.account_balance_wallet_outlined,
       VoidCallback? action, String? actionText}) {
     final scheme = Theme.of(context).colorScheme;
-    return MintTickSurface(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 5),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          Icon(icon, color: scheme.primary, size: 19),
-          const SizedBox(width: 9),
-          Expanded(child: Text(title, style: Theme.of(context).textTheme.titleSmall
-              ?.copyWith(fontWeight: FontWeight.w800))),
-          if (action != null)
-            TextButton(
-              onPressed: action,
-              style: TextButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 2),
-                visualDensity: VisualDensity.compact,
-              ),
-              child: Text(actionText ?? 'View all', style:
-                  Theme.of(context).textTheme.labelMedium
-                      ?.copyWith(color: scheme.primary)),
-            ),
-        ]),
-        ...children,
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [
+        Icon(icon, color: scheme.primary, size: 16),
+        const SizedBox(width: 7),
+        Expanded(child: Text(title, style: Theme.of(context).textTheme.titleSmall
+          ?.copyWith(fontWeight: FontWeight.w800))),
+        if (action != null)
+          TextButton(onPressed: action, style: TextButton.styleFrom(
+            visualDensity: VisualDensity.compact,
+            padding: const EdgeInsets.symmetric(horizontal: 7)),
+            child: Text(actionText ?? 'View all')),
       ]),
+      ...children,
+      const Divider(height: 12),
+    ]);
+  }
+
+  Widget _collapsed(String title, List<Widget> children, {IconData icon = Icons.show_chart_rounded}) {
+    return ExpansionTile(
+      key: ValueKey('portfolio-expand-$title'),
+      dense: true,
+      tilePadding: EdgeInsets.zero,
+      childrenPadding: const EdgeInsets.only(bottom: 4),
+      leading: Icon(icon, size: 18, color: Theme.of(context).colorScheme.primary),
+      title: Text(title, style: Theme.of(context).textTheme.titleSmall),
+      children: children,
     );
   }
 
@@ -534,11 +539,11 @@ class _MintTickCustomerPortfolioPageState
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 48),
         child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
+        padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
         child: Row(children: [
           Icon(icon, size: 18, color: scheme.primary),
-          const SizedBox(width: 11),
-          Expanded(child: Text(title, style: Theme.of(context).textTheme.bodyMedium)),
+          const SizedBox(width: 8),
+          Expanded(child: Text(title, style: Theme.of(context).textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600))),
           const SizedBox(width: 5),
           Flexible(child: Text(trailing,
               textAlign: TextAlign.end,
@@ -563,12 +568,12 @@ class _MintTickCustomerPortfolioPageState
   Widget _metric(String label, String value, {Color? color}) {
     final scheme = Theme.of(context).colorScheme;
     return Expanded(child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 3),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(label, style: Theme.of(context).textTheme.labelSmall?.copyWith(
             color: scheme.onSurfaceVariant)),
-        const SizedBox(height: 4),
-        Text(value, style: Theme.of(context).textTheme.titleMedium?.copyWith(
+        const SizedBox(height: 2),
+        Text(value, style: Theme.of(context).textTheme.titleSmall?.copyWith(
             color: color, fontWeight: FontWeight.w800,
           )),
       ]),
@@ -597,7 +602,7 @@ class _MintTickCustomerPortfolioPageState
   Widget _notice(String message, {bool warning = false}) {
     final scheme = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Icon(warning ? Icons.error_outline_rounded : Icons.info_outline_rounded,
           size: 17, color: warning ? scheme.error : scheme.onSurfaceVariant),
@@ -680,7 +685,7 @@ class _MintTickCustomerPortfolioPageState
     final result = _history[scope];
     final points = result?.points ?? const <PortfolioHistoryPoint>[];
     final theme = Theme.of(context);
-    return _section(label, [
+    return _collapsed(label, [
       if (_historyBusy.contains(scope)) const LinearProgressIndicator(minHeight: 2),
       if (points.isEmpty)
         _notice('No recorded observations yet. Values accumulate from successful server reads.')
@@ -756,14 +761,14 @@ class _MintTickCustomerPortfolioPageState
         (b.connected && (b.holdings == null || b.positions == null)));
     return Column(children: [
       MintTickSurface(
-        accent: true, padding: const EdgeInsets.all(14),
+        accent: true, padding: const EdgeInsets.all(10),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           MintTickEyebrow(value == null && verifiedSubtotal != null
               ? 'Verified holdings subtotal' : 'Total holdings value'),
           const SizedBox(height: 6),
           Text(portfolioRupees(value ?? verifiedSubtotal),
             key: const ValueKey('portfolio-total-holdings'),
-            style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+            style: Theme.of(context).textTheme.headlineSmall?.copyWith(
               fontWeight: FontWeight.w800,
             )),
           const SizedBox(height: 3),
@@ -790,16 +795,20 @@ class _MintTickCustomerPortfolioPageState
             _metric('Estimated return', gain != null && cost != null && cost > 0
               ? '${(gain / cost * 100).toStringAsFixed(2)}%' : '—', color: _pnlColor(gain)),
           ]),
-          _notice('Day change uses current quantities and previous close; not realized daily P&L.'),
-          const Divider(height: 12),
-          Row(children: [
-            _metric('Holdings', count?.toString() ?? '—'),
-            const SizedBox(width: 9),
-            _metric('Open positions', positions?.toString() ?? '—'),
-          ]),
+          Text('Day change: current quantity × price change; excludes realized P&L.',
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant)),
         ]),
       ),
-      const SizedBox(height: 10),
+      const SizedBox(height: 4),
+      _section('Portfolio breakdown', [
+        _row('All holdings', count == null ? 'Unavailable' : '$count assets',
+          Icons.inventory_2_outlined, () => _openInstruments(false)),
+        _row('Open positions', positions == null ? 'Unavailable' : '$positions positions',
+          Icons.candlestick_chart_rounded, () => _openInstruments(true)),
+        _row('Cash & margin', 'By broker', Icons.account_balance_wallet_outlined,
+          _openCash),
+      ], icon: Icons.layers_outlined),
+      const SizedBox(height: 4),
       _section('Connected brokers', [
         if (value != null && value > 0) ...[
           const Text('Holdings allocation'),
@@ -826,16 +835,7 @@ class _MintTickCustomerPortfolioPageState
           const SizedBox(height: 10),
         ],
       ],
-      _section('Portfolio breakdown', [
-        _row('All holdings', count == null ? 'Unavailable' : '$count assets',
-          Icons.inventory_2_outlined, () => _openInstruments(false)),
-        _row('Open positions', positions == null ? 'Unavailable' : '$positions positions',
-          Icons.candlestick_chart_rounded, () => _openInstruments(true)),
-        _row('Cash & margin', 'By broker', Icons.account_balance_wallet_outlined,
-          _openCash),
-      ], icon: Icons.layers_outlined),
-      const SizedBox(height: 10),
-      _section('MintTick managed exposure', [
+      _collapsed('MintTick managed exposure', [
         Padding(
           padding: const EdgeInsets.only(top: 8, bottom: 4),
           child: Text(_confirmedManagedFills.isEmpty
@@ -846,17 +846,14 @@ class _MintTickCustomerPortfolioPageState
                 color: scheme.onSurfaceVariant, height: 1.35,
               )),
         ),
-      ], icon: Icons.psychology_outlined, action: () =>
-        setState(() => _tab = 'MintTick managed'), actionText: 'Details'),
+        Align(alignment: Alignment.centerRight, child: TextButton(
+          onPressed: () => setState(() => _tab = 'MintTick managed'), child: const Text('Details'))),
+      ], icon: Icons.psychology_outlined),
     ]);
   }
 
   Widget _managedTab() => Column(children: [
     _section('MintTick managed portfolio', [
-      const SizedBox(height: 12),
-      Center(child: Icon(Icons.analytics_outlined, size: 36,
-        color: Theme.of(context).colorScheme.onSurfaceVariant)),
-      const SizedBox(height: 8),
       if (_confirmedManagedFills.isEmpty && _confirmedFnoOrders.isEmpty)
         const Center(child: Text('No verified live MintTick executions yet.',
           textAlign: TextAlign.center)),
@@ -912,7 +909,7 @@ class _MintTickCustomerPortfolioPageState
           selected: {_selectedBroker},
           onSelectionChanged: (value) => setState(() => _selectedBroker = value.first),
         )),
-        const SizedBox(height: 13),
+        const SizedBox(height: 5),
         MintTickEyebrow('Live · ${_name(broker.name)}'),
         const SizedBox(height: 7),
         Text(!broker.statusKnown ? 'Connection status unavailable'
@@ -1000,13 +997,13 @@ class _MintTickCustomerPortfolioPageState
       0, (sum, account) => sum + account.wallet.realizedPnlPaise);
     final unrealized = _paperUnrealized();
     return Column(children: [
-      MintTickSurface(accent: true, padding: const EdgeInsets.all(14), child:
+      MintTickSurface(accent: true, padding: const EdgeInsets.all(10), child:
         Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           const MintTickEyebrow('Virtual Paper cash · Not real money'),
           const SizedBox(height: 6),
           Text(_formatPaise(cash),
             key: const ValueKey('paper-portfolio-available'),
-            style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+            style: Theme.of(context).textTheme.headlineSmall?.copyWith(
               fontWeight: FontWeight.w800)),
           const SizedBox(height: 4),
           Text('Available across ${_paperAccounts.length} funded Paper rooms',
@@ -1026,11 +1023,7 @@ class _MintTickCustomerPortfolioPageState
           if (unrealized == null) _notice('Open-position marks or inventory unavailable. Refresh during market hours.'),
         ]),
       ),
-      const SizedBox(height: 10),
-      if (widget.portfolioRepository != null) ...[
-        _historyPanel('PAPER', 'Virtual portfolio history'),
-        const SizedBox(height: 10),
-      ],
+      const SizedBox(height: 4),
       _section('Paper trading rooms', [
         if (cash > 0 && _paperAccounts.every((a) => a.wallet.availableCashPaise >= 0)) ...[
           const Text('Available cash allocation'),
@@ -1049,7 +1042,9 @@ class _MintTickCustomerPortfolioPageState
             Icons.layers_outlined, () => _openPaperRoom(account)),
       ], icon: Icons.layers_outlined, action: widget.onRooms),
       const SizedBox(height: 10),
-      _section('Paper portfolio breakdown', [
+      if (widget.portfolioRepository != null)
+        _historyPanel('PAPER', 'Virtual portfolio history'),
+      _collapsed('Paper portfolio breakdown', [
         _row('Available virtual cash', _formatPaise(cash),
           Icons.account_balance_wallet_outlined, () => _openPaperBalances()),
         _row('Reserved virtual cash', _formatPaise(reserved),
@@ -1057,8 +1052,8 @@ class _MintTickCustomerPortfolioPageState
         _row('Paper transaction ledger', 'By room',
           Icons.receipt_long_outlined, () => _openPaperBalances()),
       ], icon: Icons.pie_chart_outline_rounded),
-      const SizedBox(height: 10),
-      _section('Paper holdings', [
+      const SizedBox(height: 4),
+      _collapsed('Paper holdings', [
         for (final account in _paperAccounts) ...[
           if (account.room.marketScope != 'EQUITY' && account.fnoPositions == null)
             _notice('${account.room.name}: F&O positions unavailable.'),
@@ -1084,8 +1079,8 @@ class _MintTickCustomerPortfolioPageState
           const Padding(padding: EdgeInsets.symmetric(vertical: 6),
             child: Text('No funded Paper rooms.')),
       ], icon: Icons.list_alt_rounded),
-      const SizedBox(height: 10),
-      _section('Recent Paper orders', [
+      const SizedBox(height: 4),
+      _collapsed('Recent Paper orders', [
         for (final account in _paperAccounts) ...[
           if (account.room.marketScope != 'EQUITY' && account.fnoOrders == null)
             _notice('${account.room.name}: F&O fills unavailable.'),
@@ -1105,14 +1100,8 @@ class _MintTickCustomerPortfolioPageState
           const Padding(padding: EdgeInsets.symmetric(vertical: 6),
             child: Text('No virtual fills recorded.')),
       ], icon: Icons.history_rounded),
-      const SizedBox(height: 10),
+      const SizedBox(height: 4),
       _notice('Paper cash, fills and positions are simulated and isolated from live accounts.'),
-      const SizedBox(height: 10),
-      SizedBox(width: double.infinity, child: FilledButton.icon(
-        onPressed: widget.onRooms,
-        icon: const Icon(Icons.layers_outlined),
-        label: const Text('Manage Paper Trading Rooms'),
-      )),
     ]);
   }
 

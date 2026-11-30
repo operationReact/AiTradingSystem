@@ -91,6 +91,8 @@ void main() {
     expect(find.text('₹200.00'), findsOneWidget);
     expect(find.text('₹40.00'), findsOneWidget);
     expect(find.text('100.0%'), findsOneWidget);
+    expect(find.byKey(const ValueKey('paper-live-toggle')).hitTestable(), findsOneWidget);
+    expect(find.byKey(const ValueKey('portfolio-total-holdings')).hitTestable(), findsOneWidget);
     for (final tab in ['Overall', 'MintTick managed', 'Broker accounts']) {
       expect(find.text(tab).hitTestable(), findsOneWidget);
     }
