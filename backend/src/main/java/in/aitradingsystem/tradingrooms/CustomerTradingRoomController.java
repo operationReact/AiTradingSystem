@@ -106,13 +106,15 @@ public class CustomerTradingRoomController {
         }
         String marketScope = request.marketScope() == null ? "EQUITY" : request.marketScope();
         // Room scope is planning metadata, not LIVE order authorization.
-        if (!java.util.Set.of("EQUITY", "FNO", "ALL").contains(marketScope)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unknown market scope");
+        if (!java.util.Set.of("EQUITY", "FNO").contains(marketScope)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Choose an explicit Equity or F&O room product");
         }
-        // Explicit F&O long-term/undecided rooms have no supported order horizon.
-        // Existing persisted legacy rooms are still readable and are not migrated.
-        if ("FNO".equals(marketScope) && !java.util.Set.of("INTRADAY","SWING").contains(request.focus())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Select an explicit F&O intraday or positional room");
+        // New plans require one of the five explicit products. Persisted ALL
+        // and undecided legacy rooms remain readable with their original custody.
+        var supportedFocus="FNO".equals(marketScope)?java.util.Set.of("INTRADAY","SWING")
+            :java.util.Set.of("INTRADAY","SWING","LONG_TERM");
+        if (request.focus()==null || !supportedFocus.contains(request.focus())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Select an explicit supported room horizon");
         }
         UUID id = UUID.randomUUID();
         try {

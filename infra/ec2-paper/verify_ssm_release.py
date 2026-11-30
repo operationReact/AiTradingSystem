@@ -180,6 +180,13 @@ def safe_paper_activation_failure_stage(output: str) -> str | None:
     return None
 
 
+def completed_delivery_tail(output: str) -> bool:
+    """Fixed markers only; SSM Success alone cannot prove the tail executed."""
+    lines=set(output.splitlines())
+    return ("OWNER_HISTORY_TIMER: ENABLED" in lines and
+            bool(lines & {"DELIVERY_RELEASE_PROGRESS_RECORDED", "DELIVERY_EXISTING_RECEIPT_PRESERVED"}))
+
+
 def safe_preflight_intake_receipt(output: str) -> str | None:
     """Return the fixed boolean-only STR176 intake receipt, never raw SSM output."""
     pattern = (
@@ -220,6 +227,11 @@ def send_command(action: str, sha: str = "", digest: str = "") -> None:
             raise
         status = result.get("Status")
         if status == "Success":
+            if action == "deploy":
+                combined = (str(result.get("StandardOutputContent") or "") +
+                            "\n" + str(result.get("StandardErrorContent") or ""))
+                if not completed_delivery_tail(combined):
+                    raise Rejected("SSM health passed but timer/delivery receipt completion markers were absent")
             if action == "preflight":
                 combined = (str(result.get("StandardOutputContent") or "") +
                             "\n" + str(result.get("StandardErrorContent") or ""))
