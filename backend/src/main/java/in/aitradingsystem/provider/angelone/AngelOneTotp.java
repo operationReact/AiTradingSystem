@@ -10,7 +10,7 @@ import java.util.Locale;
 /**
  * RFC 6238 TOTP (HMAC-SHA1, 30-second step, 6 digits) used for the SmartAPI login step.
  */
-final class AngelOneTotp {
+public final class AngelOneTotp {
 
     private static final String BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
     private static final long STEP_SECONDS = 30;
@@ -18,7 +18,7 @@ final class AngelOneTotp {
     private AngelOneTotp() {
     }
 
-    static String generate(String base32Secret, Instant at) {
+    public static String generate(String base32Secret, Instant at) {
         byte[] key = base32Decode(base32Secret);
         long counter = at.getEpochSecond() / STEP_SECONDS;
         try {
