@@ -20,7 +20,8 @@ public final class EmergencyStopRule implements RiskRule {
 
     @Override
     public RiskRuleResult evaluate(RiskContext context) {
-        return context.emergencyStopActive()
+        // Halt blocks new exposure only; risk-reducing SELLs are not blocked by the kill switch.
+        return context.emergencyStopActive() && context.side() == in.aitradingsystem.domain.Side.BUY
                 ? RiskRuleResult.reject(code(), "EMERGENCY_STOP_ACTIVE")
                 : RiskRuleSupport.pass(code());
     }
