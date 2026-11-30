@@ -23,6 +23,8 @@ The observation worker reads committed owner-private history and candle counts, 
 
 The optional Notion status mirror checks the remote page UUID, active page state and exact Ticket rich-text ID before sending a PATCH of Status and Evidence. Mismatches are blocked without a write. It never treats remote Notion status as delivery acceptance. The identity-versioned projection hash also forces older synced records to be checked again. Runtime access and receipt reconciliation still require independent verification.
 
+V151 adds a durable integration-wide Retry-After cooldown. A 429 on identity GET or projection PATCH stops the batch and persists the provider delay (delta seconds or HTTP date, bounded to one day; malformed/past headers use five minutes). A new worker checks the same PostgreSQL cooldown before making another request. Per-ticket retry state and synchronized projection hashes continue to prevent duplicate writes after restart. This does not enable synchronization or configure a token.
+
 ## Evidence ingress (private operator service only)
 
 POST /api/operator/trading-delivery/tickets/{ticketId}/evidence, ROLE_ADMIN or ROLE_OPERATOR, with existing server-side authentication. Never copy or embed operator credentials into the Flutter client, source control, or chat.
