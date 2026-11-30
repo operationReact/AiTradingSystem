@@ -33,7 +33,7 @@ class MintTickHomeCommandCentre extends StatefulWidget {
   final MindDecisionHistoryRepository? mindHistoryRepository;
   final MindProgressRepository? mindProgressRepository;
   final CustomerHomeLivePortfolioRepository? livePortfolioRepository;
-  final CustomerMarketOverviewRepository? marketRepository;
+  final CustomerOverviewRepository? marketRepository;
   final TradingRoomDraftStore drafts;
   final TradingWorkspaceMode mode;
   final VoidCallback onCreateRoom;
