@@ -468,7 +468,9 @@ class _MintTickPaperFnoPanelState extends State<MintTickPaperFnoPanel>
 
   bool get _canSubmit {
     if (_side == 'BUY' && (!widget.supportedHorizon ||
-        _capability?.closeOnlyConfigured == true)) return false;
+        _capability?.closeOnlyConfigured == true)) {
+      return false;
+    }
     final leg = _selected;
     final market = _market;
     // The position/order inventory must be verified before any new virtual
