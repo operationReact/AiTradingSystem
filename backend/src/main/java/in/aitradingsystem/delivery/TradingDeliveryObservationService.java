@@ -115,6 +115,26 @@ public class TradingDeliveryObservationService {
                 ((market_scope='EQUITY' AND focus IN ('INTRADAY','SWING','LONG_TERM'))
                  OR (market_scope='FNO' AND focus IN ('INTRADAY','SWING')))
                 """).param("owner",owner).query(Long.class).single());
+        // Shared delivery operations are observable separately from reviewed ticket acceptance.
+        add(metrics,"SH-01","REGISTERED_TICKET_DEFINITIONS","DELIVERY_REGISTRY",now,
+            jdbc.sql("SELECT count(*) FROM trading_delivery_ticket").query(Long.class).single());
+        add(metrics,"SH-01","REGISTERED_DEPENDENCY_EDGES","DELIVERY_REGISTRY",now,
+            jdbc.sql("SELECT count(*) FROM trading_delivery_dependency").query(Long.class).single());
+        add(metrics,"SH-02","PERSISTED_DELIVERY_RECEIPTS","DELIVERY_RECEIPT_LEDGER",now,
+            jdbc.sql("SELECT count(*) FROM trading_delivery_event").query(Long.class).single());
+        add(metrics,"SH-02","TICKETS_WITH_RECEIPTS","DELIVERY_RECEIPT_LEDGER",now,
+            jdbc.sql("SELECT count(DISTINCT ticket_id) FROM trading_delivery_event").query(Long.class).single());
+        add(metrics,"SH-04","SOURCE_RUN_RECEIPTS","DELIVERY_RECEIPT_LEDGER",now,
+            jdbc.sql("""
+                SELECT count(*) FROM trading_delivery_event
+                WHERE receipt_kind='DATA' AND state='IN_PROGRESS'
+                  AND reason_code IN ('AUTO_SHARED_DAILY_BACKFILL_OBSERVED','AUTO_INTRADAY_REPLAY_OBSERVED')
+                """).query(Long.class).single());
+        for(String syncState:List.of("SYNCED","BLOCKED","RETRY")) {
+            add(metrics,"SH-05","NOTION_MIRROR_"+syncState,"DELIVERY_NOTION_SYNC_LEDGER",now,
+                jdbc.sql("SELECT count(*) FROM trading_delivery_notion_sync WHERE status=:state")
+                    .param("state",syncState).query(Long.class).single());
+        }
         // Missing independent strategy-eligibility adapters are explicit, not a synthetic zero.
         for(String ticket:List.of("P02-06","SW-03","FO-05","LT-04"))
             metrics.add(new Metric(ticket,"INDEPENDENT_CERTIFICATION","CERTIFICATION_REGISTRY","NOT_CONNECTED",null,now));
