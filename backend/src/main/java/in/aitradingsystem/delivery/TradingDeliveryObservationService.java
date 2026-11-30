@@ -162,7 +162,26 @@ public class TradingDeliveryObservationService {
         }
         metrics.add(new Metric("SH-05","NOTION_MIRROR_CONFIGURATION","DELIVERY_NOTION_SYNC_LEDGER",
             notionConfigured?"OBSERVED":"NOT_CONNECTED",notionConfigured?1L:null,now));
-        // Missing independent strategy-eligibility adapters are explicit, not a synthetic zero.
+        // V154 is a provisional registry, not independent certification evidence.
+        // Project its persisted states separately and never infer certification from a seed,
+        // a mutable PASS flag, a count of strategies or a readiness boolean.
+        var eligibility=jdbc.sql("""
+            SELECT certification_status,count(*) FROM intraday_strategy_eligibility
+             WHERE intraday_in_scope=TRUE GROUP BY certification_status
+            """).query((rs,n)->java.util.Map.entry(rs.getString(1),rs.getLong(2))).list();
+        long registryRows=eligibility.stream().mapToLong(java.util.Map.Entry::getValue).sum();
+        if(registryRows==0) {
+            metrics.add(new Metric("P02-06","ELIGIBILITY_REGISTRY_ROWS","INTRADAY_ELIGIBILITY_REGISTRY",
+                "UNAVAILABLE",null,now));
+        } else {
+            add(metrics,"P02-06","ELIGIBILITY_REGISTRY_ROWS","INTRADAY_ELIGIBILITY_REGISTRY",now,registryRows);
+            var byStatus=new java.util.HashMap<String,Long>();
+            eligibility.forEach(e->byStatus.put(e.getKey(),e.getValue()));
+            for(String status:List.of("NOT_EVALUATED","EVALUATING","PASS","FAIL","BLOCKED","EXPIRED"))
+                add(metrics,"P02-06","REGISTRY_REPORTED_"+status,"INTRADAY_ELIGIBILITY_REGISTRY",now,
+                    byStatus.getOrDefault(status,0L));
+        }
+        // Independent evidence needs its own persisted source-run and policy validation.
         for(String ticket:List.of("P02-06","SW-03","FO-05","LT-04"))
             metrics.add(new Metric(ticket,"INDEPENDENT_CERTIFICATION","CERTIFICATION_REGISTRY","NOT_CONNECTED",null,now));
         // Commit the whole observation set atomically; failed refresh leaves timestamped prior evidence.
