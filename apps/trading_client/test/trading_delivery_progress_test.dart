@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:trading_client/src/data/authenticated_api_client.dart';
 import 'package:trading_client/src/features/trading_delivery/trading_delivery_progress_page.dart';
 
-Map<String, dynamic> fixture() {
+Map<String, dynamic> fixture({DateTime? generatedAt}) {
   final rows = <Map<String, dynamic>>[
     for (final entry in const [('INTRADAY','P00-01'),('SWING','SW-00'),
       ('FNO','FO-00'),('LONG_TERM','LT-00'),('SHARED','SH-01')])
@@ -12,7 +15,7 @@ Map<String, dynamic> fixture() {
        'status': 'BACKLOG', 'dependsOn': <String>[], 'receipt': null},
   ];
   return {'contractVersion': 'trading.delivery.v1',
-    'generatedAt': DateTime.now().toUtc().toIso8601String(),
+    'generatedAt': (generatedAt ?? DateTime.now()).toUtc().toIso8601String(),
     'tradingAuthority': false, 'tickets': rows,
     'observations': [{'program':'INTRADAY','ticketId':'P00-01','metric':'HISTORY_WINDOWS_SUCCEEDED',
       'count':3,'source':'OWNER_PRIVATE_HISTORY_CHECKPOINT','state':'OBSERVED',
@@ -28,10 +31,17 @@ Map<String, dynamic> fixture() {
 
 class _Repo implements TradingDeliveryProgressRepository {
   bool fail = false;
+  int calls = 0;
+  DateTime? generatedAt;
+  Future<DeliverySnapshot>? pending;
+
   @override
   Future<DeliverySnapshot> load() async {
+    calls++;
     if (fail) throw StateError('offline');
-    return DeliverySnapshot.parse(fixture());
+    final request = pending;
+    if (request != null) return request;
+    return DeliverySnapshot.parse(fixture(generatedAt: generatedAt));
   }
 }
 
@@ -78,6 +88,65 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('Progress could not be verified'), findsOneWidget);
     expect(find.text('0/1'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('expires the old count during a stalled refresh and recovers', (tester) async {
+    final repo = _Repo()
+      ..generatedAt = DateTime.now().toUtc().subtract(const Duration(seconds: 110));
+    final refresh = find.byKey(const ValueKey('delivery-refresh'));
+    await tester.pumpWidget(MaterialApp(home: TradingDeliveryProgressPage(repository: repo)));
+    await tester.pumpAndSettle();
+    expect(find.text('0/1'), findsOneWidget);
+
+    repo.pending = Completer<DeliverySnapshot>().future;
+    await tester.tap(refresh);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 11));
+    expect(find.text('0/1'), findsNothing);
+    expect(find.textContaining('Progress snapshot is stale'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 10));
+    expect(find.textContaining('Progress refresh timed out'), findsOneWidget);
+    expect(tester.widget<IconButton>(refresh).onPressed, isNotNull);
+
+    repo
+      ..pending = null
+      ..generatedAt = null;
+    await tester.tap(refresh);
+    await tester.pumpAndSettle();
+    expect(find.text('0/1'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('polls automatically and rejects an expired response', (tester) async {
+    final repo = _Repo();
+    await tester.pumpWidget(MaterialApp(home: TradingDeliveryProgressPage(repository: repo)));
+    await tester.pumpAndSettle();
+    expect(repo.calls, 1);
+
+    repo.generatedAt = DateTime.now().toUtc().subtract(const Duration(minutes: 3));
+    await tester.pump(const Duration(seconds: 30));
+    await tester.pumpAndSettle();
+    expect(repo.calls, 2);
+    expect(find.text('0/1'), findsNothing);
+    expect(find.textContaining('Progress snapshot is stale'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('clears the previous data when the owner session expires', (tester) async {
+    final repo = _Repo();
+    await tester.pumpWidget(MaterialApp(home: TradingDeliveryProgressPage(repository: repo)));
+    await tester.pumpAndSettle();
+    expect(find.text('0/1'), findsOneWidget);
+
+    final response = Completer<DeliverySnapshot>();
+    repo.pending = response.future;
+    await tester.tap(find.byKey(const ValueKey('delivery-refresh')));
+    await tester.pump();
+    response.completeError(const ApiHttpFailure('AUTHENTICATION_REJECTED', null, 401));
+    await tester.pumpAndSettle();
+    expect(find.text('0/1'), findsNothing);
+    expect(find.text('Sign in again to view delivery progress.'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }
