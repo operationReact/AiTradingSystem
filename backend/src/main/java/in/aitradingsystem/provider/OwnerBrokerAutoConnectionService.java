@@ -39,7 +39,7 @@ public final class OwnerBrokerAutoConnectionService {
     private final String subject, issuer;
     private final boolean enabled;
     private final Object angelLock = new Object(), upstoxLock = new Object();
-    private Instant angelRetryAt = Instant.EPOCH, upstoxRetryAt = Instant.EPOCH;
+    private volatile Instant angelRetryAt = Instant.EPOCH, upstoxRetryAt = Instant.EPOCH;
 
     public OwnerBrokerAutoConnectionService(CustomerIdentityStore identities, JdbcClient jdbc,
             CustomerAngelOneSessionService angel, OwnerAngelOneSsmService ssm,
@@ -85,10 +85,13 @@ public final class OwnerBrokerAutoConnectionService {
             .param("id", id).param("broker", broker).update();
     }
 
-    private void checkAttempt(UUID id, String broker, boolean explicit, Instant retryAt) {
+    private void checkAllowed(UUID id, String broker, boolean explicit) {
         requireOwner(id);
         if (!explicit && paused(id, broker))
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Automatic broker restoration paused by owner");
+    }
+
+    private void checkCooldown(boolean explicit, Instant retryAt) {
         if (!explicit && clock.instant().isBefore(retryAt))
             throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Broker restoration cooldown");
     }
@@ -101,9 +104,10 @@ public final class OwnerBrokerAutoConnectionService {
 
     public CustomerAngelOneSessionService.ConnectionStatus connectAngel(UUID id, boolean explicit) {
         synchronized (angelLock) {
-            checkAttempt(id, "ANGEL_ONE", explicit, angelRetryAt);
+            checkAllowed(id, "ANGEL_ONE", explicit);
             var status = angelStatus(id);
             if (!status.connected()) {
+                checkCooldown(explicit, angelRetryAt);
                 angelRetryAt = clock.instant().plus(RETRY_DELAY);
                 if (angelProps.credentialsConfigured()) {
                     status = angel.connect(id, angelProps.apiKey(), angelProps.clientCode(),
@@ -115,7 +119,6 @@ public final class OwnerBrokerAutoConnectionService {
                 }
             }
             if (status.connected()) {
-                angelRetryAt = Instant.EPOCH;
                 if (explicit) resume(id, "ANGEL_ONE");
             }
             return status;
@@ -124,14 +127,14 @@ public final class OwnerBrokerAutoConnectionService {
 
     public CustomerUpstoxOAuthService.Status connectUpstox(UUID id, boolean explicit) {
         synchronized (upstoxLock) {
-            checkAttempt(id, "UPSTOX", explicit, upstoxRetryAt);
+            checkAllowed(id, "UPSTOX", explicit);
             var status = upstox.status(id);
             if (!status.connected() && totp.available()) {
+                checkCooldown(explicit, upstoxRetryAt);
                 upstoxRetryAt = clock.instant().plus(RETRY_DELAY);
                 status = totp.connect(id);
             }
             if (status.connected()) {
-                upstoxRetryAt = Instant.EPOCH;
                 if (explicit) resume(id, "UPSTOX");
             }
             return status;
