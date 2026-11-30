@@ -82,5 +82,51 @@ class TradingDeliveryNotionRecoveryIT extends AbstractPostgresIT {
         verifyNoInteractions(duplicate);
         assertThat(progress.snapshot().tickets().stream().filter(t->t.id().equals("SH-01"))
             .findFirst().orElseThrow().status()).isEqualTo("IN_PROGRESS");
+
+        // A remote edit is repaired without importing the external status.
+        var drifted=json.readTree(page);
+        var properties=(com.fasterxml.jackson.databind.node.ObjectNode)drifted.path("properties");
+        properties.putObject("Status").put("type","status").putObject("status").put("name","Verified");
+        properties.putObject("Evidence").put("type","rich_text").putArray("rich_text")
+            .addObject().put("type","text").put("plain_text","external edit");
+        HttpClient drift=mock(HttpClient.class);
+        doReturn(response(200,json.writeValueAsString(drifted),Map.of()),response(200,"",Map.of()))
+            .when(drift).send(any(HttpRequest.class),any(HttpResponse.BodyHandler.class));
+        var fifth=worker(drift,now.plusSeconds(601+21600));
+        try { fifth.synchronize(); } finally { fifth.close(); }
+        var requests=org.mockito.ArgumentCaptor.forClass(HttpRequest.class);
+        verify(drift,times(2)).send(requests.capture(),any(HttpResponse.BodyHandler.class));
+        assertThat(requests.getAllValues()).extracting(HttpRequest::method).containsExactly("GET","PATCH");
+
+        // Matching projections are checked without a duplicate PATCH.
+        var ticket=progress.snapshot().tickets().stream().filter(t->t.id().equals("SH-01"))
+            .findFirst().orElseThrow();
+        var desired=json.valueToTree(TradingDeliveryNotionSyncWorker.projection(ticket));
+        ((com.fasterxml.jackson.databind.node.ObjectNode)properties.at("/Status/status"))
+            .put("name",desired.at("/properties/Status/status/name").asText());
+        ((com.fasterxml.jackson.databind.node.ObjectNode)properties.at("/Evidence/rich_text/0"))
+            .put("plain_text",desired.at("/properties/Evidence/rich_text/0/text/content").asText());
+        HttpClient current=mock(HttpClient.class);
+        doReturn(response(200,json.writeValueAsString(drifted),Map.of()))
+            .when(current).send(any(HttpRequest.class),any(HttpResponse.BodyHandler.class));
+        var sixth=worker(current,now.plusSeconds(601+43200));
+        try { sixth.synchronize(); } finally { sixth.close(); }
+        verify(current,times(1)).send(any(HttpRequest.class),any(HttpResponse.BodyHandler.class));
+
+        // A changed identity is blocked instead of being patched.
+        ((com.fasterxml.jackson.databind.node.ObjectNode)properties.at("/Ticket/rich_text/0"))
+            .put("plain_text","SH-02");
+        HttpClient wrong=mock(HttpClient.class);
+        doReturn(response(200,json.writeValueAsString(drifted),Map.of()))
+            .when(wrong).send(any(HttpRequest.class),any(HttpResponse.BodyHandler.class));
+        var seventh=worker(wrong,now.plusSeconds(601+64800));
+        try { seventh.synchronize(); } finally { seventh.close(); }
+        verify(wrong,times(1)).send(any(HttpRequest.class),any(HttpResponse.BodyHandler.class));
+        assertThat(jdbc.sql("SELECT status FROM trading_delivery_notion_sync WHERE ticket_id='SH-01'")
+            .query(String.class).single()).isEqualTo("BLOCKED");
+        assertThat(progress.snapshot().tickets().stream().filter(t->t.id().equals("SH-01"))
+            .findFirst().orElseThrow().status()).isEqualTo("IN_PROGRESS");
+        assertThat(jdbc.sql("SELECT count(*) FROM trading_delivery_event WHERE ticket_id='SH-01'")
+            .query(Long.class).single()).isEqualTo(1L);
     }
 }
