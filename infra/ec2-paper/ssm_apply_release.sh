@@ -69,17 +69,19 @@ grep -q 'TRADING_MODE: PAPER' "$work/paper-compose.yml"
 grep -q '/opt/aitradingsystem-paper/monitor:/run/minttick-owner-history:ro' "$work/paper-compose.yml"
 # Fail closed on missing existing private owner archive before any app rollout.
 stage=history_precheck
-bash "$work/install_owner_history_monitor.sh" prepare "$work"
+bash "$work/install_owner_history_monitor.sh" prepare "$work" </dev/null
 stage=image_load
-docker load --input "$work/images.tar.gz" >/dev/null
+docker load --input "$work/images.tar.gz" </dev/null >/dev/null
 
 # Host-local runtime.env (0600) is never overwritten or printed.
 stage=host_activation
 install -o root -g root -m 0600 "$work/paper-compose.yml" "$root/paper-compose.yml"
 install -o root -g root -m 0700 "$work/run_paper.sh" "$root/run_paper.sh"
-bash "$root/run_paper.sh" "$sha"
+# This script is streamed into bash -s. Docker Compose exec in the backup
+# child can otherwise consume the remaining parent script through stdin.
+bash "$root/run_paper.sh" "$sha" </dev/null
 stage=history_activation
-bash "$work/install_owner_history_monitor.sh" activate "$work"
+bash "$work/install_owner_history_monitor.sh" activate "$work" </dev/null
 # The actual successful deployment producer records engineering activity only.
 # Existing operator/reviewer decisions are preserved by the normal ingress.
 stage=delivery_receipt
