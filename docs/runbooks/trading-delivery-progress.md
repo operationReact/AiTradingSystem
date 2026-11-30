@@ -2,21 +2,26 @@
 
 ## Source of truth
 
-The existing Notion Intraday delivery board (50 tickets) and the shared/Swing/F&O board (30 tickets) define the initial 80 stable IDs. V147 imports the exact IDs, names, phase, dependencies, Notion page references, and concise acceptance criteria. The full ticket criteria remain in the Notion task page. Add new scope through a versioned migration and reconcile both plans; do not change a past migration.
+The three existing Notion delivery boards define 93 stable IDs: Intraday (50), shared/Swing/F&O (30), and long-term/room compatibility (13). V147 imports the exact IDs, names, phase, dependencies, Notion page references, and concise acceptance criteria. The full ticket criteria remain in the Notion task page. Add new scope through a versioned migration and reconcile both plans; do not change a past migration.
 
 - [Control center](https://app.notion.com/p/42736a828cb681a2a44bfa3c01c4741c)
 - [Intraday plan](https://app.notion.com/p/42736a828cb6810c8a8bc5520ac6f530)
 - [Swing plan](https://app.notion.com/p/42736a828cb681fd9b6ed65da24d91c7)
 - [F&O plan](https://app.notion.com/p/42736a828cb681998f56fc8ed8d9a48d)
 - [Shared/Swing/F&O tickets](https://app.notion.com/p/42736a828cb681fc945cf6e6c076e3b3)
+- [Long-term/room compatibility tickets](https://app.notion.com/p/42736a828cb681929e72dd152bd6c2ff)
+
+Registry source audit (30 November 2026, dev at 7a47d927b0e5cad0a0c5f8713b1c25104da1377c): all 93 active rows returned by the three unfiltered Notion views matched V147 stable IDs, titles (after Markdown escaping normalization), programs, page references and dependency sets. 162 dependency edges, no dangling references, cycles or duplicate IDs. This is source-definition evidence, not a production acceptance receipt.
 
 ## Runtime
 
-More → Trading Progress, or desktop rail. Four tabs, Intraday default. Refresh at 30 seconds and on demand. The exact configured owner CUSTOMER JWT and active identity are required for GET /api/customer/mind/v1/delivery-progress; no public status write. AccountApiOnlyFilter and both account proxy source copies allow only the exact GET route. **The deployed account gateway must be updated through its approved release workflow** in addition to the backend/web release. Do not assume repository allowlist changes are deployed.
+More → Trading Progress, or desktop rail. Five tabs, Intraday default. Refresh at 30 seconds and on demand. The exact configured owner CUSTOMER JWT and active identity are required for GET /api/customer/mind/v1/delivery-progress; no public status write. AccountApiOnlyFilter and both account proxy source copies allow only the exact GET route. **The deployed account gateway must be updated through its approved release workflow** in addition to the backend/web release. Do not assume repository allowlist changes are deployed.
 
-PostgreSQL owns delivery evidence. Ticket acceptance counts use latest append-only receipts and resolved dependencies. A prerequisite that is reopened or subsequently reaccepted invalidates dependent old acceptance until reviewed again. Shared work is counted once. Review receipts are authorized operator attestations, not automatic independent validation of linked artifacts. They never confer trading authority. A verified ticket may represent completion of an evaluation even if the research result is FAIL or BLOCKED; the independent certification outcome remains separate.
+PostgreSQL owns delivery evidence. Ticket acceptance counts use latest append-only receipts and resolved dependencies. A prerequisite that is reopened or subsequently reaccepted invalidates dependent old acceptance until reviewed again. A prerequisite accepted after a dependent's REVIEW receipt also requires a fresh dependent review before VERIFIED; a current prerequisite alone does not validate an older review. Shared work is counted once. Review receipts are authorized operator attestations, not automatic independent validation of linked artifacts. They never confer trading authority. A verified ticket may represent completion of an evaluation even if the research result is FAIL or BLOCKED; the independent certification outcome remains separate.
 
-A first automatic source observation reads the existing owner_private_intraday_history_window committed checkpoint rows grouped by status for the exact owner. This is not session coverage or a certified-strategy count. No observation is inferred for unconnected Swing/F&O adapters.
+The observation worker reads committed owner-private history and candle counts, shared daily backfill/replay ledgers, F&O source/preparation counts, owner-scoped PAPER and room counts. These observations do not establish dataset completeness, certification, or order readiness. Independent certification adapters remain explicitly NOT_CONNECTED.
+
+The optional Notion status mirror checks the remote page UUID, active page state and exact Ticket rich-text ID before sending a PATCH of Status and Evidence. Mismatches are blocked without a write. It never treats remote Notion status as delivery acceptance. The identity-versioned projection hash also forces older synced records to be checked again. Runtime access and receipt reconciliation still require independent verification.
 
 ## Evidence ingress (private operator service only)
 
