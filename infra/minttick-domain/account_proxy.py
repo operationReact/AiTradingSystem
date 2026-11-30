@@ -156,7 +156,7 @@ def allowed(method, path):
     return ((method, path) in EXACT
             or (method == "DELETE" and WATCHLIST_ITEM.fullmatch(path))
             or (method == "GET" and path == UPSTOX_CALLBACK)
-            or (method == "GET" and ROOM.fullmatch(path))
+            or (method in {"GET", "DELETE"} and ROOM.fullmatch(path))
             or (method == "PUT" and ROOM_RENAME.fullmatch(path))
             or (method in {"GET", "PUT"} and ROOM_THESIS.fullmatch(path))
             or (method == "GET" and READINESS.fullmatch(path))
@@ -262,6 +262,8 @@ def handler(event, context):
     path = event.get("rawPath", "")
     is_health = method == "GET" and path == "/actuator/health/readiness"
     is_callback = method == "GET" and path == UPSTOX_CALLBACK
+    if method == "OPTIONS" and ROOM.fullmatch(path):
+        return {"statusCode": 204, "headers": {"cache-control": "no-store"}, "body": ""}
     if not is_health and not allowed(method, path):
         return reply(404, {"error": "NOT_FOUND"})
     if not is_health and not is_callback and not authorized(event):
@@ -288,8 +290,10 @@ def handler(event, context):
         return reply(400, {"error": "INVALID_BODY"})
     if len(body) > MAX_BODY:
         return reply(413, {"error": "BODY_TOO_LARGE"})
-    if method == "GET" and body:
+    if (method == "GET" or method == "DELETE" and ROOM.fullmatch(path)) and body:
         return reply(400, {"error": "INVALID_BODY"})
+    if method == "DELETE" and ROOM.fullmatch(path) and query:
+        return reply(400, {"error": "INVALID_QUERY"})
     if method == "PUT" and ROOM_RENAME.fullmatch(path):
         # A display-only rename is the sole exposed PUT route. Validate the
         # exact payload before forwarding to the customer-scoped Java backend.
@@ -542,6 +546,8 @@ def handler(event, context):
                      {"status": "UP" if status == 200 else "DOWN"})
     if is_callback:
         return callback_html(status == 200, callback_outcome)
+    if method == "DELETE" and ROOM.fullmatch(path) and status == 204:
+        return {"statusCode": 204, "headers": {"cache-control": "no-store"}, "body": ""}
     try:
         decoded = json.loads(payload) if payload else {}
         if not isinstance(decoded, (dict, list)):

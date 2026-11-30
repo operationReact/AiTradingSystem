@@ -208,6 +208,8 @@ class SessionCoverage {
     required this.complete,
     required this.eligible,
     required this.anomalous,
+    this.offCalendar = 0,
+    this.zeroVolume = 0,
   });
 
   final String date;
@@ -218,6 +220,8 @@ class SessionCoverage {
   final bool complete;
   final bool eligible;
   final bool anomalous;
+  final int offCalendar;
+  final int zeroVolume;
 
   static SessionCoverage parse(Object? value) {
     if (value is! Map<String, dynamic>) {
@@ -232,6 +236,8 @@ class SessionCoverage {
       complete: value['complete'] == true,
       eligible: value['eligible'] == true,
       anomalous: value['anomalous'] == true,
+      offCalendar: value.containsKey('offCalendar') ? _int(value, 'offCalendar') : 0,
+      zeroVolume: value.containsKey('zeroVolume') ? _int(value, 'zeroVolume') : 0,
     );
   }
 }

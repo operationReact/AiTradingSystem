@@ -12,6 +12,11 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -27,6 +32,7 @@ class CustomerTradingRoomRenameIT extends AbstractPostgresIT {
     @Autowired JdbcClient jdbc;
     @Autowired UserAccountStore users;
     @Autowired CustomerPaperWalletService wallets;
+    @Autowired PlatformTransactionManager transactions;
 
     @Test
     void fundedPaperRoomCanBeRenamedWithoutResettingWalletOrRoomIdentity() {
@@ -170,6 +176,14 @@ class CustomerTradingRoomRenameIT extends AbstractPostgresIT {
         UUID owner=customer();
         var controller=controller(owner);
         for(String mode:List.of("PAPER","LIVE")) {
+            assertThatThrownBy(()->controller.create(new CustomerTradingRoomController.CreateRoomRequest(
+                "Missing product "+mode,"SWING",20000L,"BALANCED",mode,null),authentication()))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(err->assertThat(((ResponseStatusException)err).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
+            assertThatThrownBy(()->controller.create(new CustomerTradingRoomController.CreateRoomRequest(
+                "Blank product "+mode,"SWING",20000L,"BALANCED",mode,""),authentication()))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(err->assertThat(((ResponseStatusException)err).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
             for(String focus:List.of("INTRADAY","SWING","LONG_TERM","HELP_ME_CHOOSE")) {
                 assertThatThrownBy(()->controller.create(new CustomerTradingRoomController.CreateRoomRequest(
                     "Ambiguous "+mode+focus,focus,20000L,"BALANCED",mode,"ALL"),authentication()))
@@ -280,6 +294,49 @@ class CustomerTradingRoomRenameIT extends AbstractPostgresIT {
         assertThat(wallets.get(owner,funded).availableCashPaise()).isEqualTo(2_000_000L);
         assertThat(own.delete(empty,auth).getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
         assertThatThrownBy(()->own.get(empty,auth)).isInstanceOf(ResponseStatusException.class);
+    }
+
+    @Test
+    void concurrentConfigurationCommitPreventsDraftDeletion() throws Exception {
+        UUID owner=customer(), id=room(owner,"LIVE");
+        var own=controller(owner);
+        var auth=authentication();
+        var tx=new TransactionTemplate(transactions);
+        var configurationLocked=new CountDownLatch(1);
+        var deleteStarted=new CountDownLatch(1);
+        try (var executor=Executors.newFixedThreadPool(2)) {
+            var configured=executor.submit(()->tx.executeWithoutResult(status->{
+                jdbc.sql("SELECT id FROM customer_trading_room WHERE id=:id FOR UPDATE")
+                    .param("id",id).query(UUID.class).single();
+                jdbc.sql("""
+                    INSERT INTO customer_live_room_broker(room_id,user_id,broker)
+                    VALUES(:id,:owner,'UPSTOX')
+                    """).param("id",id).param("owner",owner).update();
+                configurationLocked.countDown();
+                try {
+                    if(!deleteStarted.await(10,TimeUnit.SECONDS))
+                        throw new IllegalStateException("Concurrent delete did not start");
+                } catch(InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(e);
+                }
+            }));
+            var deletion=executor.submit(()->{
+                if(!configurationLocked.await(10,TimeUnit.SECONDS))
+                    throw new IllegalStateException("Configuration did not acquire room lock");
+                deleteStarted.countDown();
+                assertThatThrownBy(()->tx.execute(status->own.delete(id,auth)))
+                    .isInstanceOf(ResponseStatusException.class)
+                    .satisfies(e->assertThat(((ResponseStatusException)e).getStatusCode())
+                        .isEqualTo(HttpStatus.CONFLICT));
+                return true;
+            });
+            configured.get(20,TimeUnit.SECONDS);
+            assertThat(deletion.get(20,TimeUnit.SECONDS)).isTrue();
+        }
+        assertThat(own.get(id,auth).id()).isEqualTo(id);
+        assertThat(jdbc.sql("SELECT broker FROM customer_live_room_broker WHERE room_id=:id")
+            .param("id",id).query(String.class).single()).isEqualTo("UPSTOX");
     }
 
     @Test

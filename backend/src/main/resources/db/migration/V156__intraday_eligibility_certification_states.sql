@@ -35,6 +35,8 @@ UPDATE intraday_strategy_eligibility SET
         WHEN 'PASS' THEN 'COMPLETED'
         WHEN 'FAIL' THEN 'COMPLETED'
         WHEN 'BLOCKED' THEN 'FAILED'
+        -- An expired record that already carries a backtest actually ran; only a bare record is PENDING.
+        WHEN 'EXPIRED' THEN CASE WHEN backtest_result IS NOT NULL THEN 'COMPLETED' ELSE 'PENDING' END
         ELSE 'PENDING' END,
     certification_status = CASE certification_status
         WHEN 'NOT_EVALUATED' THEN 'NOT_CERTIFIED'

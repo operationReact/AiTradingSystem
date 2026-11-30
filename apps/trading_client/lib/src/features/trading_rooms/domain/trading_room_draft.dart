@@ -47,6 +47,10 @@ abstract class RoomDraftRenaming {
   Future<TradingRoomDraft> rename(String roomId, String name);
 }
 
+abstract class RoomDraftDeletion {
+  Future<void> deleteDraft(String roomId);
+}
+
 /// Store backed by the customer API in production. The optional in-memory
 /// mode is reserved for pure widget tests and must never be used for a real
 /// customer account without an authenticated repository.
@@ -56,6 +60,7 @@ class TradingRoomDraftStore extends ChangeNotifier {
   final List<TradingRoomDraft> _drafts = [];
   bool _isLoading = false;
   bool _loaded = false;
+  int _deletedDraftRevision = 0;
   String? _lastError;
 
   List<TradingRoomDraft> get drafts => List.unmodifiable(_drafts);
@@ -65,11 +70,13 @@ class TradingRoomDraftStore extends ChangeNotifier {
 
   Future<void> load() async {
     if (repository == null) return;
+    final deletionRevision = _deletedDraftRevision;
     _isLoading = true;
     _lastError = null;
     notifyListeners();
     try {
       final rooms = await repository!.list();
+      if (deletionRevision != _deletedDraftRevision) return;
       _drafts
         ..clear()
         ..addAll(rooms);
@@ -119,6 +126,18 @@ class TradingRoomDraftStore extends ChangeNotifier {
     }
     notifyListeners();
     return renamed;
+  }
+
+  Future<void> deleteDraft(String roomId) async {
+    final remote = repository;
+    if (remote is! RoomDraftDeletion ||
+        !_drafts.any((room) => room.id == roomId && room.status == 'DRAFT')) {
+      throw StateError('Draft removal is unavailable');
+    }
+    await (remote as RoomDraftDeletion).deleteDraft(roomId);
+    _deletedDraftRevision++;
+    _drafts.removeWhere((room) => room.id == roomId);
+    notifyListeners();
   }
 
   /// Widget test utility only. Production MUST use create().

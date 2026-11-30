@@ -375,6 +375,42 @@ class AccountProxyTest(unittest.TestCase):
         self.assertEqual(forwarded.full_url, proxy.BACKEND + path)
         self.assertEqual(forwarded.headers.get("Authorization"), "Bearer public-test-token")
 
+    def test_room_preflight_does_not_forward_any_request(self):
+        room = "/api/customer/trading-rooms/12345678-1234-1234-1234-123456789012"
+        with mock.patch.object(proxy.urllib.request, "urlopen") as upstream:
+            self.assertEqual(proxy.handler(event("OPTIONS", room, jwt={"claims": {}}), None)["statusCode"], 204)
+            self.assertEqual(proxy.handler(event("OPTIONS", room + "/paper/account"), None)["statusCode"], 404)
+            upstream.assert_not_called()
+
+    def test_room_delete_forwards_only_the_authenticated_bodyless_detail_request(self):
+        room = "/api/customer/trading-rooms/12345678-1234-1234-1234-123456789012"
+        self.assertTrue(proxy.allowed("DELETE", room))
+        for path in (room + "/", room + "/name", room + "/paper/account",
+                     "/api/customer/trading-rooms", "/api/customer/trading-rooms/not-a-uuid"):
+            with self.subTest(path=path):
+                self.assertFalse(proxy.allowed("DELETE", path))
+
+        with mock.patch.object(proxy.urllib.request, "urlopen") as upstream:
+            self.assertEqual(proxy.handler(event("DELETE", room, jwt={"claims": {}}), None)["statusCode"], 401)
+            self.assertEqual(proxy.handler(event("DELETE", room, body="{}"), None)["statusCode"], 400)
+            with_query = event("DELETE", room)
+            with_query["rawQueryString"] = "confirm=true"
+            self.assertEqual(proxy.handler(with_query, None)["statusCode"], 400)
+            upstream.assert_not_called()
+
+        reply = Reply()
+        reply.status = 204
+        reply.read = mock.Mock(return_value=b"")
+        with mock.patch.object(proxy.urllib.request, "urlopen", return_value=reply) as upstream:
+            response = proxy.handler(event("DELETE", room), None)
+        forwarded = upstream.call_args.args[0]
+        self.assertEqual(response["statusCode"], 204)
+        self.assertEqual(response["body"], "")
+        self.assertEqual(forwarded.get_method(), "DELETE")
+        self.assertEqual(forwarded.full_url, proxy.BACKEND + room)
+        self.assertEqual(forwarded.get_header("Authorization"), "Bearer public-test-token")
+        self.assertIsNone(forwarded.data)
+
     def test_room_rename_put_forwards_only_validated_name_with_owner_jwt(self):
         room = "/api/customer/trading-rooms/12345678-1234-1234-1234-123456789012"
         endpoint = room + "/name"

@@ -59,8 +59,8 @@ public class CustomerTradingRoomController {
             @NotNull @Min(1000) @Max(10000000) Long plannedBudgetInr,
             @NotBlank @Pattern(regexp = "CAUTIOUS|BALANCED|AGGRESSIVE") String riskPreference,
             @NotBlank @Pattern(regexp = "PAPER|LIVE") String mode,
-            @Pattern(regexp = "EQUITY|FNO|ALL") String marketScope) {
-        // Old clients remain equity-only.
+            @NotBlank @Pattern(regexp = "EQUITY|FNO") String marketScope) {
+        // Internal equity-only callers select Equity explicitly; HTTP requests must supply a product.
         public CreateRoomRequest(String name, String focus, Long plannedBudgetInr,
                 String riskPreference, String mode) {
             this(name, focus, plannedBudgetInr, riskPreference, mode, "EQUITY");
@@ -104,9 +104,9 @@ public class CustomerTradingRoomController {
         if (name.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Room name is required");
         }
-        String marketScope = request.marketScope() == null ? "EQUITY" : request.marketScope();
+        String marketScope = request.marketScope();
         // Room scope is planning metadata, not LIVE order authorization.
-        if (!java.util.Set.of("EQUITY", "FNO").contains(marketScope)) {
+        if (marketScope == null || !java.util.Set.of("EQUITY", "FNO").contains(marketScope)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Choose an explicit Equity or F&O room product");
         }
         // New plans require one of the five explicit products. Persisted ALL

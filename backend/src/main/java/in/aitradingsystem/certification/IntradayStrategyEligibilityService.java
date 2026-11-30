@@ -103,15 +103,52 @@ public class IntradayStrategyEligibilityService {
      * authenticated workflow; the orchestrator and the agent never call it to self-certify. Only
      * {@code CERTIFIED} / {@code REJECTED} and (for CERTIFIED) readiness flags are set here.
      */
+    @org.springframework.transaction.annotation.Transactional
     public void recordCertificationDecision(String strategyId, String certificationStatus,
             String policyVersion, boolean paperReady, boolean liveReady, String certifiedBy,
-            String blockingReasons) {
-        if (!List.of("CERTIFIED", "REJECTED", "RECERTIFICATION_REQUIRED", "EXPIRED").contains(certificationStatus)) {
-            throw new IllegalArgumentException("Unsupported certification decision: " + certificationStatus);
+            java.time.Instant expiresAt, String rationale) {
+        var row = repository.find(strategyId);
+        var policy = repository.findPolicy(policyVersion).orElse(null);
+        var in = new CertificationDecisionGate.Input(certificationStatus, policyVersion, paperReady,
+            liveReady, rationale, expiresAt, java.time.Instant.now(), row.isPresent(),
+            row.map(IntradayStrategyEligibility::evaluationStatus).orElse(null),
+            row.map(IntradayStrategyEligibility::dataReadiness).orElse(null),
+            row.map(IntradayStrategyEligibility::certificationPolicyVersion).orElse(null),
+            row.map(IntradayStrategyEligibility::backtestResult).orElse(null),
+            row.map(IntradayStrategyEligibility::oosResult).orElse(null),
+            row.map(IntradayStrategyEligibility::evidenceRefs).orElse(List.of()),
+            policy);
+        var reasons = CertificationDecisionGate.blockingReasons(in);
+        if (!reasons.isEmpty()) {
+            // Fail closed: the decision is refused and nothing is written (no state, readiness or audit).
+            throw new CertificationDecisionRefusedException(strategyId, reasons);
         }
-        boolean certified = "CERTIFIED".equals(certificationStatus);
-        repository.recordCertificationDecision(strategyId, certificationStatus, policyVersion,
-            certified && paperReady, certified && liveReady, certifiedBy, blockingReasons);
+        String from = row.orElseThrow().certificationStatus();
+        boolean paperGranted = "CERTIFIED".equals(certificationStatus) && paperReady;
+        // Live is never granted by a certification decision (enforced by the gate; re-asserted here).
+        repository.applyDecision(strategyId, certificationStatus, policyVersion, paperGranted,
+            certifiedBy, expiresAt, rationale);
+        repository.appendAudit(strategyId, from, certificationStatus, policyVersion, certifiedBy,
+            rationale, expiresAt, toJsonSnapshot(row.get().evidenceRefs()), paperGranted);
+    }
+
+    private static String toJsonSnapshot(List<String> refs) {
+        var sb = new StringBuilder("[");
+        for (int i = 0; i < refs.size(); i++) {
+            if (i > 0) sb.append(',');
+            sb.append('"').append(refs.get(i).replace("\\", "\\\\").replace("\"", "\\\"")).append('"');
+        }
+        return sb.append(']').toString();
+    }
+
+    /** Thrown when a certification decision fails the mandatory-evidence gate. Nothing is written. */
+    public static final class CertificationDecisionRefusedException extends RuntimeException {
+        private final List<String> reasons;
+        public CertificationDecisionRefusedException(String strategyId, List<String> reasons) {
+            super("Certification decision refused for " + strategyId + ": " + String.join(",", reasons));
+            this.reasons = List.copyOf(reasons);
+        }
+        public List<String> reasons() { return reasons; }
     }
 
     /** Strategy-level metrics derived from rows for the Implementation Control Center (batch E). */

@@ -3,6 +3,7 @@ package in.aitradingsystem.delivery;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import in.aitradingsystem.support.AbstractPostgresIT;
@@ -13,6 +14,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.test.context.transaction.TestTransaction;
+import org.springframework.http.MediaType;
 
 @Transactional
 class TradingDeliveryProgressIT extends AbstractPostgresIT {
@@ -59,6 +62,23 @@ class TradingDeliveryProgressIT extends AbstractPostgresIT {
         assertThat(ticket("P00-02").status()).isEqualTo("BLOCKED");
         assertThat(ticket("P00-03").status()).isEqualTo("BLOCKED");
         assertThat(ticket("P00-02").receipt().sequence()).isEqualTo(accepted2.sequence());
+    }
+
+    @Test void stageEvidenceRetainsLatestOfEachKindWithoutGrantingAcceptance() {
+        var ci=service.record("SH-01",request(0,"IN_PROGRESS","CI",UUID.randomUUID()));
+        var runtime=service.record("SH-01",request(ci.sequence(),"IN_PROGRESS","RUNTIME",UUID.randomUUID()));
+        var data=service.record("SH-01",request(runtime.sequence(),"REVIEW","DATA",UUID.randomUUID()));
+        var row=ticket("SH-01");
+        assertThat(row.status()).isEqualTo("REVIEW");
+        assertThat(row.receipt()).isEqualTo(data);
+        assertThat(row.stageEvidence()).extracting(TradingDeliveryProgressService.StageEvidence::kind)
+            .containsExactly("CI","DATA","RUNTIME");
+        assertThat(service.snapshot().programs().stream().filter(p->p.program().equals("SHARED"))
+            .findFirst().orElseThrow().verified()).isZero();
+        var reopened=service.record("SH-01",request(data.sequence(),"REOPENED","REVIEW",UUID.randomUUID()));
+        assertThat(ticket("SH-01").status()).isEqualTo("BACKLOG");
+        assertThat(ticket("SH-01").receipt()).isEqualTo(reopened);
+        assertThat(ticket("SH-01").stageEvidence()).hasSize(4);
     }
 
     @Test void prerequisiteReacceptedAfterReviewRequiresFreshReview() {
@@ -113,6 +133,31 @@ class TradingDeliveryProgressIT extends AbstractPostgresIT {
             .param("subject",owner).update();
         assertThat(service.ownerSnapshot(owner,customer.id()).observations())
             .allMatch(o->o.count()==null && "STALE".equals(o.state()));
+    }
+
+    @Test void eligibilityObservationReportsPersistedRegistryWithoutInventingIndependentCertification() {
+        String subject="delivery-eligibility-"+UUID.randomUUID();
+        var owner=identities.provisionVerifiedIdentity("cognito","https://issuer.example/delivery-it",
+            subject,"Eligibility fixture",subject+"@example.test");
+        long before=jdbc.sql("SELECT count(*) FROM intraday_strategy_eligibility WHERE intraday_in_scope")
+            .query(Long.class).single();
+        long reportedPass=jdbc.sql("SELECT count(*) FROM intraday_strategy_eligibility WHERE intraday_in_scope AND certification_status='PASS'")
+            .query(Long.class).single();
+        jdbc.sql("""
+            INSERT INTO intraday_strategy_eligibility(strategy_id,name,family,asset_class,trading_horizons,
+                intraday_in_scope,intraday_classification,implementation_status,certification_status)
+            VALUES(:id,'Delivery fixture','TEST','EQUITY','INTRADAY',true,'ELIGIBLE_PROPOSED','NOT_STARTED','PASS')
+            """).param("id","delivery-fixture-"+UUID.randomUUID()).update();
+        assertThat(observations.capture(subject)).isTrue();
+        var metrics=service.ownerSnapshot(subject,owner.id()).observations();
+        assertThat(metrics).filteredOn(o->o.ticketId().equals("P02-06")&&o.metric().equals("ELIGIBILITY_REGISTRY_ROWS"))
+            .extracting(TradingDeliveryProgressService.Observation::count).containsExactly(before+1);
+        assertThat(metrics).filteredOn(o->o.ticketId().equals("P02-06")&&o.metric().equals("REGISTRY_REPORTED_PASS"))
+            .extracting(TradingDeliveryProgressService.Observation::count).containsExactly(reportedPass+1);
+        assertThat(metrics).filteredOn(o->o.metric().equals("INDEPENDENT_CERTIFICATION"))
+            .hasSize(4).allMatch(o->o.count()==null && "NOT_CONNECTED".equals(o.state()));
+        assertThat(ticket("P02-06").status()).isEqualTo("BACKLOG");
+        assertThat(service.snapshot().tradingAuthority()).isFalse();
     }
 
     @Test void availableGithubSourceDoesNotRollBackOwnerObservationRefresh() {
@@ -285,6 +330,43 @@ class TradingDeliveryProgressIT extends AbstractPostgresIT {
             """).param("receipt",receipt.sequence()).query(Long.class).single()).isEqualTo(1L);
         assertThat(sourceReceipts.capture(REV)).isZero();
         assertThat(service.snapshot().tradingAuthority()).isFalse();
+    }
+
+    @Test void rolledBackReceiptCannotBeReplayedAsCommittedEvidence() {
+        UUID key=UUID.randomUUID();
+        var first=service.record("SH-01",request(0,"IN_PROGRESS","CI",key));
+        assertThat(ticket("SH-01").receipt()).isEqualTo(first);
+        TestTransaction.flagForRollback();
+        TestTransaction.end();
+        TestTransaction.start();
+        assertThat(ticket("SH-01").receipt()).isNull();
+        assertThat(jdbc.sql("SELECT count(*) FROM trading_delivery_event WHERE receipt_key=:key")
+            .param("key",key).query(Long.class).single()).isZero();
+        var retry=service.record("SH-01",request(0,"IN_PROGRESS","CI",key));
+        assertThat(service.record("SH-01",request(0,"IN_PROGRESS","CI",key))).isEqualTo(retry);
+        assertThat(retry.sequence()).isNotEqualTo(first.sequence());
+        assertThat(ticket("SH-01").status()).isEqualTo("IN_PROGRESS");
+    }
+
+    @Test void conflictingReceiptKeyCannotRewriteEvidence() {
+        UUID key=UUID.randomUUID();
+        service.record("SH-01",request(0,"IN_PROGRESS","CI",key));
+        assertThatThrownBy(()->service.record("SH-01",request(0,"REVIEW","CI",key)))
+            .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
+            .hasMessageContaining("Receipt key already used");
+    }
+
+    @Test void unauthenticatedOperatorWriteCannotAppendEvidence() throws Exception {
+        String key=UUID.randomUUID().toString();
+        String body="""
+            {"receiptKey":"%s","expectedSequence":0,"definitionVersion":1,"state":"IN_PROGRESS",
+             "receiptKind":"CI","evidenceRef":"%s","revision":"%s","reasonCode":"TEST_ONLY"}
+            """.formatted(key,REF,REV);
+        mvc.perform(post("/api/operator/trading-delivery/tickets/SH-01/evidence")
+            .contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isUnauthorized());
+        assertThat(jdbc.sql("SELECT count(*) FROM trading_delivery_event WHERE receipt_key=:key")
+            .param("key",UUID.fromString(key)).query(Long.class).single()).isZero();
     }
 
     @Test void unauthorizedCustomerReadIsNotPublic() throws Exception {

@@ -68,26 +68,57 @@ public class IntradayStrategyEligibilityRepository {
         if (changed != 1) throw new IllegalStateException("Eligibility row missing for " + strategyId);
     }
 
+    /** Load the approved-policy state for a version, or empty when no such policy row exists. */
+    public Optional<CertificationDecisionGate.Policy> findPolicy(String policyVersion) {
+        if (policyVersion == null) return Optional.empty();
+        return jdbc.sql("""
+                SELECT status, acceptance_thresholds IS NOT NULL AS thresholds, approved_by, max_validity_days
+                  FROM intraday_certification_policy WHERE policy_version=:v
+                """).param("v", policyVersion)
+            .query((rs, n) -> new CertificationDecisionGate.Policy(rs.getString(1), rs.getBoolean(2),
+                rs.getString(3), (Integer) rs.getObject(4)))
+            .optional();
+    }
+
     /**
-     * Record a CERTIFICATION decision (operator/owner only). This is the only path that may set
-     * {@code CERTIFIED} and the only path that may enable paper/live readiness. The agent never calls
-     * this; it is reached through an authenticated operator workflow.
+     * Apply a gated certification decision to the row. Called only by the service after the pure gate
+     * passed, inside the same transaction as {@link #appendAudit}.
      */
-    public void recordCertificationDecision(String strategyId, String certificationStatus,
-            String policyVersion, boolean paperReady, boolean liveReady, String certifiedBy,
-            String blockingReasons) {
+    public void applyDecision(String strategyId, String certificationStatus, String policyVersion,
+            boolean paperReady, String certifiedBy, java.time.Instant expiresAt, String rationale) {
         int changed = jdbc.sql("""
                 UPDATE intraday_strategy_eligibility SET
                    certification_status=:cs, certification_policy_version=:pol,
-                   paper_ready=:paper, live_ready=:live, blocking_reasons=:block,
-                   certified_at=clock_timestamp(), certified_by=:by, updated_at=clock_timestamp()
+                   paper_ready=:paper, live_ready=FALSE, decision_rationale=:why,
+                   certification_expires_at=:exp,
+                   certified_at=CASE WHEN :cs = 'CERTIFIED' THEN clock_timestamp() ELSE certified_at END,
+                   certified_by=:by, updated_at=clock_timestamp()
                  WHERE strategy_id=:id
                 """)
             .param("cs", certificationStatus).param("pol", policyVersion).param("paper", paperReady)
-            .param("live", liveReady).param("block", blockingReasons == null ? "" : blockingReasons)
+            .param("why", rationale).param("exp", expiresAt == null ? null
+                : java.sql.Timestamp.from(expiresAt), java.sql.Types.TIMESTAMP_WITH_TIMEZONE)
             .param("by", certifiedBy).param("id", strategyId)
             .update();
         if (changed != 1) throw new IllegalStateException("Eligibility row missing for " + strategyId);
+    }
+
+    /** Append-only audit of a certification decision (the table rejects UPDATE and DELETE). */
+    public void appendAudit(String strategyId, String fromStatus, String toStatus, String policyVersion,
+            String actor, String rationale, java.time.Instant expiresAt, String evidenceSnapshotJson,
+            boolean paperGranted) {
+        jdbc.sql("""
+                INSERT INTO intraday_certification_decision_audit
+                  (strategy_id,from_certification_status,to_certification_status,policy_version,actor,
+                   rationale,expires_at,evidence_snapshot,paper_ready_granted,live_ready_granted)
+                VALUES (:id,:from,:to,:pol,:actor,:why,:exp,:evi,:paper,FALSE)
+                """)
+            .param("id", strategyId).param("from", fromStatus).param("to", toStatus)
+            .param("pol", policyVersion).param("actor", actor).param("why", rationale)
+            .param("exp", expiresAt == null ? null : java.sql.Timestamp.from(expiresAt),
+                java.sql.Types.TIMESTAMP_WITH_TIMEZONE)
+            .param("evi", evidenceSnapshotJson).param("paper", paperGranted)
+            .update();
     }
 
     public Optional<IntradayStrategyEligibility> find(String strategyId) {

@@ -3,74 +3,130 @@ package in.aitradingsystem.certification;
 import static org.assertj.core.api.Assertions.*;
 
 import in.aitradingsystem.support.AbstractPostgresIT;
+import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 
+/**
+ * Integration tests for the P02-06 registry. Isolation: this class resets ONLY the fixed test strategy
+ * ids (strategy.STR-001/002) and a dedicated TEST policy version, all in test code, never against a
+ * production dataset. The certification audit table is append-only by design, so assertions count rows
+ * before and after instead of relying on a clean table.
+ */
 class IntradayStrategyEligibilityIT extends AbstractPostgresIT {
+    private static final String TEST_POLICY = "it-test-policy.v1";
     @Autowired IntradayStrategyEligibilityService service;
     @Autowired IntradayStrategyEligibilityRepository repository;
     @Autowired JdbcTemplate jdbc;
 
-    @BeforeEach void seedAndResetFixtures() {
-        // The IT suite shares one database and context; other ITs mutate eligibility rows. Seed
-        // definitions idempotently, then reset ONLY the specific fixture rows this class asserts on,
-        // by exact strategy id, to a clean baseline so the test is order-independent. This reset lives
-        // in test code only and targets fixed test strategy ids, never a production dataset.
+    @BeforeEach void resetFixtures() {
         service.seedFromClassification();
         jdbc.update("""
                 UPDATE intraday_strategy_eligibility
                    SET evaluation_status='PENDING', certification_status='NOT_CERTIFIED',
                        backtest_result=NULL, oos_result=NULL, paper_ready=FALSE, live_ready=FALSE,
                        certification_policy_version=NULL, evidence_refs='[]', blocking_reasons='',
-                       evaluated_at=NULL, certified_at=NULL, certified_by=NULL
+                       evaluated_at=NULL, certified_at=NULL, certified_by=NULL,
+                       certification_expires_at=NULL, decision_rationale=NULL
                  WHERE strategy_id IN ('strategy.STR-001','strategy.STR-002')
                 """);
+        // Test-only APPROVED policy with recorded thresholds, so the positive path can be exercised.
+        // This row exists only in the test database and is never a production approval.
+        jdbc.update("""
+                INSERT INTO intraday_certification_policy
+                  (policy_version,status,acceptance_thresholds,max_validity_days,approved_by,approved_at)
+                VALUES (?,'APPROVED','{"test":true}'::jsonb,90,'it-fixture',clock_timestamp())
+                ON CONFLICT (policy_version) DO UPDATE SET status='APPROVED',
+                  acceptance_thresholds=EXCLUDED.acceptance_thresholds, max_validity_days=90,
+                  approved_by='it-fixture', approved_at=clock_timestamp()
+                """, TEST_POLICY);
     }
 
-    @Test void completedEvaluationIsNotCertifiedAndOnlyAnOperatorDecisionGrantsExecution() {
+    @Test void seedingMatchesTheProvisionalScopeAndNothingIsExecutableByDefault() {
         assertThat(repository.count()).isGreaterThanOrEqualTo(135);
         var summary = service.summary();
         assertThat(summary.totalIntradayScope()).isEqualTo(135);
         assertThat(summary.dataFeasible()).isEqualTo(103);
         assertThat(summary.dataBlocked()).isEqualTo(32);
         assertThat(summary.certified()).isZero();
-
-        var sma = repository.find("strategy.STR-001").orElseThrow();
-        assertThat(sma.evaluationStatus()).isEqualTo("PENDING");
-        assertThat(sma.certificationStatus()).isEqualTo("NOT_CERTIFIED");
         assertThat(service.executableForPaper("strategy.STR-001")).isFalse();
-        // Fail-closed: a strategy with no row is never executable.
         assertThat(service.executableForPaper("strategy.DOES-NOT-EXIST")).isFalse();
+    }
 
-        // A COMPLETED evaluation is POLICY_PENDING, NOT certified, and still not executable.
-        repository.recordEvaluationOutcome("strategy.STR-001", "COMPLETED", "POLICY_PENDING",
-            "PASS", "PASS", "p00-03.v1", "", List.of("backtest:run-1"));
+    @Test void refusedCertificationWritesNothingAndIsNeverExecutable() {
+        repository.recordEvaluationOutcome("strategy.STR-001", "COMPLETED", "POLICY_PENDING", "PASS",
+            "BLOCKED", TEST_POLICY, "", List.of("backtest:run-1")); // OOS not PASS -> must refuse
+        int auditBefore = auditCount("strategy.STR-001");
+        assertThatThrownBy(() -> service.recordCertificationDecision("strategy.STR-001", "CERTIFIED",
+            TEST_POLICY, true, false, "operator@test", Instant.now().plusSeconds(86400L * 30),
+            "owner review"))
+            .isInstanceOf(IntradayStrategyEligibilityService.CertificationDecisionRefusedException.class)
+            .satisfies(ex -> assertThat(((IntradayStrategyEligibilityService.CertificationDecisionRefusedException) ex)
+                .reasons()).contains("OUT_OF_SAMPLE_EVIDENCE_MISSING"));
         assertThat(repository.find("strategy.STR-001").orElseThrow().certificationStatus())
             .isEqualTo("POLICY_PENDING");
         assertThat(service.executableForPaper("strategy.STR-001")).isFalse();
-
-        // Only an explicit CERTIFIED decision with paper readiness makes it paper-executable.
-        service.recordCertificationDecision("strategy.STR-001", "CERTIFIED", "p00-03.v1",
-            true, false, "operator@test", "");
-        assertThat(service.executableForPaper("strategy.STR-001")).isTrue();
-        assertThat(service.executableForLive("strategy.STR-001")).isFalse();
-        assertThat(service.summary().certified()).isEqualTo(1);
-
-        // Live requires a live decision too.
-        service.recordCertificationDecision("strategy.STR-001", "CERTIFIED", "p00-03.v1",
-            true, true, "operator@test", "");
-        assertThat(service.executableForLive("strategy.STR-001")).isTrue();
+        assertThat(auditCount("strategy.STR-001")).isEqualTo(auditBefore);
     }
 
-    @Test void readinessCannotBeSetWithoutaCertifiedDecision() {
-        // DB CHECK: paper_ready requires certification_status='CERTIFIED'. A REJECTED decision with
-        // paper_ready=true must be refused at the database.
-        assertThatThrownBy(() -> repository.recordCertificationDecision("strategy.STR-002", "REJECTED",
-            "p00-03.v1", true, false, "operator@test", "rejected"))
-            .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
-        assertThat(service.executableForPaper("strategy.STR-002")).isFalse();
+    @Test void completedEvaluationPlusOperatorCertificationGrantsPaperButNeverLive() {
+        repository.recordEvaluationOutcome("strategy.STR-001", "COMPLETED", "POLICY_PENDING", "PASS",
+            "PASS", TEST_POLICY, "", List.of("backtest:run-1"));
+        int auditBefore = auditCount("strategy.STR-001");
+        service.recordCertificationDecision("strategy.STR-001", "CERTIFIED", TEST_POLICY, true, false,
+            "operator@test", Instant.now().plusSeconds(86400L * 30), "Reviewed evidence run-1");
+        var row = repository.find("strategy.STR-001").orElseThrow();
+        assertThat(row.certificationStatus()).isEqualTo("CERTIFIED");
+        assertThat(row.paperReady()).isTrue();
+        assertThat(row.liveReady()).isFalse();
+        assertThat(row.certifiedBy()).isEqualTo("operator@test");
+        assertThat(service.executableForPaper("strategy.STR-001")).isTrue();
+        assertThat(service.executableForLive("strategy.STR-001")).isFalse();
+        assertThat(auditCount("strategy.STR-001")).isEqualTo(auditBefore + 1);
+    }
+
+    @Test void liveRequestedInCertificationIsRefusedAndNothingIsWritten() {
+        repository.recordEvaluationOutcome("strategy.STR-001", "COMPLETED", "POLICY_PENDING", "PASS",
+            "PASS", TEST_POLICY, "", List.of("backtest:run-1"));
+        assertThatThrownBy(() -> service.recordCertificationDecision("strategy.STR-001", "CERTIFIED",
+            TEST_POLICY, true, true, "operator@test", Instant.now().plusSeconds(86400L * 30), "try live"))
+            .isInstanceOf(IntradayStrategyEligibilityService.CertificationDecisionRefusedException.class)
+            .satisfies(ex -> assertThat(((IntradayStrategyEligibilityService.CertificationDecisionRefusedException) ex)
+                .reasons()).contains("LIVE_NOT_GRANTED_BY_CERTIFICATION"));
+        assertThat(repository.find("strategy.STR-001").orElseThrow().certificationStatus())
+            .isEqualTo("POLICY_PENDING");
+    }
+
+    @Test void databaseRejectsReadinessWithoutACertifiedDecisionAndAnExpiryForCertified() {
+        // Defense in depth below the application gate: paper readiness needs CERTIFIED.
+        assertThatThrownBy(() -> jdbc.update("""
+                UPDATE intraday_strategy_eligibility SET certification_status='REJECTED', paper_ready=TRUE
+                 WHERE strategy_id='strategy.STR-002'
+                """)).isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+        // A CERTIFIED row must carry an expiry.
+        assertThatThrownBy(() -> jdbc.update("""
+                UPDATE intraday_strategy_eligibility SET certification_status='CERTIFIED', paper_ready=TRUE,
+                       certification_expires_at=NULL WHERE strategy_id='strategy.STR-002'
+                """)).isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+    }
+
+    @Test void auditRowsAreAppendOnly() {
+        repository.recordEvaluationOutcome("strategy.STR-001", "COMPLETED", "POLICY_PENDING", "PASS",
+            "PASS", TEST_POLICY, "", List.of("backtest:run-1"));
+        service.recordCertificationDecision("strategy.STR-001", "CERTIFIED", TEST_POLICY, true, false,
+            "operator@test", Instant.now().plusSeconds(86400L * 30), "audit me");
+        assertThatThrownBy(() -> jdbc.update(
+                "UPDATE intraday_certification_decision_audit SET rationale='tampered' WHERE strategy_id='strategy.STR-001'"))
+            .isInstanceOf(org.springframework.dao.DataAccessException.class);
+    }
+
+    private int auditCount(String strategyId) {
+        Integer n = jdbc.queryForObject(
+            "SELECT count(*) FROM intraday_certification_decision_audit WHERE strategy_id=?",
+            Integer.class, strategyId);
+        return n == null ? 0 : n;
     }
 }

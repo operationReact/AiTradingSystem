@@ -12,6 +12,10 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.HashSet;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -53,7 +57,7 @@ public class IntradayCoverageService {
     static final int MAX_UNIVERSE = 50;
 
     public record SessionDto(String date, int expected, int present, int missing, int duplicate,
-                             boolean complete, boolean eligible, boolean anomalous) {}
+                             boolean complete, boolean eligible, boolean anomalous, int offCalendar, int zeroVolume) {}
     public record IntervalDto(String interval, int requestedSessions, int completeSessions,
                               int eligibleSessions, int anomalousSessions, long expectedTotal,
                               long presentTotal, long missingTotal, double coveragePercent,
@@ -74,14 +78,24 @@ public class IntradayCoverageService {
     public record InstrumentSource(String symbol, Long instrumentId, String token, boolean resolved,
                                    Map<String, Map<LocalDate, Integer>> presentByInterval,
                                    Map<String, String> retryStateByInterval, String lastCandleTime,
-                                   List<FailureDto> recentFailures) {}
+                                   List<FailureDto> recentFailures,
+                                   Map<String, Map<LocalDate, IntradayCoverageCalculator.SlotQuality>> qualityByInterval) {
+        public InstrumentSource(String symbol, Long instrumentId, String token, boolean resolved,
+                                Map<String, Map<LocalDate, Integer>> presentByInterval,
+                                Map<String, String> retryStateByInterval, String lastCandleTime,
+                                List<FailureDto> recentFailures) {
+            this(symbol, instrumentId, token, resolved, presentByInterval, retryStateByInterval,
+                    lastCandleTime, recentFailures, Map.of());
+        }
+    }
 
     /**
-     * Reusable eligible-session count for one owner/token/interval/range, derived from the SAME coverage
-     * ledger used by the dashboard: a session is eligible only when its stored candle count equals the
-     * exchange calendar's expected slots (holidays and special sessions handled by the calendar;
-     * partial/incomplete sessions excluded). Single source of truth — callers must not re-derive it.
+     * Eligible sessions for one owner/token/interval/range, computed by the SAME exact-timestamp
+     * qualified ledger the dashboard uses: a session counts only when every expected calendar timestamp
+     * is present, with no off-calendar candles and no zero-volume slots. Certification gates and the
+     * Control Center therefore share one definition and cannot disagree.
      */
+    @Transactional(readOnly=true, isolation=Isolation.REPEATABLE_READ)
     public int eligibleSessions(String ownerSubject, String token, String interval,
             LocalDate from, LocalDate to) {
         if (ownerSubject == null || ownerSubject.isBlank() || token == null
@@ -91,11 +105,23 @@ public class IntradayCoverageService {
         }
         Instant rangeStart = from.atStartOfDay(IST).toInstant();
         Instant rangeEnd = to.plusDays(1).atStartOfDay(IST).toInstant();
-        var present = presentByDay(ownerSubject, token, interval, rangeStart, rangeEnd);
-        var expected = expectedByInterval(from, to).getOrDefault(interval, java.util.Map.of());
-        return IntradayCoverageCalculator.coverage(interval, expected, present).eligibleSessions();
+        var expectedSlots = new HashMap<LocalDate, Set<Instant>>();
+        var expectedCounts = new HashMap<LocalDate, Integer>();
+        for (LocalDate day = from; !day.isAfter(to); day = day.plusDays(1)) {
+            var times = new HashSet<Instant>();
+            for (var slot : calendar.expectedSlots(day, HistoricalCandleInterval.valueOf(interval))) {
+                times.add(slot.timestamp());
+            }
+            if (!times.isEmpty()) {
+                expectedSlots.put(day, times);
+                expectedCounts.put(day, times.size());
+            }
+        }
+        var quality = qualityByDay(ownerSubject, token, interval, rangeStart, rangeEnd, expectedSlots);
+        return IntradayCoverageCalculator.qualifiedCoverage(interval, expectedCounts, quality).eligibleSessions();
     }
 
+    @Transactional(readOnly=true, isolation=Isolation.REPEATABLE_READ)
     public CoverageReport ownerCoverage(String ownerSubject, LocalDate from, LocalDate to, Instant generatedAt) {
         if (ownerSubject == null || ownerSubject.isBlank()) {
             throw new IllegalArgumentException("Owner subject is required");
@@ -106,6 +132,25 @@ public class IntradayCoverageService {
         Instant rangeStart = from.atStartOfDay(IST).toInstant();
         Instant rangeEnd = to.plusDays(1).atStartOfDay(IST).toInstant();
 
+        // Build the exact calendar once, not once per instrument.
+        var expectedSlots = new HashMap<String, Map<LocalDate, Set<Instant>>>();
+        var expectedCounts = new HashMap<String, Map<LocalDate, Integer>>();
+        for (String interval : INTERVALS) {
+            var byDay = new HashMap<LocalDate, Set<Instant>>();
+            var counts = new HashMap<LocalDate, Integer>();
+            for (LocalDate day = from; !day.isAfter(to); day = day.plusDays(1)) {
+                var times = new HashSet<Instant>();
+                for (var slot : calendar.expectedSlots(day, HistoricalCandleInterval.valueOf(interval))) {
+                    times.add(slot.timestamp());
+                }
+                if (!times.isEmpty()) {
+                    byDay.put(day, times);
+                    counts.put(day, times.size());
+                }
+            }
+            expectedSlots.put(interval, byDay);
+            expectedCounts.put(interval, counts);
+        }
         var sources = new ArrayList<InstrumentSource>();
         for (String symbol : targetSymbols) {
             Instrument instrument = instruments.activeInstrumentBySymbol("NSE", symbol).orElse(null);
@@ -118,15 +163,16 @@ public class IntradayCoverageService {
                         token, false, Map.of(), Map.of(), null, List.of()));
                 continue;
             }
-            var present = new HashMap<String, Map<LocalDate, Integer>>();
+            var quality = new HashMap<String, Map<LocalDate, IntradayCoverageCalculator.SlotQuality>>();
             for (String interval : INTERVALS) {
-                present.put(interval, presentByDay(ownerSubject, token, interval, rangeStart, rangeEnd));
+                quality.put(interval, qualityByDay(ownerSubject, token, interval, rangeStart, rangeEnd,
+                        expectedSlots.get(interval)));
             }
-            sources.add(new InstrumentSource(symbol, instrument.id(), token, true, present,
+            sources.add(new InstrumentSource(symbol, instrument.id(), token, true, Map.of(),
                     retryStateByInterval(ownerSubject, token), lastCandleTime(ownerSubject, token),
-                    recentFailures(ownerSubject, token, from, to)));
+                    recentFailures(ownerSubject, token, from, to), quality));
         }
-        return assemble(from, to, generatedAt, expectedByInterval(from, to), sources);
+        return assemble(from, to, generatedAt, expectedCounts, sources);
     }
 
     /** Expected candle count per trading session per interval, from the exchange calendar. */
@@ -165,11 +211,14 @@ public class IntradayCoverageService {
                 continue;
             }
             var intervalDtos = new ArrayList<IntervalDto>();
-            long instrumentRequested = 0, instrumentEligible = 0;
+            long instrumentRequested = 0, instrumentEligible = 0, instrumentPresent = 0;
+            boolean anomalous = false;
             for (String interval : INTERVALS) {
                 var present = source.presentByInterval().getOrDefault(interval, Map.of());
-                var cov = IntradayCoverageCalculator.coverage(interval,
-                        expectedByInterval.getOrDefault(interval, Map.of()), present);
+                var expected = expectedByInterval.getOrDefault(interval, Map.of());
+                var quality = source.qualityByInterval().get(interval);
+                var cov = quality == null ? IntradayCoverageCalculator.coverage(interval, expected, present)
+                        : IntradayCoverageCalculator.qualifiedCoverage(interval, expected, quality);
                 snapshotKeys.add(new IntradayCoverageCalculator.InstrumentIntervalKey(source.token(), interval, cov));
                 intervalDtos.add(toDto(cov));
                 requestedSessions += cov.requestedSessions();
@@ -177,9 +226,11 @@ public class IntradayCoverageService {
                 eligibleSessions += cov.eligibleSessions();
                 instrumentRequested += cov.requestedSessions();
                 instrumentEligible += cov.eligibleSessions();
+                instrumentPresent += cov.presentTotal();
+                anomalous |= cov.anomalousSessions() > 0;
             }
-            if (source.lastCandleTime() == null && instrumentRequested > 0) missing++;
-            else if (instrumentRequested > 0 && instrumentEligible >= instrumentRequested) fully++;
+            if (instrumentPresent == 0 && instrumentRequested > 0) missing++;
+            else if (instrumentRequested > 0 && instrumentEligible == instrumentRequested && !anomalous) fully++;
             else partial++;
             instrumentDtos.add(new InstrumentCoverageDto(source.instrumentId(), source.symbol(),
                     source.token(), "RESOLVED", intervalDtos, source.retryStateByInterval(),
@@ -195,17 +246,21 @@ public class IntradayCoverageService {
                 snapshotId, List.copyOf(instrumentDtos));
     }
 
-    private Map<LocalDate, Integer> presentByDay(String owner, String token, String interval,
-            Instant from, Instant until) {
-        var result = new HashMap<LocalDate, Integer>();
+    private Map<LocalDate, IntradayCoverageCalculator.SlotQuality> qualityByDay(
+            String owner, String token, String interval, Instant from, Instant until,
+            Map<LocalDate, Set<Instant>> expected) {
+        var result = new HashMap<LocalDate, IntradayCoverageCalculator.SlotQuality>();
         jdbc.query("""
-                SELECT (candle_time AT TIME ZONE 'Asia/Kolkata')::date AS d, count(*) AS c
+                SELECT candle_time, volume
                   FROM owner_private_intraday_candle
                  WHERE owner_subject=? AND exchange='NSE' AND symbol_token=? AND interval=?
                    AND candle_time>=? AND candle_time<?
-                 GROUP BY 1
                 """, (java.sql.ResultSet rs) -> {
-                    result.put(rs.getObject("d", LocalDate.class), rs.getInt("c"));
+                    Instant at = rs.getObject("candle_time", OffsetDateTime.class).toInstant();
+                    LocalDate day = at.atZone(IST).toLocalDate();
+                    var previous = result.getOrDefault(day, new IntradayCoverageCalculator.SlotQuality(0, 0, 0));
+                    result.put(day, previous.add(expected.getOrDefault(day, Set.of()).contains(at),
+                            rs.getLong("volume") > 0));
                 }, owner, token, interval, utc(from), utc(until));
         return result;
     }
@@ -248,7 +303,7 @@ public class IntradayCoverageService {
         var sessions = new ArrayList<SessionDto>(cov.sessions().size());
         for (var s : cov.sessions()) {
             sessions.add(new SessionDto(s.date().toString(), s.expected(), s.present(), s.missing(),
-                    s.duplicate(), s.complete(), s.eligible(), s.anomalous()));
+                    s.duplicate(), s.complete(), s.eligible(), s.anomalous(), s.offCalendar(), s.zeroVolume()));
         }
         return new IntervalDto(cov.interval(), cov.requestedSessions(), cov.completeSessions(),
                 cov.eligibleSessions(), cov.anomalousSessions(), cov.expectedTotal(), cov.presentTotal(),
