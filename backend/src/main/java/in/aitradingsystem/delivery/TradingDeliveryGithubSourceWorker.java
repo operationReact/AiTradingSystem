@@ -65,7 +65,7 @@ public class TradingDeliveryGithubSourceWorker {
         if(!revision.matches("[0-9a-f]{40}")) return;
         // Atomic lease and persisted cooldown survive process/worker restart.
         int claimed=jdbc.sql("""
-            UPDATE trading_delivery_github_control SET retry_after=:next,last_checked_at=:now
+            UPDATE trading_delivery_github_control SET retry_after=:next
             WHERE id=1 AND retry_after<=:now
             """).param("next",java.sql.Timestamp.from(clock.instant().plusSeconds(600)))
             .param("now",java.sql.Timestamp.from(clock.instant())).update();
