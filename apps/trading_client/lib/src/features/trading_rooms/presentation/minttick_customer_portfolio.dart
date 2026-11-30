@@ -545,7 +545,7 @@ class _MintTickCustomerPortfolioPageState
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         ClipRRect(
           borderRadius: BorderRadius.circular(4),
-          child: SizedBox(height: 7, child: Row(children: [
+          child: SizedBox(height: 7, child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             for (var i = 0; i < amounts.length; i++)
               if (amounts[i].value > 0)
                 Expanded(
@@ -622,11 +622,13 @@ class _MintTickCustomerPortfolioPageState
       ),
       const SizedBox(height: 10),
       _section('Connected brokers', [
-        if (value != null && value > 0)
+        if (value != null && value > 0) ...[
+          const Text('Holdings allocation'),
           _allocation([
             for (final broker in _brokers.where((b) => b.connected))
               MapEntry(_name(broker.name), portfolioHoldingValue(broker.holdings)!),
           ]),
+        ],
         for (final broker in _brokers)
           _row(_name(broker.name),
             !broker.statusKnown ? 'Status unavailable'
@@ -781,10 +783,13 @@ class _MintTickCustomerPortfolioPageState
       ),
       const SizedBox(height: 10),
       _section('Paper trading rooms', [
-        _allocation([
-          for (final account in _paperAccounts)
-            MapEntry(account.room.name, account.wallet.availableCashPaise),
-        ]),
+        if (cash > 0 && _paperAccounts.every((a) => a.wallet.availableCashPaise >= 0)) ...[
+          const Text('Available cash allocation'),
+          _allocation([
+            for (final account in _paperAccounts)
+              MapEntry(account.room.name, account.wallet.availableCashPaise),
+          ]),
+        ],
         if (_paperAccounts.isEmpty)
           Padding(padding: const EdgeInsets.symmetric(vertical: 12),
             child: Text('No funded Paper rooms. Create and fund a virtual room '
