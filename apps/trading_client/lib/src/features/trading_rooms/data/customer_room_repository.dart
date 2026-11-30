@@ -4,7 +4,7 @@ import '../domain/trading_room_draft.dart';
 
 /// Authenticated, customer-owned Trading Room plans.
 /// No order-placement, broker authorization, or account balances are implied.
-class HttpCustomerRoomRepository implements RoomDraftPersistence, RoomDraftRenaming {
+class HttpCustomerRoomRepository implements RoomDraftPersistence, RoomDraftRenaming, RoomDraftDeletion {
   HttpCustomerRoomRepository(this.api);
   final AuthenticatedApiClient api;
 
@@ -56,6 +56,12 @@ class HttpCustomerRoomRepository implements RoomDraftPersistence, RoomDraftRenam
       throw const FormatException('Unverified room rename result');
     }
     return stored;
+  }
+
+  @override
+  Future<void> deleteDraft(String roomId) async {
+    _validateRoomId(roomId);
+    await api.deleteJson('$_path/$roomId');
   }
 
   Future<CustomerRoomThesis> thesis(String roomId) async {

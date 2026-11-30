@@ -42,7 +42,69 @@ class _RenamingPersistence implements RoomDraftPersistence, RoomDraftRenaming {
   }
 }
 
+class _DeletingPersistence implements RoomDraftPersistence, RoomDraftDeletion {
+  final rooms = <TradingRoomDraft>[
+    const TradingRoomDraft(id: 'draft', name: 'Draft room', focus: 'Swing',
+      paperBudget: 10000, riskPreference: 'Balanced'),
+    const TradingRoomDraft(id: 'funded', name: 'Funded room', focus: 'Swing',
+      paperBudget: 10000, riskPreference: 'Balanced', status: 'PAPER_FUNDED'),
+  ];
+  bool configured = true;
+  int deletes = 0;
+
+  @override
+  Future<List<TradingRoomDraft>> list() async => List.of(rooms);
+
+  @override
+  Future<TradingRoomDraft> create(TradingRoomDraft draft) => throw UnimplementedError();
+
+  @override
+  Future<void> deleteDraft(String roomId) async {
+    deletes++;
+    if (configured) throw const ApiHttpFailure('CONFLICT', null, 409);
+    rooms.removeWhere((room) => room.id == roomId);
+  }
+}
+
 void main() {
+  testWidgets('draft deletion requires confirmation and preserves funded or configured rooms',
+      (tester) async {
+    final persistence = _DeletingPersistence();
+    final store = TradingRoomDraftStore(repository: persistence);
+    final mode = TradingWorkspaceMode();
+    addTearDown(store.dispose);
+    addTearDown(mode.dispose);
+    await store.load();
+    await tester.pumpWidget(MaterialApp(home: Scaffold(
+      body: MintTickTradingRoomsPage(
+        store: store, mode: mode, onCreate: () {}, onOpen: (_) {}),
+    )));
+    await tester.pumpAndSettle();
+    final draft = find.byKey(const ValueKey('room-delete-draft'));
+    expect(find.byKey(const ValueKey('room-delete-funded')), findsNothing);
+    await tester.ensureVisible(draft);
+    await tester.tap(draft);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(persistence.deletes, 0);
+
+    await tester.tap(draft);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete draft'));
+    await tester.pumpAndSettle();
+    expect(find.text('This room has saved configuration or retained records.'), findsOneWidget);
+    expect(store.drafts.map((room) => room.id), ['draft', 'funded']);
+
+    persistence.configured = false;
+    await tester.tap(draft);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete draft'));
+    await tester.pumpAndSettle();
+    expect(draft, findsNothing);
+    expect(store.drafts.single.id, 'funded');
+  });
+
   testWidgets('room list rename keeps a funded Paper room and stable ID',
       (tester) async {
     tester.view.physicalSize = const Size(390, 844);

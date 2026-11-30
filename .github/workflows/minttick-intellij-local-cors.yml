@@ -106,7 +106,7 @@ jobs:
           policy={
               "AllowOrigins": ["https://www.minttick.com","https://minttick.com","http://localhost:5173"],
               "AllowHeaders": ["Authorization","Content-Type","Idempotency-Key","X-Correlation-Id"],
-              "AllowMethods": ["GET","POST","OPTIONS"],
+              "AllowMethods": ["GET","POST","DELETE","OPTIONS"],
               "MaxAge": 600,
           }
           p=Path(os.environ['RUNNER_TEMP'])/'minttick-local-cors.json'
