@@ -72,6 +72,7 @@ import 'features/trading_rooms/presentation/minttick_upstox_page.dart';
 import 'features/trading_rooms/presentation/minttick_broker_hub_page.dart';
 import 'features/trading_rooms/presentation/minttick_customer_broker_page.dart';
 import 'features/trading_rooms/data/customer_home_summary_repository.dart';
+import 'features/trading_rooms/data/customer_home_live_portfolio.dart';
 import 'features/trading_rooms/data/customer_home_activity_repository.dart';
 import 'features/trading_rooms/presentation/minttick_home_activity_page.dart';
 import 'features/trading_rooms/presentation/minttick_home_command_centre.dart';
@@ -683,6 +684,8 @@ class _TradingAppState extends State<TradingApp> {
       ? MintTickHomeCommandCentre(
           loadProfile: _loadCustomerProfile,
           summaryRepository: HttpCustomerHomeSummaryRepository(_api),
+          livePortfolioRepository: HttpCustomerHomeLivePortfolioRepository(HttpCustomerAngelOneRepository(_api), HttpCustomerUpstoxRepository(_api)),
+          marketRepository: HttpCustomerMarketRepository(_api),
           paperPortfolioRepository: HttpMindPaperPortfolioRepository(_api),
           mindHistoryRepository: HttpMindDecisionHistoryRepository(_api),
           mindProgressRepository: HttpMindProgressRepository(_api),

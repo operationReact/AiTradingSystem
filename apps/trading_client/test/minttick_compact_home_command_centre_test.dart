@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:trading_client/src/features/trading_rooms/data/customer_home_summary_repository.dart';
+import 'package:trading_client/src/features/trading_rooms/data/customer_home_live_portfolio.dart';
+import 'package:trading_client/src/features/trading_rooms/data/customer_portfolio_models.dart';
 import 'package:trading_client/src/features/trading_rooms/domain/trading_room_draft.dart';
 import 'package:trading_client/src/features/trading_rooms/domain/trading_workspace_mode.dart';
 import 'package:trading_client/src/features/trading_rooms/presentation/minttick_home_command_centre.dart';
@@ -14,6 +16,22 @@ class _SummaryRepo implements CustomerHomeSummaryRepository {
     requested.add(mode);
     if (fail) throw StateError('private authentication failure');
     return CustomerHomeSummary.decode(_summary(mode));
+  }
+}
+
+class _LivePortfolioRepo implements CustomerHomeLivePortfolioRepository {
+  int reads = 0;
+  @override
+  Future<HomeLivePortfolio> load() async {
+    reads++;
+    return const HomeLivePortfolio(
+      HomeBrokerSnapshot(true, [
+        PortfolioInstrument(broker: 'ANGEL_ONE', symbol: 'ABC', quantity: 2,
+          position: false, marketValue: 240, averagePrice: 100,
+          lastPrice: 120, previousClose: 110),
+      ], 50),
+      HomeBrokerSnapshot(false, null, null),
+    );
   }
 }
 
@@ -57,6 +75,26 @@ final _profile = {
 };
 
 void main() {
+  test('live holdings total and P&L require verified broker rows', () {
+    const angel = HomeBrokerSnapshot(true, [
+      PortfolioInstrument(broker: 'ANGEL_ONE', symbol: 'ABC', quantity: 2,
+        position: false, marketValue: 240, averagePrice: 100,
+        lastPrice: 120, previousClose: 110),
+    ], 50);
+    const disconnected = HomeBrokerSnapshot(false, null, null);
+    const unknown = HomeBrokerSnapshot(null, null, null);
+    const complete = HomeLivePortfolio(angel, disconnected);
+    expect(complete.value, 240);
+    expect(complete.pnl, 40);
+    expect(complete.dayMovement, 20);
+    expect(complete.cash, 50);
+    const partial = HomeLivePortfolio(angel, unknown);
+    expect(partial.value, 240);
+    expect(partial.complete, isFalse);
+    expect(partial.pnl, isNull);
+    expect(partial.cash, isNull);
+  });
+
   test('read model rejects unknown balances or order permission', () {
     final raw = _summary('PAPER');
     raw['liveExecutionEnabled'] = true;
@@ -139,6 +177,39 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('Live Home renders broker values even when the room summary fails', (tester) async {
+    final mode = TradingWorkspaceMode();
+    final drafts = TradingRoomDraftStore();
+    final summary = _SummaryRepo()..fail = true;
+    final live = _LivePortfolioRepo();
+    addTearDown(mode.dispose);
+    addTearDown(drafts.dispose);
+    await tester.pumpWidget(MaterialApp(
+      theme: buildTheme(Brightness.dark),
+      home: MintTickHomeCommandCentre(
+        loadProfile: () async => _profile, summaryRepository: summary,
+        livePortfolioRepository: live, drafts: drafts, mode: mode,
+        onOpenRoom: (_) {}, onCreateRoom: () {}, onRooms: () {},
+        onMarkets: () {}, onMind: () {}, onPortfolio: () {}, onActivity: () {},
+        onBroker: () {}, onAccount: () {}, onNotifications: () {},
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(live.reads, 0);
+    mode.select('LIVE');
+    await tester.pumpAndSettle();
+    expect(live.reads, 1);
+    expect(find.text('₹240.00'), findsOneWidget);
+    expect(find.text('+₹40.00'), findsOneWidget);
+    expect(find.text('+₹20.00'), findsOneWidget);
+    expect(find.text('₹50.00'), findsOneWidget);
+    expect(find.byKey(const ValueKey('home-summary-retry')), findsOneWidget);
+    mode.select('PAPER');
+    await tester.pumpAndSettle();
+    expect(find.text('₹240.00'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('failed secure read never invents a Home balance', (tester) async {
     final mode = TradingWorkspaceMode();
