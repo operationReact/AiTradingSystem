@@ -8,7 +8,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /** First source-backed progress receipt only. Never changes any existing human decision,
- * never accepts a ticket, and never reads owner-private run identifiers. */
+ * never accepts a ticket. Shared scans exclude private datasets; the internal
+ * owner adapter supplies only the configured owner's opaque source references. */
 @Service
 public class TradingDeliverySourceReceiptService {
     private final JdbcClient jdbc;
@@ -97,6 +98,17 @@ public class TradingDeliverySourceReceiptService {
     }
 
     private int first(String ticketId, Source source, String revision, String reason) {
+        return first(ticketId,source,revision,reason,null,"shared-source-v2");
+    }
+
+    /** Internal owner adapter only; caller holds the delivery write lock in its transaction. */
+    int ownerSource(String ticketId,UUID sourceId,Instant at,String observerRevision,
+            String producerRevision,String adapter,String reason) {
+        return first(ticketId,new Source(sourceId,at,"RUN:"+sourceId),observerRevision,reason,producerRevision,adapter);
+    }
+
+    private int first(String ticketId, Source source, String revision, String reason,
+            String sourceRevision,String adapter) {
         var ticket=progress.snapshot().tickets().stream().filter(t->ticketId.equals(t.id())).findFirst()
             .orElseThrow();
         // An explicit REOPENED receipt also takes priority over this worker.
@@ -105,9 +117,10 @@ public class TradingDeliverySourceReceiptService {
         var receipt=progress.record(ticketId,new TradingDeliveryProgressService.Request(key,0,ticket.definitionVersion(),
             "IN_PROGRESS","DATA",source.ref(),revision,reason));
         jdbc.sql("""
-            INSERT INTO trading_delivery_source_provenance(receipt_sequence,adapter_version,source_id,source_recorded_at)
-            VALUES(:receipt,'shared-source-v2',:source,:at)
+            INSERT INTO trading_delivery_source_provenance(receipt_sequence,adapter_version,source_id,source_recorded_at,source_revision)
+            VALUES(:receipt,:adapter,:source,:at,:revision)
             """).param("receipt",receipt.sequence()).param("source",source.id())
+            .param("adapter",adapter).param("revision",sourceRevision,java.sql.Types.VARCHAR)
             .param("at",java.sql.Timestamp.from(source.at())).update();
         return 1;
     }

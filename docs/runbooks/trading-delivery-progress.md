@@ -72,6 +72,8 @@ SH-04: connect existing ingestion, genuine backtest/certification, Mind runtime,
 
 ## Room inventory (RM-01 / RM-02)
 
+Configured-owner source reconciliation additionally reads actual PAPER Mind decision rows and cash-equity fill rows, scoped through matching room/user/mode/focus. A decision never counts as a fill. Original producer revision, when recorded by the producer, is retained separately in V152. Opaque source UUIDs and clocks are copied; prices, balances, broker credentials and source content are not. Rights-valid, fingerprinted Gemini response records can record analysis activity; active hosting attestations can record a broker-readiness prerequisite. Neither establishes independent strategy certification or LIVE readiness. Existing human receipts always win. Missing qualifying records leave tickets unchanged. These adapters do not invoke providers or orders.
+
 V64 and V94 permit 3 scopes × 4 focus values × 2 modes = 24 persisted combinations. Current Flutter room creation exposes five explicit products in each mode: Equity intraday, swing and long-term; F&O intraday and positional. Classification for inventory only:
 
 | Scope | Intraday | Swing | Long-term | Help me choose |
