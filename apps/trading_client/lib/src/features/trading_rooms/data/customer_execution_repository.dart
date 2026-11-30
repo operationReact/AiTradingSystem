@@ -12,6 +12,9 @@ class CustomerExecutionReadiness {
     required this.virtualCashReady,
     required this.executionEnabled,
     required this.blockers,
+    this.globalAutomatedPaper,
+    this.globalTradingMode,
+    this.globalOrderExecutionMode,
   });
 
   final String roomId;
@@ -22,6 +25,8 @@ class CustomerExecutionReadiness {
   final bool virtualCashReady;
   final bool executionEnabled;
   final List<String> blockers;
+  final bool? globalAutomatedPaper;
+  final String? globalTradingMode, globalOrderExecutionMode;
 
   factory CustomerExecutionReadiness.decode(Object? raw) {
     if (raw is! Map<String, dynamic> ||
@@ -38,7 +43,11 @@ class CustomerExecutionReadiness {
     if (blockers.any((element) => element is! String)) {
       throw const FormatException('Invalid execution blockers');
     }
+    final global = raw['globalAutomation'];
     return CustomerExecutionReadiness(
+      globalAutomatedPaper: global is Map && global['automatedPaper'] is bool ? global['automatedPaper'] as bool : null,
+      globalTradingMode: global is Map && global['tradingMode'] is String ? global['tradingMode'] as String : null,
+      globalOrderExecutionMode: global is Map && global['orderExecutionMode'] is String ? global['orderExecutionMode'] as String : null,
       roomId: raw['roomId'] as String,
       mode: raw['mode'] as String,
       roomStatus: raw['roomStatus'] as String,
