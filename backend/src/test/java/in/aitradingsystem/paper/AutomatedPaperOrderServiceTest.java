@@ -32,7 +32,7 @@ class AutomatedPaperOrderServiceTest {
         AuditService audit = mock(AuditService.class);
         when(authority.current()).thenReturn(new TradingExecutionAuthority.Snapshot("PAPER", OrderExecutionMode.MANUAL));
 
-        var service = new AutomatedPaperOrderService(authority, signals, orders, audit, 1, 20);
+        var service = new AutomatedPaperOrderService(authority, signals, orders, audit, allowingGuard(), 1, 20);
         var result = service.runOnce();
 
         assertFalse(result.automationEnabled());
@@ -49,7 +49,7 @@ class AutomatedPaperOrderServiceTest {
         AuditService audit = mock(AuditService.class);
         when(authority.current()).thenReturn(new TradingExecutionAuthority.Snapshot("LIVE", OrderExecutionMode.AUTOMATED));
 
-        var service = new AutomatedPaperOrderService(authority, signals, orders, audit, 1, 20);
+        var service = new AutomatedPaperOrderService(authority, signals, orders, audit, allowingGuard(), 1, 20);
         var result = service.runOnce();
 
         assertFalse(result.automationEnabled());
@@ -58,7 +58,7 @@ class AutomatedPaperOrderServiceTest {
     }
 
     @Test
-    void automatedPaperSubmitsEligibleBuyCandidateThroughPaperOrderService() {
+    void certifiedStrategyCandidateIsSubmittedThroughPaperOrderService() {
         TradingExecutionAuthority authority = mock(TradingExecutionAuthority.class);
         StrategySignalRepository signals = mock(StrategySignalRepository.class);
         PaperOrderService orders = mock(PaperOrderService.class);
@@ -69,7 +69,7 @@ class AutomatedPaperOrderServiceTest {
         when(orders.placeOrder(any(OrderCommand.class), eq("auto-paper-signal:" + signal.id())))
             .thenReturn(new PaperViews.OrderResult(null, null, null, false));
 
-        var service = new AutomatedPaperOrderService(authority, signals, orders, audit, 2, 20);
+        var service = new AutomatedPaperOrderService(authority, signals, orders, audit, allowingGuard(), 2, 20);
         var result = service.runOnce();
 
         assertTrue(result.automationEnabled());
@@ -83,6 +83,36 @@ class AutomatedPaperOrderServiceTest {
     }
 
     @Test
+    void uncertifiedStrategyCandidateIsBlockedAndAuditedBeforeAnyOrder() {
+        TradingExecutionAuthority authority = mock(TradingExecutionAuthority.class);
+        StrategySignalRepository signals = mock(StrategySignalRepository.class);
+        PaperOrderService orders = mock(PaperOrderService.class);
+        AuditService audit = mock(AuditService.class);
+        when(authority.current()).thenReturn(new TradingExecutionAuthority.Snapshot("PAPER", OrderExecutionMode.AUTOMATED));
+        StrategySignal signal = signal("22222222-2222-2222-2222-222222222222", "BUY");
+        when(signals.recent(20)).thenReturn(List.of(signal));
+        var guard = org.mockito.Mockito.mock(in.aitradingsystem.certification.ExecutionEligibilityGuard.class);
+        when(guard.check(any(), any())).thenReturn(new in.aitradingsystem.certification.ExecutionEligibilityRules.Decision(
+            false, "NOT_CERTIFIED", false));
+
+        var service = new AutomatedPaperOrderService(authority, signals, orders, audit, guard, 1, 20);
+        var result = service.runOnce();
+
+        assertEquals(0, result.eligibleSignals());
+        assertEquals(0, result.submitted());
+        verify(orders, never()).placeOrder(any(OrderCommand.class), any());
+        verify(audit).record(eq("AUTOMATED_PAPER_SIGNAL_BLOCKED_BY_ELIGIBILITY"), eq("STRATEGY_SIGNAL"),
+            eq(signal.id()), any());
+    }
+
+    private static in.aitradingsystem.certification.ExecutionEligibilityGuard allowingGuard() {
+        var guard = org.mockito.Mockito.mock(in.aitradingsystem.certification.ExecutionEligibilityGuard.class);
+        when(guard.check(any(), any())).thenReturn(new in.aitradingsystem.certification.ExecutionEligibilityRules.Decision(
+            true, "CERTIFIED_PAPER_EXECUTION", false));
+        return guard;
+    }
+
+    @Test
     void watchCandidateIsIgnoredEvenInAutomatedMode() {
         TradingExecutionAuthority authority = mock(TradingExecutionAuthority.class);
         StrategySignalRepository signals = mock(StrategySignalRepository.class);
@@ -91,7 +121,7 @@ class AutomatedPaperOrderServiceTest {
         when(authority.current()).thenReturn(new TradingExecutionAuthority.Snapshot("PAPER", OrderExecutionMode.AUTOMATED));
         when(signals.recent(20)).thenReturn(List.of(signal("22222222-2222-2222-2222-222222222222", "WATCH")));
 
-        var service = new AutomatedPaperOrderService(authority, signals, orders, audit, 1, 20);
+        var service = new AutomatedPaperOrderService(authority, signals, orders, audit, allowingGuard(), 1, 20);
         var result = service.runOnce();
 
         assertEquals(0, result.eligibleSignals());

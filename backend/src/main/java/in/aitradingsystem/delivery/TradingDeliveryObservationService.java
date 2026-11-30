@@ -185,7 +185,7 @@ public class TradingDeliveryObservationService {
             add(metrics,"P02-06","ELIGIBILITY_REGISTRY_ROWS","INTRADAY_ELIGIBILITY_REGISTRY",now,registryRows);
             var byStatus=new java.util.HashMap<String,Long>();
             eligibility.forEach(e->byStatus.put(e.getKey(),e.getValue()));
-            for(String status:List.of("NOT_EVALUATED","EVALUATING","PASS","FAIL","BLOCKED","EXPIRED"))
+            for(String status:List.of("NOT_CERTIFIED","POLICY_PENDING","DATA_BLOCKED","EVIDENCE_INSUFFICIENT","CERTIFIED","REJECTED","EXPIRED","RECERTIFICATION_REQUIRED"))
                 add(metrics,"P02-06","REGISTRY_REPORTED_"+status,"INTRADAY_ELIGIBILITY_REGISTRY",now,
                     byStatus.getOrDefault(status,0L));
         }

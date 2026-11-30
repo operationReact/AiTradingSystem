@@ -23,6 +23,7 @@ public class AutomatedPaperOrderService {
     private final StrategySignalRepository signals;
     private final PaperOrderService orders;
     private final AuditService audit;
+    private final in.aitradingsystem.certification.ExecutionEligibilityGuard guard;
     private final int defaultQuantity;
     private final int scanLimit;
 
@@ -31,6 +32,7 @@ public class AutomatedPaperOrderService {
             StrategySignalRepository signals,
             PaperOrderService orders,
             AuditService audit,
+            in.aitradingsystem.certification.ExecutionEligibilityGuard guard,
             @Value("${app.paper.automation.default-quantity:1}") int defaultQuantity,
             @Value("${app.paper.automation.scan-limit:20}") int scanLimit) {
         if (defaultQuantity < 1) throw new IllegalArgumentException("defaultQuantity must be positive");
@@ -39,6 +41,7 @@ public class AutomatedPaperOrderService {
         this.signals = signals;
         this.orders = orders;
         this.audit = audit;
+        this.guard = java.util.Objects.requireNonNull(guard, "guard");
         this.defaultQuantity = defaultQuantity;
         this.scanLimit = scanLimit;
     }
@@ -54,6 +57,17 @@ public class AutomatedPaperOrderService {
         int failed = 0;
         for (StrategySignal signal : signals.recent(scanLimit)) {
             if (!eligible(signal)) continue;
+            // Execution-boundary gate: the registry decides whether an unattended PAPER order is
+            // permitted. A denial never reaches the order service and is audited with its reason.
+            var gate = guard.check(in.aitradingsystem.certification.ExecutionContext.AUTOMATED_PAPER,
+                    signal.strategy());
+            if (!gate.allowed()) {
+                audit.record("AUTOMATED_PAPER_SIGNAL_BLOCKED_BY_ELIGIBILITY", "STRATEGY_SIGNAL", signal.id(), Map.of(
+                    "symbol", signal.symbol(),
+                    "strategy", String.valueOf(signal.strategy()),
+                    "reason", gate.reason()));
+                continue;
+            }
             eligible++;
             try {
                 OrderCommand command = new OrderCommand(
