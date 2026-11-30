@@ -148,11 +148,23 @@ public class CertificationJobService {
         boolean backtestRan = false;
         String backtestCode = null;
         UUID backtestRunId = null;
+        String backtestVersion = null;
         try {
             var detail = backtests.run(new PaperBacktestRequest(instrumentId, hci, from, through,
                     CAPITAL, strategyCode, dataset));
-            backtestRan = true;
             backtestRunId = detail.run().id();
+            var evidence=backtests.evidence(backtestRunId).orElseThrow(()->
+                new BacktestException("BACKTEST_EVIDENCE_MISSING","Persisted evaluation evidence is missing"));
+            String expectedSource=in.aitradingsystem.backtest.OwnerPrivateCandleDataset.isOwnerDataset(dataset)
+                ?in.aitradingsystem.backtest.OwnerPrivateCandleDataset.SOURCE_OWNER_PRIVATE:"MARKET_CANDLE";
+            if(!strategyCode.equals(evidence.strategyCode()) || !expectedSource.equals(evidence.dataSource())
+                    || !hci.name().equals(evidence.interval()) || !from.equals(evidence.fromDate())
+                    || !through.equals(evidence.toDate()) || detail.run().instrumentId()!=instrumentId
+                    || detail.run().candlesEvaluated()<=0 || evidence.strategyVersion()==null
+                    || evidence.strategyVersion().isBlank() || !evidence.strategyVersion().equals(detail.run().strategyVersion()))
+                throw new BacktestException("BACKTEST_EVIDENCE_MISMATCH","Persisted evaluation identity does not match");
+            backtestVersion=evidence.strategyVersion();
+            backtestRan = true;
         } catch (BacktestException e) {
             backtestCode = e.code();
         } catch (RuntimeException e) {
@@ -162,9 +174,19 @@ public class CertificationJobService {
         int sessions = backtestRan ? eligibleSessions(instrumentId, hci, from, through) : 0;
         boolean oosRan = false;
         String oosCode = null;
+        UUID walkforwardRunId = null;
         if (backtestRan && sessions >= PaperBacktestService.CERTIFICATION_MIN_SESSIONS) {
             try {
-                walkForward.run(new WalkForwardRequest(instrumentId, hci, from, through, 40, 10, 10, CAPITAL));
+                var detail=walkForward.runForCertification(
+                    new WalkForwardRequest(instrumentId,hci,from,through,40,10,10,CAPITAL),
+                    strategyCode,dataset,backtestVersion);
+                var run=detail.run();
+                if(!"SUCCEEDED".equals(run.status()) || run.completedAt()==null || detail.folds().isEmpty()
+                        || !strategyCode.equals(run.strategyCode()) || !backtestVersion.equals(run.strategyVersion())
+                        || run.instrumentId()!=instrumentId || !hci.name().equals(run.interval())
+                        || !from.equals(run.fromDate()) || !through.equals(run.toDate()))
+                    throw new BacktestException("OOS_EVIDENCE_MISMATCH","Walk-forward result is incomplete or mismatched");
+                walkforwardRunId=run.id();
                 oosRan = true;
             } catch (BacktestException e) {
                 oosCode = e.code();
@@ -181,20 +203,24 @@ public class CertificationJobService {
         jdbc.sql("""
                 UPDATE intraday_certification_job_item SET status=:st,evaluation_status=:ev,
                    backtest_result=:bt,oos_result=:oos,certification_status=:cs,eligible_sessions=:sess,
-                   failure_code=:fc,backtest_run_id=:brid,updated_at=clock_timestamp()
+                   failure_code=:fc,backtest_run_id=:brid,walkforward_run_id=:wfid,updated_at=clock_timestamp()
                  WHERE job_id=:j AND strategy_id=:s
                 """).param("st", itemStatus).param("ev", outcome.evaluationStatus())
             .param("bt", outcome.backtestResult()).param("oos", outcome.oosResult())
             .param("cs", outcome.certificationStatus()).param("sess", sessions)
             .param("fc", outcome.failureCode()).param("brid", backtestRunId, java.sql.Types.OTHER)
+            .param("wfid",walkforwardRunId,java.sql.Types.OTHER)
             .param("j", jobId).param("s", strategyId).update();
 
         try {
             // Records the EVALUATION outcome only. Never certifies and never sets readiness.
+            var refs=new java.util.ArrayList<String>();
+            if(backtestRan) refs.add("backtest:"+backtestRunId);
+            if(oosRan) refs.add("walkforward:"+walkforwardRunId);
             eligibility.recordEvaluationOutcome(strategyId, outcome.evaluationStatus(),
                 outcome.certificationStatus(), outcome.backtestResult(), outcome.oosResult(),
                 policyVersion, outcome.failureCode() == null ? "" : outcome.failureCode(),
-                backtestRunId == null ? List.of() : List.of("backtest:" + backtestRunId));
+                refs);
         } catch (RuntimeException e) {
             // The refusal is recorded with its specific reason (never silently dropped, never a generic
             // label): a missing registry row, or an attempt to overwrite an approved CERTIFIED decision.
