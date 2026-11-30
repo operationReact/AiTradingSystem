@@ -39,15 +39,27 @@ Other observations:
 | Requested vs complete symbol/session/interval, checkpoint, failures and cooldowns; partial vs eligible; real counters | **Not implemented.** The observation surface shows only aggregate window counts by status (RUNNING/SUCCEEDED/INCOMPLETE/FAILED) and total candle rows per interval. It has no per-symbol or per-session breakdown, no requested-versus-complete comparison, no cooldown display, no failure reason, and no partial-versus-eligible split. | GAP |
 | Other UI | The only history UI, `historical_data_monitor_page.dart`, reads a host-exported JSON snapshot (`/run/minttick-owner-history/progress.json`) of daily 21-year metadata. It is not PostgreSQL-backed and not intraday coverage, so it is not P01-05 evidence. | NOT P01-05 |
 
-**Defect found and fixed in this pass (see §5):** the owner-only intraday archive API (`GET /api/customer/owner-history/v1/intraday-candles`) read at most 500 rows (`LIMIT 500`) but reported `totalItems = rows.size()` and `hasNext = false`. A five-minute request spanning more than about six sessions therefore returned the earliest 500 bars as if they were the whole range. The Flutter client parses `hasNext` but never acts on it, so the chart presented truncated data as complete. That contradicts the ticket's "API/UI counts reconcile" criterion.
+**Defect found and fixed in this pass (see §5):** the owner-only intraday archive API (`GET /api/customer/owner-history/v1/intraday-candles`) read at most 500 rows (`LIMIT 500`) but reported `totalItems = rows.size()` and `hasNext = false`. A five-minute request spanning more than about six sessions therefore returned the earliest 500 bars as if they were the whole range. The Flutter client parses `hasNext` but never acted on it, so the chart presented truncated data as complete. That contradicts the ticket's "API/UI counts reconcile" criterion.
 
 ## 5. Change in this pass
 
-`backend/.../OwnerPrivateIntradayRepository.java` and `OwnerPrivateIntradayController.java`:
-- The archive read now fetches up to 501 rows. The controller returns `400 Requested range has more than 500 archived candles; narrow the date range` instead of a silently truncated page. Exactly 500 rows still returns a complete page with `totalItems=500` and `hasNext=false`.
-- `OwnerPrivateIntradayControllerTest`: two tests added (exact-500 accepted with exact counts; 501 fails closed). All 22 relevant unit tests pass locally.
-- Not run locally: the SQL change (`LIMIT ?`) executes only against PostgreSQL. `OwnerPrivateIntradayHistoryIT` covers the repository under Testcontainers in CI, and Docker was not available here. The change is unverified until that CI job passes on the PR.
-- Flutter is unchanged. The chart does not handle the new 400 response beyond its existing `catch` (it shows no owner-archive data). A narrowed-range request or pagination is a separate Flutter task that cannot be built here.
+The fix is proper cursor pagination, not a size cap.
+
+`OwnerPrivateIntradayRepository.java`:
+- `candles(...)` now takes an exclusive `after` cursor and a page size and returns a `CandleSlice(items, hasNext)`. `candle_time` is unique per owner/token/interval series (primary key), so it is a stable, deterministic cursor with no gaps or duplicates across pages. The read uses `LIMIT pageSize+1` to detect a further page without a trailing empty fetch.
+- `countCandles(...)` returns the true row count in the range, the denominator for `totalItems`.
+
+`OwnerPrivateIntradayController.java`:
+- `/intraday-candles` accepts an optional `cursor` (ISO-8601 instant, validated to lie within the range) and returns an accurate `totalItems` and `hasNext`. The interim `400` overflow response is removed; a range larger than one page is now fully retrievable through successive cursors.
+
+Flutter `customer_market_repository.dart`:
+- The owner-archive fetch now loops pages, forwarding `cursor` = the last candle's `candleTime`, merging into one ascending, de-duplicated series. Bounded to 12 pages (≤6000 rows) to cap requests and memory; if the archive is larger, the merged page keeps `hasNext: true` so the view is marked capped, not complete.
+
+Tests:
+- `OwnerPrivateIntradayControllerTest`: 7 tests (first-page total+hasNext, exact-page-size last page, cursor forwarded as exclusive bound, malformed/out-of-range cursor rejected, plus the existing auth/validation cases). All relevant unit tests pass locally (controller 7, collector 6, plan 4, calendar 7).
+- `OwnerPrivateIntradayHistoryIT`: added `cursorPaginationReturnsEveryCandleOnceAcrossBoundaries`, validating 499/500/501/1050 rows — exact `countCandles`, every candle once, strict ascending order, and `ceil(total/500)` pages.
+- `owner_stock_candle_fallback_test.dart`: added a three-page pagination test asserting the cursor advances and all pages merge.
+- Not run locally: the repository SQL runs only against PostgreSQL (Docker unavailable here), and Flutter has no local SDK. `OwnerPrivateIntradayHistoryIT` (Testcontainers) and the Flutter CI workflow must pass on the PR. Unverified until that CI is green.
 
 ## 6. Remaining work for P01-03 / P01-05 (not done here)
 

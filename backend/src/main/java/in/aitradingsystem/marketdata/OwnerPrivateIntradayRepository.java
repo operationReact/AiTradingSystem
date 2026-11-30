@@ -155,22 +155,40 @@ public class OwnerPrivateIntradayRepository {
     }
 
     /**
-     * Returns at most {@link #MAX_READ_ROWS} rows ascending by time. The read fetches one extra row so
-     * callers can detect an overflowing range and fail closed rather than present a truncated archive
-     * as complete.
+     * Cursor-paginated ascending read. {@code candle_time} is unique within one owner/token/interval
+     * series (enforced by the primary key), so it is a stable, deterministic cursor: no gaps and no
+     * duplicates across pages. A range larger than one page is served through successive cursors rather
+     * than silently truncated.
      */
     public static final int MAX_RESPONSE_ROWS = 500;
-    static final int MAX_READ_ROWS = MAX_RESPONSE_ROWS + 1;
 
-    public List<CustomerMarketCandleController.CustomerCandle> candles(
-            String owner, String token, String interval, Instant from, Instant until) {
+    /** One page of archived candles plus whether a further page exists beyond it. */
+    public record CandleSlice(List<CustomerMarketCandleController.CustomerCandle> items, boolean hasNext) {}
+
+    /**
+     * @param after exclusive lower bound cursor (the {@code candleTime} of the last row already seen),
+     *              or {@code null} for the first page. Must lie within {@code [from, until)} when present.
+     * @param pageSize 1..{@link #MAX_RESPONSE_ROWS}.
+     */
+    public CandleSlice candles(String owner, String token, String interval,
+            Instant from, Instant until, Instant after, int pageSize) {
         check(owner,token,interval);
-        return jdbc.query("""
+        if (pageSize < 1 || pageSize > MAX_RESPONSE_ROWS) {
+            throw new IllegalArgumentException("Invalid archive page size");
+        }
+        if (after != null && (after.isBefore(from) || !after.isBefore(until))) {
+            throw new IllegalArgumentException("Archive cursor is outside the requested range");
+        }
+        Instant lowerInclusive = after == null ? from : null;
+        Instant lowerExclusive = after;
+        var rows = jdbc.query("""
                 SELECT candle_time,open_price,high_price,low_price,close_price,
                        volume,fetched_at
                   FROM owner_private_intraday_candle
                  WHERE owner_subject=? AND exchange='NSE' AND symbol_token=?
-                   AND interval=? AND candle_time>=? AND candle_time<?
+                   AND interval=? AND candle_time<?
+                   AND (?::timestamptz IS NULL OR candle_time>=?)
+                   AND (?::timestamptz IS NULL OR candle_time>?)
                  ORDER BY candle_time ASC LIMIT ?
                 """, (rs,i)-> new CustomerMarketCandleController.CustomerCandle(
                     rs.getObject("candle_time",OffsetDateTime.class).toInstant(),
@@ -178,11 +196,31 @@ public class OwnerPrivateIntradayRepository {
                     rs.getBigDecimal("low_price"),rs.getBigDecimal("close_price"),
                     rs.getLong("volume"),"ANGEL_ONE_OWNER_PRIVATE",
                     rs.getObject("fetched_at",OffsetDateTime.class).toInstant()),
-                owner,token,interval,utc(from),utc(until),MAX_READ_ROWS);
+                owner,token,interval,utc(until),
+                tsOrNull(lowerInclusive),tsOrNull(lowerInclusive),
+                tsOrNull(lowerExclusive),tsOrNull(lowerExclusive),
+                pageSize + 1);
+        boolean hasNext = rows.size() > pageSize;
+        return new CandleSlice(hasNext ? rows.subList(0, pageSize) : rows, hasNext);
+    }
+
+    /** Total archived candle count in {@code [from, until)}; the denominator for pagination. */
+    public long countCandles(String owner, String token, String interval, Instant from, Instant until) {
+        check(owner,token,interval);
+        Long count = jdbc.queryForObject("""
+                SELECT count(*) FROM owner_private_intraday_candle
+                 WHERE owner_subject=? AND exchange='NSE' AND symbol_token=?
+                   AND interval=? AND candle_time>=? AND candle_time<?
+                """, Long.class, owner,token,interval,utc(from),utc(until));
+        return count == null ? 0L : count;
     }
 
     private static OffsetDateTime utc(Instant instant) {
         return OffsetDateTime.ofInstant(instant,ZoneOffset.UTC);
+    }
+
+    private static OffsetDateTime tsOrNull(Instant instant) {
+        return instant == null ? null : OffsetDateTime.ofInstant(instant,ZoneOffset.UTC);
     }
 
     private static void check(String owner, String token, String interval) {

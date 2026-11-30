@@ -4,6 +4,7 @@ import in.aitradingsystem.instrument.Instrument;
 import in.aitradingsystem.instrument.InstrumentMasterException;
 import in.aitradingsystem.instrument.InstrumentMasterService;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import org.springframework.beans.factory.annotation.Value;
@@ -36,12 +37,19 @@ public final class OwnerPrivateIntradayController {
         this.archive=archive;
     }
 
+    /**
+     * One cursor-paginated page of the owner-private archive. The optional {@code cursor} is the ISO-8601
+     * instant of the last candle the caller already holds; the response returns the next page strictly
+     * after it. {@code totalItems} is the true row count in the whole range, {@code hasNext} signals a
+     * further page. A large range is fully retrievable through successive cursors without truncation.
+     */
     @GetMapping("/intraday-candles")
     public ResponseEntity<CustomerMarketCandleController.CustomerCandlePage> candles(
             Authentication authentication,@RequestParam long instrumentId,
             @RequestParam String interval,
             @RequestParam @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate fromDate,
-            @RequestParam @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate toDate) {
+            @RequestParam @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate toDate,
+            @RequestParam(required=false) String cursor) {
         if (ownerSubject.isBlank() || !(authentication instanceof JwtAuthenticationToken jwt)
                 || !ownerSubject.equals(jwt.getToken().getSubject())
                 || jwt.getAuthorities().stream().noneMatch(a->"ROLE_CUSTOMER".equals(a.getAuthority()))) {
@@ -53,6 +61,21 @@ public final class OwnerPrivateIntradayController {
                     toDate.plusDays(1).atStartOfDay(IST)).toDays()>65
                 || toDate.isAfter(LocalDate.now(IST))) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid intraday request");
+        }
+        Instant from=fromDate.atStartOfDay(IST).toInstant();
+        Instant until=toDate.plusDays(1).atStartOfDay(IST).toInstant();
+        final Instant after;
+        if (cursor==null||cursor.isBlank()) {
+            after=null;
+        } else {
+            try {
+                after=Instant.parse(cursor);
+            } catch (RuntimeException invalid) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid archive cursor");
+            }
+            if (after.isBefore(from)||!after.isBefore(until)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Archive cursor outside range");
+            }
         }
         final Instrument instrument;
         try {
@@ -67,16 +90,12 @@ public final class OwnerPrivateIntradayController {
                 || token==null||!token.matches("[0-9]{1,12}")) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND,"No owner intraday data");
         }
-        var rows=archive.candles(ownerSubject,token,interval,
-            fromDate.atStartOfDay(IST).toInstant(),
-            toDate.plusDays(1).atStartOfDay(IST).toInstant());
-        // Fail closed: a truncated archive must never be presented as a complete range.
-        if (rows.size()>OwnerPrivateIntradayRepository.MAX_RESPONSE_ROWS) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                "Requested range has more than 500 archived candles; narrow the date range");
-        }
+        var slice=archive.candles(ownerSubject,token,interval,from,until,after,
+            OwnerPrivateIntradayRepository.MAX_RESPONSE_ROWS);
+        long totalItems=archive.countCandles(ownerSubject,token,interval,from,until);
         var page=new CustomerMarketCandleController.CustomerCandlePage(
-            instrumentId,interval,rows,0,500,rows.size(),false);
+            instrumentId,interval,slice.items(),0,
+            OwnerPrivateIntradayRepository.MAX_RESPONSE_ROWS,totalItems,slice.hasNext());
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(page);
     }
 }
