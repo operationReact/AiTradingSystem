@@ -11,10 +11,15 @@ import org.springframework.stereotype.Component;
 public class TradingDeliverySourceReceiptWorker {
     private static final Logger LOG=LoggerFactory.getLogger(TradingDeliverySourceReceiptWorker.class);
     private final TradingDeliverySourceReceiptService sources;
+    private final TradingDeliveryOwnerSourceReceiptService ownerSources;
     private final String revision;
+    private final String ownerSubject;
     public TradingDeliverySourceReceiptWorker(TradingDeliverySourceReceiptService sources,
-            @Value("${APP_BUILD_REVISION:}") String revision) {
+            TradingDeliveryOwnerSourceReceiptService ownerSources,
+            @Value("${APP_BUILD_REVISION:}") String revision,
+            @Value("${MINTTICK_ANGEL_ONE_OWNER_SUB:}") String ownerSubject) {
         this.sources=sources;
+        this.ownerSources=ownerSources;this.ownerSubject=ownerSubject;
         this.revision=revision;
     }
 
@@ -23,5 +28,7 @@ public class TradingDeliverySourceReceiptWorker {
         if(!revision.matches("[0-9a-f]{40}")) return;
         try { sources.capture(revision); }
         catch(RuntimeException unavailable) { LOG.warn("Delivery source receipt capture unavailable"); }
+        try { ownerSources.capture(revision,ownerSubject); }
+        catch(RuntimeException unavailable) { LOG.warn("Delivery owner source receipt capture unavailable"); }
     }
 }
