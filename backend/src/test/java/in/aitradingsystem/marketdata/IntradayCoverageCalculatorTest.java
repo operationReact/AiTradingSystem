@@ -54,6 +54,23 @@ class IntradayCoverageCalculatorTest {
                 .satisfies(s -> assertThat(s.date()).isEqualTo(D1));
     }
 
+    @Test void exactSlotQualityExcludesZeroVolumeAndUnexpectedTimestamps() {
+        var clean = new IntradayCoverageCalculator.SlotQuality(0, 0, 0).add(true, true);
+        var invalid = clean.add(true, false).add(false, true);
+        var cov = IntradayCoverageCalculator.qualifiedCoverage("FIVE_MINUTE",
+                Map.of(D1, 2), Map.of(D1, invalid));
+        var session = cov.sessions().getFirst();
+        assertThat(session.present()).isEqualTo(1);
+        assertThat(session.missing()).isEqualTo(1);
+        assertThat(session.zeroVolume()).isEqualTo(1);
+        assertThat(session.offCalendar()).isEqualTo(1);
+        assertThat(session.anomalous()).isTrue();
+        assertThat(session.eligible()).isFalse();
+        var complete = IntradayCoverageCalculator.qualifiedCoverage("FIVE_MINUTE",
+                Map.of(D1, 2), Map.of(D1, clean.add(true, true)));
+        assertThat(complete.eligibleSessions()).isEqualTo(1);
+    }
+
     @Test void snapshotIdIsDeterministicAndSensitiveToAnyChange() {
         var cov = IntradayCoverageCalculator.coverage("FIVE_MINUTE", Map.of(D1, 75), Map.of(D1, 75));
         var keyA = new IntradayCoverageCalculator.InstrumentIntervalKey("2885", "FIVE_MINUTE", cov);
