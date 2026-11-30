@@ -3,6 +3,9 @@ package in.aitradingsystem.provider.upstox;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.Map;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
@@ -254,6 +257,34 @@ public class UpstoxApiClient {
         return get(token, path, true);
     }
 
+    /** One instrument for the official margin-requirement contract (POST /v2/charges/margin). */
+    public record MarginInstrument(String instrumentKey, int quantity, String product,
+                                   String transactionType, BigDecimal price) {}
+
+    /** Official required-margin calculation for one order (product I = intraday). */
+    public JsonNode orderMargin(String token, MarginInstrument instrument) {
+        return post(token, "/v2/charges/margin", Map.of("instruments", List.of(Map.of(
+            "instrument_key", instrument.instrumentKey(),
+            "quantity", instrument.quantity(),
+            "product", instrument.product(),
+            "transaction_type", instrument.transactionType(),
+            "price", instrument.price()))));
+    }
+
+    /** Official brokerage and tax estimate for one order (GET /v2/charges/brokerage). */
+    public JsonNode brokerageCharges(String token, String instrumentToken, int quantity, String product,
+                                     String transactionType, BigDecimal price) {
+        java.net.URI uri = org.springframework.web.util.UriComponentsBuilder
+            .fromUriString("https://api.upstox.com/v2/charges/brokerage")
+            .queryParam("instrument_token", instrumentToken)
+            .queryParam("quantity", quantity)
+            .queryParam("product", product)
+            .queryParam("transaction_type", transactionType)
+            .queryParam("price", price.toPlainString())
+            .encode().build().toUri();
+        return get(token, uri, false);
+    }
+
     private JsonNode get(String token, String fixedPath) {
         return get(token, fixedPath, false);
     }
@@ -263,39 +294,16 @@ public class UpstoxApiClient {
     }
 
     private JsonNode get(String token, java.net.URI fixedUri, boolean bounded) {
-        if (token == null || token.isBlank()) {
-            throw new UpstoxProviderException("UPSTOX_NOT_CONNECTED");
-        }
+        requireToken(token);
         try {
             String payload = (bounded ? tokenHttp : http).get()
                 .uri(fixedUri)
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                 .accept(MediaType.APPLICATION_JSON)
                 .retrieve().body(String.class);
-            if (payload == null || payload.length() > 256 * 1024) {
-                throw new UpstoxProviderException("UPSTOX_INVALID_RESPONSE");
-            }
-            JsonNode result = JSON.readTree(payload);
-            if (result == null || !"success".equals(result.path("status").asText())
-                    || result.get("data") == null) {
-                throw new UpstoxProviderException("UPSTOX_INVALID_RESPONSE");
-            }
-            return result.get("data");
+            return dataOf(payload);
         } catch (RestClientResponseException ex) {
-            // Upstox explicitly closes the funds endpoint 00:00–05:30 IST
-            // with HTTP 423. Do not misclassify the closed funds service as
-            // empty holdings, zero cash, or an expired customer connection.
-            if ("/v2/user/get-funds-and-margin".equals(fixedUri.getPath())
-                    && ex.getStatusCode().value() == 423) {
-                throw new UpstoxProviderException("UPSTOX_FUNDS_MAINTENANCE");
-            }
-            // Do not log provider responses. Token errors invalidate the session upstream.
-            if (ex.getStatusCode().value() == 401) {
-                throw new UpstoxProviderException("UPSTOX_SESSION_EXPIRED");
-            }
-            // 403 may also mean an endpoint is unavailable to this app
-            // (e.g. static-IP management), not an invalid OAuth session.
-            throw new UpstoxProviderException("UPSTOX_READ_UNAVAILABLE");
+            throw mapHttpFailure(ex, fixedUri);
         } catch (UpstoxProviderException ex) {
             throw ex;
         } catch (JsonProcessingException ex) {
@@ -303,6 +311,68 @@ public class UpstoxApiClient {
         } catch (RuntimeException ex) {
             throw new UpstoxProviderException("UPSTOX_READ_UNAVAILABLE");
         }
+    }
+
+    private JsonNode post(String token, String fixedPath, Object jsonBody) {
+        requireToken(token);
+        java.net.URI fixedUri = java.net.URI.create("https://api.upstox.com" + fixedPath);
+        try {
+            String body = JSON.writeValueAsString(jsonBody);
+            String payload = http.post()
+                .uri(fixedUri)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .accept(MediaType.APPLICATION_JSON)
+                .body(body)
+                .retrieve().body(String.class);
+            return dataOf(payload);
+        } catch (RestClientResponseException ex) {
+            throw mapHttpFailure(ex, fixedUri);
+        } catch (UpstoxProviderException ex) {
+            throw ex;
+        } catch (JsonProcessingException ex) {
+            throw new UpstoxProviderException("UPSTOX_INVALID_RESPONSE");
+        } catch (RuntimeException ex) {
+            throw new UpstoxProviderException("UPSTOX_READ_UNAVAILABLE");
+        }
+    }
+
+    private static void requireToken(String token) {
+        if (token == null || token.isBlank()) {
+            throw new UpstoxProviderException("UPSTOX_NOT_CONNECTED");
+        }
+    }
+
+    private static JsonNode dataOf(String payload) throws JsonProcessingException {
+        if (payload == null || payload.length() > 256 * 1024) {
+            throw new UpstoxProviderException("UPSTOX_INVALID_RESPONSE");
+        }
+        JsonNode result = JSON.readTree(payload);
+        if (result == null || !"success".equals(result.path("status").asText())
+                || result.get("data") == null) {
+            throw new UpstoxProviderException("UPSTOX_INVALID_RESPONSE");
+        }
+        return result.get("data");
+    }
+
+    private static UpstoxProviderException mapHttpFailure(RestClientResponseException ex, java.net.URI uri) {
+        int status = ex.getStatusCode().value();
+        String path = uri.getPath();
+        // Upstox explicitly closes the funds endpoint 00:00–05:30 IST with HTTP 423.
+        // Do not misclassify it as empty holdings, zero cash or an expired connection.
+        if ("/v2/user/get-funds-and-margin".equals(path) && status == 423) {
+            return new UpstoxProviderException("UPSTOX_FUNDS_MAINTENANCE");
+        }
+        if (status == 401) {
+            // Do not log provider responses. Token errors invalidate the session upstream.
+            return new UpstoxProviderException("UPSTOX_SESSION_EXPIRED");
+        }
+        if (("/v2/charges/margin".equals(path) || "/v2/charges/brokerage".equals(path)) && status == 400) {
+            // Provider validation rejected the instrument or order fields. The provider text is not forwarded.
+            return new UpstoxProviderException("UPSTOX_CHARGES_REQUEST_REJECTED");
+        }
+        // 403 may also mean an endpoint is unavailable to this app, not an invalid OAuth session.
+        return new UpstoxProviderException("UPSTOX_READ_UNAVAILABLE");
     }
 
     public static final class UpstoxProviderException extends RuntimeException {

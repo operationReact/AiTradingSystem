@@ -249,6 +249,18 @@ class AccountApiOnlyFilterTest {
     }
 
     @Test
+    void orderAffordabilityAllowsOnlyTheExactPostRoute() throws Exception {
+        String path = "/api/customer/order-affordability";
+        assertPasses("POST", path);
+        assertPasses("OPTIONS", path);
+        for (String method : List.of("GET", "PUT", "DELETE", "PATCH")) {
+            assertBlocked(method, path);
+        }
+        assertBlocked("POST", path + "/execute");
+        assertBlocked("POST", "/api/customer/order-affordability/orders");
+    }
+
+    @Test
     void intradayArchiveAndCoverageOnlyAllowExactReadRoutes() throws Exception {
         for (String endpoint : List.of("intraday-candles", "intraday-coverage")) {
             String path = "/api/customer/owner-history/v1/" + endpoint;

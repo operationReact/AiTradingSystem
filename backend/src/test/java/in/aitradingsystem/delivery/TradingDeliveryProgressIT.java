@@ -141,19 +141,19 @@ class TradingDeliveryProgressIT extends AbstractPostgresIT {
             subject,"Eligibility fixture",subject+"@example.test");
         long before=jdbc.sql("SELECT count(*) FROM intraday_strategy_eligibility WHERE intraday_in_scope")
             .query(Long.class).single();
-        long reportedPass=jdbc.sql("SELECT count(*) FROM intraday_strategy_eligibility WHERE intraday_in_scope AND certification_status='PASS'")
+        long reportedPolicyPending=jdbc.sql("SELECT count(*) FROM intraday_strategy_eligibility WHERE intraday_in_scope AND certification_status='POLICY_PENDING'")
             .query(Long.class).single();
         jdbc.sql("""
             INSERT INTO intraday_strategy_eligibility(strategy_id,name,family,asset_class,trading_horizons,
                 intraday_in_scope,intraday_classification,implementation_status,certification_status)
-            VALUES(:id,'Delivery fixture','TEST','EQUITY','INTRADAY',true,'ELIGIBLE_PROPOSED','NOT_STARTED','PASS')
+            VALUES(:id,'Delivery fixture','TEST','EQUITY','INTRADAY',true,'ELIGIBLE_PROPOSED','NOT_STARTED','POLICY_PENDING')
             """).param("id","delivery-fixture-"+UUID.randomUUID()).update();
         assertThat(observations.capture(subject)).isTrue();
         var metrics=service.ownerSnapshot(subject,owner.id()).observations();
         assertThat(metrics).filteredOn(o->o.ticketId().equals("P02-06")&&o.metric().equals("ELIGIBILITY_REGISTRY_ROWS"))
             .extracting(TradingDeliveryProgressService.Observation::count).containsExactly(before+1);
-        assertThat(metrics).filteredOn(o->o.ticketId().equals("P02-06")&&o.metric().equals("REGISTRY_REPORTED_PASS"))
-            .extracting(TradingDeliveryProgressService.Observation::count).containsExactly(reportedPass+1);
+        assertThat(metrics).filteredOn(o->o.ticketId().equals("P02-06")&&o.metric().equals("REGISTRY_REPORTED_POLICY_PENDING"))
+            .extracting(TradingDeliveryProgressService.Observation::count).containsExactly(reportedPolicyPending+1);
         assertThat(metrics).filteredOn(o->o.metric().equals("INDEPENDENT_CERTIFICATION"))
             .hasSize(4).allMatch(o->o.count()==null && "NOT_CONNECTED".equals(o.state()));
         assertThat(ticket("P02-06").status()).isEqualTo("BACKLOG");

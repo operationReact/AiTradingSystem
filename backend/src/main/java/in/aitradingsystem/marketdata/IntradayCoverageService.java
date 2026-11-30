@@ -89,6 +89,38 @@ public class IntradayCoverageService {
         }
     }
 
+    /**
+     * Eligible sessions for one owner/token/interval/range, computed by the SAME exact-timestamp
+     * qualified ledger the dashboard uses: a session counts only when every expected calendar timestamp
+     * is present, with no off-calendar candles and no zero-volume slots. Certification gates and the
+     * Control Center therefore share one definition and cannot disagree.
+     */
+    @Transactional(readOnly=true, isolation=Isolation.REPEATABLE_READ)
+    public int eligibleSessions(String ownerSubject, String token, String interval,
+            LocalDate from, LocalDate to) {
+        if (ownerSubject == null || ownerSubject.isBlank() || token == null
+                || !token.matches("[0-9]{1,12}") || !INTERVALS.contains(interval)
+                || from == null || to == null || to.isBefore(from)) {
+            return 0;
+        }
+        Instant rangeStart = from.atStartOfDay(IST).toInstant();
+        Instant rangeEnd = to.plusDays(1).atStartOfDay(IST).toInstant();
+        var expectedSlots = new HashMap<LocalDate, Set<Instant>>();
+        var expectedCounts = new HashMap<LocalDate, Integer>();
+        for (LocalDate day = from; !day.isAfter(to); day = day.plusDays(1)) {
+            var times = new HashSet<Instant>();
+            for (var slot : calendar.expectedSlots(day, HistoricalCandleInterval.valueOf(interval))) {
+                times.add(slot.timestamp());
+            }
+            if (!times.isEmpty()) {
+                expectedSlots.put(day, times);
+                expectedCounts.put(day, times.size());
+            }
+        }
+        var quality = qualityByDay(ownerSubject, token, interval, rangeStart, rangeEnd, expectedSlots);
+        return IntradayCoverageCalculator.qualifiedCoverage(interval, expectedCounts, quality).eligibleSessions();
+    }
+
     @Transactional(readOnly=true, isolation=Isolation.REPEATABLE_READ)
     public CoverageReport ownerCoverage(String ownerSubject, LocalDate from, LocalDate to, Instant generatedAt) {
         if (ownerSubject == null || ownerSubject.isBlank()) {

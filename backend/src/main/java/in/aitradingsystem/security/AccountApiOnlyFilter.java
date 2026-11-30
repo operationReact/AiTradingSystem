@@ -99,6 +99,8 @@ public final class AccountApiOnlyFilter extends OncePerRequestFilter {
             "^/api/customer/trading-rooms/[0-9a-fA-F-]{36}/orders/intents$");
 
     /** Mintick Mind progress registry: read-only status plus owner notes (no status writes). */
+    /** Advisory, read-only order affordability (POST computes; nothing is placed or modified). */
+    private static final String ORDER_AFFORDABILITY = "/api/customer/order-affordability";
     private static final String MIND_PROGRESS = "/api/customer/mind/v1/progress";
     private static final String MIND_PROGRESS_INVENTORY = "/api/customer/mind/v1/progress/inventory";
     private static final String MIND_PAPER_PORTFOLIO = "/api/customer/mind/v1/paper-portfolio";
@@ -238,6 +240,7 @@ public final class AccountApiOnlyFilter extends OncePerRequestFilter {
             || (MIND_RESEARCH_READS.contains(path) && Set.of("GET", "OPTIONS").contains(method))
             || (MIND_ASSISTANT_QUERY.equals(path) && Set.of("POST", "OPTIONS").contains(method))
             || (MIND_RESEARCH_ENGINES.equals(path) && Set.of("GET", "OPTIONS").contains(method))
+            || (ORDER_AFFORDABILITY.equals(path) && Set.of("POST", "OPTIONS").contains(method))
             || (MIND_PROGRESS_ITEM.matcher(path).matches()
                 && ("OPTIONS".equals(method)
                     || (path.endsWith("/notes") ? "POST".equals(method) : "GET".equals(method))));

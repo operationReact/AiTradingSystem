@@ -78,7 +78,7 @@ public record OrderCommand(
         String normalized = value.trim().toUpperCase(java.util.Locale.ROOT);
         return switch (normalized) {
             case "CUSTOMER_ORDER", "STRATEGY_SIGNAL", "STOP_LOSS", "TARGET", "TRAILING_STOP",
-                 "INTRADAY_CUTOFF" -> normalized;
+                 "INTRADAY_CUTOFF", "MANUAL_SQUARE_OFF" -> normalized;
             default -> throw new IllegalArgumentException("Unsupported lifecycleReason: " + normalized);
         };
     }

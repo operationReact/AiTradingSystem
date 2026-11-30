@@ -87,7 +87,9 @@ public class ExecutionReadinessService {
         RiskContext context = contextFactory.build(orderId, freshCommand, now);
         RiskDecisionV2 risk = riskEngine.evaluate(context);
 
-        if (context.emergencyStopActive()) {
+        // The kill switch blocks new exposure only. A closing SELL is still evaluated by the risk engine, which
+        // bounds it by holdings; blocking it here would prevent authorized exits during an emergency.
+        if (context.emergencyStopActive() && original.side() == Side.BUY) {
             throw notReady("EMERGENCY_STOP_ACTIVE", "Emergency stop is active at execution time");
         }
         if (context.marketSessionState() != MarketSessionState.OPEN) {
