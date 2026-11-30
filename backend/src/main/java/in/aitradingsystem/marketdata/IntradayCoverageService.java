@@ -44,9 +44,13 @@ public class IntradayCoverageService {
         this.jdbc = jdbc;
         this.calendar = calendar;
         this.instruments = instruments;
+        // Bound the universe so one coverage request cannot issue an unbounded number of per-instrument
+        // queries. The pilot universe is small; a larger configured list is capped, not silently grown.
         this.targetSymbols = Arrays.stream(symbols.split(",", -1)).map(String::trim)
-                .filter(s -> !s.isBlank()).distinct().toList();
+                .filter(s -> !s.isBlank()).distinct().limit(MAX_UNIVERSE).toList();
     }
+
+    static final int MAX_UNIVERSE = 50;
 
     public record SessionDto(String date, int expected, int present, int missing, int duplicate,
                              boolean complete, boolean eligible, boolean anomalous) {}
