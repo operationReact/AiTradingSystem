@@ -5,6 +5,7 @@ import '../data/customer_angel_one_repository.dart';
 import '../data/customer_execution_repository.dart';
 import '../data/customer_market_repository.dart';
 import '../data/customer_paper_fno_repository.dart';
+import '../data/customer_upstox_fno_live_repository.dart';
 import '../data/customer_portfolio_models.dart';
 import '../data/customer_portfolio_repository.dart';
 import '../data/customer_room_repository.dart';
@@ -68,6 +69,7 @@ class MintTickCustomerPortfolioPage extends StatefulWidget {
     this.marketRepository,
     this.fnoRepository,
     this.executionRepository,
+    this.liveFnoRepository,
     required this.onRooms,
     required this.onBroker,
     super.key,
@@ -83,6 +85,7 @@ class MintTickCustomerPortfolioPage extends StatefulWidget {
   final HttpCustomerMarketRepository? marketRepository;
   final CustomerPaperFnoRepository? fnoRepository;
   final HttpCustomerExecutionRepository? executionRepository;
+  final CustomerUpstoxFnoLiveRepository? liveFnoRepository;
   final VoidCallback onRooms;
   final VoidCallback onBroker;
 
@@ -102,6 +105,7 @@ class _MintTickCustomerPortfolioPageState
   List<_PaperAccount> _paperAccounts = [];
   Map<int, CustomerLiveQuote> _paperMarks = {};
   Map<String, List<LiveEquityOrder>?>? _managedOrders;
+  Map<String, List<UpstoxFnoLiveReceipt>?>? _managedFnoOrders;
   final Map<String, PortfolioHistory> _history = {};
   final Set<String> _historyBusy = {};
   final Map<String, String> _historyErrors = {};
@@ -298,16 +302,26 @@ class _MintTickCustomerPortfolioPageState
       } else {
         final sources = await Future.wait([_angel(), _upstox()]);
         Map<String, List<LiveEquityOrder>?>? managed;
+        Map<String, List<UpstoxFnoLiveReceipt>?>? managedFno;
         final execution = widget.executionRepository;
-        if (execution != null) {
+        final liveFno = widget.liveFnoRepository;
+        if (execution != null || liveFno != null) {
           await widget.rooms.load();
           if (widget.rooms.lastError == null) {
-            managed = {};
-            for (final room in widget.rooms.drafts.where((r) => r.mode == 'LIVE' && r.marketScope != 'FNO')) {
+            if (execution != null) managed = {};
+            if (liveFno != null) managedFno = {};
+            for (final room in widget.rooms.drafts.where((r) => r.mode == 'LIVE')) {
               if (!mounted || generation != _generation) return;
-              try {
-                managed[room.name + ' · ' + room.id] = await execution.listLiveEquityOrders(room.id);
-              } catch (_) { managed[room.name + ' · ' + room.id] = null; }
+              if (execution != null && managed != null && room.marketScope != 'FNO') {
+                try {
+                  managed[room.id] = await execution.listLiveEquityOrders(room.id);
+                } catch (_) { managed[room.id] = null; }
+              }
+              if (liveFno != null && managedFno != null && room.marketScope != 'EQUITY') {
+                try {
+                  managedFno[room.id] = await liveFno.orders(room.id);
+                } catch (_) { managedFno[room.id] = null; }
+              }
             }
           }
         }
@@ -315,6 +329,7 @@ class _MintTickCustomerPortfolioPageState
         setState(() {
           _brokers = sources;
           _managedOrders = managed;
+          _managedFnoOrders = managedFno;
           if (sources.first.connected == false && sources.last.connected) {
             _selectedBroker = 'UPSTOX';
           }
@@ -722,6 +737,12 @@ class _MintTickCustomerPortfolioPageState
               const {'ANGEL_ONE', 'UPSTOX'}.contains(order.broker) && order.status != LiveEquityOrderStatus.unknown &&
               order.status != LiveEquityOrderStatus.submitting).toList();
 
+  List<UpstoxFnoLiveReceipt> get _confirmedFnoOrders =>
+      (_managedFnoOrders?.values ?? const <List<UpstoxFnoLiveReceipt>?>[])
+          .expand((orders) => orders ?? const <UpstoxFnoLiveReceipt>[])
+          .where((order) => order.state == 'COMPLETE' &&
+              (order.brokerOrderId?.isNotEmpty ?? false)).toList();
+
   Widget _liveOverview() {
     final scheme = Theme.of(context).colorScheme;
     final connected = _brokers.where((b) => b.connected).length;
@@ -837,7 +858,7 @@ class _MintTickCustomerPortfolioPageState
       Center(child: Icon(Icons.analytics_outlined, size: 36,
         color: Theme.of(context).colorScheme.onSurfaceVariant)),
       const SizedBox(height: 8),
-      if (_confirmedManagedFills.isEmpty)
+      if (_confirmedManagedFills.isEmpty && _confirmedFnoOrders.isEmpty)
         const Center(child: Text('No verified live MintTick executions yet.',
           textAlign: TextAlign.center)),
       if (_managedOrders == null || _managedOrders!.values.any((rows) => rows == null))
@@ -851,7 +872,19 @@ class _MintTickCustomerPortfolioPageState
             Text('Filled quantity: ${order.filledQuantity} / ${order.quantity}'),
             Text('State: ${order.state}'),
           ])),
-      _notice('Equity order history only. This does not prove current managed holdings or F&O exposure.'),
+      if (_managedFnoOrders != null && _managedFnoOrders!.values.any((rows) => rows == null))
+        _notice('Some live F&O order history is unavailable.', warning: true),
+      for (final order in _confirmedFnoOrders)
+        _row(order.instrumentKey, '${order.side} · COMPLETE', Icons.receipt_long_outlined,
+          () => _open('Confirmed F&O order', [
+            const Text('Broker: Upstox'),
+            Text('Broker order ID: ${order.brokerOrderId}'),
+            Text('Requested quantity: ${order.quantity}'),
+            Text('Limit price: ${portfolioRupees(order.limitPrice)}'),
+            Text('Created: ${order.createdAt.toLocal()}'),
+            const Text('Completed order state is not a current position or confirmed fill-price record.'),
+          ])),
+      _notice('Equity and F&O order receipts do not prove current managed holdings. Broker trades outside MintTick may change exposure.'),
       _notice('Managed holdings are shown only after order and fill reconciliation.'),
       SizedBox(width: double.infinity, child: OutlinedButton.icon(
         onPressed: widget.onRooms,
