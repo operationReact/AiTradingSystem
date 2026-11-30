@@ -728,6 +728,7 @@ class _MintTickRoomDetailPageState extends State<MintTickRoomDetailPage> {
       wallet: _wallet,
       readiness: _readiness,
       liveEquityCapability: _liveEquityCapability,
+      roomRepository: widget.repository,
       events: _events,
       market: widget.marketRepository,
       paper: widget.paperTradingRepository,
