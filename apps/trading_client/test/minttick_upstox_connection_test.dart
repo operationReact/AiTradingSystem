@@ -207,7 +207,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Available margin'), findsOneWidget);
     expect(find.text('₹1,250.50'), findsOneWidget);
-    expect(find.textContaining('Real-money order execution disabled'), findsOneWidget);
+    expect(find.textContaining('Check LIVE room for order readiness'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -435,7 +435,7 @@ void main() {
     expect(repo.ownerConnectCalls, 1);
     expect(repo.startCalls, 0);
     expect(find.text('CONNECTED'), findsOneWidget);
-    expect(find.textContaining('Real-money order execution disabled'),
+    expect(find.textContaining('Check LIVE room for order readiness'),
       findsOneWidget);
     expect(tester.takeException(), isNull);
   });

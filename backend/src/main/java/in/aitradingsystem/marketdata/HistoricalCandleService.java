@@ -91,8 +91,8 @@ public class HistoricalCandleService {
                     "Daily preview currently supports active NSE cash-equity instruments only");
         }
 
-        String from = LocalDateTime.of(fromDate, MARKET_OPEN).format(PROVIDER_DATE);
-        String to = LocalDateTime.of(toDate, MARKET_CLOSE).format(PROVIDER_DATE);
+        String from = providerTimestamp(HistoricalCandleInterval.ONE_DAY, fromDate, true);
+        String to = providerTimestamp(HistoricalCandleInterval.ONE_DAY, toDate, false);
         DailyPreviewSource source = dailyPreviewSource;
         List<HistoricalCandleParser.CandleValues> values = source != null
                 ? source.dailyCandles(instrument.exchange(), instrument.symbolToken(), from, to)
@@ -151,11 +151,12 @@ public class HistoricalCandleService {
         int chunks = 0;
         while (!run.nextFromDate().isAfter(run.toDate()) && chunks < maxChunksPerRun) {
             LocalDate chunkFrom = run.nextFromDate();
-            LocalDate chunkTo = chunkFrom.plusDays(runInterval(run).maxDaysPerRequest() - 1L);
+            HistoricalCandleInterval interval = runInterval(run);
+            LocalDate chunkTo = chunkFrom.plusDays(interval.maxDaysPerRequest() - 1L);
             if (chunkTo.isAfter(run.toDate())) chunkTo = run.toDate();
             try {
-                String from = LocalDateTime.of(chunkFrom, MARKET_OPEN).format(PROVIDER_DATE);
-                String to = LocalDateTime.of(chunkTo, MARKET_CLOSE).format(PROVIDER_DATE);
+                String from = providerTimestamp(interval, chunkFrom, true);
+                String to = providerTimestamp(interval, chunkTo, false);
                 List<HistoricalCandleParser.CandleValues> values = activeProvider.historicalCandles(
                         run.exchange(), run.symbolToken(), run.interval(), from, to);
                 validateTimestamps(values, chunkFrom, chunkTo);
@@ -182,6 +183,18 @@ public class HistoricalCandleService {
         } catch (IllegalArgumentException ex) {
             throw new MarketDataException("INVALID_INTERVAL", "Backfill contains an unsupported interval");
         }
+    }
+
+    /**
+     * SmartAPI daily bars are timestamped at local midnight. Request a full
+     * market-local calendar day so the first daily bar is not excluded by a
+     * 09:15 start bound. Intraday intervals retain exchange-session bounds.
+     */
+    static String providerTimestamp(HistoricalCandleInterval interval, LocalDate date, boolean start) {
+        LocalTime time = interval == HistoricalCandleInterval.ONE_DAY
+                ? (start ? LocalTime.MIDNIGHT : LocalTime.of(23, 59))
+                : (start ? MARKET_OPEN : MARKET_CLOSE);
+        return LocalDateTime.of(date, time).format(PROVIDER_DATE);
     }
 
     private void validateTimestamps(List<HistoricalCandleParser.CandleValues> candles,

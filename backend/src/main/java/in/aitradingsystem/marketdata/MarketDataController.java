@@ -70,11 +70,6 @@ public class MarketDataController {
             @NotNull @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fromDate,
             @NotNull @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate toDate) {}
 
-    public record DailyPreviewRequest(
-            @Min(1) long instrumentId,
-            @NotNull @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fromDate,
-            @NotNull @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate toDate) {}
-
     /** Read-only operator view of persisted daily-candle coverage for a bounded universe snapshot. */
     @PostMapping("/ingestion/progress")
     @PreAuthorize("hasAnyRole('ADMIN', 'OPERATOR')")
@@ -82,6 +77,11 @@ public class MarketDataController {
             @RequestBody MarketDataIngestionProgressService.Request request) {
         return ingestionProgress.read(request);
     }
+
+    public record DailyPreviewRequest(
+            @Min(1) long instrumentId,
+            @NotNull @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fromDate,
+            @NotNull @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate toDate) {}
 
     /**
      * Admin/operator-only provider probe. It returns at most 10 calendar days and never persists candles.

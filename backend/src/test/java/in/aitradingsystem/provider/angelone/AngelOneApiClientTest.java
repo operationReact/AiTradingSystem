@@ -238,4 +238,50 @@ class AngelOneApiClientTest {
                 .isInstanceOfSatisfying(AngelOneException.class,
                         e -> assertThat(e.kind()).isEqualTo(AngelOneException.Kind.INVALID_RESPONSE));
     }
+
+    @Test
+    void http403WithRateLimitEvidenceIsARateLimit() {
+        server.expect(requestTo(ROOT + AngelOneApiClient.LTP_PATH))
+                .andRespond(withStatus(HttpStatus.FORBIDDEN)
+                        .body("{\"message\":\"Access denied because of exceeding access rate\"}"));
+
+        assertThatThrownBy(() -> client.ltp(JWT, "NSE", "RELIANCE-EQ", "2885"))
+                .isInstanceOfSatisfying(AngelOneException.class, e -> {
+                    assertThat(e.kind()).isEqualTo(AngelOneException.Kind.RATE_LIMITED);
+                    assertThat(e.code()).isEqualTo("HTTP_403");
+                });
+    }
+
+    @Test
+    void http403WithoutRateLimitEvidenceIsARejectionNotThrottling() {
+        server.expect(requestTo(ROOT + AngelOneApiClient.LTP_PATH))
+                .andRespond(withStatus(HttpStatus.FORBIDDEN).body("{\"message\":\"Forbidden\"}"));
+
+        assertThatThrownBy(() -> client.ltp(JWT, "NSE", "RELIANCE-EQ", "2885"))
+                .isInstanceOfSatisfying(AngelOneException.class, e -> {
+                    assertThat(e.kind()).isEqualTo(AngelOneException.Kind.REJECTED);
+                    assertThat(e.code()).isEqualTo("HTTP_403");
+                });
+    }
+
+    @Test
+    void envelopeAB1021IsARateLimitNotARejection() {
+        server.expect(requestTo(ROOT + AngelOneApiClient.LTP_PATH))
+                .andRespond(withSuccess("{\"status\":false,\"errorcode\":\"AB1021\"}",
+                        org.springframework.http.MediaType.APPLICATION_JSON));
+
+        assertThatThrownBy(() -> client.ltp(JWT, "NSE", "RELIANCE-EQ", "2885"))
+                .isInstanceOfSatisfying(AngelOneException.class, e -> {
+                    assertThat(e.kind()).isEqualTo(AngelOneException.Kind.RATE_LIMITED);
+                    assertThat(e.code()).isEqualTo("AB1021");
+                });
+    }
+
+    @Test
+    void rateLimitEvidenceRequiresTheProviderWording() {
+        assertThat(AngelOneApiClient.rateLimitEvidence("{\"message\":\"Forbidden\"}")).isFalse();
+        assertThat(AngelOneApiClient.rateLimitEvidence(null)).isFalse();
+        assertThat(AngelOneApiClient.rateLimitEvidence("Access denied because of exceeding access rate")).isTrue();
+        assertThat(AngelOneApiClient.rateLimitEvidence("{\"errorcode\":\"AB1021\"}")).isTrue();
+    }
 }

@@ -1,17 +1,15 @@
 
 import 'dart:math';
 import 'package:flutter/material.dart';
-import '../../../data/authenticated_api_client.dart';
 import '../../../data/instrument_repository.dart';
 import '../data/customer_execution_repository.dart';
 import '../data/customer_market_repository.dart';
 import '../data/customer_paper_trading_repository.dart';
 import '../data/customer_room_repository.dart';
-import '../data/customer_trade_intent_repository.dart';
 import 'minttick_room_stock_picker.dart';
 
 /// The Buy/Sell bottom sheet matches the interactive MintTick HTML blueprint.
-/// PAPER submits only virtual fills. LIVE stores PRECHECK_BLOCKED intents only.
+/// PAPER submits virtual fills. LIVE submits only after server readiness, fresh preflight and owner confirmation.
 class MintTickRoomOrderSheet extends StatefulWidget {
   const MintTickRoomOrderSheet({
     required this.roomId,
@@ -24,29 +22,16 @@ class MintTickRoomOrderSheet extends StatefulWidget {
     this.wallet,
     this.paper,
     this.execution,
-    this.intents,
-    this.liveCapability,
     this.liveEquityCapability,
-    this.initialProduct = 'DELIVERY',
     super.key,
   });
   final String roomId, mode, side;
-  /// Server capability for LIVE cash equities. Only when the server reports it
-  /// executable (deployment gate on, broker connected, zero blockers) does the
-  /// ticket use the server's submit route; otherwise it keeps the blocked-intent
-  /// path unchanged.
-  final LiveEquityCapability? liveCapability;
-  /// Alias retained for workspace callers using the explicit capability name.
-  final LiveEquityCapability? liveEquityCapability;
-  /// Default LIVE product type ('DELIVERY' or 'INTRADAY'); an Intraday room
-  /// pre-selects INTRADAY. PAPER cash-equity fills ignore this.
-  final String initialProduct;
   final InstrumentRecord? initialInstrument;
   final HttpCustomerMarketRepository market;
   final CustomerPaperWallet? wallet;
   final HttpCustomerPaperTradingRepository? paper;
   final HttpCustomerExecutionRepository? execution;
-  final HttpCustomerTradeIntentRepository? intents;
+  final LiveEquityCapability? liveEquityCapability;
   final Future<void> Function() onChanged;
   final ValueChanged<InstrumentRecord>? onInstrumentSelected;
 
@@ -55,10 +40,7 @@ class MintTickRoomOrderSheet extends StatefulWidget {
 }
 
 class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
-  LiveEquityCapability? get _capability =>
-      widget.liveCapability ?? widget.liveEquityCapability;
   late String _side;
-  late String _product;
   late InstrumentRecord? _stock;
   final _qty = TextEditingController(text: '1');
   final _limit = TextEditingController();
@@ -66,99 +48,26 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
   bool _busy = false, _unknown = false, _awaitingConfirmation = false;
   late bool _paperEnabled;
   String? _error;
-  /// Server-reported outcome text for a LIVE submission. Never implies a fill
-  /// unless the server state is FILLED.
-  String? _outcome;
   String? _pendingKey;
-
-  /// Server-owned LIVE order history, reloaded on every open so unresolved
-  /// state survives closing and reopening the ticket.
+  Map<String, dynamic>? _preview;
+  String? _quoteStatus;
+  CustomerCandle? _storedBar;
   List<LiveEquityOrder> _liveOrders = const [];
-  bool _liveOrdersVerified = false;
-  bool _reconciling = false;
-  String? _reconcileMessage;
-
-  bool get _liveExecutable {
-    final live = _capability;
-    return live != null && live.executionEnabled &&
-        live.orderRouteImplemented && live.blockers.isEmpty;
-  }
-
-  /// Orders the server has not yet proven against the broker order book.
-  List<LiveEquityOrder> get _unresolved => [
-        for (final order in _liveOrders)
-          if (order.status.needsReconciliation) order,
-      ];
-
-  /// While LIVE dispatch is executable, a new order is allowed only with
-  /// verified history that contains no unresolved order. Unverified history
-  /// blocks too: an unknown history is never treated as an empty one.
-  bool get _liveGateBlocked => widget.mode == 'LIVE' && _liveExecutable &&
-      (!_liveOrdersVerified || _unresolved.isNotEmpty);
+  bool _historyVerified = false, _historyLoading = false, _reconciling = false;
+  String? _historyMessage;
+  List<LiveEquityOrder> get _unresolved => _liveOrders.where((o) => o.requiresReconciliation).toList();
+  bool get _historyBlocked => widget.mode == 'LIVE' && widget.liveEquityCapability?.executionEnabled == true &&
+      (!_historyVerified || _historyLoading || _reconciling || _unresolved.isNotEmpty);
 
   @override
   void initState() {
     super.initState();
     _side = widget.side;
-    _product = widget.initialProduct == 'INTRADAY' ? 'INTRADAY' : 'DELIVERY';
     _stock = widget.initialInstrument;
     _paperEnabled = widget.wallet?.halted == false;
+    if (widget.mode == 'LIVE') _loadLiveHistory();
     if (_stock != null) {
       _verifyQuote();
-    }
-    if (widget.mode == 'LIVE') {
-      _loadLiveOrders();
-    }
-  }
-
-  /// Reads the owner-scoped server history. A failure leaves history
-  /// unverified, which blocks new LIVE orders until a later read succeeds.
-  Future<void> _loadLiveOrders() async {
-    final repo = widget.execution;
-    if (widget.mode != 'LIVE' || repo == null) return;
-    try {
-      final orders = await repo.listLiveEquityOrders(widget.roomId);
-      if (!mounted) return;
-      setState(() {
-        _liveOrders = orders;
-        _liveOrdersVerified = true;
-      });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _liveOrdersVerified = false);
-    }
-  }
-
-  /// Asks the server to reconcile one order with the broker's order book.
-  /// The result is accepted only as the server reports it. Unresolved stays
-  /// unresolved, and nothing here can place an order.
-  Future<void> _reconcile(LiveEquityOrder order) async {
-    final repo = widget.execution;
-    if (_reconciling || repo == null) return;
-    setState(() { _reconciling = true; _reconcileMessage = null; });
-    try {
-      final updated =
-          await repo.reconcileLiveEquityOrder(widget.roomId, order.id);
-      if (updated.id != order.id) {
-        throw const FormatException('Unexpected reconcile response');
-      }
-      if (!mounted) return;
-      setState(() {
-        _liveOrders = [
-          for (final o in _liveOrders) o.id == updated.id ? updated : o,
-        ];
-        _reconcileMessage = updated.status.needsReconciliation
-            ? 'Still unresolved. The broker has not confirmed this order yet.'
-            : _statusText(updated);
-        if (_unresolved.isEmpty) _pendingKey = null;
-      });
-      await widget.onChanged();
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _reconcileMessage =
-          'Reconciliation could not be verified. Orders stay blocked.');
-    } finally {
-      if (mounted) setState(() => _reconciling = false);
     }
   }
 
@@ -169,19 +78,64 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
     super.dispose();
   }
 
-  static String _key() {
+  Future<void> _loadLiveHistory() async {
+    final execution = widget.execution;
+    if (!mounted || execution == null || widget.mode != 'LIVE' || _historyLoading) return;
+    setState(() { _historyLoading = true; _historyVerified = false; });
+    try {
+      final rows = await execution.liveOrders(widget.roomId);
+      if (rows.any((order) => order.roomId != widget.roomId)) {
+        throw const FormatException('Unexpected room history');
+      }
+      if (mounted) setState(() { _liveOrders = rows; _historyVerified = true; });
+    } catch (_) {
+      if (mounted) setState(() => _historyVerified = false);
+    } finally {
+      if (mounted) setState(() => _historyLoading = false);
+    }
+  }
+
+  Future<void> _reconcileOrder(LiveEquityOrder order) async {
+    final execution = widget.execution;
+    if (_busy || _reconciling || execution == null || !_historyVerified) return;
+    setState(() { _reconciling = true; _historyMessage = null; });
+    try {
+      final result = await execution.reconcileLiveOrder(roomId: widget.roomId, orderId: order.id);
+      if (result.id != order.id || result.roomId != widget.roomId ||
+          result.instrumentId != order.instrumentId || result.broker != order.broker) {
+        throw const FormatException('Unexpected reconciliation receipt');
+      }
+      await _loadLiveHistory();
+      if (!mounted) return;
+      setState(() {
+        _historyMessage = result.requiresReconciliation
+          ? 'Order remains open or unresolved. Review broker history.'
+          : 'Broker reconciliation: ${result.state} · ${result.filledQuantity}/${result.quantity} filled.';
+        // An unrelated terminal order must never clear this ticket's uncertain submission.
+        // Keep its local UNKNOWN lock; reopen only after reviewing the server history.
+      });
+      await widget.onChanged();
+    } catch (_) {
+      if (mounted) setState(() => _historyMessage = 'Reconciliation could not be verified. Orders stay blocked.');
+    } finally {
+      if (mounted) setState(() => _reconciling = false);
+    }
+  }
+
+  String _key() {
     final random = Random.secure();
     final bytes = List.generate(16, (_) => random.nextInt(256));
-    return 'paper_${bytes.map((n) => n.toRadixString(16).padLeft(2, '0')).join()}';
+    return '${widget.mode.toLowerCase()}_${bytes.map((n) => n.toRadixString(16).padLeft(2, '0')).join()}';
   }
 
   void _invalidate() {
     _pendingKey = null;
     _error = null;
+    _preview = null;
   }
 
   Future<void> _chooseStock() async {
-    if (_busy) return;
+    if (_busy || _unknown || _reconciling) return;
     final chosen = await showModalBottomSheet<InstrumentRecord>(
       context: context,
       useSafeArea: true,
@@ -198,6 +152,8 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
     setState(() {
       _stock = chosen;
       _quote = null;
+      _quoteStatus = null;
+      _storedBar = null;
       _limit.clear();
       _invalidate();
     });
@@ -208,16 +164,24 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
   Future<void> _verifyQuote() async {
     final stock = _stock;
     if (stock == null || _busy) return;
-    setState(() { _busy = true; _quote = null; _error = null; });
+    setState(() { _busy = true; _quote = null; _quoteStatus = null; _storedBar = null; _error = null; _preview = null; });
     try {
       final value = await widget.market.liveQuote(stock.id);
       if (!mounted || _stock?.id != stock.id) return;
+      if (value.instrumentId != stock.id || value.exchange != stock.exchange ||
+          value.tradingSymbol != stock.tradingSymbol) {
+        throw const FormatException('Quote identity mismatch');
+      }
       if (!const {'LIVE', 'LAST_CLOSE'}.contains(value.status) ||
-          value.ltp == null || value.exchangeAt == null) {
-        throw const FormatException('Broker price not verified');
+          value.ltp == null || value.exchangeAt == null ||
+          !value.ltp!.isFinite || value.ltp! <= 0) {
+        setState(() => _quoteStatus = value.status);
+        await _loadStoredBar(stock);
+        return;
       }
       setState(() {
         _quote = value;
+        _quoteStatus = value.status;
         // Auto-populate a limit from verified LIVE quotes only, never
         // an off-hours last-recorded price.
         if (value.status == 'LIVE' && _limit.text.trim().isEmpty) {
@@ -225,10 +189,32 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
         }
       });
     } catch (_) {
-      if (mounted) { setState(() =>
-        _error = 'Verified live quote unavailable. Order cannot be submitted.'); }
+      if (mounted && _stock?.id == stock.id) {
+        setState(() => _quoteStatus = 'UNAVAILABLE');
+        await _loadStoredBar(stock);
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _loadStoredBar(InstrumentRecord stock) async {
+    // Historical data is for display only: never populate _quote, the limit
+    // field, or the live-order eligibility from a candle close.
+    final now = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+    String date(DateTime value) => value.toIso8601String().substring(0, 10);
+    try {
+      final page = await widget.market.candles(
+        instrumentId: stock.id, interval: 'FIVE_MINUTE',
+        fromDate: date(now.subtract(const Duration(days: 7))), toDate: date(now));
+      if (!mounted || _stock?.id != stock.id ||
+          page.instrumentId != stock.id || page.interval != 'FIVE_MINUTE') {
+        return;
+      }
+      final bars = [...page.items]..sort((a, b) => a.candleTime.compareTo(b.candleTime));
+      if (bars.isNotEmpty) setState(() => _storedBar = bars.last);
+    } catch (_) {
+      // An empty or unauthorized archive must never produce a price.
     }
   }
 
@@ -306,13 +292,87 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
     }
   }
 
-  Future<void> _place() async {
-    if (_liveGateBlocked) {
-      setState(() => _error = 'Reconcile unresolved LIVE orders, and wait for the '
-          'order history to verify, before placing another order.');
-      return;
+  String _quoteMessage() {
+    switch (_quoteStatus) {
+      case 'MARKET_CLOSED':
+      case 'LAST_CLOSE':
+        return 'Market closed or last recorded price only. A fresh quote is required to trade.';
+      case 'CONNECTING':
+      case 'RECONNECTING':
+        return 'Market feed reconnecting. Refresh before trading.';
+      case 'BROKER_CONNECTION_REQUIRED':
+        return 'Broker market-data connection required.';
+      case 'STALE':
+        return 'Market quote is stale. Refresh before trading.';
+      default:
+        return 'Verified live quote unavailable. Refresh before trading.';
     }
-    if (_busy || _unknown || !_valid()) {
+  }
+
+  String _blockerLabel(String code) {
+    switch (code) {
+      case 'EXECUTION_DISABLED':
+      case 'LIVE_INTRADAY_EQUITY_ORDER_ROUTE_NOT_IMPLEMENTED':
+        return 'LIVE dispatch is disabled on the server';
+      case 'CASH_MARKET_SESSION_CLOSED':
+        return 'Exchange session is closed';
+      case 'BROKER_NOT_CONNECTED':
+        return 'Reconnect the selected broker';
+      case 'REGISTERED_STATIC_IP_NOT_VERIFIED':
+        return 'Broker registered IP is not verified';
+      case 'INSUFFICIENT_BROKER_AVAILABLE_FUNDS':
+        return 'Insufficient broker funds for this order';
+      case 'BROKER_AVAILABLE_FUNDS_NOT_VERIFIED':
+        return 'Available broker funds could not be verified';
+      case 'ROOM_BROKER_ASSIGNMENT_NOT_CONFIGURED':
+        return 'Choose a broker for this LIVE room';
+      case 'AUTHORITATIVE_QUOTE_NOT_VERIFIED':
+        return 'A fresh broker quote is required';
+      default:
+        return code.replaceAll('_', ' ');
+    }
+  }
+
+  Future<Map<String, dynamic>> _readPreview() async {
+    final execution = widget.execution;
+    final stock = _stock;
+    if (execution == null || stock == null || !_valid()) {
+      throw StateError('Preflight unavailable');
+    }
+    final value = await execution.preflight(
+      roomId: widget.roomId, instrumentId: stock.id, side: _side,
+      quantity: int.parse(_qty.text.trim()),
+      limitPrice: num.parse(_limit.text.trim()),
+    );
+    if (value is! Map<String, dynamic> ||
+        value['roomId'] != widget.roomId || value['mode'] != 'LIVE' ||
+        value['instrumentId'] != stock.id || value['executable'] is! bool ||
+        value['blockers'] is! List ||
+        (value['blockers'] as List).any((item) => item is! String)) {
+      throw const FormatException('Unverified LIVE preflight');
+    }
+    return value;
+  }
+
+  Future<void> _checkPreview() async {
+    if (_busy || !_valid() || widget.mode != 'LIVE') return;
+    setState(() { _busy = true; _error = null; _preview = null; });
+    try {
+      final value = await _readPreview();
+      if (!mounted) return;
+      setState(() => _preview = value);
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Server preflight unavailable. No order was sent.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  String _money(Object? value) => value is num && value.isFinite
+      ? '₹${value.toStringAsFixed(2)}' : 'Not verified';
+
+  Future<void> _place() async {
+    if (_busy || _unknown || _historyBlocked || !_valid() || _quote?.status != 'LIVE') {
       setState(() => _error = 'Select a verified stock, quantity and limit price.');
       return;
     }
@@ -322,6 +382,7 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
     final price = num.parse(limitPrice);
     setState(() { _busy = true; _error = null; });
     var requestSent = false;
+    String? liveOrderState;
     try {
       if (widget.mode == 'PAPER') {
         if (!_paperEnabled || widget.paper == null || widget.wallet == null) {
@@ -362,62 +423,49 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
           throw const FormatException('Unexpected Paper order receipt');
         }
       } else {
-        if (widget.execution == null) {
-          throw StateError('LIVE execution service unavailable');
-        }
-        final live = _capability;
-        // Executable only when the server says so on BOTH surfaces. The client
-        // never infers executability from its own state.
-        final executable = live != null && live.executionEnabled &&
-            live.orderRouteImplemented && live.blockers.isEmpty;
-        final preview = await widget.execution!.preflight(
-          roomId: widget.roomId,
-          instrumentId: stock.id,
-          side: _side,
-          quantity: quantity,
-          limitPrice: price,
-        );
-        final previewBlockers =
-            preview is Map<String, dynamic> ? preview['blockers'] : null;
-        if (preview is! Map<String, dynamic> ||
-            preview['roomId'] != widget.roomId ||
-            preview['mode'] != 'LIVE' ||
-            preview['instrumentId'] != stock.id ||
-            previewBlockers is! List ||
-            (executable
-                ? preview['executable'] != true || previewBlockers.isNotEmpty
-                : preview['executable'] != false || previewBlockers.isEmpty)) {
-          throw const FormatException('Unverified LIVE preflight');
-        }
-        if (executable) {
-          await _submitLiveEquity(stock, quantity, price, limitPrice);
+        final capability = widget.liveEquityCapability;
+        final liveBlockers = capability?.blockers ?? const <String>['READINESS_UNVERIFIED'];
+        if (capability?.executionEnabled != true) {
+          setState(() => _error = liveBlockers.isEmpty
+            ? 'LIVE dispatch is disabled or readiness could not be verified.'
+            : 'LIVE dispatch blocked: ${liveBlockers.map(_blockerLabel).join(' · ')}');
           return;
         }
-        if (widget.intents == null) {
-          throw StateError('LIVE intent service unavailable');
+        final execution = widget.execution;
+        if (execution == null) {
+          throw StateError('LIVE execution service unavailable');
         }
+        final preview = await _readPreview();
         if (!mounted) return;
+        final blockers = (preview['blockers'] as List).cast<String>();
+        setState(() => _preview = preview);
+        if (preview['executable'] != true || blockers.isNotEmpty) {
+          setState(() => _error = blockers.isEmpty
+            ? 'Server preflight did not authorize execution.'
+            : 'Server preflight blocked: ${blockers.map(_blockerLabel).join(' · ')}');
+          return;
+        }
         final approved = await _confirm(
-          '$_side $quantity ${stock.tradingSymbol} at ₹$limitPrice.\n\n'
-          'This saves a PRECHECK_BLOCKED intent only. It does NOT place '
-          'an order with Angel One, Upstox or the exchange.',
-          'Save blocked intent',
+          'Broker: ${capability?.selectedBroker ?? 'unverified'}\n'
+          '$_side $quantity ${stock.tradingSymbol} at ₹$limitPrice · INTRADAY LIMIT DAY.\n\n'
+          'This sends one real-money order to your selected broker if the server rechecks pass. '
+          'No stop-loss or target order is attached. Review the order state in LIVE Orders; '
+          'do not resubmit if the result is unknown.',
+          'Submit LIVE order',
         );
         if (!approved) return;
-        final key = _pendingKey ??=
-            HttpCustomerTradeIntentRepository.newKey();
+        final key = _pendingKey ??= _key();
         requestSent = true;
-        final saved = await widget.intents!.create(
+        final order = await execution.submitLiveOrder(
           roomId: widget.roomId, idempotencyKey: key,
           instrumentId: stock.id, side: _side,
-          quantity: quantity, productType: _product,
-          limitPrice: limitPrice,
+          quantity: quantity, limitPrice: price,
         );
-        if (saved.roomId != widget.roomId || saved.mode != 'LIVE' ||
-            saved.state != 'PRECHECK_BLOCKED' ||
-            saved.instrumentId != stock.id) {
-          throw const FormatException('Unexpected LIVE intent receipt');
+        if (order.roomId != widget.roomId || order.instrumentId != stock.id ||
+            order.side != _side || order.quantity != quantity) {
+          throw const FormatException('Unexpected LIVE order receipt');
         }
+        liveOrderState = order.state;
       }
       if (!mounted) return;
       _pendingKey = null;
@@ -426,7 +474,7 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(widget.mode == 'PAPER'
           ? 'Virtual Paper fill confirmed. No brokerage order placed.'
-          : 'LIVE intent saved as blocked. No brokerage order placed.'),
+          : 'LIVE order recorded: ${liveOrderState ?? 'state unavailable'}.'),
       ));
       Navigator.of(context).pop();
     } catch (_) {
@@ -439,101 +487,24 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
           : 'Order could not be verified. Check stock, quote, price and '
             'trading availability before retrying.';
       });
+      if (requestSent && widget.mode == 'LIVE') await _loadLiveHistory();
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
-
-  /// Server-executable LIVE cash-equity submission. Requires explicit final
-  /// confirmation for this one order. One request, no retry. A transport error
-  /// or ambiguous reply is UNKNOWN and blocks further orders until reconciled.
-  /// A definite server 4xx means nothing was placed.
-  Future<void> _submitLiveEquity(InstrumentRecord stock, int quantity,
-      num price, String limitPrice) async {
-    final approved = await _confirm(
-      'LIVE ORDER · REAL MONEY · ${_capability?.selectedBroker ?? 'broker'}\n'
-      '$_side $quantity ${stock.tradingSymbol} at ₹$limitPrice · intraday · limit · day.\n\n'
-      'This sends a real order to your broker after server checks. '
-      'MintTick cannot cancel it from this screen.',
-      'Submit LIVE order',
-    );
-    if (!approved || !mounted) return;
-    final key = _pendingKey ??= HttpCustomerTradeIntentRepository.newKey();
-    var requestSent = false;
-    setState(() { _busy = true; _error = null; _outcome = null; });
-    try {
-      requestSent = true;
-      final order = await widget.execution!.submitLiveEquityOrder(
-        roomId: widget.roomId,
-        idempotencyKey: key,
-        instrumentId: stock.id,
-        side: _side,
-        quantity: quantity,
-        limitPrice: price,
-      );
-      if (order.roomId != widget.roomId || order.instrumentId != stock.id ||
-          order.side != _side) {
-        throw const FormatException('Unexpected LIVE order receipt');
-      }
-      if (!mounted) return;
-      setState(() {
-        _outcome = _statusText(order);
-        _liveOrders = [
-          order,
-          for (final o in _liveOrders) if (o.id != order.id) o,
-        ];
-        if (order.status.needsReconciliation) {
-          _reconcileMessage = 'Unresolved. Reconcile before placing another order.';
-        } else {
-          _pendingKey = null;
-        }
-      });
-      await widget.onChanged();
-    } catch (error) {
-      if (!mounted) return;
-      final definiteRejection = error is ApiHttpFailure &&
-          error.statusCode != null &&
-          error.statusCode! >= 400 && error.statusCode! < 500;
-      setState(() {
-        if (definiteRejection) {
-          _pendingKey = null;
-          _error = 'Order rejected by the server. Nothing was placed.';
-        } else {
-          _error = requestSent
-              ? 'Order outcome UNKNOWN. The server is checking its record. '
-                  'Reconcile before placing another order.'
-              : 'Order could not be submitted. Check stock, quote and price.';
-        }
-      });
-      // After a dispatch attempt, the server's own record decides whether an
-      // order is pending. Re-read it rather than trusting the local outcome.
-      if (requestSent && !definiteRejection) {
-        await _loadLiveOrders();
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  /// Wording derived only from the server's own order state.
-  static String _statusText(LiveEquityOrder order) => switch (order.status) {
-        LiveEquityOrderStatus.acknowledged =>
-          'Accepted by broker · not yet filled.',
-        LiveEquityOrderStatus.partiallyFilled =>
-          'Partially filled · ${order.filledQuantity} of ${order.quantity}.',
-        LiveEquityOrderStatus.filled =>
-          'Filled · ${order.filledQuantity} of ${order.quantity}.',
-        LiveEquityOrderStatus.rejected => 'Rejected by broker.',
-        LiveEquityOrderStatus.cancelled => 'Cancelled.',
-        _ => 'Outcome unknown · reconciliation required.',
-      };
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final type = Theme.of(context).textTheme;
     final isPaper = widget.mode == 'PAPER';
-    final isLiveTicket = widget.mode == 'LIVE';
+    final liveReady = widget.liveEquityCapability?.executionEnabled == true;
+    final liveBlockers = widget.liveEquityCapability?.blockers ?? const <String>[];
+    final quantity = int.tryParse(_qty.text.trim());
+    final price = num.tryParse(_limit.text.trim());
+    final notional = quantity != null && quantity > 0 && price != null &&
+        price.isFinite && price > 0 ? quantity * price : null;
+    final previewBlockers = (_preview?['blockers'] as List?)?.cast<String>() ?? const <String>[];
     return SafeArea(
       top: false,
       child: Padding(
@@ -544,17 +515,17 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
           child: SingleChildScrollView(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min, children: [
-              Text(isPaper ? 'Paper order ticket' : 'Live order preparation',
+              Text(isPaper ? 'Paper order ticket' : 'Live intraday order ticket',
                 style: type.titleLarge?.copyWith(fontWeight: FontWeight.w800)),
               const SizedBox(height: 13),
               Row(children: [
                 Expanded(child: _SideButton(
                   side: 'BUY', selected: _side == 'BUY',
-                  onPressed: () => setState(() { _side = 'BUY'; _invalidate(); }))),
+                  onPressed: () { if (!_busy && !_unknown) setState(() { _side = 'BUY'; _invalidate(); }); })),
                 const SizedBox(width: 6),
                 Expanded(child: _SideButton(
                   side: 'SELL', selected: _side == 'SELL',
-                  onPressed: () => setState(() { _side = 'SELL'; _invalidate(); }))),
+                  onPressed: () { if (!_busy && !_unknown) setState(() { _side = 'SELL'; _invalidate(); }); })),
               ]),
               Row(children: [
                 Expanded(child: _TicketField(
@@ -597,30 +568,30 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
                           child: Text('Cash equity'),
                         ),
                       )
-                    : DropdownButtonFormField<String>(
-                        isExpanded: true,
-                        initialValue: _product,
-                        items: const [
-                          DropdownMenuItem(value: 'DELIVERY', child: Text('Delivery')),
-                          DropdownMenuItem(value: 'INTRADAY', child: Text('Intraday')),
-                        ],
-                        onChanged: (value) {
-                          if (value != null) {
-                            setState(() {
-                              _product = value;
-                              _invalidate();
-                            });
-                          }
-                        },
+                    : const SizedBox(
+                        height: 48,
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: Text('Intraday · Day limit'),
+                        ),
                       ),
                 )),
               ]),
+              if (_stock != null)
+                Padding(padding: const EdgeInsets.only(top: 5),
+                  child: Text('${_stock!.exchange} · ${_stock!.tradingSymbol}',
+                    key: const ValueKey('room-ticket-exchange'),
+                    style: type.labelSmall?.copyWith(color: colors.onSurfaceVariant))),
+              if (!isPaper)
+                _TicketValue('Broker', widget.liveEquityCapability?.selectedBroker == 'ANGEL_ONE'
+                  ? 'Angel One' : widget.liveEquityCapability?.selectedBroker == 'UPSTOX'
+                    ? 'Upstox' : 'Not selected'),
               Row(children: [
                 Expanded(child: _TicketField(
                   label: 'Quantity',
                   child: TextField(
                     key: const ValueKey('room-ticket-quantity'),
-                    controller: _qty, keyboardType: TextInputType.number,
+                    controller: _qty, enabled: !_busy && !_unknown, keyboardType: TextInputType.number,
                     onChanged: (_) => setState(_invalidate)),
                 )),
                 const SizedBox(width: 8),
@@ -628,16 +599,54 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
                   label: 'Limit ₹',
                   child: TextField(
                     key: const ValueKey('room-ticket-limit'),
-                    controller: _limit,
+                    controller: _limit, enabled: !_busy && !_unknown,
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
                     onChanged: (_) => setState(_invalidate)),
                 )),
               ]),
-              const _TicketValue('Order type', 'Limit'),
               _TicketValue('Price source', _quote == null
-                ? 'Unavailable' : _quote!.status == 'LIVE'
+                ? (_quoteStatus ?? (_busy ? 'Checking' : 'Unavailable')).replaceAll('_', ' ')
+                : _quote!.status == 'LIVE'
                   ? 'LIVE · ₹${_quote!.ltp}'
                   : 'LAST RECORDED · ₹${_quote!.ltp}'),
+              if (_quote == null && _storedBar != null) ...[
+                _TicketValue('Last stored 5m close', _money(_storedBar!.close)),
+                _TicketValue('Stored bar time (IST)',
+                  _storedBar!.candleTime.toUtc().add(const Duration(hours: 5, minutes: 30))
+                    .toIso8601String().substring(0, 16).replaceFirst('T', ' ')),
+              ],
+              if (_quote?.exchangeAt != null)
+                _TicketValue('Quote time (IST)',
+                  _quote!.exchangeAt!.toUtc().add(const Duration(hours: 5, minutes: 30))
+                    .toIso8601String().substring(0, 16).replaceFirst('T', ' ')),
+              if (_quote?.status != 'LIVE')
+                Text(_quoteMessage(), style: type.bodySmall?.copyWith(color: colors.onSurfaceVariant)),
+              if (_stock != null)
+                Align(alignment: Alignment.centerRight, child: TextButton.icon(
+                  key: const ValueKey('room-ticket-refresh-quote'),
+                  onPressed: _busy || _unknown ? null : _verifyQuote,
+                  icon: const Icon(Icons.refresh, size: 17), label: const Text('Refresh quote'))),
+              _TicketValue('Order value (before charges)', _money(notional)),
+              if (isPaper)
+                _TicketValue('Available virtual cash',
+                  _money(widget.wallet == null ? null : widget.wallet!.availableCashPaise / 100))
+              else ...[
+                _TicketValue('Available broker funds',
+                  _preview?['brokerCashVerified'] == true
+                    ? _money(_preview?['availableBrokerFunds']) : 'Not verified'),
+                _TicketValue('Margin / charges', 'Not quoted'),
+                if (_preview != null) ...[
+                  _TicketValue('Room budget', _money(_preview?['roomBudget'])),
+                  for (final blocker in previewBlockers)
+                    Text(_blockerLabel(blocker), key: ValueKey('preflight-$blocker'),
+                      style: type.bodySmall?.copyWith(color: colors.error)),
+                ],
+                OutlinedButton(
+                  key: const ValueKey('room-ticket-check-preflight'),
+                  onPressed: _busy || _unknown || !_valid() || widget.execution == null
+                    ? null : _checkPreview,
+                  child: const Text('Check funds & readiness')),
+              ],
               const SizedBox(height: 9),
               Container(
                 decoration: BoxDecoration(
@@ -647,8 +656,12 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
                 child: Text(isPaper
                   ? 'Virtual orders only. The server independently checks a fresh '
                     'broker tick, exchange hours and available cash.'
-                  : 'No real-money execution. The server can save only a blocked '
-                    'LIVE intent until separate authorization gates are active.',
+                  : liveReady
+                    ? 'Server preflight and one owner confirmation are required. '
+                      'Stop/target exits are not attached.'
+                    : liveBlockers.isEmpty
+                      ? 'LIVE dispatch is disabled or readiness could not be verified.'
+                      : 'LIVE dispatch blocked: ${liveBlockers.map(_blockerLabel).join(' · ')}',
                   style: type.bodySmall?.copyWith(color: colors.onSurfaceVariant)),
               ),
               if (isPaper && !_paperEnabled) ...[
@@ -658,35 +671,38 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
                   onPressed: _busy ? null : _resume,
                   child: const Text('Enable manual Paper orders')),
               ],
+              if (!isPaper && !_historyVerified && liveReady)
+                Padding(padding: const EdgeInsets.only(top: 8), child: Row(children: [
+                  const Expanded(child: Text('LIVE order history not verified. New orders blocked.',
+                    key: ValueKey('room-live-history-unverified'))),
+                  TextButton(onPressed: _busy || _historyLoading || _reconciling ? null : _loadLiveHistory,
+                    child: const Text('Refresh history')),
+                ])),
+              if (!isPaper && _unresolved.isNotEmpty)
+                Container(key: const ValueKey('room-live-unresolved'),
+                  margin: const EdgeInsets.only(top: 8),
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(border: Border.all(color: colors.error),
+                    borderRadius: BorderRadius.circular(8)),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    const Text('Open or unresolved LIVE orders · reconcile first'),
+                    for (final order in _unresolved)
+                      Row(children: [
+                        Expanded(child: Text('${order.tradingSymbol} · ${order.state} · ${order.filledQuantity}/${order.quantity}')),
+                        TextButton(key: ValueKey('room-live-reconcile-${order.id}'),
+                          onPressed: _busy || _reconciling || !_historyVerified
+                            ? null : () => _reconcileOrder(order),
+                          child: const Text('Reconcile')),
+                      ]),
+                  ])),
+              if (_historyMessage != null)
+                Text(_historyMessage!, key: const ValueKey('room-live-reconcile-message'),
+                  style: type.bodySmall),
               if (_busy && !_awaitingConfirmation)
                 const LinearProgressIndicator(minHeight: 2),
-              if (isLiveTicket && _unresolved.isNotEmpty)
-                _UnresolvedOrders(
-                  orders: _unresolved,
-                  reconciling: _reconciling,
-                  message: _reconcileMessage,
-                  onReconcile: _reconcile,
-                ),
-              // The server's result of a reconcile stays visible after the banner
-              // clears, so the user sees that the order was resolved.
-              if (isLiveTicket && _unresolved.isEmpty && _reconcileMessage != null)
-                Padding(padding: const EdgeInsets.only(top: 9),
-                  child: Text(_reconcileMessage!,
-                    key: const ValueKey('room-live-reconcile-message'),
-                    style: type.bodySmall)),
-              if (isLiveTicket && _liveExecutable && !_liveOrdersVerified)
-                Padding(padding: const EdgeInsets.only(top: 9),
-                  child: Text('LIVE order history could not be verified. '
-                      'New orders are blocked until it loads.',
-                    key: const ValueKey('room-live-history-unverified'),
-                    style: type.bodySmall?.copyWith(color: colors.error))),
-              if (_outcome != null) Padding(padding: const EdgeInsets.only(top: 7),
-                child: Text(_outcome!, key: const ValueKey('room-order-outcome'),
-                  style: type.bodySmall?.copyWith(fontWeight: FontWeight.w700))),
               if (_error != null) Padding(padding: const EdgeInsets.only(top: 7),
                 child: Text(_error!, key: const ValueKey('room-order-error'),
-                  style: type.bodySmall?.copyWith(
-                  color: colors.error))),
+                  style: type.bodySmall?.copyWith(color: colors.error))),
               const SizedBox(height: 13),
               Row(children: [
                 Expanded(child: OutlinedButton(
@@ -695,9 +711,9 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
                 const SizedBox(width: 9),
                 Expanded(child: FilledButton(
                   key: const ValueKey('room-ticket-review'),
-                  onPressed: _busy || _unknown || _liveGateBlocked || !_valid() ||
-                    (isPaper && !_paperEnabled) ? null : _place,
-                  child: Text(isPaper ? 'Review Paper order' : 'Validate intent'))),
+                  onPressed: _busy || _unknown || _historyBlocked || !_valid() ||
+                    _quote?.status != 'LIVE' || (isPaper && !_paperEnabled) ? null : _place,
+                  child: Text(isPaper ? 'Review Paper order' : 'Review LIVE order'))),
               ]),
             ]),
           ),
@@ -745,57 +761,6 @@ class _SideButton extends StatelessWidget {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
       ),
       child: Text(side, style: const TextStyle(fontWeight: FontWeight.w700)),
-    );
-  }
-}
-
-/// Server-recorded LIVE orders the broker has not yet confirmed. Shown on every
-/// open of the ticket until the server reports each one resolved.
-class _UnresolvedOrders extends StatelessWidget {
-  const _UnresolvedOrders({required this.orders, required this.reconciling,
-    required this.message, required this.onReconcile});
-  final List<LiveEquityOrder> orders;
-  final bool reconciling;
-  final String? message;
-  final ValueChanged<LiveEquityOrder> onReconcile;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final type = Theme.of(context).textTheme;
-    return Container(
-      key: const ValueKey('room-live-unresolved'),
-      margin: const EdgeInsets.only(top: 9),
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: colors.errorContainer.withValues(alpha: 0.35),
-        border: Border.all(color: colors.error),
-        borderRadius: BorderRadius.circular(8)),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('UNRESOLVED LIVE ORDER · RECONCILE FIRST',
-          style: type.labelMedium?.copyWith(
-            color: colors.error, fontWeight: FontWeight.w800)),
-        const SizedBox(height: 4),
-        Text('The broker has not confirmed these orders. New LIVE orders stay '
-            'blocked until the server confirms each one.',
-          style: type.bodySmall),
-        for (final order in orders) ...[
-          const SizedBox(height: 6),
-          Row(children: [
-            Expanded(child: Text(
-              '${order.side} ${order.quantity} ${order.tradingSymbol} · '
-              '${order.status.name.toUpperCase()}',
-              style: type.bodySmall?.copyWith(fontWeight: FontWeight.w700))),
-            TextButton(
-              key: ValueKey('room-live-reconcile-${order.id}'),
-              onPressed: reconciling ? null : () => onReconcile(order),
-              child: const Text('Reconcile')),
-          ]),
-        ],
-        if (message != null) Text(message!,
-          key: const ValueKey('room-live-reconcile-message'),
-          style: type.bodySmall),
-      ]),
     );
   }
 }

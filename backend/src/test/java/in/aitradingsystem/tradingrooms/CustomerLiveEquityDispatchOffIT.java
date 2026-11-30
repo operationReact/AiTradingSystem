@@ -126,8 +126,8 @@ class CustomerLiveEquityDispatchOffIT extends AbstractPostgresIT {
         jdbc.sql("""
             INSERT INTO customer_live_equity_risk_policy
               (user_id,max_account_intraday_buy_inr,max_order_value_inr,
-               max_order_quantity,daily_realized_loss_limit_inr)
-            VALUES (:owner,100000,50000,100,5000)
+               max_order_quantity,daily_realized_loss_limit_inr,approval_status,approval_reference,approved_at)
+            VALUES (:owner,100000,50000,100,5000,'APPROVED','owner-agreement-test',NOW())
             """)
             .param("owner", owner).update();
     }

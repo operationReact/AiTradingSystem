@@ -2,7 +2,6 @@ package in.aitradingsystem.tradingrooms;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import in.aitradingsystem.execution.TradingExecutionAuthority;
-import org.springframework.beans.factory.annotation.Autowired;
 import in.aitradingsystem.instrument.Instrument;
 import in.aitradingsystem.instrument.InstrumentMasterService;
 import in.aitradingsystem.marketdata.IndianCashMarketCalendar;
@@ -16,6 +15,7 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -43,6 +43,7 @@ public class CustomerExecutionReadinessService {
     private final InstrumentMasterService instruments;
     private final IndianCashMarketCalendar cashCalendar;
     private final LiveEquityExecutionPolicy policy;
+    private final LiveEquityRiskLimits configuredRiskLimits;
 
     public CustomerExecutionReadinessService(
             JdbcClient jdbc, CustomerAngelOneSessionService broker,
@@ -65,12 +66,21 @@ public class CustomerExecutionReadinessService {
             LiveEquityExecutionPolicy.DISABLED);
     }
 
-    @Autowired
     public CustomerExecutionReadinessService(
             JdbcClient jdbc, CustomerAngelOneSessionService broker,
             CustomerUpstoxOAuthService upstox, InstrumentMasterService instruments,
             TradingExecutionAuthority authority, IndianCashMarketCalendar cashCalendar,
             LiveEquityExecutionPolicy policy) {
+        this(jdbc, broker, upstox, instruments, authority, cashCalendar, policy,
+            LiveEquityRiskLimits.disabled());
+    }
+
+    @Autowired
+    public CustomerExecutionReadinessService(
+            JdbcClient jdbc, CustomerAngelOneSessionService broker,
+            CustomerUpstoxOAuthService upstox, InstrumentMasterService instruments,
+            TradingExecutionAuthority authority, IndianCashMarketCalendar cashCalendar,
+            LiveEquityExecutionPolicy policy, LiveEquityRiskLimits configuredRiskLimits) {
         this.authority = authority;
         this.jdbc = jdbc;
         this.broker = broker;
@@ -78,6 +88,8 @@ public class CustomerExecutionReadinessService {
         this.instruments = instruments;
         this.cashCalendar = cashCalendar;
         this.policy = policy == null ? LiveEquityExecutionPolicy.DISABLED : policy;
+        this.configuredRiskLimits = configuredRiskLimits == null
+            ? LiveEquityRiskLimits.disabled() : configuredRiskLimits;
     }
 
     public record Readiness(UUID roomId, String mode, String roomStatus,
@@ -259,12 +271,21 @@ public class CustomerExecutionReadinessService {
         };
     }
 
+    /**
+     * True only when an owner-approved stored policy exists, or, with no stored
+     * policy, when the deployment defaults are complete. A stored policy that is
+     * still PENDING owner approval is never configured.
+     */
     private boolean accountRiskPolicyConfigured(UUID owner) {
         try {
-            return jdbc.sql("""
-                    SELECT EXISTS (SELECT 1 FROM customer_live_equity_risk_policy WHERE user_id=:owner)
+            var stored = jdbc.sql("""
+                    SELECT approval_status FROM customer_live_equity_risk_policy WHERE user_id=:owner
                     """)
-                .param("owner", owner).query(Boolean.class).single();
+                .param("owner", owner).query(String.class).optional();
+            if (stored.isPresent()) {
+                return "APPROVED".equals(stored.get());
+            }
+            return configuredRiskLimits.configuredPolicy().isPresent();
         } catch (RuntimeException unavailable) {
             return false;
         }
@@ -336,6 +357,12 @@ public class CustomerExecutionReadinessService {
         boolean cashSessionOpen = cashCalendar != null
             && cashCalendar.isInsideCashSession(Instant.now());
         if (!cashSessionOpen) blockers.add("CASH_MARKET_SESSION_CLOSED");
+        // Do not open fresh long inventory during the closing window.
+        // SELL remains subject to the existing verified reduction gates.
+        if (cashSessionOpen && "BUY".equals(side)
+                && cashCalendar.intradayEntryCutoffReached(evaluatedAt)) {
+            blockers.add("INTRADAY_ENTRY_CUTOFF_REACHED");
+        }
         if (cashSessionOpen
                 && !hasFreshCustomerQuote(owner, readiness.selectedBroker(), instrument)) {
             blockers.add("AUTHORITATIVE_QUOTE_NOT_VERIFIED");
@@ -418,7 +445,10 @@ public class CustomerExecutionReadinessService {
         }
         if (availableFunds == null) {
             blockers.add("BROKER_AVAILABLE_FUNDS_NOT_VERIFIED");
-        } else if ("BUY".equals(side) && notional.compareTo(availableFunds) > 0) {
+        } else if (availableFunds.signum() < 0 ||
+                ("BUY".equals(side) && notional.compareTo(availableFunds) > 0)) {
+            // A verified negative balance is real broker evidence, not a missing response.
+            // Preserve the existing fail-closed posture for both sides when funds are negative.
             blockers.add("INSUFFICIENT_BROKER_AVAILABLE_FUNDS");
         }
         return List.copyOf(blockers);
@@ -470,12 +500,11 @@ public class CustomerExecutionReadinessService {
         return null;
     }
 
-    private BigDecimal decimal(JsonNode value) {
+    static BigDecimal decimal(JsonNode value) {
         if (value == null || value.isNull() || value.isMissingNode()) return null;
         try {
-            BigDecimal parsed = value.isNumber() ? value.decimalValue()
+            return value.isNumber() ? value.decimalValue()
                 : new BigDecimal(value.asText().trim());
-            return parsed.signum() < 0 ? null : parsed;
         } catch (NumberFormatException invalid) {
             return null;
         }

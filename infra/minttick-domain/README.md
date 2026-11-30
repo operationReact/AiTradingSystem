@@ -86,3 +86,26 @@ Keep the existing trading, broker, admin and database services private. The
 new hosted zone and certificate **do not publish the website by themselves**.
 An always-on public API may require a different cost design from the
 existing PAPER EC2 nightly auto-stop; do not silently remove the cost stop.
+
+## Approved LIVE web release — 2026-11-29
+
+The user has authorized a controlled `main` release for
+`https://www.minttick.com` in AWS account `098859530205`, region `us-east-1`.
+The LIVE stack uses the existing issued ACM certificate and the existing
+`minttick.com` Route 53 hosted zone. It writes only the `www.minttick.com`
+IPv4/IPv6 aliases; apex (`minttick.com`) and API records are left unchanged.
+
+The stack creates a private, encrypted, versioned S3 bucket named
+`minttick-live-web-098859530205-us-east-1`, a CloudFront distribution, and an
+OIDC publishing role trusted only by exact `main`-branch subjects for this
+repository. It leaves the empty pre-existing dev-tagged
+`minttick-web-098859530205-us-east-1` bucket untouched. CloudFront requests,
+data transfer, S3 storage/requests, and Route 53 usage may incur AWS charges.
+
+The production workflow accepts only a one-file release-request commit on
+`main` with the approved LIVE contract. It runs Flutter analysis, tests and a
+release web build against `https://api.minttick.com`, publishes to the private
+S3 origin, invalidates CloudFront, then verifies that the public release
+manifest reports the exact deployed commit SHA. This describes the intended
+release contract; completion requires successful CloudFormation, workflow,
+and public HTTPS verification evidence recorded below.

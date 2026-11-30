@@ -33,6 +33,8 @@ const _derivative = InstrumentRecord(
 class _FakeMarket extends Fake implements HttpCustomerMarketRepository {
   final queries = <String>[];
   bool fail = false;
+  bool closed = false;
+  bool noTick = false;
   List<InstrumentRecord> results = const [_reliance, _sbin, _derivative];
 
   @override
@@ -55,23 +57,35 @@ class _FakeMarket extends Fake implements HttpCustomerMarketRepository {
   }
 
   @override
+  Future<CustomerCandlePage> candles({required int instrumentId, required String interval,
+      required String fromDate, required String toDate}) async => CustomerCandlePage(
+    instrumentId: instrumentId, interval: interval, hasNext: false,
+    items: [CustomerCandle(candleTime: DateTime.utc(2026,11,27,9,45),
+      open: 242, high: 246, low: 240, close: 245, volume: 1000,
+      source: 'STORED_TEST', fetchedAt: DateTime.utc(2026,11,27,10))]);
+
+  @override
   Future<CustomerLiveQuote> liveQuote(int instrumentId) async {
     final symbol = instrumentId == _sbin.id ? _sbin : _reliance;
+    if (noTick) {
+      return CustomerLiveQuote(instrumentId: instrumentId,
+        exchange: symbol.exchange, tradingSymbol: symbol.tradingSymbol, status: 'MARKET_CLOSED');
+    }
     return CustomerLiveQuote(
       instrumentId: instrumentId, exchange: 'NSE',
       tradingSymbol: symbol.tradingSymbol,
-      status: 'LIVE', ltp: 250.0, exchangeAt: DateTime.now(),
-      source: 'ANGEL_ONE_SMARTAPI_WS_V2',
+      status: closed ? 'LAST_CLOSE' : 'LIVE', ltp: 250.0, exchangeAt: DateTime.now(),
+      source: closed ? 'STORED_LAST_LIVE_TICK' : 'ANGEL_ONE_SMARTAPI_WS_V2',
     );
   }
 }
 
 class _FakeExecution extends Fake implements HttpCustomerExecutionRepository {
-  int submits = 0;
   @override
-  Future<List<LiveEquityOrder>> listLiveEquityOrders(String roomId) async =>
-      const [];
+  Future<List<LiveEquityOrder>> liveOrders(String roomId) async => const [];
 
+  int submits = 0;
+  bool insufficientFunds = false;
   @override
   Future<Object?> preflight({
     required String roomId,
@@ -81,11 +95,14 @@ class _FakeExecution extends Fake implements HttpCustomerExecutionRepository {
     required num limitPrice,
   }) async => {
     'roomId': roomId, 'mode': 'LIVE', 'instrumentId': instrumentId,
-    'executable': true, 'blockers': <String>[],
+    'executable': !insufficientFunds,
+    'blockers': insufficientFunds ? <String>['INSUFFICIENT_BROKER_AVAILABLE_FUNDS'] : <String>[],
+    'brokerCashVerified': true, 'availableBrokerFunds': insufficientFunds ? -76.34 : 20000,
+    'roomBudget': 20000,
   };
 
   @override
-  Future<LiveEquityOrder> submitLiveEquityOrder({
+  Future<LiveEquityOrder> submitLiveOrder({
     required String roomId,
     required String idempotencyKey,
     required int instrumentId,
@@ -235,14 +252,15 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const ValueKey('room-ticket-quantity')), '2');
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const ValueKey('room-ticket-review')));
     await tester.tap(find.byKey(const ValueKey('room-ticket-review')));
     await tester.pumpAndSettle();
-    expect(find.textContaining('LIVE ORDER · REAL MONEY'), findsOneWidget);
+    expect(find.textContaining('real-money order'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('room-order-final-confirm')));
     await tester.pumpAndSettle();
     expect(execution.submits, 1);
     expect(refreshCalls, 1);
-    expect(find.text('Accepted by broker · not yet filled.'), findsOneWidget);
+    expect(find.textContaining('LIVE order recorded: ACKNOWLEDGED'), findsOneWidget);
   });
 
   testWidgets('blocked LIVE capability shows blocker and never submits',
@@ -263,6 +281,7 @@ void main() {
     ));
     await tester.tap(find.text('Open blocked LIVE ticket'));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const ValueKey('room-ticket-review')));
     await tester.tap(find.byKey(const ValueKey('room-ticket-review')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('room-order-error')), findsOneWidget);
@@ -303,6 +322,7 @@ void main() {
     expect(find.textContaining('LIVE ·'), findsWidgets);
     await tester.enterText(find.byKey(const ValueKey('room-ticket-quantity')), '2');
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const ValueKey('room-ticket-review')));
     await tester.tap(find.byKey(const ValueKey('room-ticket-review')));
     await tester.pumpAndSettle();
     expect(find.textContaining('Virtual cash only.'), findsWidgets);
@@ -312,5 +332,55 @@ void main() {
     expect(orders.symbolSide, 'BUY');
     expect(orders.quantitySubmitted, 2);
     expect(refreshCalls, 1);
+  });
+  testWidgets('read-only funds check preserves negative cash and blocked preflight',
+      (tester) async {
+    final market = _FakeMarket();
+    final execution = _FakeExecution()..insufficientFunds = true;
+    await tester.pumpWidget(MaterialApp(theme: buildTheme(Brightness.dark),
+      home: Scaffold(body: MintTickRoomOrderSheet(
+        roomId: _id, mode: 'LIVE', side: 'BUY', initialInstrument: _reliance,
+        market: market, execution: execution, liveEquityCapability: _liveReady,
+        onChanged: () async {},
+      ))));
+    await tester.pumpAndSettle();
+    final check = find.byKey(const ValueKey('room-ticket-check-preflight'));
+    await tester.ensureVisible(check);
+    await tester.tap(check);
+    await tester.pumpAndSettle();
+    expect(find.text('₹-76.34'), findsOneWidget);
+    expect(find.byKey(const ValueKey('preflight-INSUFFICIENT_BROKER_AVAILABLE_FUNDS')), findsOneWidget);
+    expect(execution.submits, 0);
+  });
+
+  testWidgets('last recorded price is visible but does not authorize a review',
+      (tester) async {
+    final market = _FakeMarket()..closed = true;
+    await tester.pumpWidget(MaterialApp(theme: buildTheme(Brightness.dark),
+      home: Scaffold(body: MintTickRoomOrderSheet(
+        roomId: _id, mode: 'LIVE', side: 'BUY', initialInstrument: _reliance,
+        market: market, execution: _FakeExecution(), liveEquityCapability: _liveReady,
+        onChanged: () async {},
+      ))));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('LAST RECORDED'), findsOneWidget);
+    expect(find.byKey(const ValueKey('room-ticket-exchange')), findsOneWidget);
+    expect(tester.widget<TextField>(find.byKey(const ValueKey('room-ticket-limit'))).controller!.text, isEmpty);
+    expect(tester.widget<FilledButton>(find.byKey(const ValueKey('room-ticket-review'))).onPressed, isNull);
+  });
+  testWidgets('stored bar fallback in ticket remains display-only',
+      (tester) async {
+    final market = _FakeMarket()..noTick = true;
+    await tester.pumpWidget(MaterialApp(theme: buildTheme(Brightness.dark),
+      home: Scaffold(body: MintTickRoomOrderSheet(
+        roomId: _id, mode: 'LIVE', side: 'BUY', initialInstrument: _reliance,
+        market: market, execution: _FakeExecution(), liveEquityCapability: _liveReady,
+        onChanged: () async {},
+      ))));
+    await tester.pumpAndSettle();
+    expect(find.text('Last stored 5m close'), findsOneWidget);
+    expect(find.text('₹245.00'), findsOneWidget);
+    expect(tester.widget<TextField>(find.byKey(const ValueKey('room-ticket-limit'))).controller!.text, isEmpty);
+    expect(tester.widget<FilledButton>(find.byKey(const ValueKey('room-ticket-review'))).onPressed, isNull);
   });
 }

@@ -28,6 +28,7 @@ public final class AccountApiOnlyFilter extends OncePerRequestFilter {
     private static final Set<String> CUSTOMER_ROOM_COLLECTION = Set.of("/api/customer/trading-rooms");
     private static final Set<String> BROKER_READS = Set.of(
         "/api/customer/brokers/angel-one/status",
+        "/api/customer/brokers/angel-one/diagnostics",
         "/api/customer/brokers/angel-one/configured-login",
         "/api/customer/brokers/angel-one/funds",
         "/api/customer/brokers/angel-one/holdings",
@@ -101,6 +102,7 @@ public final class AccountApiOnlyFilter extends OncePerRequestFilter {
     private static final String MIND_RESEARCH_ENGINES = "/api/customer/mind/v1/research-engines";
     /** Existing customer-authenticated, read-only Mind research endpoints used by the Flutter app. */
     private static final Set<String> MIND_RESEARCH_READS = Set.of(
+        "/api/customer/mind/v1/delivery-progress",
         "/api/customer/mind/v1/overview",
         "/api/customer/mind/v1/fno-evaluation",
         "/api/customer/mind/v1/evidence",

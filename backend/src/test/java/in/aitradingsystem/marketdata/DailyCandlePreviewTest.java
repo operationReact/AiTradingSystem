@@ -61,8 +61,21 @@ class DailyCandlePreviewTest {
         assertThat(preview.source()).isEqualTo("ANGEL_ONE_APP_SESSION");
         assertThat(preview.candleCount()).isEqualTo(2);
         assertThat(preview.validationStatus()).isEqualTo("STRUCTURALLY_VALID");
+        verify(previewSource).dailyCandles("NSE", "2885", "2026-11-23 00:00", "2026-11-27 23:59");
         verifyNoInteractions(repository);
         verify(fallbackProvider, never()).historicalCandles(anyString(), anyString(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void dailyUsesFullCalendarDayBoundsAndIntradayKeepsSessionBounds() {
+        assertThat(HistoricalCandleService.providerTimestamp(
+                HistoricalCandleInterval.ONE_DAY, FROM, true)).isEqualTo("2026-11-23 00:00");
+        assertThat(HistoricalCandleService.providerTimestamp(
+                HistoricalCandleInterval.ONE_DAY, TO, false)).isEqualTo("2026-11-27 23:59");
+        assertThat(HistoricalCandleService.providerTimestamp(
+                HistoricalCandleInterval.FIVE_MINUTE, FROM, true)).isEqualTo("2026-11-23 09:15");
+        assertThat(HistoricalCandleService.providerTimestamp(
+                HistoricalCandleInterval.FIVE_MINUTE, TO, false)).isEqualTo("2026-11-27 15:30");
     }
 
     @Test

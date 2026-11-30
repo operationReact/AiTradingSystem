@@ -99,12 +99,14 @@ public class CustomerExecutionReadinessController {
     /**
      * Capability contract shared with the Flutter decoder: executionEnabled is
      * true only when the dispatch gate is on AND readiness has no blockers, and an
-     * executable capability never carries a blocker. With the gate off the route
-     * reports itself as not implemented.
+     * executable capability never carries a blocker. Route existence is not dispatch permission.
      */
     static LiveEquityCapability capability(UUID roomId,
             CustomerExecutionReadinessService.Readiness readiness, boolean dispatchEnabled) {
         var blockers = new java.util.ArrayList<>(readiness.blockers());
+        if (!dispatchEnabled && !blockers.contains("EXECUTION_DISABLED")) {
+            blockers.add("EXECUTION_DISABLED");
+        }
         boolean executable = dispatchEnabled && readiness.executionEnabled() && blockers.isEmpty();
         return new LiveEquityCapability(roomId, readiness.selectedBroker(),
             readiness.brokerConnected(), true, executable, List.copyOf(blockers));
@@ -113,9 +115,8 @@ public class CustomerExecutionReadinessController {
     /**
      * Stock intraday LIVE order route. Every gate is enforced server-side by
      * {@code LiveEquityOrderCoordinator}: deployment dispatch gate, per-order
-     * consent, fresh broker-backed preflight, database-owned risk rechecks
-     * inside the durable claim, and exactly one broker request with no retry.
-     * The response carries only the
+     * consent, durable claim with recomputed preflight, account-wide risk, and
+     * exactly one broker request with no retry. The response carries only the
      * order's own state; broker responses and credentials never leave the server.
      */
     @PostMapping("/live/equity/orders")

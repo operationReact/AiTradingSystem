@@ -1,9 +1,11 @@
 # LIVE intraday cash-equity dispatch: enablement runbook
 
 Status: dispatch is **disabled** (`minttick.live-equity.dispatch-enabled` defaults to `false`).
-Nothing here runs automatically. Each step needs an authorized operator, real evidence, or an
-approved release. Never record a placeholder as evidence, and never paste credentials into
-chat, tickets or source control.
+The PAPER Compose host forwards `MINTTICK_LIVE_EQUITY_DISPATCH_ENABLED` with a `false` default;
+setting it to `true` only opens the master gate and does not bypass broker, account-risk, or
+per-order checks. Nothing here runs automatically. Each step needs an authorized operator, real
+evidence, or an approved release. Never record a placeholder as evidence, and never paste
+credentials into chat, tickets or source control.
 
 Operator calls below use the operator key in the `X-API-Key` header (ROLE_OPERATOR). They are
 not reachable from the public customer account edge.
@@ -58,7 +60,24 @@ element count. No account ids, symbols, quantities, prices, balances or tokens.
 
 ## 3. Per-customer account risk policy
 
-There are no default limits; a customer without a policy cannot claim an order. The
+Risk limits can be configured in the host-local `runtime.env` and changed without code edits:
+
+```text
+MINTTICK_LIVE_EQUITY_RISK_MAX_ACCOUNT_INTRADAY_BUY_INR=...
+MINTTICK_LIVE_EQUITY_RISK_MAX_ORDER_VALUE_INR=...
+MINTTICK_LIVE_EQUITY_RISK_MAX_ORDER_QUANTITY=...
+MINTTICK_LIVE_EQUITY_RISK_DAILY_REALIZED_LOSS_LIMIT_INR=...
+```
+
+These deployment values are a fallback when the customer has no database policy row. An explicit
+per-customer risk policy set through the operator API below takes precedence. Missing or
+zero-valued account-buy, per-order, or quantity caps, or out-of-range values leave the deployment
+fallback unconfigured and LIVE claims fail closed. A daily-loss limit of `0` is a valid kill switch
+that blocks every new order. The compose defaults are all `0`; no trading limits are invented. After changing
+`runtime.env`, recreate/restart the backend for the new values to take effect.
+
+There are no active default limits; a customer without either a valid configured fallback or a
+per-customer policy cannot claim an order. The
 `customerId` is the customer's `app_user.id` (UUID). There is no lookup API, so an operator gets
 it from the production database or admin tooling.
 
@@ -91,7 +110,8 @@ terminal orders are refused with `409`.
 Only after steps 1 to 3 are complete, all CI checks are green on the release commit, and the
 release approval is recorded:
 
-1. Set `minttick.live-equity.dispatch-enabled=true` in the approved target environment only.
+1. Set `MINTTICK_LIVE_EQUITY_DISPATCH_ENABLED=true` (Spring property
+   `minttick.live-equity.dispatch-enabled`) in the approved target environment only.
 2. Verify, as the authorized customer, with
    `GET /api/customer/trading-rooms/{roomId}/live/equity/capability`:
    - `orderRouteImplemented` is `true`.

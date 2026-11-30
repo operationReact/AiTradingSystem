@@ -178,7 +178,7 @@ class _MintTickAngelOneDashboardState
             const SizedBox(height: 10),
             Text('Account ${widget.connection.clientCodeMasked ?? '—'}'),
             const SizedBox(height: 7),
-            Text('Read-only link · Real-money order execution disabled',
+            Text('Account data only · Check LIVE room for order readiness',
               style: t.bodySmall?.copyWith(color: muted)),
             if (widget.connection.expiresAt != null) ...[
               const SizedBox(height: 7),

@@ -27,6 +27,8 @@ import 'data/scenario_evidence_repository.dart';
 import 'features/trading_control/data/trading_control_repository.dart';
 import 'features/trading_rooms/domain/trading_room_draft.dart';
 import 'features/mintick_mind/presentation/mind_workspace_page.dart';
+import 'features/market_data_ingestion/data/market_ingestion_repository.dart';
+import 'features/market_data_ingestion/presentation/market_ingestion_dashboard_page.dart';
 import 'features/mintick_mind/data/mind_readiness_repository.dart';
 import 'features/mintick_mind/data/mind_fno_research_repository.dart';
 import 'features/mintick_mind/data/mind_fno_live_proposal_repository.dart';
@@ -46,6 +48,7 @@ import 'features/mintick_mind/data/mind_prospective_signals_repository.dart';
 import 'features/mintick_mind/data/mind_prospective_outcomes_repository.dart';
 import 'features/mintick_mind/data/mind_prospective_evidence_completeness_repository.dart';
 import 'features/mintick_mind/data/mind_progress_repository.dart';
+import 'features/trading_delivery/trading_delivery_progress_page.dart';
 import 'features/mintick_mind/data/mind_paper_cycle_repository.dart';
 import 'features/mintick_mind/data/mind_paper_portfolio_repository.dart';
 import 'features/mintick_mind/data/mind_paper_journal_repository.dart';
@@ -97,8 +100,6 @@ import 'presentation/scenario_lookup_page.dart';
 import 'presentation/settings_page.dart';
 import 'features/upstox_analytics/presentation/upstox_analytics_progress_page.dart';
 import 'features/upstox_analytics/data/upstox_analytics_progress_repository.dart';
-import 'features/market_data_ingestion/data/market_ingestion_repository.dart';
-import 'features/market_data_ingestion/presentation/market_ingestion_dashboard_page.dart';
 import 'presentation/historical_data_monitor_page.dart';
 import 'data/history_monitor_repository.dart';
 import 'data/fno_history_progress_repository.dart';
@@ -234,6 +235,9 @@ class _TradingAppState extends State<TradingApp> {
       ),
       routes: {
         '/': (_) => _guardedOverviewPage(),
+        '/trading-progress': (_) => widget.session.isCustomerAuthenticated
+            ? TradingDeliveryProgressPage(repository: HttpTradingDeliveryProgressRepository(_api))
+            : _overviewPage(),
         '/mind': (_) => widget.session.isCustomerAuthenticated
             ? MintickMindWorkspacePage(
                 embeddedInProductShell: true,
@@ -516,7 +520,7 @@ class _TradingAppState extends State<TradingApp> {
 
   /// Primary navigation and feature links share one coherent route history.
   /// Re-selecting the same tab returns to its root rather than stacking copies.
-  void _navigate(String route) {
+  Future<void> _navigate(String route) async {
     if (!mounted) return;
     final navigator = _navigatorKey.currentState;
     if (navigator == null) return;
@@ -543,7 +547,8 @@ class _TradingAppState extends State<TradingApp> {
       }
     }
     setState(() => _selectedRoute = route);
-    navigator.pushNamed(route);
+    // Completes when the broker page is popped, so the room can refresh on return.
+    await navigator.pushNamed(route);
   }
 
   /// A root-level gesture should never silently terminate a trading session.
@@ -769,6 +774,8 @@ class _TradingAppState extends State<TradingApp> {
           marketRepository: HttpCustomerMarketRepository(_api),
           intentsRepository: HttpCustomerTradeIntentRepository(_api),
           onBroker: () => _navigate('/brokers'),
+          onBrokerSession: (broker) => _navigate(
+              broker == 'UPSTOX' ? '/broker/upstox' : '/broker/angel-one'),
           onRoomChanged: _roomDrafts.load,
         ),
       ),
@@ -921,6 +928,7 @@ class _DesktopProductRail extends StatelessWidget {
             _RailAction(label: 'Trading Rooms', icon: Icons.layers_rounded, active: selectedRoute == '/rooms', onTap: () => onNavigate('/rooms')),
           _RailAction(label: 'Markets', icon: Icons.candlestick_chart_rounded, active: selectedRoute == '/market', onTap: () => onNavigate('/market')),
           if (isCustomer) _RailAction(label: 'MintTick Mind', icon: Icons.psychology_outlined, active: selectedRoute == '/mind', onTap: () => onNavigate('/mind')),
+          if (isCustomer) _RailAction(label: 'Trading Progress', icon: Icons.analytics_outlined, active: selectedRoute == '/trading-progress', onTap: () => onNavigate('/trading-progress')),
           if (!isCustomer)
             _RailAction(label: 'AI Research', icon: Icons.auto_awesome_rounded, active: selectedRoute == '/research', onTap: () => onNavigate('/research')),
           _RailAction(label: 'Portfolio', icon: Icons.account_balance_wallet_rounded, active: selectedRoute == '/portfolio', onTap: () => onNavigate('/portfolio')),
@@ -1011,6 +1019,7 @@ class _MoreProductSheet extends StatelessWidget {
 
   static const _customerDestinations = <(String, IconData, String, String)>[
     ('/rooms', Icons.layers_outlined, 'Trading Rooms', 'Your room plans'),
+    ('/trading-progress', Icons.analytics_outlined, 'Trading Progress', 'Equity, F&O and shared delivery evidence'),
     ('/brokers', Icons.account_balance_outlined, 'Connected brokers', 'Angel One and Upstox'),
     ('/mind', Icons.psychology_outlined, 'MintTick Mind', 'Prototype UI with mock-only strategy data'),
     ('/activity', Icons.history_rounded, 'Mind activity', 'Decisions and audit history'),

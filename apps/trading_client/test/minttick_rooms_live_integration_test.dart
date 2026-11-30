@@ -70,11 +70,11 @@ class _Market extends Fake implements HttpCustomerMarketRepository {
         week52High: 310, week52Low: 205);
 }
 
-LiveEquityOrder _order(String id, LiveEquityOrderStatus status,
+LiveEquityOrder _order(String id, String state,
     {int filled = 0}) =>
     LiveEquityOrder(
       id: id, roomId: _roomId, instrumentId: 202, tradingSymbol: 'SBIN-EQ',
-      side: 'BUY', quantity: 2, limitPrice: 250, status: status,
+      side: 'BUY', quantity: 2, limitPrice: 250, state: state, broker: 'UPSTOX',
       filledQuantity: filled, brokerOrderId: null);
 
 class _Execution extends Fake implements HttpCustomerExecutionRepository {
@@ -94,21 +94,20 @@ class _Execution extends Fake implements HttpCustomerExecutionRepository {
       };
 
   @override
-  Future<List<LiveEquityOrder>> listLiveEquityOrders(String roomId) async =>
+  Future<List<LiveEquityOrder>> liveOrders(String roomId) async =>
       List.of(history);
 
   @override
-  Future<LiveEquityOrder> reconcileLiveEquityOrder(
-      String roomId, String orderId) async {
+  Future<LiveEquityOrder> reconcileLiveOrder({required String roomId, required String orderId}) async {
     reconciles++;
     // The server resolves the unknown order to FILLED: confirmed by the broker.
-    final resolved = _order(orderId, LiveEquityOrderStatus.filled, filled: 2);
+    final resolved = _order(orderId, 'FILLED', filled: 2);
     history = [for (final o in history) o.id == orderId ? resolved : o];
     return resolved;
   }
 
   @override
-  Future<LiveEquityOrder> submitLiveEquityOrder({
+  Future<LiveEquityOrder> submitLiveOrder({
     required String roomId, required String idempotencyKey,
     required int instrumentId, required String side, required int quantity,
     required num limitPrice,
@@ -138,8 +137,8 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
 
     final execution = _Execution([
-      _order('a1', LiveEquityOrderStatus.acknowledged),
-      _order('u1', LiveEquityOrderStatus.unknown),
+      _order('a1', 'FILLED', filled: 2),
+      _order('u1', 'UNKNOWN'),
     ]);
     await tester.pumpWidget(MaterialApp(
       theme: buildTheme(Brightness.dark),
@@ -159,16 +158,15 @@ void main() {
     // Mode and focus are visible and unmistakable.
     expect(find.text('LIVE'), findsWidgets);
     expect(find.text('Intraday · NSE/BSE equities · MY ROOM'), findsOneWidget);
-    expect(find.textContaining('LIVE · Broker authorization required'),
+    expect(find.textContaining('LIVE · Per-order server preflight'),
         findsOneWidget);
     expect(tester.takeException(), isNull);
 
     // The Orders tab shows server-confirmed states only.
     await tester.tap(find.byKey(const ValueKey('room-tab-orders')));
     await tester.pumpAndSettle();
-    expect(find.text('ACCEPTED'), findsOneWidget);
-    expect(find.text('UNKNOWN · RECONCILE'), findsOneWidget);
-    expect(find.text('FILLED'), findsNothing);
+    expect(find.text('FILLED'), findsOneWidget);
+    expect(find.text('UNKNOWN'), findsOneWidget);
 
     // Back to the trade desk. The chart's selected instrument feeds the ticket.
     await tester.tap(find.byKey(const ValueKey('room-tab-trade')));
@@ -188,20 +186,25 @@ void main() {
     expect(execution.submits, 0);
 
     // Recovery: reconcile, then review unlocks.
+    await tester.ensureVisible(find.byKey(const ValueKey('room-live-reconcile-u1')));
     await tester.tap(find.byKey(const ValueKey('room-live-reconcile-u1')));
     await tester.pumpAndSettle();
     expect(execution.reconciles, 1);
     expect(find.byKey(const ValueKey('room-live-unresolved')), findsNothing);
+    await tester.ensureVisible(find.byKey(const ValueKey('room-ticket-limit')));
+    await tester.enterText(find.byKey(const ValueKey('room-ticket-limit')), '250');
+    await tester.pumpAndSettle();
     expect(tester.widget<FilledButton>(
         find.byKey(const ValueKey('room-ticket-review'))).onPressed, isNotNull);
 
     // Close the ticket. The workspace history now shows the server's FILLED.
+    await tester.ensureVisible(find.text('Cancel'));
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('room-tab-orders')));
     await tester.pumpAndSettle();
-    expect(find.text('FILLED'), findsOneWidget);
-    expect(find.text('UNKNOWN · RECONCILE'), findsNothing);
+    expect(find.text('FILLED'), findsNWidgets(2));
+    expect(find.text('UNKNOWN'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

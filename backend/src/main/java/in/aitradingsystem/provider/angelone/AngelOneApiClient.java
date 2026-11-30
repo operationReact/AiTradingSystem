@@ -36,6 +36,8 @@ public class AngelOneApiClient {
 
     /** Provider error codes that the SDK treats as token or session expiry. */
     static final Set<String> SESSION_EXPIRED_CODES = Set.of("AG8001", "AG8003", "AB8050", "AB8051", "AB1010");
+    /** Provider envelope code documented as "Too many requests". */
+    static final Set<String> RATE_LIMIT_CODES = Set.of("AB1021");
 
     public record LoginTokens(String jwtToken, String refreshToken, String feedToken) {
         /** Legacy operator login fixture constructor; no streaming entitlement inferred. */
@@ -376,10 +378,20 @@ public class AngelOneApiClient {
     }
 
     private JsonNode parseHttpResponse(int status, String jwtToken, String raw) {
-        // SmartAPI's current official RateLimit page documents 403 when a provider rate limit is hit.
-        if (status == 403 || status == 429) {
-            throw new AngelOneException(AngelOneException.Kind.RATE_LIMITED, "HTTP_" + status,
+        if (status == 429) {
+            throw new AngelOneException(AngelOneException.Kind.RATE_LIMITED, "HTTP_429",
                     "Provider rate limit reached");
+        }
+        // HTTP 403 is ambiguous: SmartAPI uses it for rate limits, and also for denied access. Classify it
+        // as a rate limit only when the response itself carries rate-limit evidence. Otherwise it is a
+        // rejection with its own code, so a permission or entitlement problem is never retried as throttling.
+        if (status == 403) {
+            if (rateLimitEvidence(raw)) {
+                throw new AngelOneException(AngelOneException.Kind.RATE_LIMITED, "HTTP_403",
+                        "Provider rate limit reached");
+            }
+            throw new AngelOneException(AngelOneException.Kind.REJECTED, "HTTP_403",
+                    "Provider denied the request without rate-limit evidence");
         }
         if (status == 401) {
             throw jwtToken != null
@@ -397,6 +409,17 @@ public class AngelOneApiClient {
                     "Provider rejected the request");
         }
         return parseEnvelope(raw);
+    }
+
+    /** Rate-limit evidence is a documented envelope code or the provider's own rate-limit wording. */
+    static boolean rateLimitEvidence(String raw) {
+        if (raw == null || raw.isBlank()) return false;
+        String lower = raw.toLowerCase(java.util.Locale.ROOT);
+        if (lower.contains("exceeding access rate") || lower.contains("too many requests")) return true;
+        for (String code : RATE_LIMIT_CODES) {
+            if (raw.contains("\"" + code + "\"")) return true;
+        }
+        return false;
     }
 
     private JsonNode parseEnvelope(String raw) {
@@ -417,6 +440,10 @@ public class AngelOneApiClient {
             if (SESSION_EXPIRED_CODES.contains(code)) {
                 throw new AngelOneException(AngelOneException.Kind.SESSION_EXPIRED, code,
                         "Provider session is no longer valid");
+            }
+            if (RATE_LIMIT_CODES.contains(code)) {
+                throw new AngelOneException(AngelOneException.Kind.RATE_LIMITED, code,
+                        "Provider rate limit reached");
             }
             throw new AngelOneException(AngelOneException.Kind.REJECTED, code, "Provider rejected the request");
         }

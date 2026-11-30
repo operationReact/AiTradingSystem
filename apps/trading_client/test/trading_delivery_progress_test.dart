@@ -1,0 +1,69 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:trading_client/src/features/trading_delivery/trading_delivery_progress_page.dart';
+
+Map<String, dynamic> fixture() {
+  final rows = <Map<String, dynamic>>[
+    for (final entry in const [('INTRADAY','P00-01'),('SWING','SW-00'),
+      ('FNO','FO-00'),('LONG_TERM','LT-00'),('SHARED','SH-01')])
+      {'id': entry.$2, 'program': entry.$1, 'phase': 'Baseline',
+       'title': 'Scope ${entry.$1}', 'acceptance': 'Verified evidence required',
+       'notionUrl': 'https://app.notion.com/p/42736a828cb6810c8a8bc5520ac6f530',
+       'status': 'BACKLOG', 'dependsOn': <String>[], 'receipt': null},
+  ];
+  return {'contractVersion': 'trading.delivery.v1',
+    'generatedAt': DateTime.now().toUtc().toIso8601String(),
+    'tradingAuthority': false, 'tickets': rows,
+    'observations': [{'program':'INTRADAY','ticketId':'P00-01','metric':'HISTORY_WINDOWS_SUCCEEDED',
+      'count':3,'source':'OWNER_PRIVATE_HISTORY_CHECKPOINT','state':'OBSERVED',
+      'observedAt':DateTime.now().toUtc().toIso8601String()}],
+    'programs': [for (final row in rows) {
+      'program': row['program'], 'total': 1, 'verified': 0,
+      'blocked': 0, 'inProgress': 0,
+      'phases': [{'program':row['program'], 'phase':'Baseline',
+        'total':1,'verified':0,'blocked':0}],
+    }],
+  };
+}
+
+class _Repo implements TradingDeliveryProgressRepository {
+  bool fail = false;
+  @override
+  Future<DeliverySnapshot> load() async {
+    if (fail) throw StateError('offline');
+    return DeliverySnapshot.parse(fixture());
+  }
+}
+
+void main() {
+  test('rejects unreviewed acceptance and inconsistent counts', () {
+    final data = fixture();
+    (data['tickets'] as List).first['status'] = 'VERIFIED';
+    expect(() => DeliverySnapshot.parse(data), throwsFormatException);
+    final inconsistent = fixture();
+    (inconsistent['programs'] as List).first['total'] = 20;
+    expect(() => DeliverySnapshot.parse(inconsistent), throwsFormatException);
+  });
+
+  testWidgets('shows independent program progress and real source observations', (tester) async {
+    final repo = _Repo();
+    await tester.pumpWidget(MaterialApp(home: TradingDeliveryProgressPage(repository: repo)));
+    await tester.pumpAndSettle();
+    expect(find.text('Intraday · delivery acceptance'), findsOneWidget);
+    expect(find.text('0/1'), findsOneWidget);
+    expect(find.textContaining('HISTORY WINDOWS SUCCEEDED'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('delivery-tab-SWING')));
+    await tester.pumpAndSettle();
+    expect(find.text('Swing · delivery acceptance'), findsOneWidget);
+    expect(find.textContaining('Source evidence has not been captured'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('delivery-tab-LONG_TERM')));
+    await tester.pumpAndSettle();
+    expect(find.text('Long-term · delivery acceptance'), findsOneWidget);
+    repo.fail = true;
+    await tester.tap(find.byKey(const ValueKey('delivery-refresh')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Progress could not be verified'), findsOneWidget);
+    expect(find.text('0/1'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+}

@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -33,11 +34,20 @@ public class CustomerLiveEquityOrderService {
 
     private final JdbcClient jdbc;
     private final CustomerExecutionReadinessService readiness;
+    private final LiveEquityRiskLimits configuredRiskLimits;
 
     public CustomerLiveEquityOrderService(JdbcClient jdbc,
             CustomerExecutionReadinessService readiness) {
+        this(jdbc, readiness, LiveEquityRiskLimits.disabled());
+    }
+
+    @Autowired
+    public CustomerLiveEquityOrderService(JdbcClient jdbc,
+            CustomerExecutionReadinessService readiness, LiveEquityRiskLimits configuredRiskLimits) {
         this.jdbc = jdbc;
         this.readiness = readiness;
+        this.configuredRiskLimits = configuredRiskLimits == null
+            ? LiveEquityRiskLimits.disabled() : configuredRiskLimits;
     }
 
     public record Order(UUID id, UUID roomId, String broker, long instrumentId,
@@ -51,6 +61,32 @@ public class CustomerLiveEquityOrderService {
      */
     public record Claim(Order order, boolean created, String brokerTag) {
         @Override public String toString() { return "Claim[redacted]"; }
+    }
+
+    /** Internal, owner-bound work list; never a customer-facing account lookup. */
+    record ReconciliationTask(UUID owner, UUID roomId, UUID orderId) {}
+
+    List<ReconciliationTask> pendingOwnerReconciliations(String ownerSubject, Instant before) {
+        if (ownerSubject == null || ownerSubject.isBlank() || before == null) return List.of();
+        // Require a unique active customer binding. A missing or ambiguous
+        // binding must never authorize background broker reads for other users.
+        return jdbc.sql("""
+                WITH bound AS (
+                    SELECT DISTINCT u.id FROM app_auth_identity i
+                    JOIN app_user u ON u.id=i.user_id
+                    WHERE i.provider='cognito' AND i.subject=:subject
+                      AND u.role='CUSTOMER' AND u.status='ACTIVE'
+                )
+                SELECT o.user_id,o.room_id,o.id FROM customer_live_equity_order o
+                WHERE o.user_id IN (SELECT id FROM bound)
+                  AND (SELECT COUNT(*) FROM bound)=1
+                  AND o.state IN ('ACKNOWLEDGED','PARTIALLY_FILLED','UNKNOWN')
+                  AND o.updated_at < :before
+                ORDER BY o.updated_at,o.id LIMIT 5
+                """)
+            .param("subject", ownerSubject).param("before", java.sql.Timestamp.from(before))
+            .query((rs,n) -> new ReconciliationTask(rs.getObject("user_id",UUID.class),
+                rs.getObject("room_id",UUID.class),rs.getObject("id",UUID.class))).list();
     }
 
     private record StoredOrder(Order order, String payloadHash) {}
@@ -351,25 +387,39 @@ public class CustomerLiveEquityOrderService {
         }
     }
 
+    /**
+     * A stored customer policy is authoritative. It authorizes LIVE claims only
+     * when the owner approval is recorded (APPROVED). A stored PENDING policy
+     * blocks claims and never falls back to the deployment defaults. The
+     * deployment defaults apply only when no stored policy exists.
+     */
     private LiveEquityRiskPolicy readRiskPolicy(UUID owner) {
         try {
-            return jdbc.sql("""
+            var stored = jdbc.sql("""
                     SELECT max_account_intraday_buy_inr,max_order_value_inr,
-                           max_order_quantity,daily_realized_loss_limit_inr
+                           max_order_quantity,daily_realized_loss_limit_inr,approval_status
                     FROM customer_live_equity_risk_policy WHERE user_id=:owner
                     """)
                 .param("owner", owner)
-                .query((rs,n) -> new LiveEquityRiskPolicy(
-                    rs.getLong("max_account_intraday_buy_inr"),
-                    rs.getLong("max_order_value_inr"),
-                    rs.getInt("max_order_quantity"),
-                    rs.getLong("daily_realized_loss_limit_inr")))
-                .optional().orElse(null);
+                .query((rs,n) -> new StoredPolicy(new LiveEquityRiskPolicy(
+                        rs.getLong("max_account_intraday_buy_inr"),
+                        rs.getLong("max_order_value_inr"),
+                        rs.getInt("max_order_quantity"),
+                        rs.getLong("daily_realized_loss_limit_inr")),
+                    rs.getString("approval_status")))
+                .optional();
+            if (stored.isPresent()) {
+                return "APPROVED".equals(stored.get().approvalStatus())
+                    ? stored.get().policy() : null;
+            }
+            return configuredRiskLimits.configuredPolicy().orElse(null);
         } catch (RuntimeException unavailable) {
             // Unreadable policy must fail closed, never default to permissive.
             return null;
         }
     }
+
+    private record StoredPolicy(LiveEquityRiskPolicy policy, String approvalStatus) {}
 
     private static String fingerprint(UUID owner, UUID room,
             CustomerExecutionReadinessService.Preflight proposal) {

@@ -35,6 +35,15 @@ services:
       - no-new-privileges:true
     environment:
       TRADING_MODE: PAPER
+      # Separate deployment gate for cash-equity intraday LIVE order dispatch.
+      # Off by default; broker hosting, account risk and per-order owner checks remain required.
+      MINTTICK_LIVE_EQUITY_DISPATCH_ENABLED: ${MINTTICK_LIVE_EQUITY_DISPATCH_ENABLED:-false}
+      MINTTICK_LIVE_EQUITY_RECONCILIATION_ENABLED: ${MINTTICK_LIVE_EQUITY_RECONCILIATION_ENABLED:-false}
+      # Deployment-configured account-wide fallback caps; zero defaults leave policy absent and claims fail closed.
+      MINTTICK_LIVE_EQUITY_RISK_MAX_ACCOUNT_INTRADAY_BUY_INR: ${MINTTICK_LIVE_EQUITY_RISK_MAX_ACCOUNT_INTRADAY_BUY_INR:-0}
+      MINTTICK_LIVE_EQUITY_RISK_MAX_ORDER_VALUE_INR: ${MINTTICK_LIVE_EQUITY_RISK_MAX_ORDER_VALUE_INR:-0}
+      MINTTICK_LIVE_EQUITY_RISK_MAX_ORDER_QUANTITY: ${MINTTICK_LIVE_EQUITY_RISK_MAX_ORDER_QUANTITY:-0}
+      MINTTICK_LIVE_EQUITY_RISK_DAILY_REALIZED_LOSS_LIMIT_INR: ${MINTTICK_LIVE_EQUITY_RISK_DAILY_REALIZED_LOSS_LIMIT_INR:-0}
       # Exact deployed commit; Mind progress evidence is only RUNTIME_VERIFIED on a known revision.
       APP_BUILD_REVISION: ${RELEASE_SHA:?required}
       # Preserve legacy owner Lambda reads, but authenticate live streams on
@@ -56,6 +65,11 @@ services:
       # The owner-only private store is safe even when other customers exist.
       OWNER_PRIVATE_INTRADAY_ENABLED: ${OWNER_PRIVATE_INTRADAY_ENABLED:-false}
       OWNER_PRIVATE_INTRADAY_POLL_MS: ${OWNER_PRIVATE_INTRADAY_POLL_MS:-20000}
+      # Optional fixed owner-private archive; blank dates leave the historical mode disabled.
+      OWNER_PRIVATE_INTRADAY_HISTORY_FROM: ${OWNER_PRIVATE_INTRADAY_HISTORY_FROM:-}
+      OWNER_PRIVATE_INTRADAY_HISTORY_THROUGH: ${OWNER_PRIVATE_INTRADAY_HISTORY_THROUGH:-}
+      OWNER_PRIVATE_INTRADAY_HISTORY_SYMBOLS: ${OWNER_PRIVATE_INTRADAY_HISTORY_SYMBOLS:-RELIANCE-EQ,TCS-EQ,INFY-EQ,HDFCBANK-EQ,AXISBANK-EQ}
+      OWNER_PRIVATE_INTRADAY_HISTORY_INTERVALS: ${OWNER_PRIVATE_INTRADAY_HISTORY_INTERVALS:-FIVE_MINUTE}
       OWNER_HISTORY_BACKFILL_POLL_MS: ${OWNER_HISTORY_BACKFILL_POLL_MS:-2000}
       # Actual registered EC2 EIP, host private IPv4 and host NIC MAC are sent
       # to Angel One in official REST login/profile request headers only.
@@ -64,6 +78,8 @@ services:
       ANGELONE_CLIENT_MAC_ADDRESS: ${ANGELONE_CLIENT_MAC_ADDRESS:-}
       # Exact Cognito owner-subject binding; not an API key or broker credential.
       MINTTICK_ANGEL_ONE_OWNER_SUB: ${MINTTICK_ANGEL_ONE_OWNER_SUB:-}
+      MINTTICK_DELIVERY_NOTION_SYNC_ENABLED: ${MINTTICK_DELIVERY_NOTION_SYNC_ENABLED:-false}
+      MINTTICK_DELIVERY_NOTION_TOKEN: ${MINTTICK_DELIVERY_NOTION_TOKEN:-}
       # Upstox OAuth can read only three allowlisted SSM credentials via the
       # EC2 instance role after IAM review. Off by default. When enabled,
       # the backend ignores the legacy environment credentials entirely.
@@ -114,9 +130,34 @@ services:
       MINTTICK_FNO_RESEARCH_PRIVATE_INTAKE_DIRECTORY: /run/minttick-fno176-intake
       MINTTICK_FNO_RESEARCH_PRIVATE_INTAKE_REVIEWER_PUBLIC_KEY: ${MINTTICK_FNO_RESEARCH_PRIVATE_INTAKE_REVIEWER_PUBLIC_KEY:-}
       # Separate bounded read-only source health scheduler; off unless explicitly approved.
-      # Per-strategy F&O research permissions and exact source/account bindings.
-      # All permission switches stay false by default; identifiers/scopes stay empty.
-      # These do not enable PAPER/LIVE orders or imply provider rights.
+      MINTTICK_UPSTOX_PROGRESS_SOURCE_PROBE_ENABLED: ${MINTTICK_UPSTOX_PROGRESS_SOURCE_PROBE_ENABLED:-true}
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/aitrading
+      SPRING_DATASOURCE_USERNAME: aitrading
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:?required}
+      SPRING_DATASOURCE_POOL_SIZE: "4"
+      APP_API_KEY: ${APP_API_KEY:?required}
+      APP_DEV_SESSION_BOOTSTRAP_ENABLED: "false"
+      APP_SESSION_COOKIE_SECURE: "true"
+      # Identity-provider integration. Values must be installed securely on
+      # the running PAPER host from the isolated Cognito Terraform outputs.
+      # No client secret, password, broker key or token is ever stored here.
+      # Deployed dev pool/public app client, no secrets. Use the existing
+      # host and database; never expose the full PAPER application publicly.
+      MINTTICK_COGNITO_ENABLED: ${MINTTICK_COGNITO_ENABLED:-false}
+      MINTTICK_COGNITO_REGION: ap-south-1
+      MINTTICK_COGNITO_ISSUER: ${MINTTICK_COGNITO_ISSUER:-https://cognito-idp.ap-south-1.amazonaws.com/ap-south-1_jz2T8qbiY}
+      MINTTICK_COGNITO_CLIENT_ID: ${MINTTICK_COGNITO_CLIENT_ID:-6jm18v2mdpcfraip92hrjhqjnd}
+      APP_CORS_ALLOWED_ORIGINS: http://localhost:8088,https://www.minttick.com,https://minttick.com
+      APP_SECURITY_TRUST_FORWARDED_FOR: "false"
+      AI_RESEARCH_WORKER_CLIENT_ENABLED: "false"
+      AI_RESEARCH_WORKER_READINESS_ENABLED: "false"
+      OFFICIAL_SOURCE_SCHEDULER_ENABLED: "false"
+      # News and AI paths remain off unless protected host-local runtime.env
+      # explicitly opts in. Source policy separately gates ingest, retention,
+      # display and Gemini transfer. Provider credentials stay backend-only.
+      NEWS_INGESTION_ENABLED: ${NEWS_INGESTION_ENABLED:-false}
+      NEWS_INGESTION_INTERVAL_MS: ${NEWS_INGESTION_INTERVAL_MS:-900000}
+      # Per-strategy F&O research gates; no rights or trading permission is inferred.
       MINTTICK_FNO_RESEARCH_BASIS_UNDERLYING_KEY: ${MINTTICK_FNO_RESEARCH_BASIS_UNDERLYING_KEY:-}
       MINTTICK_FNO_RESEARCH_CASH_FEASIBILITY_ACCOUNT_SCOPE: ${MINTTICK_FNO_RESEARCH_CASH_FEASIBILITY_ACCOUNT_SCOPE:-}
       MINTTICK_FNO_RESEARCH_CASH_FEASIBILITY_RESEARCH_RIGHTS_VERIFIED: ${MINTTICK_FNO_RESEARCH_CASH_FEASIBILITY_RESEARCH_RIGHTS_VERIFIED:-false}
@@ -161,34 +202,7 @@ services:
       MINTTICK_FNO_RESEARCH_SETTLED_HOLDINGS_RESEARCH_RIGHTS_VERIFIED: ${MINTTICK_FNO_RESEARCH_SETTLED_HOLDINGS_RESEARCH_RIGHTS_VERIFIED:-false}
       MINTTICK_FNO_RESEARCH_STOCK_OPTION_CHAIN_RESEARCH_RIGHTS_VERIFIED: ${MINTTICK_FNO_RESEARCH_STOCK_OPTION_CHAIN_RESEARCH_RIGHTS_VERIFIED:-false}
       MINTTICK_FNO_RESEARCH_STOCK_OPTION_MASTER_RESEARCH_RIGHTS_VERIFIED: ${MINTTICK_FNO_RESEARCH_STOCK_OPTION_MASTER_RESEARCH_RIGHTS_VERIFIED:-false}
-      MINTTICK_UPSTOX_PROGRESS_SOURCE_PROBE_ENABLED: ${MINTTICK_UPSTOX_PROGRESS_SOURCE_PROBE_ENABLED:-true}
-      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/aitrading
-      SPRING_DATASOURCE_USERNAME: aitrading
-      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:?required}
-      SPRING_DATASOURCE_POOL_SIZE: "4"
-      APP_API_KEY: ${APP_API_KEY:?required}
-      APP_DEV_SESSION_BOOTSTRAP_ENABLED: "false"
-      APP_SESSION_COOKIE_SECURE: "true"
-      # Identity-provider integration. Values must be installed securely on
-      # the running PAPER host from the isolated Cognito Terraform outputs.
-      # No client secret, password, broker key or token is ever stored here.
-      # Deployed dev pool/public app client, no secrets. Use the existing
-      # host and database; never expose the full PAPER application publicly.
-      MINTTICK_COGNITO_ENABLED: ${MINTTICK_COGNITO_ENABLED:-false}
-      MINTTICK_COGNITO_REGION: ap-south-1
-      MINTTICK_COGNITO_ISSUER: ${MINTTICK_COGNITO_ISSUER:-https://cognito-idp.ap-south-1.amazonaws.com/ap-south-1_jz2T8qbiY}
-      MINTTICK_COGNITO_CLIENT_ID: ${MINTTICK_COGNITO_CLIENT_ID:-6jm18v2mdpcfraip92hrjhqjnd}
-      APP_CORS_ALLOWED_ORIGINS: http://localhost:8088,https://www.minttick.com,https://minttick.com
-      APP_SECURITY_TRUST_FORWARDED_FOR: "false"
-      AI_RESEARCH_WORKER_CLIENT_ENABLED: "false"
-      AI_RESEARCH_WORKER_READINESS_ENABLED: "false"
-      OFFICIAL_SOURCE_SCHEDULER_ENABLED: "false"
-      # News and AI paths remain off unless protected host-local runtime.env
-      # explicitly opts in. Source policy separately gates ingest, retention,
-      # display and Gemini transfer. Provider credentials stay backend-only.
-      NEWS_INGESTION_ENABLED: ${NEWS_INGESTION_ENABLED:-false}
-      NEWS_INGESTION_INTERVAL_MS: ${NEWS_INGESTION_INTERVAL_MS:-900000}
-      NEWS_INGESTION_SOURCES: ${NEWS_INGESTION_SOURCES:-nse-announcements,moneycontrol,economic-times,sebi}
+      NEWS_INGESTION_SOURCES: ${NEWS_INGESTION_SOURCES:-nse-announcements,moneycontrol,economic-times,sebi,business-standard-markets,business-standard-stock-market,livemint-markets,livemint-companies,rbi-press-releases,rbi-notifications,rbi-speeches}
       NEWS_WATCHLIST: ${NEWS_WATCHLIST:-RELIANCE,TCS,INFY,HDFCBANK,ICICIBANK,SBIN,ITC}
       NEWS_EVENT_LEDGER_ENABLED: ${NEWS_EVENT_LEDGER_ENABLED:-false}
       NEWS_SUMMARIZATION_ENABLED: ${NEWS_SUMMARIZATION_ENABLED:-false}

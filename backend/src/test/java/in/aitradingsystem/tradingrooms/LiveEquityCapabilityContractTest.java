@@ -20,7 +20,7 @@ class LiveEquityCapabilityContractTest {
     }
 
     @Test
-    void gateOffReportsImplementedRouteButNotExecutable() {
+    void gateOffIsImplementedButNotExecutable() {
         var c = CustomerExecutionReadinessController.capability(ROOM, readiness(false,
             List.of("EXECUTION_DISABLED")), false);
         assertThat(c.orderRouteImplemented()).isTrue();

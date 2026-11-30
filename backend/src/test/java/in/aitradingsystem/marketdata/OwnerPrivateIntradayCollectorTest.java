@@ -109,4 +109,49 @@ class OwnerPrivateIntradayCollectorTest {
         verifyNoInteractions(instruments,repository);
         verify(feed,never()).historicalCandles(any(),any(),any(),any(),any());
     }
+
+    @Test void configuredHistoricalWindowIsOwnerScopedAndReportsPartialCoverage() {
+        var calendar=mock(MarketSessionCalendar.class);
+        var day=LocalDate.of(2026,11,19);
+        var interval=HistoricalCandleInterval.FIVE_MINUTE;
+        when(calendar.expectedSlots(day,interval)).thenReturn(java.util.List.of(
+            new ExpectedCandleSlot(Instant.parse("2026-11-19T03:45:00Z"),interval),
+            new ExpectedCandleSlot(Instant.parse("2026-11-19T03:50:00Z"),interval)));
+        when(feed.available()).thenReturn(true);
+        when(instruments.activeInstrumentBySymbol("NSE","RELIANCE-EQ")).thenReturn(
+            Optional.of(new Instrument(42,"NSE_CM","NSE","2885","RELIANCE-EQ",
+                "Reliance","EQ",null,null,1,new BigDecimal("0.05"),UUID.randomUUID())));
+        when(repository.claimHistory("my-owner","2885","FIVE_MINUTE",day,day,clock.instant())).thenReturn(true);
+        var source=new ObjectMapper().createArrayNode();
+        source.addArray().add("2026-11-19T09:15:00+05:30")
+            .add(100).add(110).add(90).add(105).add(12345);
+        when(feed.historicalCandles("NSE","2885","FIVE_MINUTE","2026-11-19 09:15","2026-11-19 15:30"))
+            .thenReturn(source);
+        var plan=OwnerIntradayHistoryPlan.parse("RELIANCE-EQ","FIVE_MINUTE",
+            "2026-11-19","2026-11-19",LocalDate.of(2026,11,20));
+        var collector=new OwnerPrivateIntradayCollector(instruments,feed,
+            new HistoricalCandleParser(),repository,"my-owner",clock,calendar,plan);
+        collector.collectOne();
+        verify(repository).saveHistory(eq("my-owner"),eq("2885"),eq("RELIANCE-EQ"),eq("FIVE_MINUTE"),
+            eq(day),eq(day),eq(clock.instant()),argThat(rows->rows.size()==1),eq(2),eq(1));
+        verify(repository,never()).save(any(),any(),any(),any(),any(),any(),any());
+    }
+
+    @Test void historicalCollectorDoesNotCallProviderForAnAlreadyClaimedWindow() {
+        var calendar=mock(MarketSessionCalendar.class);
+        var day=LocalDate.of(2026,11,19);
+        var interval=HistoricalCandleInterval.FIVE_MINUTE;
+        when(calendar.expectedSlots(day,interval)).thenReturn(java.util.List.of(
+            new ExpectedCandleSlot(Instant.parse("2026-11-19T03:45:00Z"),interval)));
+        when(feed.available()).thenReturn(true);
+        when(instruments.activeInstrumentBySymbol("NSE","RELIANCE-EQ")).thenReturn(
+            Optional.of(new Instrument(42,"NSE_CM","NSE","2885","RELIANCE-EQ",
+                "Reliance","EQ",null,null,1,new BigDecimal("0.05"),UUID.randomUUID())));
+        var plan=OwnerIntradayHistoryPlan.parse("RELIANCE-EQ","FIVE_MINUTE",
+            "2026-11-19","2026-11-19",LocalDate.of(2026,11,20));
+        new OwnerPrivateIntradayCollector(instruments,feed,new HistoricalCandleParser(),
+            repository,"my-owner",clock,calendar,plan).collectOne();
+        verify(repository).claimHistory("my-owner","2885","FIVE_MINUTE",day,day,clock.instant());
+        verify(feed,never()).historicalCandles(any(),any(),any(),any(),any());
+    }
 }

@@ -1,0 +1,126 @@
+package in.aitradingsystem.delivery;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.annotation.PreDestroy;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.HexFormat;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+
+/** Optional one-way status mirror. Never fetches Notion data into the canonical ledger.
+ * Only already-recorded ticket receipts can drive a status write. */
+@Component
+@ConditionalOnProperty(name="MINTTICK_DELIVERY_NOTION_SYNC_ENABLED",havingValue="true")
+public class TradingDeliveryNotionSyncWorker {
+    private static final Logger LOG=LoggerFactory.getLogger(TradingDeliveryNotionSyncWorker.class);
+    private static final Pattern PAGE=Pattern.compile("^https://app\\.notion\\.com/(?:p/)?([a-f0-9]{32})(?:\\?pvs=204)?$");
+    private final TradingDeliveryProgressService progress;
+    private final JdbcClient jdbc;
+    private final ObjectMapper json;
+    private final Clock clock;
+    private final String token;
+    private final HttpClient http=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5))
+        .followRedirects(HttpClient.Redirect.NEVER).build();
+    private final ExecutorService executor=Executors.newSingleThreadExecutor(
+        Thread.ofPlatform().daemon().name("delivery-notion-sync").factory());
+    private final AtomicBoolean busy=new AtomicBoolean();
+
+    public TradingDeliveryNotionSyncWorker(TradingDeliveryProgressService progress,JdbcClient jdbc,
+        ObjectMapper json,Clock clock,@Value("${MINTTICK_DELIVERY_NOTION_TOKEN:}") String token) {
+        this.progress=progress;this.jdbc=jdbc;this.json=json;this.clock=clock;this.token=token;
+    }
+
+    @Scheduled(initialDelay=30000,fixedDelay=120000)
+    public void tick() {
+        if(token.isBlank() || !busy.compareAndSet(false,true)) return;
+        executor.execute(()->{
+            try { synchronize(); }
+            catch(Exception unavailable) { LOG.warn("Trading delivery Notion synchronization unavailable"); }
+            finally { busy.set(false); }
+        });
+    }
+    @PreDestroy void close() { executor.shutdownNow(); }
+
+    private record SyncState(String hash,String status,Instant lastAttempt) {}
+    private void synchronize() throws Exception {
+        var snapshot=progress.snapshot();
+        int attempted=0;
+        for(var ticket:snapshot.tickets()) {
+            if(ticket.receipt()==null) continue; // Do not overwrite planning-only Notion statuses.
+            var match=PAGE.matcher(ticket.notionUrl());
+            if(!match.matches()) continue;
+            String payload=json.writeValueAsString(projection(ticket));
+            String hash=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                .digest((ticket.status()+"|"+ticket.blocker()+"|"+ticket.definitionVersion()+"|"+ticket.receipt().sequence()).getBytes(StandardCharsets.UTF_8)));
+            var previous=jdbc.sql("""
+                SELECT projection_hash,status,last_attempt_at FROM trading_delivery_notion_sync WHERE ticket_id=:ticket
+                """).param("ticket",ticket.id()).query((rs,n)->new SyncState(
+                    rs.getString(1),rs.getString(2),rs.getTimestamp(3).toInstant())).optional();
+            Instant now=clock.instant();
+            if(previous.isPresent()) {
+                var prior=previous.get();
+                if(hash.equals(prior.hash()) && "SYNCED".equals(prior.status())) continue;
+                long wait="BLOCKED".equals(prior.status())?1800:300;
+                if(!"SYNCED".equals(prior.status()) && now.isBefore(prior.lastAttempt().plusSeconds(wait))) continue;
+            }
+            var request=HttpRequest.newBuilder(URI.create("https://api.notion.com/v1/pages/"+match.group(1)))
+                .timeout(Duration.ofSeconds(12)).header("Authorization","Bearer "+token)
+                .header("Notion-Version","2026-03-11").header("Content-Type","application/json")
+                .method("PATCH",HttpRequest.BodyPublishers.ofString(payload)).build();
+            int code;
+            try {
+                code=http.send(request,HttpResponse.BodyHandlers.discarding()).statusCode();
+            } catch(InterruptedException interrupted) {
+                Thread.currentThread().interrupt(); return;
+            } catch(java.io.IOException unavailable) { code=503; }
+            String status=code==200?"SYNCED":(code==400||code==401||code==403||code==404?"BLOCKED":"RETRY");
+            jdbc.sql("""
+                INSERT INTO trading_delivery_notion_sync(ticket_id,projection_hash,last_attempt_at,last_success_at,status)
+                VALUES(:ticket,:hash,:now,CASE WHEN :status='SYNCED' THEN :now ELSE NULL END,:status)
+                ON CONFLICT(ticket_id) DO UPDATE SET
+                    projection_hash=EXCLUDED.projection_hash,last_attempt_at=EXCLUDED.last_attempt_at,
+                    last_success_at=COALESCE(EXCLUDED.last_success_at,trading_delivery_notion_sync.last_success_at),
+                    status=EXCLUDED.status
+                """).param("ticket",ticket.id()).param("hash",hash)
+                .param("now",java.sql.Timestamp.from(now)).param("status",status).update();
+            if(++attempted>=4 || code==429 || code==401 || code==403) return;
+        }
+    }
+
+    static Map<String,Object> projection(TradingDeliveryProgressService.Ticket ticket) {
+        var receipt=ticket.receipt();
+        if(receipt==null) throw new IllegalArgumentException("No recorded receipt");
+        String status=switch(ticket.status()) {
+            case "VERIFIED" -> "Verified";
+            case "BLOCKED" -> "Blocked";
+            case "REVIEW" -> "Review";
+            case "IN_PROGRESS" -> "In progress";
+            default -> "Backlog";
+        };
+        String evidence="DB receipt "+receipt.sequence()+" | "+receipt.receiptKind()+" | "
+            +receipt.evidenceRef()+" | "+receipt.revision()+" | "+receipt.observedAt()
+            +" | "+(ticket.blocker()==null?receipt.reasonCode():ticket.blocker());
+        // Exactly two database properties, never page content, credentials, market data or account details.
+        return Map.of("properties",Map.of("Status",Map.of("status",Map.of("name",status)),
+            "Evidence",Map.of("rich_text",java.util.List.of(Map.of("type","text",
+                "text",Map.of("content",evidence))))));
+    }
+}

@@ -477,6 +477,7 @@ class MintTickRoomDetailPage extends StatefulWidget {
     this.marketRepository,
     this.intentsRepository,
     this.onBroker,
+    this.onBrokerSession,
     this.onRoomChanged,
     super.key,
   });
@@ -489,6 +490,8 @@ class MintTickRoomDetailPage extends StatefulWidget {
   final HttpCustomerMarketRepository? marketRepository;
   final HttpCustomerTradeIntentRepository? intentsRepository;
   final VoidCallback? onBroker;
+  /// Opens authorization for the room broker from the reconnect prompt.
+  final Future<void> Function(String broker)? onBrokerSession;
   final Future<void> Function()? onRoomChanged;
 
   @override
@@ -665,6 +668,15 @@ class _MintTickRoomDetailPageState extends State<MintTickRoomDetailPage> {
     }
   }
 
+  /// Opens the room broker's authorization, then reloads readiness and capability
+  /// when the customer returns to this room.
+  Future<void> _openBrokerSession(String broker) async {
+    final open = widget.onBrokerSession;
+    if (open == null) return;
+    await open(broker);
+    if (mounted) await _refreshWorkspace();
+  }
+
   Future<void> _refreshWorkspace() async {
     await _loadReadiness();
     if (widget.room.mode == 'PAPER' &&
@@ -716,9 +728,9 @@ class _MintTickRoomDetailPageState extends State<MintTickRoomDetailPage> {
       wallet: _wallet,
       readiness: _readiness,
       liveEquityCapability: _liveEquityCapability,
+      roomRepository: widget.repository,
       events: _events,
       market: widget.marketRepository,
-      roomRepository: widget.repository,
       paper: widget.paperTradingRepository,
       fno: widget.paperFnoRepository,
       execution: widget.executionRepository,
@@ -728,6 +740,7 @@ class _MintTickRoomDetailPageState extends State<MintTickRoomDetailPage> {
       onFundPaper: _activate,
       onSelectBroker: _selectLiveBroker,
       onBrokers: widget.onBroker,
+      onBrokerSession: widget.onBrokerSession == null ? null : _openBrokerSession,
       error: _error,
       busy: _busy,
     );

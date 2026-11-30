@@ -54,6 +54,18 @@ public class IndianCashMarketCalendar implements MarketSessionCalendar {
         return s.tradingDay() && !instant.isBefore(s.open().toInstant()) && instant.isBefore(s.close().toInstant());
     }
 
+    /**
+     * Conservative cash-equity entry cutoff; reserve the final 15 minutes of
+     * the actual exchange session for position reduction. This is NOT an
+     * assertion that any broker will automatically close a position.
+     */
+    public boolean intradayEntryCutoffReached(Instant instant) {
+        if (instant == null) return true;
+        var s = session(instant.atZone(ZONE).toLocalDate());
+        return s.tradingDay()
+            && !instant.isBefore(s.close().minusMinutes(15).toInstant());
+    }
+
     @Override
     public List<ExpectedCandleSlot> expectedSlots(LocalDate date, HistoricalCandleInterval interval) {
         if (interval == null) throw new IllegalArgumentException("interval is required");

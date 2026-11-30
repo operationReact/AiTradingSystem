@@ -87,6 +87,27 @@ printf 'ANGELONE_CLIENT_MAC_ADDRESS=%s\n' "$client_mac" >> "$temp"
 chmod 0600 "$temp"
 docker compose --env-file "$temp" -f paper-compose.yml config --quiet
 
+# Mandatory runtime preflight. Runs before any database backup or container
+# change, so a missing or malformed value stops the release while the healthy
+# backend is still running. Values are checked by name and shape only; they
+# are never printed.
+stage=PREFLIGHT
+MANDATORY_RUNTIME_KEYS="POSTGRES_PASSWORD APP_API_KEY RELEASE_SHA ANGELONE_CLIENT_MAC_ADDRESS MINTTICK_LIVE_EQUITY_DISPATCH_ENABLED"
+for key in $MANDATORY_RUNTIME_KEYS; do
+  value="$(grep -m1 "^${key}=" "$temp" | cut -d= -f2- || true)"
+  test -n "$value" || { echo "Mandatory runtime key missing or empty: $key" >&2; exit 2; }
+done
+grep -q "^RELEASE_SHA=${sha}\$" "$temp" || { echo "Release SHA not bound to this deploy" >&2; exit 2; }
+mac_value="$(grep -m1 '^ANGELONE_CLIENT_MAC_ADDRESS=' "$temp" | cut -d= -f2-)"
+[[ "$mac_value" =~ ^([0-9a-f]{2}:){5}[0-9a-f]{2}$ ]] && test "$mac_value" != "00:00:00:00:00:00" || {
+  echo "Angel One client MAC is not a valid address" >&2; exit 2
+}
+dispatch_value="$(grep -m1 '^MINTTICK_LIVE_EQUITY_DISPATCH_ENABLED=' "$temp" | cut -d= -f2-)"
+[[ "$dispatch_value" == "true" || "$dispatch_value" == "false" ]] || {
+  echo "Dispatch flag must be true or false" >&2; exit 2
+}
+echo "PAPER runtime preflight passed (mandatory keys present; values not printed)"
+
 # Backup existing running database before rolling the backend forward.
 # Backups on the same EBS are *not* disaster recovery; separate S3 backups
 # are required before the service contains important retained user data.
@@ -99,6 +120,10 @@ if docker compose --env-file "$temp" -f paper-compose.yml ps -q postgres | grep 
   test -s "backups/paper-$stamp.sql.gz" || { echo "Backup failed; abort" >&2; exit 1; }
   chmod 0600 "backups/paper-$stamp.sql.gz"
 fi
+
+# Record the release the running backend uses, so a failed health gate can
+# restore it. Empty when no backend exists yet (first install).
+prev_sha="$(docker inspect -f '{{.Config.Image}}' aitradingsystem-paper-backend-1 2>/dev/null | sed 's/.*://' || true)"
 
 stage=COMPOSE_START
 mv -f -- "$temp" .env
@@ -120,14 +145,46 @@ wait_health() {
   echo "PAPER $label local health failed; application not accepted" >&2
   return 1
 }
+# Restore the previously running release if a health gate fails, so a bad
+# release cannot leave production down. Refuses when the previous images are
+# not present locally; that case needs manual recovery and is reported.
+rollback_release() {
+  stage=ROLLBACK
+  if [[ ! "${prev_sha:-}" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "No previous release recorded; manual recovery required" >&2; return 1
+  fi
+  if ! docker image inspect "aitradingsystem-paper-backend-arm64:$prev_sha" >/dev/null 2>&1 ||
+     ! docker image inspect "aitradingsystem-paper-web-arm64:$prev_sha" >/dev/null 2>&1; then
+    echo "Previous release images are not present; manual recovery required" >&2; return 1
+  fi
+  sed "s/^RELEASE_SHA=.*/RELEASE_SHA=$prev_sha/" .env > .env.rollback
+  chmod 0600 .env.rollback
+  mv -f -- .env.rollback .env
+  docker compose --env-file .env -f paper-compose.yml up -d --no-build
+  if wait_health "rollback Postgres-backed Java API" "http://127.0.0.1:8080/api/health"; then
+    echo "ROLLED_BACK to previous release after failed health gate" >&2
+    return 0
+  fi
+  echo "ROLLBACK HEALTH FAILED; manual recovery required" >&2
+  return 1
+}
+
+gate_health() {
+  local label="$1" url="$2"
+  if ! wait_health "$label" "$url"; then
+    rollback_release || true
+    return 1
+  fi
+}
+
 stage=API_HEALTH
-wait_health "Postgres-backed Java API" "http://127.0.0.1:8080/api/health"
+gate_health "Postgres-backed Java API" "http://127.0.0.1:8080/api/health"
 stage=WEB_HEALTH
-wait_health "Flutter Web static" "http://127.0.0.1:8088/health"
+gate_health "Flutter Web static" "http://127.0.0.1:8088/health"
 stage=PROXY_HEALTH
-wait_health "Flutter Web backend proxy" "http://127.0.0.1:8088/api/health"
+gate_health "Flutter Web backend proxy" "http://127.0.0.1:8088/api/health"
 stage=BRIDGE_HEALTH
-wait_health "Lambda-only private API bridge" "http://10.87.0.10:8081/api/health"
+gate_health "Lambda-only private API bridge" "http://10.87.0.10:8081/api/health"
 
 # Backend is localhost-only. The web reverse proxy has exactly one additional
 # VPC-private bind, protected at the EC2 security group by a Lambda-SG-only rule.
