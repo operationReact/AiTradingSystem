@@ -51,6 +51,25 @@ class RiskPolicyTest {
         assertThat(policy.evaluate(in).reasons()).contains(RiskReason.SIGNAL_TIMESTAMP_INVALID);
     }
 
+    private RiskInput sell(int qty, int held, boolean halted) {
+        return new RiskInput(Side.SELL, qty, new BigDecimal("500"), null, null, NOW.minusSeconds(60), NOW,
+            new BigDecimal("80000"), new BigDecimal("0"), held, 0, new BigDecimal("0"), halted);
+    }
+
+    @Test
+    void killSwitchDoesNotBlockAuthorizedExitSellOfHeldShares() {
+        // A halted SELL that closes an existing holding is a risk-reducing exit and must not be blocked by the halt.
+        assertThat(policy.evaluate(sell(10, 10, true)).reasons())
+            .doesNotContain(RiskReason.EMERGENCY_STOP_ACTIVE);
+    }
+
+    @Test
+    void killSwitchStillBoundsSellByHoldings() {
+        // Exits remain bounded by held quantity, so an exit can never open a short position.
+        assertThat(policy.evaluate(sell(11, 10, true)).reasons())
+            .contains(RiskReason.INSUFFICIENT_HOLDINGS);
+    }
+
     @Test
     void emergencyStopBlocksNewOrders() {
         RiskInput in = buy(10, NOW.minusSeconds(60), "490", "530", "80000", 0, 0, "0", true);

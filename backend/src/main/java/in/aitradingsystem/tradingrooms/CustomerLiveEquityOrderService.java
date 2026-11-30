@@ -188,9 +188,15 @@ public class CustomerLiveEquityOrderService {
         }
         Boolean halted = jdbc.sql("SELECT new_orders_halted FROM trading_control WHERE id=1 FOR SHARE")
             .query(Boolean.class).optional().orElse(null);
-        if (!Boolean.FALSE.equals(halted)) {
+        if (halted == null) {
+            // Unknown halt state fails closed for every side.
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Global halt state is unavailable");
+        }
+        if (halted && "BUY".equals(proposal.side())) {
+            // The kill switch blocks new entries. An authorized SELL that exits an existing position is still
+            // allowed through this preflight; holdings and the dispatch gate remain enforced below.
             throw new ResponseStatusException(HttpStatus.CONFLICT,
-                "Global halt is active or unavailable");
+                "Global halt is active: new entries are blocked, exits remain available");
         }
         Long pending = jdbc.sql("""
                 SELECT COUNT(*) FROM customer_live_equity_order

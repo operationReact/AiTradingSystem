@@ -32,7 +32,9 @@ public final class RiskPolicy {
         BigDecimal dailyLossLimit = PaperExecutionModel.money(in.startingCapital().multiply(props.maxDailyDrawdownPercent()).divide(HUNDRED));
         BigDecimal estimatedRisk = BigDecimal.ZERO.setScale(2);
 
-        if (in.newOrdersHalted()) {
+        // The kill switch blocks new exposure only. Closing SELLs stay available; they are still bounded by
+        // held quantity below (INSUFFICIENT_HOLDINGS), so an exit can never create a short position.
+        if (in.newOrdersHalted() && in.side() == Side.BUY) {
             reasons.add(RiskReason.EMERGENCY_STOP_ACTIVE);
         }
         if (in.signalGeneratedAt() != null) {
