@@ -177,11 +177,36 @@ class TradingDeliveryProgressIT extends AbstractPostgresIT {
         assertThat(first.state()).isEqualTo("IN_PROGRESS");
         assertThat(first.evidenceRef()).isEqualTo("RUN:"+run);
         assertThat(first.reasonCode()).isEqualTo("AUTO_SHARED_DAILY_BACKFILL_OBSERVED");
+        assertThat(ticket("SH-04").status()).isEqualTo("IN_PROGRESS");
+        assertThat(jdbc.sql("""
+            SELECT count(*) FROM trading_delivery_source_provenance p
+            JOIN candle_backfill_run r ON r.id=p.source_id
+            WHERE p.receipt_sequence=:receipt AND p.source_recorded_at=r.completed_at
+              AND p.source_recorded_at<=p.captured_at AND p.adapter_version='shared-source-v2'
+            """).param("receipt",first.sequence()).query(Long.class).single()).isEqualTo(1L);
         assertThat(sourceReceipts.capture(REV)).isZero();
         var reviewed=review("SW-01",first.sequence());
         sourceReceipts.capture("b".repeat(40));
         assertThat(ticket("SW-01").receipt()).isEqualTo(reviewed);
         assertThat(service.snapshot().tradingAuthority()).isFalse();
+    }
+
+    @Test void standaloneCoverageCannotManufactureDatasetReceipt() {
+        UUID provider=UUID.randomUUID();
+        jdbc.sql("""
+            INSERT INTO golden_data_provider(provider_id,provider_code,legal_name,source_kind)
+            VALUES(:id,:code,'Isolated delivery test provider','EXTERNAL')
+            """).param("id",provider).param("code","DELIVERY_"+provider.toString().replace("-","").toUpperCase()).update();
+        jdbc.sql("""
+            INSERT INTO golden_source_coverage_evidence(coverage_id,provider_id,source_domain,scope_id,
+                dataset_digest,interval_name,from_date,through_date,expected_records,valid_records,
+                first_available_at,last_available_at,quality_status,source_evidence_digest)
+            VALUES(:id,:provider,'test_source',:scope,:digest,'FIVE_MINUTE','2026-11-06','2026-11-06',
+                1,1,now()-interval '1 day',now()-interval '1 day','VERIFIED',:digest)
+            """).param("id",UUID.randomUUID()).param("provider",provider)
+            .param("scope",UUID.randomUUID().toString()).param("digest","d".repeat(64)).update();
+        sourceReceipts.capture(REV);
+        assertThat(ticket("P01-04").receipt()).isNull();
     }
 
     @Test void unauthorizedCustomerReadIsNotPublic() throws Exception {

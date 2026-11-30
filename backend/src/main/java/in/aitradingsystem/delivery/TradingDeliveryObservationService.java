@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -18,8 +19,12 @@ public class TradingDeliveryObservationService {
     private final JdbcClient jdbc;
     private final Clock clock;
     private final FnoHistoryProgressController fno;
-    public TradingDeliveryObservationService(JdbcClient jdbc,Clock clock,FnoHistoryProgressController fno) {
+    private final boolean notionConfigured;
+    public TradingDeliveryObservationService(JdbcClient jdbc,Clock clock,FnoHistoryProgressController fno,
+        @Value("${MINTTICK_DELIVERY_NOTION_SYNC_ENABLED:false}") boolean notionEnabled,
+        @Value("${MINTTICK_DELIVERY_NOTION_TOKEN:}") String notionToken) {
         this.jdbc=jdbc;this.clock=clock;this.fno=fno;
+        this.notionConfigured=notionEnabled && notionToken!=null && !notionToken.isBlank();
     }
     private record Metric(String ticket,String metric,String source,String state,Long count,Instant at) {}
 
@@ -149,6 +154,8 @@ public class TradingDeliveryObservationService {
                 jdbc.sql("SELECT count(*) FROM trading_delivery_notion_sync WHERE status=:state")
                     .param("state",syncState).query(Long.class).single());
         }
+        metrics.add(new Metric("SH-05","NOTION_MIRROR_CONFIGURATION","DELIVERY_NOTION_SYNC_LEDGER",
+            notionConfigured?"OBSERVED":"NOT_CONNECTED",notionConfigured?1L:null,now));
         // Missing independent strategy-eligibility adapters are explicit, not a synthetic zero.
         for(String ticket:List.of("P02-06","SW-03","FO-05","LT-04"))
             metrics.add(new Metric(ticket,"INDEPENDENT_CERTIFICATION","CERTIFICATION_REGISTRY","NOT_CONNECTED",null,now));
