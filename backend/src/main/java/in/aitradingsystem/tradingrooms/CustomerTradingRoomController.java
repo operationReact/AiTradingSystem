@@ -109,6 +109,11 @@ public class CustomerTradingRoomController {
         if (!java.util.Set.of("EQUITY", "FNO", "ALL").contains(marketScope)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unknown market scope");
         }
+        // Explicit F&O long-term/undecided rooms have no supported order horizon.
+        // Existing persisted legacy rooms are still readable and are not migrated.
+        if ("FNO".equals(marketScope) && !java.util.Set.of("INTRADAY","SWING").contains(request.focus())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Select an explicit F&O intraday or positional room");
+        }
         UUID id = UUID.randomUUID();
         try {
             jdbc.sql("""
@@ -175,13 +180,33 @@ public class CustomerTradingRoomController {
     public ResponseEntity<Void> delete(@PathVariable UUID roomId,
                                        org.springframework.security.core.Authentication authentication) {
         UUID owner = customer(authentication);
-        int deleted = jdbc.sql("""
+        // Lock the parent before checking child records; concurrent inserts with
+        // a room foreign key must wait. Only an empty, owner-scoped draft may disappear.
+        var state = jdbc.sql("""
+                SELECT status FROM customer_trading_room
+                WHERE id = :id AND user_id = :user FOR UPDATE
+                """).param("id",roomId).param("user",owner).query(String.class).optional()
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,"Room not found"));
+        if (!"DRAFT".equals(state)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,"Only empty draft rooms can be deleted");
+        }
+        boolean configured = jdbc.sql("""
+                SELECT EXISTS (SELECT 1 FROM customer_live_room_broker WHERE room_id=:id)
+                    OR EXISTS (SELECT 1 FROM customer_trading_room_thesis WHERE room_id=:id)
+                """).param("id",roomId).query(Boolean.class).single();
+        if(configured) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,"Room has saved configuration or notes");
+        }
+        try {
+            int deleted=jdbc.sql("""
                 DELETE FROM customer_trading_room
-                WHERE id = :id AND user_id = :user AND status = 'DRAFT'
-                """)
-            .param("id", roomId).param("user", owner).update();
-        if (deleted == 0) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Draft room not found");
+                WHERE id=:id AND user_id=:user AND status='DRAFT'
+                """).param("id",roomId).param("user",owner).update();
+            if(deleted!=1) throw new ResponseStatusException(HttpStatus.CONFLICT,"Room changed");
+        } catch(DataIntegrityViolationException custody) {
+            // RESTRICT foreign keys are a final guard for order, wallet and
+            // research custody; never delete those records to make a room disappear.
+            throw new ResponseStatusException(HttpStatus.CONFLICT,"Room has retained trading or research records");
         }
         return ResponseEntity.noContent().build();
     }

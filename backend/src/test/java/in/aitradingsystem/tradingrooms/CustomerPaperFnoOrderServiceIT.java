@@ -149,6 +149,35 @@ class CustomerPaperFnoOrderServiceIT extends AbstractPostgresIT {
     }
 
     @Test
+    void unsupportedLegacyFnoHorizonBlocksNewBuyButPreservesPriorRetryAndClose() {
+        UUID owner=customer();
+        UUID paper=room(owner,"PAPER");
+        wallets.activate(owner,paper);
+        wallets.setPaused(owner,paper,false);
+        prepareMarket("99.00","100.00");
+        var s=engine(true);
+        var first=tx(()->s.submit(owner,paper,"legacy_horizon_buy1",CONTRACT,
+            EXPIRY,"BUY",1,new BigDecimal("101")));
+        jdbc.sql("UPDATE customer_trading_room SET focus='LONG_TERM' WHERE id=:id")
+            .param("id",paper).update();
+        var retry=tx(()->s.submit(owner,paper,"legacy_horizon_buy1",CONTRACT,
+            EXPIRY,"BUY",1,new BigDecimal("101")));
+        assertThat(retry.id()).isEqualTo(first.id());
+        long cash=wallets.get(owner,paper).availableCashPaise();
+        assertThatThrownBy(()->tx(()->s.submit(owner,paper,"legacy_horizon_buy2",CONTRACT,
+            EXPIRY,"BUY",1,new BigDecimal("101"))))
+            .hasMessageContaining("Unsupported F&O PAPER room horizon");
+        assertThat(wallets.get(owner,paper).availableCashPaise()).isEqualTo(cash);
+        assertThat(s.positions(owner,paper)).hasSize(1);
+        prepareMarket("110.00","111.00");
+        var sold=tx(()->s.submit(owner,paper,"legacy_horizon_sell1",CONTRACT,
+            EXPIRY,"SELL",1,new BigDecimal("109")));
+        assertThat(sold.side()).isEqualTo("SELL");
+        assertThat(s.positions(owner,paper)).isEmpty();
+        assertThat(s.orders(owner,paper)).hasSize(2);
+    }
+
+    @Test
     void rightsPausedLiveRoomAndStalePricesNeverGeneratePaperFill() {
         UUID owner=customer();
         UUID paper=room(owner,"PAPER"), liveRoom=room(owner,"LIVE");

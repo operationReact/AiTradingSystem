@@ -23,6 +23,7 @@ class MintTickUpstoxFnoLivePanel extends StatefulWidget {
   final String horizon;
 
   bool get intradayHorizon => horizon == 'INTRADAY';
+  bool get supportedHorizon => const {'INTRADAY', 'POSITIONAL'}.contains(horizon);
 
   @override
   State<MintTickUpstoxFnoLivePanel> createState() =>
@@ -130,6 +131,7 @@ class _MintTickUpstoxFnoLivePanelState
   }
 
   bool _canOrder(CustomerFnoLeg leg, String side) {
+    if (side == 'BUY' && !widget.supportedHorizon) return false;
     final reference = side == 'BUY' ? leg.ask : leg.bid;
     return !_busy && _pendingKey == null &&
         _capability?.eligibleForOrderPreflight == true &&
