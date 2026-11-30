@@ -49,6 +49,7 @@ public final class AccountApiOnlyFilter extends OncePerRequestFilter {
         "/api/customer/portfolio/records",
         "/api/customer/home/v1/summary",
         "/api/customer/home/v1/activity");
+    private static final String PORTFOLIO_HISTORY = "/api/customer/portfolio/history";
     private static final String CUSTOMER_WATCHLIST = "/api/customer/watchlist";
     private static final java.util.regex.Pattern CUSTOMER_WATCHLIST_ITEM =
         java.util.regex.Pattern.compile("^/api/customer/watchlist/items/[0-9]{1,18}$");
@@ -169,6 +170,8 @@ public final class AccountApiOnlyFilter extends OncePerRequestFilter {
                 && Set.of("GET", "PUT", "OPTIONS").contains(method))
             || (BROKER_READS.contains(path)
                 && Set.of("GET", "OPTIONS").contains(method))
+            || (PORTFOLIO_HISTORY.equals(path)
+                && Set.of("GET", "POST", "OPTIONS").contains(method))
             || (PORTFOLIO_READS.contains(path)
                 && Set.of("GET", "OPTIONS").contains(method))
             || (CUSTOMER_MARKET_READS.contains(path)
