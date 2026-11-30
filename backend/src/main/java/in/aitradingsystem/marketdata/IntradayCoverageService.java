@@ -76,6 +76,26 @@ public class IntradayCoverageService {
                                    Map<String, String> retryStateByInterval, String lastCandleTime,
                                    List<FailureDto> recentFailures) {}
 
+    /**
+     * Reusable eligible-session count for one owner/token/interval/range, derived from the SAME coverage
+     * ledger used by the dashboard: a session is eligible only when its stored candle count equals the
+     * exchange calendar's expected slots (holidays and special sessions handled by the calendar;
+     * partial/incomplete sessions excluded). Single source of truth — callers must not re-derive it.
+     */
+    public int eligibleSessions(String ownerSubject, String token, String interval,
+            LocalDate from, LocalDate to) {
+        if (ownerSubject == null || ownerSubject.isBlank() || token == null
+                || !token.matches("[0-9]{1,12}") || !INTERVALS.contains(interval)
+                || from == null || to == null || to.isBefore(from)) {
+            return 0;
+        }
+        Instant rangeStart = from.atStartOfDay(IST).toInstant();
+        Instant rangeEnd = to.plusDays(1).atStartOfDay(IST).toInstant();
+        var present = presentByDay(ownerSubject, token, interval, rangeStart, rangeEnd);
+        var expected = expectedByInterval(from, to).getOrDefault(interval, java.util.Map.of());
+        return IntradayCoverageCalculator.coverage(interval, expected, present).eligibleSessions();
+    }
+
     public CoverageReport ownerCoverage(String ownerSubject, LocalDate from, LocalDate to, Instant generatedAt) {
         if (ownerSubject == null || ownerSubject.isBlank()) {
             throw new IllegalArgumentException("Owner subject is required");

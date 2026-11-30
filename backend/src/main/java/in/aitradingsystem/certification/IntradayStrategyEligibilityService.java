@@ -98,21 +98,39 @@ public class IntradayStrategyEligibilityService {
         return repository.findIntradayScope();
     }
 
+    /**
+     * Record a CERTIFICATION decision. This is an operator/owner action reached only through an
+     * authenticated workflow; the orchestrator and the agent never call it to self-certify. Only
+     * {@code CERTIFIED} / {@code REJECTED} and (for CERTIFIED) readiness flags are set here.
+     */
+    public void recordCertificationDecision(String strategyId, String certificationStatus,
+            String policyVersion, boolean paperReady, boolean liveReady, String certifiedBy,
+            String blockingReasons) {
+        if (!List.of("CERTIFIED", "REJECTED", "RECERTIFICATION_REQUIRED", "EXPIRED").contains(certificationStatus)) {
+            throw new IllegalArgumentException("Unsupported certification decision: " + certificationStatus);
+        }
+        boolean certified = "CERTIFIED".equals(certificationStatus);
+        repository.recordCertificationDecision(strategyId, certificationStatus, policyVersion,
+            certified && paperReady, certified && liveReady, certifiedBy, blockingReasons);
+    }
+
     /** Strategy-level metrics derived from rows for the Implementation Control Center (batch E). */
     public EligibilitySummary summary() {
         var rows = repository.findIntradayScope();
         long implemented = rows.stream().filter(r -> !"NOT_STARTED".equals(r.implementationStatus())).count();
         long dataFeasible = rows.stream().filter(r -> "READY".equals(r.dataReadiness())).count();
         long dataBlocked = rows.stream().filter(r -> "BLOCKED".equals(r.dataReadiness())).count();
+        long evaluated = rows.stream().filter(r -> "COMPLETED".equals(r.evaluationStatus())).count();
         long backtested = rows.stream().filter(r -> r.backtestResult() != null).count();
-        long certified = rows.stream().filter(r -> "PASS".equals(r.certificationStatus())).count();
+        long certified = rows.stream().filter(r -> "CERTIFIED".equals(r.certificationStatus())).count();
         long paperReady = rows.stream().filter(IntradayStrategyEligibility::paperReady).count();
         long liveReady = rows.stream().filter(IntradayStrategyEligibility::liveReady).count();
         return new EligibilitySummary(rows.size(), (int) implemented, (int) dataFeasible,
-            (int) dataBlocked, (int) backtested, (int) certified, (int) paperReady, (int) liveReady);
+            (int) dataBlocked, (int) evaluated, (int) backtested, (int) certified, (int) paperReady,
+            (int) liveReady);
     }
 
     public record EligibilitySummary(int totalIntradayScope, int implemented, int dataFeasible,
-                                     int dataBlocked, int backtested, int certified, int paperReady,
-                                     int liveReady) {}
+                                     int dataBlocked, int evaluated, int backtested, int certified,
+                                     int paperReady, int liveReady) {}
 }

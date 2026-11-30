@@ -4,51 +4,72 @@ import static org.assertj.core.api.Assertions.*;
 
 import in.aitradingsystem.support.AbstractPostgresIT;
 import java.util.List;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 class IntradayStrategyEligibilityIT extends AbstractPostgresIT {
     @Autowired IntradayStrategyEligibilityService service;
     @Autowired IntradayStrategyEligibilityRepository repository;
+    @Autowired JdbcTemplate jdbc;
 
-    @Test void seedsScopeThenGatesExecutabilityOnCertification() {
-        // Seeding is idempotent and matches the provisional denominator (135 in scope: 103 + 32).
-        int seeded = service.seedFromClassification();
-        assertThat(seeded).isEqualTo(135);
+    @BeforeEach void seedAndResetFixtures() {
+        // The IT suite shares one database and context; other ITs mutate eligibility rows. Seed
+        // definitions idempotently, then reset ONLY the specific fixture rows this class asserts on,
+        // by exact strategy id, to a clean baseline so the test is order-independent. This reset lives
+        // in test code only and targets fixed test strategy ids, never a production dataset.
+        service.seedFromClassification();
+        jdbc.update("""
+                UPDATE intraday_strategy_eligibility
+                   SET evaluation_status='PENDING', certification_status='NOT_CERTIFIED',
+                       backtest_result=NULL, oos_result=NULL, paper_ready=FALSE, live_ready=FALSE,
+                       certification_policy_version=NULL, evidence_refs='[]', blocking_reasons='',
+                       evaluated_at=NULL, certified_at=NULL, certified_by=NULL
+                 WHERE strategy_id IN ('strategy.STR-001','strategy.STR-002')
+                """);
+    }
+
+    @Test void completedEvaluationIsNotCertifiedAndOnlyAnOperatorDecisionGrantsExecution() {
+        assertThat(repository.count()).isGreaterThanOrEqualTo(135);
         var summary = service.summary();
         assertThat(summary.totalIntradayScope()).isEqualTo(135);
         assertThat(summary.dataFeasible()).isEqualTo(103);
         assertThat(summary.dataBlocked()).isEqualTo(32);
         assertThat(summary.certified()).isZero();
 
-        // A known OHLCV intraday strategy is in scope, data-ready, and not yet executable.
         var sma = repository.find("strategy.STR-001").orElseThrow();
-        assertThat(sma.intradayInScope()).isTrue();
-        assertThat(sma.dataReadiness()).isEqualTo("READY");
-        assertThat(sma.certificationStatus()).isEqualTo("NOT_EVALUATED");
+        assertThat(sma.evaluationStatus()).isEqualTo("PENDING");
+        assertThat(sma.certificationStatus()).isEqualTo("NOT_CERTIFIED");
         assertThat(service.executableForPaper("strategy.STR-001")).isFalse();
-
-        // A strategy with no row is never executable (fail-closed).
+        // Fail-closed: a strategy with no row is never executable.
         assertThat(service.executableForPaper("strategy.DOES-NOT-EXIST")).isFalse();
 
-        // Certification PASS + paper readiness makes it paper-executable, not live.
-        repository.recordEvaluation("strategy.STR-001", "p00-03.v1", "PASS", "PASS", "PASS",
-            true, false, "", List.of("https://github.com/operationReact/AiTradingSystem/pull/1"));
+        // A COMPLETED evaluation is POLICY_PENDING, NOT certified, and still not executable.
+        repository.recordEvaluationOutcome("strategy.STR-001", "COMPLETED", "POLICY_PENDING",
+            "PASS", "PASS", "p00-03.v1", "", List.of("backtest:run-1"));
+        assertThat(repository.find("strategy.STR-001").orElseThrow().certificationStatus())
+            .isEqualTo("POLICY_PENDING");
+        assertThat(service.executableForPaper("strategy.STR-001")).isFalse();
+
+        // Only an explicit CERTIFIED decision with paper readiness makes it paper-executable.
+        service.recordCertificationDecision("strategy.STR-001", "CERTIFIED", "p00-03.v1",
+            true, false, "operator@test", "");
         assertThat(service.executableForPaper("strategy.STR-001")).isTrue();
         assertThat(service.executableForLive("strategy.STR-001")).isFalse();
         assertThat(service.summary().certified()).isEqualTo(1);
 
-        // Live readiness makes it live-executable.
-        repository.recordEvaluation("strategy.STR-001", "p00-03.v1", "PASS", "PASS", "PASS",
-            true, true, "", List.of());
+        // Live requires a live decision too.
+        service.recordCertificationDecision("strategy.STR-001", "CERTIFIED", "p00-03.v1",
+            true, true, "operator@test", "");
         assertThat(service.executableForLive("strategy.STR-001")).isTrue();
     }
 
-    @Test void readinessFlagsCannotBeSetWithoutaPass() {
-        service.seedFromClassification();
-        // DB CHECK: paper_ready requires certification PASS.
-        assertThatThrownBy(() -> repository.recordEvaluation("strategy.STR-002", "p00-03.v1",
-            "FAIL", "FAIL", "FAIL", true, false, "evaluation failed", List.of()))
+    @Test void readinessCannotBeSetWithoutaCertifiedDecision() {
+        // DB CHECK: paper_ready requires certification_status='CERTIFIED'. A REJECTED decision with
+        // paper_ready=true must be refused at the database.
+        assertThatThrownBy(() -> repository.recordCertificationDecision("strategy.STR-002", "REJECTED",
+            "p00-03.v1", true, false, "operator@test", "rejected"))
             .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
         assertThat(service.executableForPaper("strategy.STR-002")).isFalse();
     }

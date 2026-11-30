@@ -31,9 +31,9 @@ public final class IntradayStrategyEligibilityController {
 
     public record StrategyEligibilityView(String strategyId, String name, String family,
             String assetClass, List<String> tradingHorizons, String intradayClassification,
-            String implementationStatus, String dataReadiness, String certificationStatus,
-            String backtestResult, String oosResult, boolean paperReady, boolean liveReady,
-            String blockingReasons, List<String> evidenceRefs) {}
+            String implementationStatus, String dataReadiness, String evaluationStatus,
+            String certificationStatus, String backtestResult, String oosResult, boolean paperReady,
+            boolean liveReady, String blockingReasons, List<String> evidenceRefs) {}
 
     public record EligibilityReport(String schema,
             IntradayStrategyEligibilityService.EligibilitySummary summary,
@@ -49,8 +49,8 @@ public final class IntradayStrategyEligibilityController {
         var views = service.intradayScope().stream().map(e -> new StrategyEligibilityView(
                 e.strategyId(), e.name(), e.family(), e.assetClass(), e.tradingHorizons(),
                 e.intradayClassification(), e.implementationStatus(), e.dataReadiness(),
-                e.certificationStatus(), e.backtestResult(), e.oosResult(), e.paperReady(),
-                e.liveReady(), e.blockingReasons(), e.evidenceRefs())).toList();
+                e.evaluationStatus(), e.certificationStatus(), e.backtestResult(), e.oosResult(),
+                e.paperReady(), e.liveReady(), e.blockingReasons(), e.evidenceRefs())).toList();
         var report = new EligibilityReport("minttick.intraday.eligibility.v1", service.summary(), views);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(report);
     }

@@ -25,10 +25,14 @@ CREATE TABLE intraday_certification_job_item (
     status VARCHAR(16) NOT NULL DEFAULT 'PENDING'
         CHECK (status IN ('PENDING','RUNNING','DONE','BLOCKED','FAILED','CANCELLED')),
     attempts INT NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    -- The evaluation's own execution state; separate from the certification decision.
+    evaluation_status VARCHAR(12) CHECK (evaluation_status IN ('COMPLETED','FAILED','CANCELLED')),
     backtest_result VARCHAR(16) CHECK (backtest_result IN ('PASS','FAIL','BLOCKED')),
     oos_result VARCHAR(16) CHECK (oos_result IN ('PASS','FAIL','BLOCKED')),
-    certification_status VARCHAR(16) CHECK (certification_status IN ('PASS','FAIL','BLOCKED')),
-    sessions INT CHECK (sessions >= 0),
+    -- Non-CERTIFIED certification state the orchestrator may record; CERTIFIED is a separate decision.
+    certification_status VARCHAR(24)
+        CHECK (certification_status IN ('POLICY_PENDING','EVIDENCE_INSUFFICIENT','DATA_BLOCKED')),
+    eligible_sessions INT CHECK (eligible_sessions >= 0),
     failure_code VARCHAR(80),
     backtest_run_id UUID,
     walkforward_run_id UUID,

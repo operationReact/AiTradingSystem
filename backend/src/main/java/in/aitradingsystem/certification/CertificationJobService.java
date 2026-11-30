@@ -41,25 +41,28 @@ public class CertificationJobService {
     private final PaperBacktestService backtests;
     private final WalkForwardValidationService walkForward;
     private final IntradayStrategyEligibilityRepository eligibility;
+    private final in.aitradingsystem.marketdata.IntradayCoverageService coverage;
     private final InstrumentMasterService instruments;
     private final String ownerSubject;
 
     public CertificationJobService(JdbcClient jdbc, PaperBacktestService backtests,
             WalkForwardValidationService walkForward, IntradayStrategyEligibilityRepository eligibility,
+            in.aitradingsystem.marketdata.IntradayCoverageService coverage,
             InstrumentMasterService instruments,
             @Value("${MINTTICK_ANGEL_ONE_OWNER_SUB:}") String ownerSubject) {
         this.jdbc = jdbc;
         this.backtests = backtests;
         this.walkForward = walkForward;
         this.eligibility = eligibility;
+        this.coverage = coverage;
         this.instruments = instruments;
         this.ownerSubject = ownerSubject;
     }
 
     public record StrategyRef(String strategyId, String strategyCode) {}
     public record JobItemView(String strategyId, String strategyCode, String status, int attempts,
-            String backtestResult, String oosResult, String certificationStatus, Integer sessions,
-            String failureCode) {}
+            String evaluationStatus, String backtestResult, String oosResult, String certificationStatus,
+            Integer eligibleSessions, String failureCode) {}
     public record JobView(UUID id, String status, String dataset, String interval, long instrumentId,
             LocalDate from, LocalDate through, String policyVersion, List<JobItemView> items) {}
 
@@ -156,7 +159,7 @@ public class CertificationJobService {
             backtestCode = "BACKTEST_ERROR";
         }
 
-        int sessions = backtestRan ? coveredSessions(instrumentId, interval, from, through) : 0;
+        int sessions = backtestRan ? eligibleSessions(instrumentId, hci, from, through) : 0;
         boolean oosRan = false;
         String oosCode = null;
         if (backtestRan && sessions >= PaperBacktestService.CERTIFICATION_MIN_SESSIONS) {
@@ -172,22 +175,25 @@ public class CertificationJobService {
 
         var outcome = CertificationOutcomeMapper.evaluate(backtestRan, backtestCode, sessions, oosRan,
                 oosCode, PaperBacktestService.CERTIFICATION_MIN_SESSIONS);
-        String itemStatus = "PASS".equals(outcome.certificationStatus()) ? "DONE" : "BLOCKED";
+        // Item is DONE when the evaluation completed (regardless of certification state); FAILED/blocked
+        // evaluations mark the item BLOCKED. Certification remains a separate decision.
+        String itemStatus = "COMPLETED".equals(outcome.evaluationStatus()) ? "DONE" : "BLOCKED";
         jdbc.sql("""
-                UPDATE intraday_certification_job_item SET status=:st,backtest_result=:bt,oos_result=:oos,
-                   certification_status=:cs,sessions=:sess,failure_code=:fc,backtest_run_id=:brid,updated_at=clock_timestamp()
+                UPDATE intraday_certification_job_item SET status=:st,evaluation_status=:ev,
+                   backtest_result=:bt,oos_result=:oos,certification_status=:cs,eligible_sessions=:sess,
+                   failure_code=:fc,backtest_run_id=:brid,updated_at=clock_timestamp()
                  WHERE job_id=:j AND strategy_id=:s
-                """).param("st", itemStatus).param("bt", outcome.backtestResult())
-            .param("oos", outcome.oosResult()).param("cs", outcome.certificationStatus())
-            .param("sess", sessions).param("fc", outcome.failureCode())
-            .param("brid", backtestRunId, java.sql.Types.OTHER)
+                """).param("st", itemStatus).param("ev", outcome.evaluationStatus())
+            .param("bt", outcome.backtestResult()).param("oos", outcome.oosResult())
+            .param("cs", outcome.certificationStatus()).param("sess", sessions)
+            .param("fc", outcome.failureCode()).param("brid", backtestRunId, java.sql.Types.OTHER)
             .param("j", jobId).param("s", strategyId).update();
 
-        boolean pass = "PASS".equals(outcome.certificationStatus());
         try {
-            eligibility.recordEvaluation(strategyId, policyVersion, outcome.backtestResult(),
-                outcome.oosResult(), outcome.certificationStatus(), pass, false,
-                outcome.failureCode() == null ? "" : outcome.failureCode(),
+            // Records the EVALUATION outcome only. Never certifies and never sets readiness.
+            eligibility.recordEvaluationOutcome(strategyId, outcome.evaluationStatus(),
+                outcome.certificationStatus(), outcome.backtestResult(), outcome.oosResult(),
+                policyVersion, outcome.failureCode() == null ? "" : outcome.failureCode(),
                 backtestRunId == null ? List.of() : List.of("backtest:" + backtestRunId));
         } catch (RuntimeException e) {
             // A missing registry row (strategy outside the seeded scope) is recorded as a failure code,
@@ -198,26 +204,21 @@ public class CertificationJobService {
         }
     }
 
-    /** Actual distinct IST trading sessions with owner-private candles in range (coverage truth). */
-    private int coveredSessions(long instrumentId, String interval, LocalDate from, LocalDate through) {
+    /**
+     * Eligible (complete) owner-private sessions, delegated to the shared coverage ledger
+     * ({@link in.aitradingsystem.marketdata.IntradayCoverageService#eligibleSessions}) so the
+     * certification gate and the dashboard use one definition — holidays, special sessions, boundaries
+     * and partial-session exclusion are all handled there. No parallel calculation here.
+     */
+    private int eligibleSessions(long instrumentId, HistoricalCandleInterval interval,
+            LocalDate from, LocalDate through) {
         Instrument instrument;
         try {
             instrument = instruments.requireActiveInstrument(instrumentId);
         } catch (RuntimeException e) {
             return 0;
         }
-        String token = instrument.symbolToken();
-        if (ownerSubject.isBlank() || token == null || !token.matches("[0-9]{1,12}")) return 0;
-        OffsetDateTime fromTs = from.atStartOfDay(IST).toOffsetDateTime().withOffsetSameInstant(ZoneOffset.UTC);
-        OffsetDateTime untilTs = through.plusDays(1).atStartOfDay(IST).toOffsetDateTime().withOffsetSameInstant(ZoneOffset.UTC);
-        Long n = jdbc.sql("""
-                SELECT count(DISTINCT (candle_time AT TIME ZONE 'Asia/Kolkata')::date)
-                  FROM owner_private_intraday_candle
-                 WHERE owner_subject=:sub AND exchange='NSE' AND symbol_token=:tok AND interval=:iv
-                   AND candle_time>=:from AND candle_time<:until
-                """).param("sub", ownerSubject).param("tok", token).param("iv", interval)
-            .param("from", fromTs).param("until", untilTs).query(Long.class).single();
-        return n == null ? 0 : n.intValue();
+        return coverage.eligibleSessions(ownerSubject, instrument.symbolToken(), interval.name(), from, through);
     }
 
     @Transactional
@@ -237,13 +238,13 @@ public class CertificationJobService {
             .optional().orElse(null);
         if (job == null) return null;
         var items = jdbc.sql("""
-                SELECT strategy_id,strategy_code,status,attempts,backtest_result,oos_result,
-                       certification_status,sessions,failure_code
+                SELECT strategy_id,strategy_code,status,attempts,evaluation_status,backtest_result,
+                       oos_result,certification_status,eligible_sessions,failure_code
                   FROM intraday_certification_job_item WHERE job_id=:id ORDER BY strategy_id
                 """).param("id", jobId)
             .query((rs, n) -> new JobItemView(rs.getString(1), rs.getString(2), rs.getString(3),
-                rs.getInt(4), rs.getString(5), rs.getString(6), rs.getString(7),
-                (Integer) rs.getObject(8), rs.getString(9))).list();
+                rs.getInt(4), rs.getString(5), rs.getString(6), rs.getString(7), rs.getString(8),
+                (Integer) rs.getObject(9), rs.getString(10))).list();
         return new JobView(job.id(), job.status(), job.dataset(), job.interval(), job.instrumentId(),
             job.from(), job.through(), job.policyVersion(), items);
     }

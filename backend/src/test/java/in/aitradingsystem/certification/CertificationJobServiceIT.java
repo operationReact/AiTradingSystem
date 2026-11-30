@@ -28,12 +28,15 @@ class CertificationJobServiceIT extends AbstractPostgresIT {
         assertThat(job.status()).isEqualTo("COMPLETED");
         var item = job.items().getFirst();
         assertThat(item.status()).isEqualTo("BLOCKED");
-        assertThat(item.certificationStatus()).isEqualTo("BLOCKED");
+        // An unsupported strategy never ran -> evaluation FAILED, certification DATA_BLOCKED.
+        assertThat(item.evaluationStatus()).isEqualTo("FAILED");
+        assertThat(item.certificationStatus()).isEqualTo("DATA_BLOCKED");
         assertThat(item.failureCode()).isNotBlank();
 
-        // The disposition is written through to the eligibility registry; never executable.
+        // The disposition is written through to the eligibility registry; never certified, never executable.
         var reg = eligibility.find("strategy.STR-001").orElseThrow();
-        assertThat(reg.certificationStatus()).isEqualTo("BLOCKED");
+        assertThat(reg.evaluationStatus()).isEqualTo("FAILED");
+        assertThat(reg.certificationStatus()).isEqualTo("DATA_BLOCKED");
         assertThat(reg.paperReady()).isFalse();
         assertThat(eligibility.executableForPaper("strategy.STR-001")).isFalse();
     }
