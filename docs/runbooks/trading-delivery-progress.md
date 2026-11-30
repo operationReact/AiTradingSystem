@@ -45,6 +45,27 @@ Every 120 seconds, the source receipt worker (only with a valid APP_BUILD_REVISI
 
 ## Remaining integration tickets (do not mark complete from this PR)
 
+### Shared closure checkpoint — 30 November 2026
+
+Rechecked all three active Notion views against the registry on dev `8fffd329a17eb1457f08dd829f0e047918bf124a`: 93 unique IDs, normalized titles, programs, page IDs and dependency sets match; 162 edges; no dangling references or cycles. Full acceptance page content was not revalidated by that structural comparison.
+
+Read-only host inspection `aad7ce64-73db-4b90-aeab-b7a03887271b` confirmed backend image `f9a02dc7f61e3b29c5e44e570c663cf5f53d569c` and health 200. Database inspection `47e4cf38-b1ce-4f1b-9233-88da2239f4d6` confirmed V149, zero delivery receipts, 39 observations and zero Notion mirror rows. Seven persisted rooms span six combinations, including two ALL legacy PAPER rooms. These inspections do not establish authenticated owner API or device acceptance.
+
+The source adapter now preserves each emitted source UUID and original database timestamp in append-only `trading_delivery_source_provenance` (V150), separately from receipt ingestion time. It also recognizes shared daily-interval replays (not overnight certification), and dataset coverage only with a matching verified checkpoint and immutable manifest from an EXTERNAL provider. The adapter can record its first observed integration activity against SH-04 as IN_PROGRESS. Existing receipts still take precedence. No automatic review or verification. Dataset provenance does not grant current usage rights.
+
+The room workspace passes UNSUPPORTED for unknown/long-term F&O horizons instead of silently using POSITIONAL. Panels block new BUY actions for that horizon while retaining history and existing server-authorized sell-to-close behavior. Notion observations explicitly show NOT_CONNECTED when mirror configuration is absent, independently from zero sync outcomes.
+
+Checklist still requiring evidence:
+- [ ] SH-01 formal registry review and authorized receipt.
+- [ ] SH-02 transaction/concurrency/restart production acceptance.
+- [ ] SH-03 authenticated gateway and Android/iOS/Web runtime journeys.
+- [ ] SH-04 independent certification, owner-private Mind/news/PAPER/broker readiness and GitHub/AWS source adapters; positive dataset custody integration test; production reconciliation.
+- [ ] SH-05 configured mirror, recovery, throttling and invalid-page runtime acceptance.
+- [ ] SH-06 exact-SHA release, recovery/rollback and cross-platform acceptance.
+- [ ] RM-01 latest owner-scoped 24-cell production inventory.
+- [ ] RM-02 full product mapping and preserved exit runtime journeys.
+- [ ] RM-03 concurrent lifecycle and cross-room isolation acceptance.
+
 SH-04: connect existing ingestion, genuine backtest/certification, Mind runtime, PAPER, broker readiness and release producers to versioned receipt ingress; verify the evidence references against the actual source records and independently reviewed outcomes. Connect swing and F&O source metrics, preserving their own source scopes. SH-05: reconcile Notion ticket statuses from persisted runtime receipts using stable ID and actual evidence, without introducing two authoritative status stores. SH-06: deploy guarded backend/web and exact API edge; verify DB migration, actual owner GET, mobile builds/device behavior, recovery and rollback. Add individual swing strategy tasks after scope freeze and F&O per-STR-170–212 evidence records; do not equate the 12 F&O phases with 43 strategy certifications.
 
 ## Room inventory (RM-01 / RM-02)

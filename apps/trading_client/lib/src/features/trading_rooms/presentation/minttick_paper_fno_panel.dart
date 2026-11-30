@@ -46,6 +46,7 @@ class MintTickPaperFnoPanel extends StatefulWidget {
   final Future<void> Function()? onFilled;
 
   bool get intradayHorizon => horizon == 'INTRADAY';
+  bool get supportedHorizon => const {'INTRADAY', 'POSITIONAL'}.contains(horizon);
 
   @override
   State<MintTickPaperFnoPanel> createState() => _MintTickPaperFnoPanelState();
@@ -427,7 +428,9 @@ class _MintTickPaperFnoPanelState extends State<MintTickPaperFnoPanel>
   Widget _horizonStrip(ColorScheme colors, TextTheme type) {
     final intraday = widget.intradayHorizon;
     final days = _daysToExpiry();
-    final lead = intraday
+    final lead = !widget.supportedHorizon
+        ? 'Unsupported F&O horizon · new buys unavailable · existing positions retained'
+        : intraday
         ? 'Intraday · nearest expiry · square off same session'
         : 'Positional · choose a holding expiry · overnight holds';
     return Container(
@@ -464,6 +467,7 @@ class _MintTickPaperFnoPanelState extends State<MintTickPaperFnoPanel>
   }
 
   bool get _canSubmit {
+    if (_side == 'BUY' && !widget.supportedHorizon) return false;
     final leg = _selected;
     final market = _market;
     // The position/order inventory must be verified before any new virtual

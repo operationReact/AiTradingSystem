@@ -85,7 +85,7 @@ class _MintTickRoomProductionWorkspaceState
     'ALL' => 'Equity + F&O',
     _ => 'NSE/BSE equities',
   };
-  String get _fnoHorizon => widget.room.focus == 'Intraday' ? 'INTRADAY' : 'POSITIONAL';
+  String get _fnoHorizon => widget.room.fnoHorizon;
   List<String> get _equityRouteBlockers =>
       widget.liveEquityCapability?.blockers ?? const <String>[];
   InstrumentRecord? _selected;

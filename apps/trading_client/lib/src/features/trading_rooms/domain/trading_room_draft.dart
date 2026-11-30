@@ -25,6 +25,14 @@ class TradingRoomDraft {
   /// EQUITY, FNO or ALL. Never a market-data or broker-rights grant.
   final String marketScope;
   final String status;
+
+  /// Unknown and unsupported legacy horizons must never become Positional.
+  /// Existing inventory and server-authorized close paths stay accessible.
+  String get fnoHorizon => switch (focus) {
+    'Intraday' => 'INTRADAY',
+    'Swing' => 'POSITIONAL',
+    _ => 'UNSUPPORTED',
+  };
 }
 
 /// Persisted customer plans, never broker orders or active trading rooms.
