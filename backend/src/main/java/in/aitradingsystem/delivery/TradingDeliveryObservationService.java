@@ -100,21 +100,35 @@ public class TradingDeliveryObservationService {
         add(metrics,"P08-04","LIVE_INTRADAY_UNRECONCILED_ORDERS","OWNER_LIVE_EQUITY_CUSTODY",now,
             jdbc.sql("SELECT count(*) FROM customer_live_equity_order WHERE user_id=:owner AND state IN ('SUBMITTING','UNKNOWN','ACKNOWLEDGED','PARTIALLY_FILLED')")
                 .param("owner",owner).query(Long.class).single());
-        for(String[] combination:List.of(new String[]{"EQUITY","INTRADAY"},new String[]{"EQUITY","SWING"},
-                new String[]{"EQUITY","LONG_TERM"},new String[]{"FNO","INTRADAY"},new String[]{"FNO","SWING"})) {
-            for(String mode:List.of("PAPER","LIVE")) {
-                add(metrics,"RM-01","ROOMS_"+combination[0]+"_"+combination[1]+"_"+mode,"OWNER_ROOM_REGISTRY",now,
-                    jdbc.sql("SELECT count(*) FROM customer_trading_room WHERE user_id=:owner AND market_scope=:scope AND focus=:focus AND mode=:mode")
-                    .param("owner",owner).param("scope",combination[0]).param("focus",combination[1]).param("mode",mode)
-                    .query(Long.class).single());
+        // Inventory every persisted schema combination, not just the five current UI choices.
+        // One owner-scoped grouped read covers legacy rooms without changing any room ID.
+        var roomCounts=jdbc.sql("""
+            SELECT market_scope,focus,mode,count(*) FROM customer_trading_room
+            WHERE user_id=:owner GROUP BY market_scope,focus,mode
+            """).param("owner",owner).query((rs,n)->java.util.Map.entry(
+                rs.getString(1)+"_"+rs.getString(2)+"_"+rs.getString(3),rs.getLong(4))).list();
+        var indexed=new java.util.HashMap<String,Long>();
+        roomCounts.forEach(e->indexed.put(e.getKey(),e.getValue()));
+        long explicit=0,legacy=0,unsupported=0;
+        for(String scope:List.of("EQUITY","FNO","ALL")) {
+            for(String focus:List.of("INTRADAY","SWING","LONG_TERM","HELP_ME_CHOOSE")) {
+                for(String mode:List.of("PAPER","LIVE")) {
+                    String key=scope+"_"+focus+"_"+mode;
+                    long count=indexed.getOrDefault(key,0L);
+                    add(metrics,"RM-01","ROOMS_"+key,"OWNER_ROOM_REGISTRY",now,count);
+                    if("ALL".equals(scope)||"HELP_ME_CHOOSE".equals(focus)) legacy+=count;
+                    else if("FNO".equals(scope)&&"LONG_TERM".equals(focus)) unsupported+=count;
+                    else explicit+=count;
+                }
             }
         }
-        add(metrics,"RM-02","LEGACY_OR_UNSUPPORTED_ROOM_COMBINATIONS","OWNER_ROOM_REGISTRY",now,
-            jdbc.sql("""
-                SELECT count(*) FROM customer_trading_room WHERE user_id=:owner AND NOT
-                ((market_scope='EQUITY' AND focus IN ('INTRADAY','SWING','LONG_TERM'))
-                 OR (market_scope='FNO' AND focus IN ('INTRADAY','SWING')))
-                """).param("owner",owner).query(Long.class).single());
+        long total=roomCounts.stream().mapToLong(java.util.Map.Entry::getValue).sum();
+        if(total!=explicit+legacy+unsupported) throw new IllegalStateException("Unrecognized room registry combination");
+        add(metrics,"RM-01","TOTAL_OWNER_ROOMS","OWNER_ROOM_REGISTRY",now,total);
+        add(metrics,"RM-01","EXPLICIT_PRODUCT_ROOMS","OWNER_ROOM_REGISTRY",now,explicit);
+        add(metrics,"RM-02","LEGACY_OR_UNSUPPORTED_ROOM_COMBINATIONS","OWNER_ROOM_REGISTRY",now,legacy+unsupported);
+        add(metrics,"RM-02","LEGACY_OR_AMBIGUOUS_ROOMS","OWNER_ROOM_REGISTRY",now,legacy);
+        add(metrics,"RM-02","UNSUPPORTED_FNO_LONG_TERM_ROOMS","OWNER_ROOM_REGISTRY",now,unsupported);
         // Shared delivery operations are observable separately from reviewed ticket acceptance.
         add(metrics,"SH-01","REGISTERED_TICKET_DEFINITIONS","DELIVERY_REGISTRY",now,
             jdbc.sql("SELECT count(*) FROM trading_delivery_ticket").query(Long.class).single());
