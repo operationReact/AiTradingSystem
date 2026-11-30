@@ -81,6 +81,9 @@ class _FakeMarket extends Fake implements HttpCustomerMarketRepository {
 }
 
 class _FakeExecution extends Fake implements HttpCustomerExecutionRepository {
+  @override
+  Future<List<LiveEquityOrder>> liveOrders(String roomId) async => const [];
+
   int submits = 0;
   bool insufficientFunds = false;
   @override

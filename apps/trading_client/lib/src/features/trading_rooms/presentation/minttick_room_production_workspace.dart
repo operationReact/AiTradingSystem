@@ -18,6 +18,7 @@ import 'minttick_room_candlestick_desk.dart';
 import 'minttick_room_equity_desk.dart';
 import 'minttick_room_order_sheet.dart';
 import 'minttick_broker_reconnect_panel.dart';
+import 'minttick_room_thesis_editor.dart';
 
 /// Exact structural counterpart of MintTick_Rooms_Production_Parity_Prototype.
 /// All colors resolve from MintTickBrand/MintTickPalette through buildTheme.
@@ -33,6 +34,7 @@ class MintTickRoomProductionWorkspace extends StatefulWidget {
     this.wallet,
     this.readiness,
     this.liveEquityCapability,
+    this.roomRepository,
     this.events = const [],
     this.market,
     this.paper,
@@ -50,6 +52,7 @@ class MintTickRoomProductionWorkspace extends StatefulWidget {
   final CustomerPaperWallet? wallet;
   final CustomerExecutionReadiness? readiness;
   final LiveEquityCapability? liveEquityCapability;
+  final HttpCustomerRoomRepository? roomRepository;
   final List<CustomerPaperCashEvent> events;
   final HttpCustomerMarketRepository? market;
   final HttpCustomerPaperTradingRepository? paper;
@@ -82,6 +85,7 @@ class _MintTickRoomProductionWorkspaceState
     'ALL' => 'Equity + F&O',
     _ => 'NSE/BSE equities',
   };
+  String get _fnoHorizon => widget.room.focus == 'Intraday' ? 'INTRADAY' : 'POSITIONAL';
   List<String> get _equityRouteBlockers =>
       widget.liveEquityCapability?.blockers ?? const <String>[];
   InstrumentRecord? _selected;
@@ -410,7 +414,7 @@ class _MintTickRoomProductionWorkspaceState
                     ]),
                     Text(
                       widget.room.marketScope == 'FNO'
-                          ? 'Options · NIFTY · MY ROOM'
+                          ? '${widget.room.focus == 'Intraday' ? 'Intraday' : widget.room.focus == 'Swing' ? 'Positional' : 'Options'} · NIFTY · MY ROOM'
                           : '${widget.room.focus} · $_roomScopeLabel · MY ROOM',
                       maxLines: 1, overflow: TextOverflow.ellipsis,
                       style: type.labelSmall?.copyWith(
@@ -582,6 +586,7 @@ class _MintTickRoomProductionWorkspaceState
       return MintTickUpstoxFnoLivePanel(
         key: ValueKey('room-live-fno-${widget.room.id}'),
         roomId: widget.room.id,
+        horizon: _fnoHorizon,
         repository: CustomerUpstoxFnoLiveRepository(widget.execution!.api),
       );
     }
@@ -593,6 +598,7 @@ class _MintTickRoomProductionWorkspaceState
         key: ValueKey('room-fno-trade-${widget.room.id}'),
         roomId: widget.room.id,
         repository: widget.fno!,
+        horizon: _fnoHorizon,
         onFilled: () async {
           await _loadHistory();
           await widget.onRefresh();
@@ -606,6 +612,12 @@ class _MintTickRoomProductionWorkspaceState
     final styles = Theme.of(context).textTheme;
     final count = _positions.where((p) => p.quantity > 0).length;
     return Column(children: [
+      if (widget.roomRepository != null &&
+          (widget.room.focus == 'Swing' || widget.room.focus == 'Long-term'))
+        Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+          child: MintTickRoomThesisShortcut(roomId: widget.room.id,
+            strategy: widget.room.focus, repository: widget.roomRepository,
+            key: const ValueKey('room-thesis-shortcut'))),
       if (widget.market != null && widget.room.focus == 'Intraday')
         Expanded(child: MintTickRoomEquityDesk(
           key: ValueKey('room-equity-$_chartVersion'),
@@ -697,6 +709,7 @@ class _MintTickRoomProductionWorkspaceState
         key: ValueKey('paper-fno-${widget.room.id}'),
         roomId: widget.room.id,
         repository: widget.fno!,
+        horizon: _fnoHorizon,
         view: 'positions',
         onFilled: () async {
           await _loadHistory();
@@ -731,6 +744,7 @@ class _MintTickRoomProductionWorkspaceState
           key: ValueKey('paper-fno-${widget.room.id}'),
           roomId: widget.room.id,
           repository: widget.fno!,
+        horizon: _fnoHorizon,
           onFilled: () async {
             await _loadHistory();
             await widget.onRefresh();
@@ -815,6 +829,7 @@ class _MintTickRoomProductionWorkspaceState
         key: ValueKey('fno-order-history-${widget.room.id}'),
         roomId: widget.room.id,
         repository: widget.fno!,
+        horizon: _fnoHorizon,
         view: 'orders',
         onFilled: () async {
           await _loadHistory();

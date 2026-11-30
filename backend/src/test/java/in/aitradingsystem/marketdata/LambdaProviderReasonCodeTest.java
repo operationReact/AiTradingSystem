@@ -43,6 +43,20 @@ class LambdaProviderReasonCodeTest {
     }
 
     @Test
+    void requestAndSessionCodesReachTheOperator() {
+        assertThat(codeFromLambda("SESSION_EXPIRED")).isEqualTo("SESSION_EXPIRED");
+        assertThat(codeFromLambda("INVALID_CANDLE_REQUEST")).isEqualTo("INVALID_CANDLE_REQUEST");
+        assertThat(codeFromLambda("INVALID_INSTRUMENT")).isEqualTo("INVALID_INSTRUMENT");
+        assertThat(codeFromLambda("DISALLOWED_OPERATION")).isEqualTo("DISALLOWED_OPERATION");
+    }
+
+    @Test
+    void transportFailuresStillReportProviderUnavailable() {
+        // The Lambda reports PROVIDER_UNAVAILABLE for network/HTTP-level failures; that stays generic.
+        assertThat(codeFromLambda("PROVIDER_UNAVAILABLE")).isEqualTo("PROVIDER_UNAVAILABLE");
+    }
+
+    @Test
     void unknownLambdaCodesStayGeneric() {
         assertThat(codeFromLambda("SOMETHING_NEW")).isEqualTo("PROVIDER_UNAVAILABLE");
     }

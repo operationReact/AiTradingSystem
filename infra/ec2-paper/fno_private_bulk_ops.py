@@ -121,7 +121,7 @@ def expected_request():
         "region":REGION,
         "instance_id":INSTANCE,
         "environment":"PAPER",
-        "authorization":"OWNER_APPROVED_PRIVATE_FNO_RESEARCH_2026_11_21",
+        "authorization":"OWNER_APPROVED_PRIVATE_FNO_RESEARCH_2026_11_28",
         "max_months":12,
         "interval":"day",
         "private_cache_days":7,
@@ -212,11 +212,13 @@ def parse_smoke_failure(raw):
 
 def parse_smoke_counters(raw):
     """Read only bounded counters from the fixed smoke diagnostic marker."""
-    if not isinstance(raw,str) or len(raw)>8000:
+    if not isinstance(raw,str):
         return None
+    raw=raw.replace("\r\n","\n").replace("\r","\n")[-4096:]
     found=re.findall(
-        r"^FNO_BULK_SMOKE_COUNTERS:complete=(\d{1,5});total=(\d{1,5});"
-        r"rows=(\d{1,5});calls=(\d{1,3})$",raw,re.M)
+        r"^FNO_BULK_SMOKE(?:_COUNTERS:|:[A-Z_]+;)"
+        r"complete=(\d{1,5});total=(\d{1,5});"
+        r"rows=(\d{1,5});calls=(\d{1,5})$",raw,re.M)
     if len(found)!=1:
         return None
     try:
@@ -224,9 +226,44 @@ def parse_smoke_counters(raw):
     except ValueError:
         return None
     complete,total,rows,calls=values
-    if any(x>20000 for x in values[:3]) or calls>12:
+    if any(x>20000 for x in values[:3]) or calls>20000:
         return None
     return values
+
+def smoke_counter_marker(raw):
+    values=parse_smoke_counters(raw)
+    if values is None:
+        return None
+    complete,total,rows,calls=values
+    return (f"FNO_BULK_SMOKE_COUNTERS:complete={complete};total={total};"
+            f"rows={rows};calls={calls}")
+
+def parse_smoke_plan(raw):
+    """Read only bounded aggregate source-planning counts."""
+    if not isinstance(raw,str):
+        return None
+    raw=raw.replace("\r\n","\n").replace("\r","\n")[-4096:]
+    found=re.findall(
+        r"^FNO_BULK_SMOKE_PLAN:expiries=(\d{1,5});selectedExpiries=(\d{1,5});"
+        r"futureRows=(\d{1,5});optionRows=(\d{1,5});"
+        r"selectedContracts=(\d{1,5});plannedJobs=(\d{1,5});"
+        r"discoveryCalls=(\d{1,5})$",raw,re.M)
+    if len(found)!=1:
+        return None
+    values=tuple(int(x) for x in found[0])
+    if any(x>20000 for x in values[:6]) or values[6]>600:
+        return None
+    return values
+
+def smoke_plan_marker(raw):
+    values=parse_smoke_plan(raw)
+    if values is None:
+        return None
+    expiries,selected_expiries,future_rows,option_rows,selected_contracts,planned_jobs,discovery_calls=values
+    return (f"FNO_BULK_SMOKE_PLAN:expiries={expiries};"
+            f"selectedExpiries={selected_expiries};futureRows={future_rows};"
+            f"optionRows={option_rows};selectedContracts={selected_contracts};"
+            f"plannedJobs={planned_jobs};discoveryCalls={discovery_calls}")
 
 def _call(*args,timeout=45,capture_stderr=False):
     try:
@@ -320,8 +357,14 @@ def host():
     if smoke is None or smoke.returncode!=0:
         safe_cause=smoke_failure(smoke.stdout if smoke else "",
                                  smoke.stderr if smoke else "")
+        counters=smoke_counter_marker(smoke.stdout if smoke else "")
         print(receipt("SMOKE_FAILED"),flush=True)
         print("FNO_BULK_SMOKE_FAILURE:"+safe_cause,flush=True)
+        if counters:
+            print(counters,flush=True)
+        plan=smoke_plan_marker(smoke.stdout if smoke else "")
+        if plan:
+            print(plan,flush=True)
         return 2
     cache=parse_complete_cache(smoke.stdout)
     if cache:
@@ -340,7 +383,7 @@ def host():
     if not (0<done<=total<=20000 and rows>0 and 0<calls<=12):
         print(receipt("SMOKE_FAILED"),flush=True)
         print("FNO_BULK_SMOKE_FAILURE:SMOKE_COUNTERS_INVALID",flush=True)
-        if all(0<=value<=20000 for value in (done,total,rows)) and 0<=calls<=12:
+        if all(0<=value<=20000 for value in (done,total,rows)) and 0<=calls<=600:
             print(f"FNO_BULK_SMOKE_COUNTERS:complete={done};total={total};"
                   f"rows={rows};calls={calls}",flush=True)
         return 2
@@ -442,15 +485,22 @@ def runner():
             code,done,total,rows=result
             cause=parse_smoke_failure(stdout) if code=="SMOKE_FAILED" else None
             failure=("; cause="+cause if cause else "")
-            counters=parse_smoke_counters(stdout) if cause=="SMOKE_COUNTERS_INVALID" else None
+            counters=parse_smoke_counters(stdout)
             counter_text=(
                 f"; smokeComplete={counters[0]}; smokePlanned={counters[1]}; "
                 f"smokeRows={counters[2]}; smokeCalls={counters[3]}"
                 if counters else "")
+            plan=parse_smoke_plan(stdout)
+            plan_text=(
+                f"; sourcePlanExpiries={plan[0]}; selectedExpiries={plan[1]}; "
+                f"futureRows={plan[2]}; optionRows={plan[3]}; "
+                f"selectedContracts={plan[4]}; sourcePlanJobs={plan[5]}; "
+                f"discoveryCalls={plan[6]}"
+                if plan else "")
             print(f"FNO PRIVATE BULK: state={code}; finished={done}; "
                   f"planned={total}; persistedRows={rows}; "
-                  "singleService=true; redistribution=false"+failure+counter_text+"; "
-                  "ownerScopeExpiry=2026-11-28; providerLicenceUnverified=true",
+                  "singleService=true; redistribution=false"+failure+counter_text+plan_text+"; "
+                  "ownerScopeExpiry=2026-12-05; providerLicenceUnverified=true",
                   flush=True)
             if state!="Success" or code not in {
                     "STARTED","ALREADY_RUNNING","CACHE_ALREADY_COMPLETE"}:

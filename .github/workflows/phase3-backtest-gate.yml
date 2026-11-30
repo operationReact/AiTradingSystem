@@ -42,7 +42,10 @@ jobs:
 
   browser-e2e:
     name: E2E-P3 Pro + Clear responsive browser gate
-    runs-on: ubuntu-latest
+    # Pinned: ubuntu-latest now resolves to Ubuntu 26.04, which Playwright 1.55.0 cannot
+    # install Chromium on (`install --with-deps` fails). ubuntu-24.04 is the repo's standard
+    # pin for browser/Playwright workflows. The Playwright version and all assertions are unchanged.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
       run:
