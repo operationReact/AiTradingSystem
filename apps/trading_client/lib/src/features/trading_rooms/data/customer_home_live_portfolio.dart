@@ -58,7 +58,9 @@ class HomeLivePortfolio {
   }
   num? get cash {
     if (_connected.isEmpty || _sources.any((s) => s.connected == null) ||
-        _connected.any((s) => s.cash == null)) return null;
+        _connected.any((s) => s.cash == null)) {
+      return null;
+    }
     return _connected.fold<num>(0, (sum, source) => sum + source.cash!);
   }
 }
