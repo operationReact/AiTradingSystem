@@ -17,6 +17,7 @@ MANIFEST = ROOT / "backend/src/main/resources/mind/capability-manifest.v1.json"
 FIXTURES = ROOT / "apps/trading_client/lib/src/features/mintick_mind/data/mind_fixtures.dart"
 OUT_JSON = ROOT / "docs/intraday/proposals/intraday-strategy-classification-proposal.v1.json"
 OUT_MD = ROOT / "docs/intraday/proposals/INTRADAY_STRATEGY_DENOMINATOR_PROPOSAL.md"
+OUT_RESOURCE = ROOT / "backend/src/main/resources/intraday/intraday-strategy-classification.v1.json"
 
 HORIZON_TOKENS = {"Intraday": "INTRADAY", "Swing": "SWING", "Delivery": "DELIVERY",
                   "Long-Term": "LONG_TERM"}
@@ -116,7 +117,8 @@ def main():
         "entries": entries,
     }
     OUT_JSON.write_text(json.dumps(proposal, indent=2) + "\n")
-    print("wrote", OUT_JSON.relative_to(ROOT))
+    OUT_RESOURCE.write_text(json.dumps(proposal, indent=2) + "\n")
+    print("wrote", OUT_JSON.relative_to(ROOT), "and", OUT_RESOURCE.relative_to(ROOT))
     print("total", len(entries), "counts", counts)
     assert len(entries) == 232, f"expected 232 strategies, got {len(entries)}"
     return proposal, counts
