@@ -111,11 +111,8 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
         _historyMessage = result.requiresReconciliation
           ? 'Order remains open or unresolved. Review broker history.'
           : 'Broker reconciliation: ${result.state} · ${result.filledQuantity}/${result.quantity} filled.';
-        if (_historyVerified && !result.requiresReconciliation && _unresolved.isEmpty && _unknown) {
-          _unknown = false;
-          _pendingKey = null;
-          _error = null;
-        }
+        // An unrelated terminal order must never clear this ticket's uncertain submission.
+        // Keep its local UNKNOWN lock; reopen only after reviewing the server history.
       });
       await widget.onChanged();
     } catch (_) {
@@ -138,7 +135,7 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
   }
 
   Future<void> _chooseStock() async {
-    if (_busy) return;
+    if (_busy || _unknown || _reconciling) return;
     final chosen = await showModalBottomSheet<InstrumentRecord>(
       context: context,
       useSafeArea: true,
