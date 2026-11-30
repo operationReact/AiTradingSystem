@@ -58,7 +58,7 @@ class CustomerTradingRoomRenameIT extends AbstractPostgresIT {
     }
 
     @Test
-    void distinctEquityFnoAndAllPaperRoomsKeepScopeAcrossCreateListAndRename() {
+    void explicitProductsAndPersistedLegacyPaperRoomsKeepScopeAndCustody() {
         UUID owner = customer();
         var controller = controller(owner);
         var auth = authentication();
@@ -68,9 +68,13 @@ class CustomerTradingRoomRenameIT extends AbstractPostgresIT {
         var fno = controller.create(new CustomerTradingRoomController.CreateRoomRequest(
             "NIFTY Options Room", "INTRADAY", 20000L, "BALANCED", "PAPER", "FNO"), auth)
             .getBody();
-        var all = controller.create(new CustomerTradingRoomController.CreateRoomRequest(
-            "All Markets Room", "SWING", 20000L, "BALANCED", "PAPER", "ALL"), auth)
-            .getBody();
+        // Fixture represents a room that predates explicit product selection.
+        UUID legacyId=room(owner,"PAPER");
+        jdbc.sql("UPDATE customer_trading_room SET market_scope='ALL',focus='SWING' WHERE id=:id")
+            .param("id",legacyId).update();
+        wallets.activate(owner,legacyId);
+        wallets.setPaused(owner,legacyId,false);
+        var all=controller.get(legacyId,auth);
 
         assertThat(equity).isNotNull();
         assertThat(fno).isNotNull();
@@ -105,12 +109,12 @@ class CustomerTradingRoomRenameIT extends AbstractPostgresIT {
     }
 
     @Test
-    void liveFnoAndAllRoomPlansArePersistedButCannotGrantExecution() {
+    void explicitLiveProductsAndPersistedLegacyPlansCannotGrantExecution() {
         UUID owner = customer();
         var controller = controller(owner);
         var auth = authentication();
 
-        for (String scope : List.of("EQUITY", "FNO", "ALL")) {
+        for (String scope : List.of("EQUITY", "FNO")) {
             var saved = controller.create(
                 new CustomerTradingRoomController.CreateRoomRequest(
                     "LIVE PLAN " + scope, "SWING", 20000L, "BALANCED", "LIVE", scope),
@@ -124,6 +128,12 @@ class CustomerTradingRoomRenameIT extends AbstractPostgresIT {
                 SELECT COUNT(*) FROM customer_paper_account WHERE room_id=:id
                 """).param("id", saved.id()).query(Integer.class).single()).isZero();
         }
+        UUID legacyLive=room(owner,"LIVE");
+        jdbc.sql("UPDATE customer_trading_room SET market_scope='ALL',focus='HELP_ME_CHOOSE' WHERE id=:id")
+            .param("id",legacyLive).update();
+        assertThat(controller.get(legacyLive,auth).marketScope()).isEqualTo("ALL");
+        assertThat(controller.rename(legacyLive,new CustomerTradingRoomController.RenameRoomRequest("Legacy Live Plan"),auth)
+            .id()).isEqualTo(legacyLive);
         assertThatThrownBy(() -> controller.create(
             new CustomerTradingRoomController.CreateRoomRequest(
                 "INVALID LIVE", "SWING", 20000L, "BALANCED", "LIVE", "INVALID"), auth))
@@ -154,6 +164,44 @@ class CustomerTradingRoomRenameIT extends AbstractPostgresIT {
         assertThat(controller.list(authentication())).isEmpty();
         assertThat(jdbc.sql("SELECT count(*) FROM customer_paper_account WHERE user_id=:owner")
             .param("owner",owner).query(Long.class).single()).isZero();
+    }
+
+    @Test void newAmbiguousPlansAreRejectedBeforeAllocatingWallets() {
+        UUID owner=customer();
+        var controller=controller(owner);
+        for(String mode:List.of("PAPER","LIVE")) {
+            for(String focus:List.of("INTRADAY","SWING","LONG_TERM","HELP_ME_CHOOSE")) {
+                assertThatThrownBy(()->controller.create(new CustomerTradingRoomController.CreateRoomRequest(
+                    "Ambiguous "+mode+focus,focus,20000L,"BALANCED",mode,"ALL"),authentication()))
+                    .isInstanceOf(ResponseStatusException.class)
+                    .satisfies(err->assertThat(((ResponseStatusException)err).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
+            }
+            assertThatThrownBy(()->controller.create(new CustomerTradingRoomController.CreateRoomRequest(
+                "Undecided "+mode,"HELP_ME_CHOOSE",20000L,"BALANCED",mode,"EQUITY"),authentication()))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(err->assertThat(((ResponseStatusException)err).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
+        }
+        assertThat(controller.list(authentication())).isEmpty();
+        assertThat(jdbc.sql("SELECT count(*) FROM customer_paper_account WHERE user_id=:owner")
+            .param("owner",owner).query(Long.class).single()).isZero();
+    }
+
+    @Test void allFiveExplicitProductsPersistInBothPlanningModes() {
+        UUID owner=customer();
+        var controller=controller(owner);
+        for(String mode:List.of("PAPER","LIVE")) {
+            for(String scope:List.of("EQUITY","FNO")) {
+                for(String focus:scope.equals("FNO")?List.of("INTRADAY","SWING"):List.of("INTRADAY","SWING","LONG_TERM")) {
+                    var room=controller.create(new CustomerTradingRoomController.CreateRoomRequest(
+                        mode+scope+focus,focus,20000L,"BALANCED",mode,scope),authentication()).getBody();
+                    assertThat(room.marketScope()).isEqualTo(scope);
+                    assertThat(room.focus()).isEqualTo(focus);
+                    assertThat(room.mode()).isEqualTo(mode);
+                    assertThat(room.status()).isEqualTo(mode.equals("PAPER")?"PAPER_FUNDED":"DRAFT");
+                }
+            }
+        }
+        assertThat(controller.list(authentication())).hasSize(10);
     }
 
     @Test
