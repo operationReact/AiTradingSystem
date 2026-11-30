@@ -14,6 +14,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.http.CacheControl;
@@ -41,14 +42,14 @@ public class CustomerPortfolioHistoryController {
     private final CustomerIdentityStore identities;
     private final CustomerPortfolioReadController brokerReads;
     private final MindPaperPortfolioService paper;
-    private final CustomerPaperFnoOrderService fno;
+    private final Optional<CustomerPaperFnoOrderService> fno;
     private final CustomerPaperWalletService wallets;
     private final JdbcClient jdbc;
     private final Clock clock;
 
     public CustomerPortfolioHistoryController(CustomerIdentityStore identities,
             CustomerPortfolioReadController brokerReads, MindPaperPortfolioService paper,
-            CustomerPaperFnoOrderService fno, CustomerPaperWalletService wallets,
+            Optional<CustomerPaperFnoOrderService> fno, CustomerPaperWalletService wallets,
             JdbcClient jdbc, Clock clock) {
         this.identities = identities;
         this.brokerReads = brokerReads;
@@ -77,6 +78,7 @@ public class CustomerPortfolioHistoryController {
             value = paperValue(owner);
         } else {
             var read = brokerReads.records(scope, "HOLDINGS", auth).getBody();
+            observedAt = clock.instant();
             if (read != null && !read.truncated() && read.fetchedAt() != null
                     && !read.fetchedAt().isAfter(observedAt.plusSeconds(5))
                     && Duration.between(read.fetchedAt(), observedAt).compareTo(Duration.ofMinutes(2)) <= 0) {
@@ -133,7 +135,8 @@ public class CustomerPortfolioHistoryController {
                     """).param("room", room.roomId()).param("owner", owner)
                 .query(String.class).single();
             if (!"EQUITY".equals(scope)) {
-                var positions = fno.positions(owner, room.roomId());
+                if (fno.isEmpty()) return null;
+                var positions = fno.get().positions(owner, room.roomId());
                 if (positions.size() >= 100) return null;
                 for (var pos : positions) {
                     if (!pos.priceFresh() || pos.indicativeUnrealizedPnlPaise() == null) return null;
