@@ -28,7 +28,7 @@ class _Market extends Fake implements HttpCustomerMarketRepository {
 }
 
 LiveEquityOrder order(String id, String state,
-    {int filled = 0, int quantity = 1}) =>
+    {int filled = 0, int quantity = 2}) =>
     LiveEquityOrder(
       id: id, roomId: _roomId, instrumentId: 202, tradingSymbol: 'SBIN-EQ',
       side: 'BUY', quantity: quantity, limitPrice: 250, state: state, broker: 'UPSTOX',
@@ -152,6 +152,8 @@ Future<void> _launchTicket(WidgetTester tester, _Execution execution,
   await tester.pumpAndSettle();
   await tester.ensureVisible(find.byKey(const ValueKey('room-ticket-quantity')));
   await tester.enterText(find.byKey(const ValueKey('room-ticket-quantity')), '2');
+  await tester.ensureVisible(find.byKey(const ValueKey('room-ticket-limit')));
+  await tester.enterText(find.byKey(const ValueKey('room-ticket-limit')), '250');
   await tester.pumpAndSettle();
 }
 
@@ -160,6 +162,9 @@ Future<void> _closeAndReopen(WidgetTester tester) async {
   await tester.tap(find.text('Cancel'));
   await tester.pumpAndSettle();
   await tester.tap(find.text('Open ticket'));
+  await tester.pumpAndSettle();
+  await tester.ensureVisible(find.byKey(const ValueKey('room-ticket-limit')));
+  await tester.enterText(find.byKey(const ValueKey('room-ticket-limit')), '250');
   await tester.pumpAndSettle();
 }
 
@@ -189,7 +194,7 @@ void main() {
 
     test('rejects an unknown server state instead of displaying it', () {
       expect(() => LiveEquityOrder.decode({
-        'id': 'o1', 'roomId': _roomId, 'instrumentId': 202,
+        'id': 'o1', 'roomId': _roomId, 'broker': 'UPSTOX', 'instrumentId': 202,
         'tradingSymbol': 'SBIN-EQ', 'side': 'BUY', 'quantity': 2,
         'limitPrice': 250, 'state': 'PENDING_BROKER', 'filledQuantity': 0,
       }), throwsFormatException);
@@ -311,7 +316,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('room-live-reconcile-u1')));
     await tester.pumpAndSettle();
     expect(execution.reconciles, 1);
-    expect(find.text('Accepted by broker · not yet filled.'), findsOneWidget);
+    expect(find.textContaining('Broker reconciliation: FILLED'), findsOneWidget);
     expect(find.byKey(const ValueKey('room-live-unresolved')), findsNothing);
     expect(_review(tester).onPressed, isNotNull);
 
