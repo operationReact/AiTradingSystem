@@ -38,7 +38,7 @@ public class CustomerAngelOneController {
     private final CustomerIdentityStore identities;
     private OwnerBrokerAutoConnectionService autoConnection;
 
-    @Autowired
+    @Autowired(required = false)
     void setAutoConnection(OwnerBrokerAutoConnectionService service) {
         this.autoConnection = service;
     }
