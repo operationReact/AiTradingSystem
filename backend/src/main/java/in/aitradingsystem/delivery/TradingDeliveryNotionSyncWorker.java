@@ -12,6 +12,8 @@ import java.security.MessageDigest;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.HexFormat;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
@@ -38,15 +40,22 @@ public class TradingDeliveryNotionSyncWorker {
     private final ObjectMapper json;
     private final Clock clock;
     private final String token;
-    private final HttpClient http=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5))
-        .followRedirects(HttpClient.Redirect.NEVER).build();
+    private final HttpClient http;
     private final ExecutorService executor=Executors.newSingleThreadExecutor(
         Thread.ofPlatform().daemon().name("delivery-notion-sync").factory());
     private final AtomicBoolean busy=new AtomicBoolean();
 
+    @org.springframework.beans.factory.annotation.Autowired
     public TradingDeliveryNotionSyncWorker(TradingDeliveryProgressService progress,JdbcClient jdbc,
         ObjectMapper json,Clock clock,@Value("${MINTTICK_DELIVERY_NOTION_TOKEN:}") String token) {
+        this(progress,jdbc,json,clock,token,HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5))
+            .followRedirects(HttpClient.Redirect.NEVER).build());
+    }
+
+    TradingDeliveryNotionSyncWorker(TradingDeliveryProgressService progress,JdbcClient jdbc,
+        ObjectMapper json,Clock clock,String token,HttpClient http) {
         this.progress=progress;this.jdbc=jdbc;this.json=json;this.clock=clock;this.token=token;
+        this.http=http;
     }
 
     @Scheduled(initialDelay=30000,fixedDelay=120000)
@@ -61,7 +70,10 @@ public class TradingDeliveryNotionSyncWorker {
     @PreDestroy void close() { executor.shutdownNow(); }
 
     private record SyncState(String hash,String status,Instant lastAttempt) {}
-    private void synchronize() throws Exception {
+    void synchronize() throws Exception {
+        Instant permitted=jdbc.sql("SELECT retry_after FROM trading_delivery_notion_control WHERE id=1")
+            .query((rs,n)->rs.getTimestamp(1).toInstant()).single();
+        if(clock.instant().isBefore(permitted)) return;
         var snapshot=progress.snapshot();
         int attempted=0;
         for(var ticket:snapshot.tickets()) {
@@ -84,9 +96,11 @@ public class TradingDeliveryNotionSyncWorker {
             }
             URI page=URI.create("https://api.notion.com/v1/pages/"+match.group(1));
             int code;
+            String retryHeader=null;
             try {
                 var identity=http.send(pageRequest(page).GET().build(),HttpResponse.BodyHandlers.ofString());
                 code=identity.statusCode();
+                retryHeader=identity.headers().firstValue("Retry-After").orElse(null);
                 if(code==200) {
                     // A changed URL, deleted page, or wrong Ticket property must never receive a PATCH.
                     if(!matchesTicketPage(json.readTree(identity.body()),match.group(1),ticket.id())) {
@@ -95,12 +109,18 @@ public class TradingDeliveryNotionSyncWorker {
                     } else {
                         var request=pageRequest(page).header("Content-Type","application/json")
                             .method("PATCH",HttpRequest.BodyPublishers.ofString(payload)).build();
-                        code=http.send(request,HttpResponse.BodyHandlers.discarding()).statusCode();
+                        var patched=http.send(request,HttpResponse.BodyHandlers.discarding());
+                        code=patched.statusCode();
+                        retryHeader=patched.headers().firstValue("Retry-After").orElse(null);
                     }
                 }
             } catch(InterruptedException interrupted) {
                 Thread.currentThread().interrupt(); return;
             } catch(java.io.IOException unavailable) { code=503; }
+            if(code==429) {
+                jdbc.sql("UPDATE trading_delivery_notion_control SET retry_after=GREATEST(retry_after,:at) WHERE id=1")
+                    .param("at",java.sql.Timestamp.from(retryAt(retryHeader,clock.instant()))).update();
+            }
             String status=code==200?"SYNCED":(code==400||code==401||code==403||code==404||code==409?"BLOCKED":"RETRY");
             jdbc.sql("""
                 INSERT INTO trading_delivery_notion_sync(ticket_id,projection_hash,last_attempt_at,last_success_at,status)
@@ -113,6 +133,21 @@ public class TradingDeliveryNotionSyncWorker {
                 .param("now",java.sql.Timestamp.from(now)).param("status",status).update();
             if(++attempted>=4 || code==429 || code==401 || code==403) return;
         }
+    }
+
+    /** Bounded provider backoff; never busy-loop on malformed or past headers. */
+    static Instant retryAt(String header,Instant now) {
+        long seconds=300;
+        if(header!=null) {
+            try { seconds=Long.parseLong(header.trim()); }
+            catch(NumberFormatException notSeconds) {
+                try { seconds=Duration.between(now,ZonedDateTime.parse(header.trim(),
+                    DateTimeFormatter.RFC_1123_DATE_TIME).toInstant()).getSeconds(); }
+                catch(java.time.DateTimeException invalid) { seconds=300; }
+            }
+        }
+        if(seconds<=0) seconds=300;
+        return now.plusSeconds(Math.min(seconds,86400));
     }
 
     private HttpRequest.Builder pageRequest(URI page) {
