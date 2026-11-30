@@ -2,6 +2,7 @@ package in.aitradingsystem.provider.upstox;
 
 import in.aitradingsystem.provider.upstox.UpstoxApiClient.UpstoxProviderException;
 import in.aitradingsystem.user.CustomerIdentityStore;
+import in.aitradingsystem.provider.OwnerBrokerAutoConnectionService;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -32,6 +33,12 @@ import org.springframework.web.server.ResponseStatusException;
 @RequestMapping("/api/customer/brokers/upstox")
 public class CustomerUpstoxController {
     private final CustomerIdentityStore identities;
+    private OwnerBrokerAutoConnectionService autoConnection;
+
+    @Autowired
+    void setAutoConnection(OwnerBrokerAutoConnectionService service) {
+        this.autoConnection = service;
+    }
     private final CustomerUpstoxOAuthService broker;
     private final OwnerUpstoxTotpService ownerTotp;
     private final String ownerCognitoSubject;
@@ -126,13 +133,20 @@ public class CustomerUpstoxController {
     }
 
     /** Optional individual-app login: no PIN/TOTP provided by Flutter. */
+    public ResponseEntity<CustomerUpstoxOAuthService.Status> connectConfigured(Authentication authentication) {
+        return connectConfigured(authentication, false);
+    }
+
     @PostMapping("/connect-configured")
     public ResponseEntity<CustomerUpstoxOAuthService.Status> connectConfigured(
-            Authentication authentication) {
+            Authentication authentication, @RequestParam(defaultValue = "false") boolean resume) {
         UUID customer = customer(authentication);
         if (!isOwner(authentication) || ownerTotp == null) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                     "Owner-only broker login");
+        }
+        if (autoConnection != null && autoConnection.manages(customer)) {
+            return secure(autoConnection.connectUpstox(customer, resume));
         }
         return secure(ownerTotp.connect(customer));
     }
@@ -148,9 +162,18 @@ public class CustomerUpstoxController {
         return secure(broker.status(customer(authentication)));
     }
 
-    @PostMapping("/disconnect")
     public ResponseEntity<CustomerUpstoxOAuthService.Status> disconnect(Authentication authentication) {
+        return disconnect(authentication, false);
+    }
+
+    @PostMapping("/disconnect")
+    public ResponseEntity<CustomerUpstoxOAuthService.Status> disconnect(Authentication authentication,
+            @RequestParam(defaultValue = "false") boolean signOut) {
         UUID customer = customer(authentication);
+        if (isOwner(authentication) && autoConnection != null && autoConnection.manages(customer)) {
+            if (!signOut) autoConnection.pauseUpstox(customer);
+            return secure(broker.status(customer));
+        }
         broker.disconnect(customer);
         return secure(broker.status(customer));
     }
