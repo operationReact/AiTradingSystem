@@ -21,6 +21,7 @@ class TradingDeliveryProgressIT extends AbstractPostgresIT {
     @Autowired MockMvc mvc;
     @Autowired CustomerIdentityStore identities;
     @Autowired TradingDeliveryObservationService observations;
+    @Autowired TradingDeliverySourceReceiptService sourceReceipts;
     private static final String REV="a".repeat(40);
     private static final String REF="https://github.com/operationReact/AiTradingSystem/pull/2148";
 
@@ -104,10 +105,49 @@ class TradingDeliveryProgressIT extends AbstractPostgresIT {
         assertThat(observed).anyMatch(o->o.program().equals("SWING") && o.metric().equals("NSE_DAILY_BACKFILL_ATTEMPTS_SUCCEEDED"));
         assertThat(observed).anyMatch(o->o.program().equals("FNO") && o.metric().equals("STORED_OHLCV_OI_SESSION_ROWS"));
         assertThat(observed).anyMatch(o->o.program().equals("LONG_TERM") && o.metric().equals("MIND_PAPER_CYCLES"));
+        assertThat(observed).filteredOn(o->o.metric().equals("REGISTERED_TICKET_DEFINITIONS"))
+            .extracting(TradingDeliveryProgressService.Observation::count).containsExactly(93L);
+        assertThat(observed).filteredOn(o->o.metric().equals("TICKETS_WITH_RECEIPTS"))
+            .extracting(TradingDeliveryProgressService.Observation::count).containsExactly(1L);
         jdbc.sql("UPDATE trading_delivery_observation SET observed_at=now()-interval '20 minutes' WHERE owner_subject=:subject")
             .param("subject",owner).update();
         assertThat(service.ownerSnapshot(owner,customer.id()).observations())
             .allMatch(o->o.count()==null && "STALE".equals(o.state()));
+    }
+
+    @Test void sourceReceiptRequiresPersistedRunAndCheckpointAndNeverOverridesReview() {
+        UUID run=UUID.randomUUID();
+        String token="delivery-"+run.toString().substring(0,8);
+        jdbc.sql("""
+            INSERT INTO candle_backfill_run(id,instrument_id,exchange,trading_symbol,symbol_token,
+                interval,from_date,to_date,next_from_date,status,persisted_rows,completed_at)
+            VALUES(:id,1,'NSE','DELIVERY-TEST',:token,'ONE_DAY','2026-11-06','2026-11-06',
+                '2026-11-07','SUCCEEDED',1,now())
+            """).param("id",run).param("token",token).update();
+        assertThat(sourceReceipts.capture("not-a-revision")).isZero();
+        sourceReceipts.capture(REV);
+        assertThat(ticket("SW-01").receipt()).isNull();
+        jdbc.sql("""
+            INSERT INTO candle_backfill_checkpoint(run_id,chunk_from_date,chunk_to_date,status,persisted_rows)
+            VALUES(:id,'2026-11-06','2026-11-06','SUCCEEDED',1)
+            """).param("id",run).update();
+        sourceReceipts.capture(REV);
+        assertThat(ticket("SW-01").receipt()).isNull();
+        jdbc.sql("""
+            INSERT INTO market_candle(instrument_id,exchange,trading_symbol,symbol_token,interval,
+                candle_time,open_price,high_price,low_price,close_price,volume)
+            VALUES(1,'NSE','DELIVERY-TEST',:token,'ONE_DAY','2026-11-06T05:00:00Z',100,101,99,100,1)
+            """).param("token",token).update();
+        sourceReceipts.capture(REV);
+        var first=ticket("SW-01").receipt();
+        assertThat(first.state()).isEqualTo("IN_PROGRESS");
+        assertThat(first.evidenceRef()).isEqualTo("RUN:"+run);
+        assertThat(first.reasonCode()).isEqualTo("AUTO_SHARED_DAILY_BACKFILL_OBSERVED");
+        assertThat(sourceReceipts.capture(REV)).isZero();
+        var reviewed=review("SW-01",first.sequence());
+        sourceReceipts.capture("b".repeat(40));
+        assertThat(ticket("SW-01").receipt()).isEqualTo(reviewed);
+        assertThat(service.snapshot().tradingAuthority()).isFalse();
     }
 
     @Test void unauthorizedCustomerReadIsNotPublic() throws Exception {
