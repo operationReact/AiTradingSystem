@@ -85,7 +85,7 @@ public class TradingDeliveryProgressService {
                 Instant at=rs.getTimestamp("observed_at").toInstant();
                 String source=rs.getString("source");
                 boolean stale=at.isAfter(now.plusSeconds(120)) || at.isBefore(now.minusSeconds(
-                    "FNO_PREPARATION_CHECKPOINT".equals(source)?600:300));
+                    "GITHUB_PROVIDER".equals(source)?900:("FNO_PREPARATION_CHECKPOINT".equals(source)?600:300)));
                 return new Observation(rs.getString("program"),rs.getString("ticket_id"),rs.getString("metric"),
                     stale?null:rs.getObject("metric_count",Long.class),source,
                     stale?"STALE":rs.getString("state"),at);
