@@ -69,6 +69,8 @@ public class TradingDeliveryNotionSyncWorker {
     }
     @PreDestroy void close() { executor.shutdownNow(); }
 
+    // Recheck remote identity and projection even when the canonical receipt is unchanged.
+    private static final Duration RECONCILE_INTERVAL=Duration.ofHours(6);
     private record SyncState(String hash,String status,Instant lastAttempt) {}
     void synchronize() throws Exception {
         Instant permitted=jdbc.sql("SELECT retry_after FROM trading_delivery_notion_control WHERE id=1")
@@ -90,7 +92,8 @@ public class TradingDeliveryNotionSyncWorker {
             Instant now=clock.instant();
             if(previous.isPresent()) {
                 var prior=previous.get();
-                if(hash.equals(prior.hash()) && "SYNCED".equals(prior.status())) continue;
+                if(hash.equals(prior.hash()) && "SYNCED".equals(prior.status())
+                        && now.isBefore(prior.lastAttempt().plus(RECONCILE_INTERVAL))) continue;
                 long wait="BLOCKED".equals(prior.status())?1800:300;
                 if(!"SYNCED".equals(prior.status()) && now.isBefore(prior.lastAttempt().plusSeconds(wait))) continue;
             }
@@ -103,10 +106,11 @@ public class TradingDeliveryNotionSyncWorker {
                 retryHeader=identity.headers().firstValue("Retry-After").orElse(null);
                 if(code==200) {
                     // A changed URL, deleted page, or wrong Ticket property must never receive a PATCH.
-                    if(!matchesTicketPage(json.readTree(identity.body()),match.group(1),ticket.id())) {
+                    JsonNode remote=json.readTree(identity.body());
+                    if(!matchesTicketPage(remote,match.group(1),ticket.id())) {
                         code=409;
                         LOG.warn("Trading delivery Notion ticket identity mismatch: {}",ticket.id());
-                    } else {
+                    } else if(!matchesProjection(remote,json.readTree(payload))) {
                         var request=pageRequest(page).header("Content-Type","application/json")
                             .method("PATCH",HttpRequest.BodyPublishers.ofString(payload)).build();
                         var patched=http.send(request,HttpResponse.BodyHandlers.discarding());
@@ -170,6 +174,27 @@ public class TradingDeliveryNotionSyncWorker {
             value.append(part.path("plain_text").asText());
         }
         return ticketId.equals(value.toString());
+    }
+
+    /** Compare only the two properties owned by the one-way mirror. A current page
+     * needs no PATCH, while drift is repaired exclusively from the canonical receipt. */
+    static boolean matchesProjection(JsonNode remote,JsonNode desired) {
+        JsonNode actual=remote.path("properties");
+        JsonNode expected=desired.path("properties");
+        JsonNode status=actual.path("Status");
+        if(!"status".equals(status.path("type").asText())
+                || !expected.at("/Status/status/name").asText().equals(status.at("/status/name").asText()))
+            return false;
+        JsonNode evidence=actual.path("Evidence");
+        JsonNode parts=evidence.path("rich_text");
+        if(!"rich_text".equals(evidence.path("type").asText()) || !parts.isArray() || parts.isEmpty())
+            return false;
+        StringBuilder value=new StringBuilder();
+        for(JsonNode part:parts) {
+            if(!"text".equals(part.path("type").asText()) || !part.path("plain_text").isTextual()) return false;
+            value.append(part.path("plain_text").asText());
+        }
+        return expected.at("/Evidence/rich_text/0/text/content").asText().equals(value.toString());
     }
 
     static Map<String,Object> projection(TradingDeliveryProgressService.Ticket ticket) {
