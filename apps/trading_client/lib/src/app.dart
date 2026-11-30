@@ -103,6 +103,8 @@ import 'presentation/settings_page.dart';
 import 'features/upstox_analytics/presentation/upstox_analytics_progress_page.dart';
 import 'features/upstox_analytics/data/upstox_analytics_progress_repository.dart';
 import 'presentation/historical_data_monitor_page.dart';
+import 'presentation/intraday_coverage_page.dart';
+import 'data/intraday_coverage_repository.dart';
 import 'data/history_monitor_repository.dart';
 import 'data/fno_history_progress_repository.dart';
 import 'presentation/create_account_page.dart';
@@ -416,12 +418,19 @@ class _TradingAppState extends State<TradingApp> {
                 repository: HttpUpstoxAnalyticsProgressRepository(_api),
               )
             : _overviewPage(),
+        '/intraday-coverage': (_) => widget.session.isCustomerAuthenticated
+            ? IntradayCoveragePage(
+                repository: HttpIntradayCoverageRepository(_api),
+              )
+            : _overviewPage(),
         '/settings': (_) => SettingsPage(
               themeMode: _themeMode,
               onThemeModeChanged: _setThemeMode,
               onSignOut: _signOut,
               onHistoryMonitor: widget.session.isCustomerAuthenticated
                   ? () => _navigate('/history-monitor') : null,
+              onIntradayCoverage: widget.session.isCustomerAuthenticated
+                  ? () => _navigate('/intraday-coverage') : null,
               onMarketIngestion: widget.session.isCustomerAuthenticated
                   ? null : () => _navigate('/admin/market-ingestion'),
               onUpstoxAnalyticsProgress: widget.session.isCustomerAuthenticated
