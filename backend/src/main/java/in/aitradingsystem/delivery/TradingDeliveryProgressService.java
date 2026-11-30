@@ -179,6 +179,9 @@ public class TradingDeliveryProgressService {
                     ticket.receipt().definitionVersion()!=input.definitionVersion() ||
                     !ticket.receipt().revision().equals(input.revision()))
                 throw conflict("Review evidence must precede acceptance");
+            if(ticket.dependsOn().stream().anyMatch(id ->
+                    index.get(id).receipt().sequence()>ticket.receipt().sequence()))
+                throw conflict("Prerequisite acceptance changed after review; fresh review required");
         }
         return jdbc.sql("""
             INSERT INTO trading_delivery_event(receipt_key,ticket_id,definition_version,state,receipt_kind,
