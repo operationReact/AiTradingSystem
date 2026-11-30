@@ -19,6 +19,22 @@ class _SummaryRepo implements CustomerHomeSummaryRepository {
   }
 }
 
+class _LivePortfolioRepo implements CustomerHomeLivePortfolioRepository {
+  int reads = 0;
+  @override
+  Future<HomeLivePortfolio> load() async {
+    reads++;
+    return const HomeLivePortfolio(
+      HomeBrokerSnapshot(true, [
+        PortfolioInstrument(broker: 'ANGEL_ONE', symbol: 'ABC', quantity: 2,
+          position: false, marketValue: 240, averagePrice: 100,
+          lastPrice: 120, previousClose: 110),
+      ], 50),
+      HomeBrokerSnapshot(false, null, null),
+    );
+  }
+}
+
 Map<String, dynamic> _summary(String mode) => {
   'contractVersion': 'customer.home.v1',
   'mode': mode,
@@ -161,6 +177,39 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('Live Home renders broker values even when the room summary fails', (tester) async {
+    final mode = TradingWorkspaceMode();
+    final drafts = TradingRoomDraftStore();
+    final summary = _SummaryRepo()..fail = true;
+    final live = _LivePortfolioRepo();
+    addTearDown(mode.dispose);
+    addTearDown(drafts.dispose);
+    await tester.pumpWidget(MaterialApp(
+      theme: buildTheme(Brightness.dark),
+      home: MintTickHomeCommandCentre(
+        loadProfile: () async => _profile, summaryRepository: summary,
+        livePortfolioRepository: live, drafts: drafts, mode: mode,
+        onOpenRoom: (_) {}, onCreateRoom: () {}, onRooms: () {},
+        onMarkets: () {}, onMind: () {}, onPortfolio: () {}, onActivity: () {},
+        onBroker: () {}, onAccount: () {}, onNotifications: () {},
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(live.reads, 0);
+    mode.select('LIVE');
+    await tester.pumpAndSettle();
+    expect(live.reads, 1);
+    expect(find.text('₹240.00'), findsOneWidget);
+    expect(find.text('+₹40.00'), findsOneWidget);
+    expect(find.text('+₹20.00'), findsOneWidget);
+    expect(find.text('₹50.00'), findsOneWidget);
+    expect(find.byKey(const ValueKey('home-summary-retry')), findsOneWidget);
+    mode.select('PAPER');
+    await tester.pumpAndSettle();
+    expect(find.text('₹240.00'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('failed secure read never invents a Home balance', (tester) async {
     final mode = TradingWorkspaceMode();
