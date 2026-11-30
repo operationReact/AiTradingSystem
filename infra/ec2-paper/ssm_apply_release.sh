@@ -80,4 +80,37 @@ install -o root -g root -m 0700 "$work/run_paper.sh" "$root/run_paper.sh"
 bash "$root/run_paper.sh" "$sha"
 stage=history_activation
 bash "$work/install_owner_history_monitor.sh" activate "$work"
+# The actual successful deployment producer records engineering activity only.
+# Existing operator/reviewer decisions are preserved by the normal ingress.
+stage=delivery_receipt
+python3 - "$sha" <<'DELIVERY_RECEIPT_PY'
+import json, re, sys, uuid, urllib.request, urllib.error
+from pathlib import Path
+revision=sys.argv[1]
+if not re.fullmatch('[0-9a-f]{40}',revision):
+    raise SystemExit('DELIVERY_RECEIPT_INVALID_REVISION')
+keys=[row.partition('=')[2] for row in Path('/opt/aitradingsystem-paper/runtime.env').read_text().splitlines()
+      if row.startswith('APP_API_KEY=')]
+if len(keys)!=1 or not keys[0].strip():
+    raise SystemExit('DELIVERY_RECEIPT_AUTH_UNAVAILABLE')
+body={'receiptKey':str(uuid.uuid5(uuid.NAMESPACE_URL,'minttick:paper-release:'+revision)),
+      'expectedSequence':0,'definitionVersion':1,'state':'IN_PROGRESS','receiptKind':'RUNTIME',
+      'evidenceRef':'https://github.com/operationReact/AiTradingSystem/commit/'+revision,
+      'revision':revision,'reasonCode':'AUTO_PAPER_RELEASE_HEALTH_OBSERVED'}
+request=urllib.request.Request('http://127.0.0.1:8080/api/operator/trading-delivery/tickets/SH-06/evidence',
+    data=json.dumps(body).encode(),headers={'X-API-Key':keys[0],'Content-Type':'application/json'},method='POST')
+try:
+    with urllib.request.urlopen(request,timeout=15) as response:
+        receipt=json.load(response)
+        if receipt.get('ticketId')!='SH-06' or receipt.get('state')!='IN_PROGRESS' or receipt.get('revision')!=revision:
+            raise SystemExit('DELIVERY_RECEIPT_RESPONSE_UNVERIFIED')
+    print('DELIVERY_RELEASE_PROGRESS_RECORDED')
+except urllib.error.HTTPError as failure:
+    if failure.code==409:
+        print('DELIVERY_EXISTING_RECEIPT_PRESERVED')
+    else:
+        raise SystemExit('DELIVERY_RECEIPT_HTTP_UNAVAILABLE')
+except (OSError,ValueError):
+    raise SystemExit('DELIVERY_RECEIPT_UNAVAILABLE')
+DELIVERY_RECEIPT_PY
 echo "SSM ARM64 PAPER application + private owner history monitor acceptance passed for exact release $sha"

@@ -23,6 +23,8 @@ The observation worker reads committed owner-private history and candle counts, 
 
 The optional Notion status mirror checks the remote page UUID, active page state and exact Ticket rich-text ID before sending a PATCH of Status and Evidence. Mismatches are blocked without a write. It never treats remote Notion status as delivery acceptance. The identity-versioned projection hash also forces older synced records to be checked again. Runtime access and receipt reconciliation still require independent verification.
 
+V151 adds a durable integration-wide Retry-After cooldown. A 429 on identity GET or projection PATCH stops the batch and persists the provider delay (delta seconds or HTTP date, bounded to one day; malformed/past headers use five minutes). A new worker checks the same PostgreSQL cooldown before making another request. Per-ticket retry state and synchronized projection hashes continue to prevent duplicate writes after restart. This does not enable synchronization or configure a token.
+
 ## Evidence ingress (private operator service only)
 
 POST /api/operator/trading-delivery/tickets/{ticketId}/evidence, ROLE_ADMIN or ROLE_OPERATOR, with existing server-side authentication. Never copy or embed operator credentials into the Flutter client, source control, or chat.
@@ -69,6 +71,8 @@ Checklist still requiring evidence:
 SH-04: connect existing ingestion, genuine backtest/certification, Mind runtime, PAPER, broker readiness and release producers to versioned receipt ingress; verify the evidence references against the actual source records and independently reviewed outcomes. Connect swing and F&O source metrics, preserving their own source scopes. SH-05: reconcile Notion ticket statuses from persisted runtime receipts using stable ID and actual evidence, without introducing two authoritative status stores. SH-06: deploy guarded backend/web and exact API edge; verify DB migration, actual owner GET, mobile builds/device behavior, recovery and rollback. Add individual swing strategy tasks after scope freeze and F&O per-STR-170–212 evidence records; do not equate the 12 F&O phases with 43 strategy certifications.
 
 ## Room inventory (RM-01 / RM-02)
+
+Configured-owner source reconciliation additionally reads actual PAPER Mind decision rows and cash-equity fill rows, scoped through matching room/user/mode/focus. A decision never counts as a fill. Original producer revision, when recorded by the producer, is retained separately in V152. Opaque source UUIDs and clocks are copied; prices, balances, broker credentials and source content are not. Rights-valid, fingerprinted Gemini response records can record analysis activity; active hosting attestations can record a broker-readiness prerequisite. Neither establishes independent strategy certification or LIVE readiness. Existing human receipts always win. Missing qualifying records leave tickets unchanged. These adapters do not invoke providers or orders.
 
 V64 and V94 permit 3 scopes × 4 focus values × 2 modes = 24 persisted combinations. Current Flutter room creation exposes five explicit products in each mode: Equity intraday, swing and long-term; F&O intraday and positional. Classification for inventory only:
 

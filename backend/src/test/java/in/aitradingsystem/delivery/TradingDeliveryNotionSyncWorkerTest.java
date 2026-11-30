@@ -10,6 +10,16 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 class TradingDeliveryNotionSyncWorkerTest {
+    @Test void retryAfterSupportsDeltaAndDateWithSafeBounds() {
+        Instant now=Instant.parse("2026-11-30T12:00:00Z");
+        assertThat(TradingDeliveryNotionSyncWorker.retryAt("600",now)).isEqualTo(now.plusSeconds(600));
+        assertThat(TradingDeliveryNotionSyncWorker.retryAt("Mon, 30 Nov 2026 12:10:00 GMT",now))
+            .isEqualTo(now.plusSeconds(600));
+        for(String invalid:List.of("invalid","-1","0","Sun, 29 Nov 2026 12:00:00 GMT"))
+            assertThat(TradingDeliveryNotionSyncWorker.retryAt(invalid,now)).isEqualTo(now.plusSeconds(300));
+        assertThat(TradingDeliveryNotionSyncWorker.retryAt(null,now)).isEqualTo(now.plusSeconds(300));
+        assertThat(TradingDeliveryNotionSyncWorker.retryAt("999999999",now)).isEqualTo(now.plusSeconds(86400));
+    }
     private static final String ID="42736a828cb68153aff9ce222b6253b2";
     private final ObjectMapper json=new ObjectMapper();
 

@@ -243,7 +243,7 @@ def send_command(action: str, sha: str = "", digest: str = "") -> None:
                     "host_precheck", "artifact_download",
                     "artifact_integrity", "archive_validation",
                     "image_load", "host_activation",
-                    "history_precheck", "history_activation",
+                    "history_precheck", "history_activation", "delivery_receipt",
                 }
                 # Exact allowlist for deliberately categorized errors.
                 download_errors = {

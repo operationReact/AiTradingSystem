@@ -209,6 +209,62 @@ class TradingDeliveryProgressIT extends AbstractPostgresIT {
         assertThat(ticket("P01-04").receipt()).isNull();
     }
 
+    @Test void matchedCoverageCheckpointAndManifestCreateOnlyProgressWithOriginalClock() {
+        UUID provider=UUID.randomUUID(),security=UUID.randomUUID(),listing=UUID.randomUUID();
+        UUID job=UUID.randomUUID(),chunk=UUID.randomUUID(),coverage=UUID.randomUUID();
+        String digest="e".repeat(64);
+        jdbc.sql("""
+            INSERT INTO golden_data_provider(provider_id,provider_code,legal_name,source_kind)
+            VALUES(:id,:code,'Synthetic delivery custody fixture','EXTERNAL')
+            """).param("id",provider).param("code","DELIVERY_"+provider.toString().replace("-","").toUpperCase()).update();
+        jdbc.sql("""
+            INSERT INTO golden_security_identity(security_id,issuer_name,identity_source,identity_evidence_digest)
+            VALUES(:id,'Synthetic issuer','integration test',:digest)
+            """).param("id",security).param("digest",digest).update();
+        jdbc.sql("""
+            INSERT INTO golden_listing_identity(listing_id,security_id,exchange,listing_series,listed_from,identity_evidence_digest)
+            VALUES(:id,:security,'NSE','EQ','2020-01-01',:digest)
+            """).param("id",listing).param("security",security).param("digest",digest).update();
+        jdbc.sql("""
+            INSERT INTO golden_dataset_backfill_job(job_id,provider_id,listing_id,source_domain,interval_name,
+                from_date,through_date,dataset_revision,status)
+            VALUES(:id,:provider,:listing,'daily_bars','ONE_DAY','2026-11-06','2026-11-06',1,'COMPLETE')
+            """).param("id",job).param("provider",provider).param("listing",listing).update();
+        jdbc.sql("""
+            INSERT INTO golden_dataset_backfill_chunk(chunk_id,job_id,from_date,through_date,status,
+                expected_records,valid_records,archive_uri,dataset_digest,source_evidence_digest)
+            VALUES(:id,:job,'2026-11-06','2026-11-06','VERIFIED',1,1,'fixture://archive',:digest,:digest)
+            """).param("id",chunk).param("job",job).param("digest",digest).update();
+        jdbc.sql("""
+            INSERT INTO golden_source_coverage_evidence(coverage_id,provider_id,source_domain,scope_id,
+                dataset_digest,interval_name,from_date,through_date,expected_records,valid_records,
+                first_available_at,last_available_at,quality_status,source_evidence_digest,recorded_at)
+            VALUES(:id,:provider,'daily_bars',:scope,:digest,'ONE_DAY','2026-11-06','2026-11-06',
+                1,1,now()-interval '2 days',now()-interval '2 days','VERIFIED',:digest,now()-interval '1 day')
+            """).param("id",coverage).param("provider",provider).param("scope",listing.toString())
+            .param("digest",digest).update();
+        sourceReceipts.capture(REV);
+        assertThat(ticket("P01-04").receipt()).isNull();
+        jdbc.sql("""
+            INSERT INTO golden_dataset_object_manifest(manifest_id,chunk_id,layer,manifest_digest,
+                object_uri,object_version_id,object_sha256,object_size_bytes,schema_version,published_at,source_evidence_digest)
+            VALUES(:id,:chunk,'BRONZE',:digest,'fixture://archive','fixture-version',:digest,10,'bars.v1',
+                now()-interval '1 day',:digest)
+            """).param("id",UUID.randomUUID()).param("chunk",chunk).param("digest",digest).update();
+        sourceReceipts.capture(REV);
+        var receipt=ticket("P01-04").receipt();
+        assertThat(receipt.state()).isEqualTo("IN_PROGRESS");
+        assertThat(receipt.evidenceRef()).isEqualTo("DATASET:"+digest);
+        assertThat(jdbc.sql("""
+            SELECT count(*) FROM trading_delivery_source_provenance p
+            JOIN golden_source_coverage_evidence c ON c.coverage_id=p.source_id
+            WHERE p.receipt_sequence=:receipt AND p.source_recorded_at=c.recorded_at
+              AND p.source_recorded_at<p.captured_at
+            """).param("receipt",receipt.sequence()).query(Long.class).single()).isEqualTo(1L);
+        assertThat(sourceReceipts.capture(REV)).isZero();
+        assertThat(service.snapshot().tradingAuthority()).isFalse();
+    }
+
     @Test void unauthorizedCustomerReadIsNotPublic() throws Exception {
         mvc.perform(get("/api/customer/mind/v1/delivery-progress"))
             .andExpect(status().isUnauthorized());
