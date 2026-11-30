@@ -375,6 +375,13 @@ class AccountProxyTest(unittest.TestCase):
         self.assertEqual(forwarded.full_url, proxy.BACKEND + path)
         self.assertEqual(forwarded.headers.get("Authorization"), "Bearer public-test-token")
 
+    def test_room_preflight_does_not_forward_any_request(self):
+        room = "/api/customer/trading-rooms/12345678-1234-1234-1234-123456789012"
+        with mock.patch.object(proxy.urllib.request, "urlopen") as upstream:
+            self.assertEqual(proxy.handler(event("OPTIONS", room, jwt={"claims": {}}), None)["statusCode"], 204)
+            self.assertEqual(proxy.handler(event("OPTIONS", room + "/paper/account"), None)["statusCode"], 404)
+            upstream.assert_not_called()
+
     def test_room_delete_forwards_only_the_authenticated_bodyless_detail_request(self):
         room = "/api/customer/trading-rooms/12345678-1234-1234-1234-123456789012"
         self.assertTrue(proxy.allowed("DELETE", room))

@@ -262,6 +262,8 @@ def handler(event, context):
     path = event.get("rawPath", "")
     is_health = method == "GET" and path == "/actuator/health/readiness"
     is_callback = method == "GET" and path == UPSTOX_CALLBACK
+    if method == "OPTIONS" and ROOM.fullmatch(path):
+        return {"statusCode": 204, "headers": {"cache-control": "no-store"}, "body": ""}
     if not is_health and not allowed(method, path):
         return reply(404, {"error": "NOT_FOUND"})
     if not is_health and not is_callback and not authorized(event):
