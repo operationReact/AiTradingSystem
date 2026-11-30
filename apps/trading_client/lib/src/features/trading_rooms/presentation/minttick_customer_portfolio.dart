@@ -1124,77 +1124,70 @@ class _MintTickCustomerPortfolioPageState
   }
 
   void _openInstruments(bool positions, {String? brokerName}) {
-    final all = _records(positions).where(
-      (row) => brokerName == null || row.broker == brokerName).toList();
-    final unavailable = _brokers.any((b) =>
-      (brokerName == null || b.name == brokerName) &&
-      (!b.statusKnown || (b.connected &&
-          (positions ? b.positions : b.holdings) == null)));
-    _open(positions ? 'Open positions' : 'Holdings', [
-      const MintTickInfoText('All rows below are broker-reported. '
-          'Source attribution to MintTick requires reconciled execution IDs.'),
-      const SizedBox(height: 10),
-      if (unavailable)
-        const MintTickInfoText('Some accounts could not be verified. '
-            'This list may be incomplete.',
-            icon: Icons.error_outline_rounded),
-      if (all.isEmpty)
-        MintTickSurface(child: Text(unavailable
-          ? 'Broker data unavailable. Try refreshing Portfolio.'
-          : 'No verified records in connected broker accounts.')),
-      for (final item in all) ...[
-        const SizedBox(height: 8),
-        InkWell(onTap: () => _openInstrument(item), child:
-          MintTickSurface(padding: const EdgeInsets.all(13),
-            child: Row(children: [
-              Expanded(child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(item.symbol, style: Theme.of(context).textTheme.titleSmall
-                    ?.copyWith(fontWeight: FontWeight.w800)),
-                  const SizedBox(height: 4),
-                  Text('${_name(item.broker)} · BROKER REPORTED',
-                    style: Theme.of(context).textTheme.labelSmall),
-                  const SizedBox(height: 4),
-                  Text('Quantity: ${item.quantity?.toString() ?? '—'}'),
-                ],
-              )),
-              Text(portfolioRupees(item.marketValue),
-                style: Theme.of(context).textTheme.labelLarge),
-              const Icon(Icons.chevron_right_rounded),
-            ]),
-          ),
-        ),
-      ],
-    ]);
+    Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => _PortfolioInstrumentsPage(
+        positions: positions, initial: List.unmodifiable(_brokers),
+        brokerName: brokerName, openInstrument: _openInstrument,
+        reload: () => Future.wait([_angel(), _upstox()]),
+      ),
+    ));
   }
 
   void _openInstrument(PortfolioInstrument item) {
-    _open(item.name ?? item.symbol, [
-      MintTickSurface(accent: true, child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start, children: [
-          MintTickEyebrow('${_name(item.broker)} · Broker reported'),
-          const SizedBox(height: 10),
-          Text('Market value: ${portfolioRupees(item.marketValue)}'),
-          const SizedBox(height: 7),
-          Text('Invested amount: ${portfolioRupees(
-            item.quantity != null && item.quantity! >= 0 &&
-                    item.averagePrice != null && item.averagePrice! >= 0
-                ? item.quantity! * item.averagePrice! : null)}'),
-          const SizedBox(height: 9),
-          Text('Quantity: ${item.quantity?.toString() ?? '—'}'),
-          const SizedBox(height: 7),
-          Text('Last price: ${portfolioRupees(item.lastPrice)}'),
-          const SizedBox(height: 7),
-          Text('Average buy price: ${portfolioRupees(item.averagePrice)}'),
-          const SizedBox(height: 7),
-          Text('Broker P&L: ${portfolioRupees(item.pnl)}'),
-        ],
-      )),
+    final cost = _instrumentCost(item);
+    final gain = _instrumentGain(item);
+    final theme = Theme.of(context);
+    final movement = item.dayMovement;
+    Widget line(String label, String value, {Color? color}) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(children: [
+        Expanded(child: Text(label, style: theme.textTheme.bodySmall)),
+        Flexible(child: Text(value, textAlign: TextAlign.end,
+          style: theme.textTheme.bodyMedium?.copyWith(
+            fontWeight: FontWeight.w600, color: color))),
+      ]),
+    );
+    _open(item.symbol, [
+      if (item.name != null)
+        Text(item.name!, style: theme.textTheme.titleSmall),
+      Text('${_name(item.broker)} · Broker reported',
+        style: theme.textTheme.labelSmall),
+      const SizedBox(height: 8),
+      MintTickSurface(accent: true, padding: const EdgeInsets.all(12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(item.position ? 'Reported position value' : 'Current holdings value',
+            style: theme.textTheme.labelMedium),
+          Text(portfolioRupees(item.marketValue), style: theme.textTheme.headlineSmall
+            ?.copyWith(fontWeight: FontWeight.w800)),
+          const Divider(height: 16),
+          Row(children: [
+            _metric(item.position ? 'Broker P&L' : 'Estimated unrealised P&L',
+              portfolioRupees(gain), color: _pnlColor(gain)),
+            if (!item.position)
+              _metric('Estimated return', _returnText(gain, cost), color: _pnlColor(gain)),
+          ]),
+        ]),
+      ),
       const SizedBox(height: 12),
-      const MintTickInfoText('This is a broker-reported position. '
-        'Its MintTick-managed portion is unknown until order and fill '
-        'reconciliation is implemented. No trading action is authorized here.'),
+      Text('Position details', style: theme.textTheme.titleSmall),
+      line('Quantity', item.quantity?.toString() ?? '—'),
+      const Divider(height: 1),
+      line('Last reported price', portfolioRupees(item.lastPrice)),
+      const Divider(height: 1),
+      line('Average price', portfolioRupees(item.averagePrice)),
+      if (!item.position) ...[
+        const Divider(height: 1),
+        line('Estimated invested amount', portfolioRupees(cost)),
+        const Divider(height: 1),
+        line('Previous close', portfolioRupees(item.previousClose)),
+        const Divider(height: 1),
+        line('Holdings day change', portfolioRupees(movement), color: _pnlColor(movement)),
+      ],
+      const Divider(height: 1),
+      line('Broker-reported P&L', portfolioRupees(item.pnl), color: _pnlColor(item.pnl)),
+      const SizedBox(height: 8),
+      Text('Broker snapshot · Quote freshness unverified. No managed attribution or trading permission is implied.',
+        style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
     ]);
   }
 
@@ -1304,6 +1297,285 @@ class _MintTickCustomerPortfolioPageState
           ]);
         },
       ),
+    ]);
+  }
+}
+
+/// Holdings calculations never substitute missing cost/price with zero.
+num? _instrumentCost(PortfolioInstrument item) {
+  if (item.position || item.quantity == null || item.averagePrice == null ||
+      item.quantity! < 0 || item.averagePrice! < 0) {
+    return null;
+  }
+  final value = item.quantity! * item.averagePrice!;
+  return value.isFinite ? value : null;
+}
+
+num? _instrumentGain(PortfolioInstrument item) {
+  if (item.position) return item.pnl;
+  final cost = _instrumentCost(item), value = item.marketValue;
+  if (cost == null || value == null || !value.isFinite || value < 0) return null;
+  return value - cost;
+}
+
+String _returnText(num? gain, num? cost) => gain == null || cost == null || cost <= 0
+    ? '—' : '${gain > 0 ? '+' : ''}${(gain / cost * 100).toStringAsFixed(2)}%';
+
+class _PortfolioInstrumentsPage extends StatefulWidget {
+  const _PortfolioInstrumentsPage({
+    required this.positions, required this.initial, required this.reload,
+    required this.openInstrument, this.brokerName,
+  });
+  final bool positions;
+  final List<_BrokerPortfolio> initial;
+  final Future<List<_BrokerPortfolio>> Function() reload;
+  final ValueChanged<PortfolioInstrument> openInstrument;
+  final String? brokerName;
+
+  @override
+  State<_PortfolioInstrumentsPage> createState() => _PortfolioInstrumentsPageState();
+}
+
+class _PortfolioInstrumentsPageState extends State<_PortfolioInstrumentsPage> {
+  late List<_BrokerPortfolio> _sources = widget.initial;
+  late String _filter = widget.brokerName ?? 'ALL';
+  String _search = '', _sort = 'Value';
+  bool _loading = false, _failed = false;
+  DateTime? _retrieved;
+  String _name(String code) => code == 'ANGEL_ONE' ? 'Angel One' : 'Upstox';
+
+  List<_BrokerPortfolio> get _scope => _sources.where((b) =>
+      _filter == 'ALL' || b.name == _filter).toList();
+  List<PortfolioInstrument>? _rows(_BrokerPortfolio source) =>
+      widget.positions ? source.positions : source.holdings;
+
+  bool get _complete => !_failed && _scope.any((b) => b.connected) &&
+      _scope.every((b) => b.statusKnown && (!b.connected || _rows(b) != null));
+
+  num? _sum(List<PortfolioInstrument> rows, num? Function(PortfolioInstrument) read) {
+    num result = 0;
+    for (final item in rows) {
+      final value = read(item);
+      if (value == null || !value.isFinite) return null;
+      result += value;
+    }
+    return result.isFinite ? result : null;
+  }
+
+  num? _holdingValue(PortfolioInstrument item) {
+    final value = item.marketValue;
+    return value == null || !value.isFinite || value < 0 ? null : value;
+  }
+
+  Color _tone(num? value) {
+    final colors = Theme.of(context).colorScheme;
+    return value == null || value == 0 ? colors.onSurfaceVariant :
+        value > 0 ? colors.primary : colors.error;
+  }
+
+  Future<void> _refresh() async {
+    if (_loading) return;
+    setState(() { _loading = true; _failed = false; });
+    try {
+      final sources = await widget.reload();
+      if (!mounted) return;
+      setState(() { _sources = sources; _retrieved = DateTime.now(); });
+    } catch (_) {
+      if (mounted) setState(() => _failed = true);
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  void _info() {
+    showDialog<void>(context: context, builder: (context) => AlertDialog(
+      title: const Text('Broker-reported data'),
+      content: const Text('Holdings and positions come from the connected broker accounts. Unknown amounts stay unavailable. Estimated holding returns exclude fees and realised P&L. Day change uses current quantity and previous close. Retrieval time is not exchange quote time. No MintTick-managed ownership or trading permission is implied.'),
+      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
+    ));
+  }
+
+  Widget _metric(String label, String value, {Color? color}) {
+    final theme = Theme.of(context);
+    return Expanded(child: Padding(
+      padding: const EdgeInsets.only(right: 4),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(label, style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+        const SizedBox(height: 3),
+        Text(value, style: theme.textTheme.titleSmall?.copyWith(
+          color: color, fontWeight: FontWeight.w700)),
+      ]),
+    ));
+  }
+
+  Widget _summary(List<PortfolioInstrument> all) {
+    final theme = Theme.of(context);
+    final value = !widget.positions && _complete ? _sum(all, _holdingValue) : null;
+    final cost = !widget.positions && _complete ? _sum(all, _instrumentCost) : null;
+    final gain = _complete ? (widget.positions ? _sum(all, _instrumentGain)
+        : value != null && cost != null ? value - cost : null) : null;
+    final movement = !widget.positions && _complete ? _sum(all, (r) => r.dayMovement) : null;
+    final known = all.where((r) => _holdingValue(r) != null).toList();
+    final subtotal = !widget.positions && known.isNotEmpty ? _sum(known, _holdingValue) : null;
+    final allocation = value != null && value > 0;
+    return MintTickSurface(accent: true, padding: const EdgeInsets.all(10),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(widget.positions ? 'Broker-reported position P&L' : value == null
+          ? 'Reported holdings subtotal' : 'Total holdings value',
+          style: theme.textTheme.labelMedium),
+        Text(portfolioRupees(widget.positions ? gain : value ?? subtotal),
+          key: const ValueKey('holdings-summary-value'),
+          style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800,
+            color: widget.positions ? _tone(gain) : null)),
+        Text('${all.length} ${widget.positions ? 'positions' : 'holdings'} · ${_scope.where((b) => b.connected).length} connected brokers',
+          style: theme.textTheme.labelSmall),
+        if (!_complete || (!widget.positions && value == null))
+          Text('Incomplete data · not an account total', style: theme.textTheme.labelSmall
+            ?.copyWith(color: theme.colorScheme.error)),
+        if (!widget.positions) ...[
+          const Divider(height: 12),
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            _metric('Invested (est.)', portfolioRupees(cost)),
+            _metric('Unrealised P&L', portfolioRupees(gain), color: _tone(gain)),
+            _metric('Return (est.)', _returnText(gain, cost), color: _tone(gain)),
+          ]),
+          const SizedBox(height: 8),
+          Row(children: [_metric('Holdings day change', portfolioRupees(movement), color: _tone(movement))]),
+          if (allocation) ...[
+            const SizedBox(height: 7),
+            ClipRRect(borderRadius: BorderRadius.circular(3), child: SizedBox(height: 5,
+              child: Row(children: [
+                for (final source in _scope.where((b) => b.connected))
+                  if ((_sum(_rows(source)!, _holdingValue) ?? 0) > 0)
+                    Expanded(flex: ((_sum(_rows(source)!, _holdingValue)! / value) * 10000).round().clamp(1, 10000).toInt(),
+                      child: ColoredBox(color: source.name == 'ANGEL_ONE' ? theme.colorScheme.primary : theme.colorScheme.tertiary)),
+              ]))),
+          ],
+        ],
+      ]),
+    );
+  }
+
+  Widget _holdingRow(PortfolioInstrument item, num? total) {
+    final theme = Theme.of(context);
+    final gain = _instrumentGain(item);
+    final cost = _instrumentCost(item);
+    final value = _holdingValue(item);
+    final share = !widget.positions && value != null && total != null && total > 0
+        ? ' · ${(value / total * 100).toStringAsFixed(1)}%' : '';
+    return InkWell(
+      key: ValueKey('holding-${item.broker}-${item.symbol}'),
+      onTap: () => widget.openInstrument(item),
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 60),
+        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
+        decoration: BoxDecoration(border: Border(bottom: BorderSide(color: theme.colorScheme.outlineVariant))),
+        child: Row(children: [
+          Container(width: 3, height: 38, decoration: BoxDecoration(
+            color: item.broker == 'ANGEL_ONE' ? theme.colorScheme.primary : theme.colorScheme.tertiary,
+            borderRadius: BorderRadius.circular(2))),
+          const SizedBox(width: 8),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(item.symbol, maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w700)),
+            if (item.name != null)
+              Text(item.name!, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.labelSmall),
+            Text('${_name(item.broker)} · Qty ${item.quantity ?? '—'}$share',
+              style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+            Text('LTP ${portfolioRupees(item.lastPrice)} · Avg ${portfolioRupees(item.averagePrice)}',
+              style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+          ])),
+          const SizedBox(width: 5),
+          Flexible(child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            Text(portfolioRupees(item.marketValue), textAlign: TextAlign.end,
+              style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w700)),
+            Text(gain == null ? 'P&L —' : '${portfolioRupees(gain)}${widget.positions ? '' : ' · ${_returnText(gain, cost)}'}',
+              textAlign: TextAlign.end, style: theme.textTheme.labelSmall?.copyWith(color: _tone(gain))),
+            if (!widget.positions && item.dayMovement != null)
+              Text('Day ${portfolioRupees(item.dayMovement)}',
+                textAlign: TextAlign.end, style: theme.textTheme.labelSmall?.copyWith(color: _tone(item.dayMovement))),
+          ])),
+          Icon(Icons.chevron_right_rounded, size: 17, color: theme.colorScheme.onSurfaceVariant),
+        ]),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final all = _scope.expand((b) => _rows(b) ?? const <PortfolioInstrument>[]).toList();
+    final total = _complete && !widget.positions ? _sum(all, _holdingValue) : null;
+    final query = _search.trim().toLowerCase();
+    final visible = all.where((r) =>
+      '${r.symbol} ${r.name ?? ''}'.toLowerCase().contains(query)).toList();
+    num? rank(PortfolioInstrument item) => switch (_sort) {
+      'P&L' => _instrumentGain(item),
+      'Return' => _instrumentCost(item) != null && _instrumentCost(item)! > 0 && _instrumentGain(item) != null
+          ? _instrumentGain(item)! / _instrumentCost(item)! : null,
+      'Quantity' => item.quantity,
+      _ => item.marketValue,
+    };
+    visible.sort((a,b) {
+      if (_sort == 'Name') return a.symbol.compareTo(b.symbol);
+      final x = rank(a), y = rank(b);
+      if (x == null && y == null) return a.symbol.compareTo(b.symbol);
+      if (x == null) return 1;
+      if (y == null) return -1;
+      return y.compareTo(x);
+    });
+    String count(String broker) => '${_sources.where((b) => broker == 'ALL' || b.name == broker).fold<int>(0, (n,b) => n + (_rows(b)?.length ?? 0))}';
+    final stamp = _retrieved;
+    return MintTickCustomerScaffold(showHeader: false, children: [
+      Row(children: [
+        IconButton(onPressed: () => Navigator.pop(context), tooltip: 'Back to Portfolio',
+          icon: const Icon(Icons.arrow_back_rounded)),
+        Expanded(child: Text(widget.positions ? 'Positions' : 'Holdings',
+          style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800))),
+        IconButton(key: const ValueKey('holdings-refresh'), tooltip: 'Refresh broker records',
+          onPressed: _loading ? null : _refresh, icon: const Icon(Icons.refresh_rounded, size: 21)),
+        IconButton(tooltip: 'About broker data', onPressed: _info,
+          icon: const Icon(Icons.info_outline, size: 20)),
+      ]),
+      if (_loading) const LinearProgressIndicator(minHeight: 2),
+      _summary(all),
+      const SizedBox(height: 8),
+      if (widget.brokerName == null)
+        Row(children: [
+          for (final broker in ['ALL','ANGEL_ONE','UPSTOX'])
+            Expanded(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 2),
+              child: ChoiceChip(label: Text('${broker == 'ALL' ? 'All' : _name(broker)} (${count(broker)})',
+                style: theme.textTheme.labelSmall, maxLines: 1, overflow: TextOverflow.ellipsis),
+                showCheckmark: false, selected: _filter == broker,
+                onSelected: (_) => setState(() => _filter = broker)))),
+        ]),
+      const SizedBox(height: 5),
+      Row(children: [
+        Expanded(child: TextField(key: const ValueKey('holdings-search'),
+          onChanged: (value) => setState(() => _search = value),
+          decoration: const InputDecoration(isDense: true, hintText: 'Search holdings',
+            prefixIcon: Icon(Icons.search, size: 18),
+            contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+            border: OutlineInputBorder()))),
+        const SizedBox(width: 8),
+        DropdownButton<String>(key: const ValueKey('holdings-sort'), value: _sort,
+          items: [for (final option in ['Value','P&L',if (!widget.positions) 'Return','Quantity','Name'])
+            DropdownMenuItem(value: option, child: Text(option, style: theme.textTheme.labelMedium))],
+          onChanged: (value) { if (value != null) setState(() => _sort = value); }),
+      ]),
+      const SizedBox(height: 7),
+      Row(children: [
+        Expanded(child: Text('Instrument / quantity', style: theme.textTheme.labelSmall)),
+        Text('Value / P&L', style: theme.textTheme.labelSmall),
+      ]),
+      const Divider(height: 8),
+      if (visible.isEmpty)
+        Padding(padding: const EdgeInsets.symmetric(vertical: 12), child: Text(all.isNotEmpty
+          ? 'No matching instruments.' : _complete ? 'No verified records.' : 'Broker records unavailable. Refresh to retry.')),
+      for (final item in visible) _holdingRow(item, total),
+      const SizedBox(height: 8),
+      Text('BROKER REPORTED · ${stamp == null ? 'Portfolio snapshot' : 'Retrieved ${TimeOfDay.fromDateTime(stamp).format(context)}'} · Quote freshness unverified',
+        style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
     ]);
   }
 }
