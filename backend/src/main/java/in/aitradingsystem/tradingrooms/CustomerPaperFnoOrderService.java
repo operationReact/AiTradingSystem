@@ -71,7 +71,7 @@ public class CustomerPaperFnoOrderService {
     public record Position(String instrumentKey, String optionType,
             LocalDate expiry, int lotSize, int quantity,
             long costBasisPaise, Long indicativeUnrealizedPnlPaise, boolean priceFresh) {}
-    private record Wallet(long initial, long cash, boolean halted) {}
+    private record Wallet(long initial, long cash, boolean halted, String roomFocus) {}
     private record Holding(int quantity, long basis, String kind, LocalDate expiry,
                            BigDecimal strike, int lotSize) {}
 
@@ -90,7 +90,7 @@ public class CustomerPaperFnoOrderService {
                 +limit.stripTrailingZeros().toPlainString());
         // Exclusive existing PAPER-wallet lock serializes F&O and cash-equity writes.
         Wallet wallet=jdbc.sql("""
-            SELECT a.initial_cash_paise,a.available_cash_paise,a.halted
+            SELECT a.initial_cash_paise,a.available_cash_paise,a.halted,r.focus
             FROM customer_paper_account a JOIN customer_trading_room r
               ON r.id=a.room_id AND r.user_id=a.user_id
             WHERE a.room_id=:room AND a.user_id=:owner
@@ -99,7 +99,7 @@ public class CustomerPaperFnoOrderService {
             FOR UPDATE OF a
             """).param("room",room).param("owner",owner)
             .query((rs,n)->new Wallet(rs.getLong("initial_cash_paise"),
-                    rs.getLong("available_cash_paise"),rs.getBoolean("halted")))
+                    rs.getLong("available_cash_paise"),rs.getBoolean("halted"),rs.getString("focus")))
             .optional().orElseThrow(()->reject(HttpStatus.NOT_FOUND,"Funded PAPER Room not found"));
 
         Fill previous=byIdempotencyKey(owner,room,idem);
@@ -113,6 +113,10 @@ public class CustomerPaperFnoOrderService {
                 throw reject(HttpStatus.CONFLICT,"F&O PAPER idempotency conflict");
             return previous;
         }
+        // Preserve exact retries and existing SELL-to-close paths. A new BUY needs an
+        // explicit intraday or positional horizon, even for historical ALL rooms.
+        if("BUY".equals(side) && !"INTRADAY".equals(wallet.roomFocus()) && !"SWING".equals(wallet.roomFocus()))
+            throw reject(HttpStatus.CONFLICT,"Unsupported F&O PAPER room horizon; select intraday or positional");
         if(!rightsVerified)
             throw reject(HttpStatus.CONFLICT,"F&O PAPER quote-use rights unverified");
         if(wallet.halted()) throw reject(HttpStatus.CONFLICT,"PAPER Room paused");

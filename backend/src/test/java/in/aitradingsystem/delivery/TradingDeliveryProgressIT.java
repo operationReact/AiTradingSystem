@@ -115,6 +115,40 @@ class TradingDeliveryProgressIT extends AbstractPostgresIT {
             .allMatch(o->o.count()==null && "STALE".equals(o.state()));
     }
 
+    @Test void roomInventoryIncludesLegacyAndUnsupportedWithoutCrossOwnerLeakage() {
+        String subject="room-inventory-"+UUID.randomUUID();
+        String other=subject+"-other";
+        var owner=identities.provisionVerifiedIdentity("cognito","https://issuer.example/delivery-it",subject,"Inventory owner",subject+"@example.test");
+        var otherOwner=identities.provisionVerifiedIdentity("cognito","https://issuer.example/delivery-it",other,"Other owner",other+"@example.test");
+        String[][] rows={{"EQUITY","INTRADAY","PAPER"},{"ALL","SWING","LIVE"},
+            {"FNO","LONG_TERM","PAPER"},{"EQUITY","HELP_ME_CHOOSE","LIVE"}};
+        for(int i=0;i<rows.length;i++) {
+            jdbc.sql("""
+                INSERT INTO customer_trading_room(id,user_id,name,focus,planned_budget_inr,risk_preference,mode,market_scope)
+                VALUES(:id,:owner,:name,:focus,10000,'BALANCED',:mode,:scope)
+                """).param("id",UUID.randomUUID()).param("owner",owner.id()).param("name","Inventory "+i)
+                .param("focus",rows[i][1]).param("mode",rows[i][2]).param("scope",rows[i][0]).update();
+        }
+        jdbc.sql("""
+            INSERT INTO customer_trading_room(id,user_id,name,focus,planned_budget_inr,risk_preference,mode,market_scope)
+            VALUES(:id,:owner,'Other room','INTRADAY',10000,'BALANCED','PAPER','EQUITY')
+            """).param("id",UUID.randomUUID()).param("owner",otherOwner.id()).update();
+        assertThat(observations.capture(subject)).isTrue();
+        var metrics=service.ownerSnapshot(subject,owner.id()).observations();
+        assertThat(metrics).filteredOn(o->o.ticketId().equals("RM-01")&&o.metric().startsWith("ROOMS_")).hasSize(24);
+        assertThat(metrics).filteredOn(o->o.metric().equals("TOTAL_OWNER_ROOMS"))
+            .extracting(TradingDeliveryProgressService.Observation::count).containsExactly(4L);
+        assertThat(metrics).filteredOn(o->o.metric().equals("EXPLICIT_PRODUCT_ROOMS"))
+            .extracting(TradingDeliveryProgressService.Observation::count).containsExactly(1L);
+        assertThat(metrics).filteredOn(o->o.metric().equals("LEGACY_OR_AMBIGUOUS_ROOMS"))
+            .extracting(TradingDeliveryProgressService.Observation::count).containsExactly(2L);
+        assertThat(metrics).filteredOn(o->o.metric().equals("UNSUPPORTED_FNO_LONG_TERM_ROOMS"))
+            .extracting(TradingDeliveryProgressService.Observation::count).containsExactly(1L);
+        assertThat(service.ownerSnapshot(subject,otherOwner.id()).observations()).isEmpty();
+        assertThat(jdbc.sql("SELECT count(*) FROM customer_trading_room WHERE user_id=:owner")
+            .param("owner",owner.id()).query(Long.class).single()).isEqualTo(4L);
+    }
+
     @Test void sourceReceiptRequiresPersistedRunAndCheckpointAndNeverOverridesReview() {
         UUID run=UUID.randomUUID();
         String token="delivery-"+run.toString().substring(0,8);
@@ -143,11 +177,36 @@ class TradingDeliveryProgressIT extends AbstractPostgresIT {
         assertThat(first.state()).isEqualTo("IN_PROGRESS");
         assertThat(first.evidenceRef()).isEqualTo("RUN:"+run);
         assertThat(first.reasonCode()).isEqualTo("AUTO_SHARED_DAILY_BACKFILL_OBSERVED");
+        assertThat(ticket("SH-04").status()).isEqualTo("IN_PROGRESS");
+        assertThat(jdbc.sql("""
+            SELECT count(*) FROM trading_delivery_source_provenance p
+            JOIN candle_backfill_run r ON r.id=p.source_id
+            WHERE p.receipt_sequence=:receipt AND p.source_recorded_at=r.completed_at
+              AND p.source_recorded_at<=p.captured_at AND p.adapter_version='shared-source-v2'
+            """).param("receipt",first.sequence()).query(Long.class).single()).isEqualTo(1L);
         assertThat(sourceReceipts.capture(REV)).isZero();
         var reviewed=review("SW-01",first.sequence());
         sourceReceipts.capture("b".repeat(40));
         assertThat(ticket("SW-01").receipt()).isEqualTo(reviewed);
         assertThat(service.snapshot().tradingAuthority()).isFalse();
+    }
+
+    @Test void standaloneCoverageCannotManufactureDatasetReceipt() {
+        UUID provider=UUID.randomUUID();
+        jdbc.sql("""
+            INSERT INTO golden_data_provider(provider_id,provider_code,legal_name,source_kind)
+            VALUES(:id,:code,'Isolated delivery test provider','EXTERNAL')
+            """).param("id",provider).param("code","DELIVERY_"+provider.toString().replace("-","").toUpperCase()).update();
+        jdbc.sql("""
+            INSERT INTO golden_source_coverage_evidence(coverage_id,provider_id,source_domain,scope_id,
+                dataset_digest,interval_name,from_date,through_date,expected_records,valid_records,
+                first_available_at,last_available_at,quality_status,source_evidence_digest)
+            VALUES(:id,:provider,'test_source',:scope,:digest,'FIVE_MINUTE','2026-11-06','2026-11-06',
+                1,1,now()-interval '1 day',now()-interval '1 day','VERIFIED',:digest)
+            """).param("id",UUID.randomUUID()).param("provider",provider)
+            .param("scope",UUID.randomUUID().toString()).param("digest","d".repeat(64)).update();
+        sourceReceipts.capture(REV);
+        assertThat(ticket("P01-04").receipt()).isNull();
     }
 
     @Test void unauthorizedCustomerReadIsNotPublic() throws Exception {

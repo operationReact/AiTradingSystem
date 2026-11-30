@@ -62,6 +62,19 @@ const _liveRoom = TradingRoomDraft(id: 'room-2', name: 'Live room', focus: 'Swin
     paperBudget: 100000, riskPreference: 'MODERATE', mode: 'LIVE', marketScope: 'FNO');
 
 void main() {
+  testWidgets('unsupported legacy F&O horizon retains history without positional fallback',
+      (tester) async {
+    const room = TradingRoomDraft(id: 'legacy-long', name: 'Legacy options',
+      focus: 'Long-term', paperBudget: 100000, riskPreference: 'MODERATE',
+      marketScope: 'FNO');
+    await pumpRoom(tester, room, fno: _BlockedRepo());
+    final panel = tester.widget<MintTickPaperFnoPanel>(find.byType(MintTickPaperFnoPanel));
+    expect(panel.horizon, 'UNSUPPORTED');
+    expect(panel.supportedHorizon, isFalse);
+    expect(find.text('F&O Positions'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('F&O KPIs remain visible without sideways scrolling at 320dp',
       (tester) async {
     tester.view.devicePixelRatio = 1;

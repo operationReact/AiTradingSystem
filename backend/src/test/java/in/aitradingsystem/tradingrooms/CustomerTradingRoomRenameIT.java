@@ -140,6 +140,23 @@ class CustomerTradingRoomRenameIT extends AbstractPostgresIT {
     }
 
     @Test
+    void unsupportedExplicitFnoHorizonIsRejectedWithoutCreatingRoomOrWallet() {
+        UUID owner=customer();
+        var controller=controller(owner);
+        for(String mode:List.of("PAPER","LIVE")) {
+            for(String focus:List.of("LONG_TERM","HELP_ME_CHOOSE")) {
+                assertThatThrownBy(()->controller.create(new CustomerTradingRoomController.CreateRoomRequest(
+                    "Unsupported "+mode+" "+focus,focus,20000L,"BALANCED",mode,"FNO"),authentication()))
+                    .isInstanceOf(ResponseStatusException.class)
+                    .satisfies(err->assertThat(((ResponseStatusException)err).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
+            }
+        }
+        assertThat(controller.list(authentication())).isEmpty();
+        assertThat(jdbc.sql("SELECT count(*) FROM customer_paper_account WHERE user_id=:owner")
+            .param("owner",owner).query(Long.class).single()).isZero();
+    }
+
+    @Test
     void liveRoomRenameKeepsIdModeAndBudget() {
         UUID owner = customer();
         UUID id = room(owner, "LIVE");
@@ -180,6 +197,41 @@ class CustomerTradingRoomRenameIT extends AbstractPostgresIT {
             .satisfies(err -> assertThat(((ResponseStatusException) err)
                 .getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND));
         assertThat(ownController.get(one, auth).name()).isEqualTo("Swing Desk");
+    }
+
+    @Test
+    void onlyEmptyOwnedDraftCanBeDeletedAndConfiguredRoomsArePreserved() {
+        UUID owner=customer(), stranger=customer();
+        UUID empty=room(owner,"LIVE"), broker=room(owner,"LIVE"), thesis=room(owner,"LIVE");
+        UUID funded=room(owner,"PAPER");
+        var own=controller(owner);
+        var foreign=controller(stranger);
+        var auth=authentication();
+        wallets.activate(owner,funded);
+        jdbc.sql("""
+            INSERT INTO customer_live_room_broker(room_id,user_id,broker)
+            VALUES(:id,:owner,'UPSTOX')
+            """).param("id",broker).param("owner",owner).update();
+        jdbc.sql("""
+            INSERT INTO customer_trading_room_thesis(room_id,user_id,mode,content)
+            VALUES(:id,:owner,'LIVE','Retained planning notes')
+            """).param("id",thesis).param("owner",owner).update();
+        assertThatThrownBy(()->foreign.delete(empty,auth))
+            .isInstanceOf(ResponseStatusException.class)
+            .satisfies(e->assertThat(((ResponseStatusException)e).getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND));
+        for(UUID protectedRoom:List.of(broker,thesis,funded)) {
+            assertThatThrownBy(()->own.delete(protectedRoom,auth))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(e->assertThat(((ResponseStatusException)e).getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
+            assertThat(own.get(protectedRoom,auth).id()).isEqualTo(protectedRoom);
+        }
+        assertThat(jdbc.sql("SELECT broker FROM customer_live_room_broker WHERE room_id=:id")
+            .param("id",broker).query(String.class).single()).isEqualTo("UPSTOX");
+        assertThat(jdbc.sql("SELECT content FROM customer_trading_room_thesis WHERE room_id=:id")
+            .param("id",thesis).query(String.class).single()).isEqualTo("Retained planning notes");
+        assertThat(wallets.get(owner,funded).availableCashPaise()).isEqualTo(2_000_000L);
+        assertThat(own.delete(empty,auth).getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
+        assertThatThrownBy(()->own.get(empty,auth)).isInstanceOf(ResponseStatusException.class);
     }
 
     @Test

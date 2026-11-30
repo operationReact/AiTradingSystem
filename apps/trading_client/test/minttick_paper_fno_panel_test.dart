@@ -210,6 +210,23 @@ Future<void> pump(WidgetTester tester, CustomerPaperFnoRepository repo,
 }
 
 void main() {
+  testWidgets('unsupported horizon blocks new buys while retaining sell-to-close',
+      (tester) async {
+    final repo = _FakeRepo(marketResult: market(),
+      positionResult: [heldPosition()], ordersResult: [buyFill()]);
+    await pump(tester, repo, horizon: 'UNSUPPORTED');
+    expect(find.textContaining('Unsupported F&O horizon'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('paper-fno-leg-NSE_FO|NIFTY24CE')));
+    await tester.pumpAndSettle();
+    final button = find.byKey(const ValueKey('paper-fno-submit'));
+    expect(tester.widget<FilledButton>(button).onPressed, isNull);
+    expect(find.text('SELL to close'), findsOneWidget);
+    await tester.tap(find.text('SELL to close'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<FilledButton>(button).onPressed, isNotNull);
+    expect(repo.submits, isEmpty);
+  });
+
   testWidgets('F&O positions tab does not load market data or a buy ticket',
       (tester) async {
     final repo = _FakeRepo(
