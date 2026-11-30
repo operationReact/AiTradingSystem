@@ -1,0 +1,59 @@
+name: MintTick unsigned iOS app build
+
+on:
+  push:
+    branches: [build/minttick-ios-unsigned-20261201]
+    paths: ['.github/workflows/minttick-ios-unsigned-build.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: minttick-ios-unsigned-build
+  cancel-in-progress: true
+
+jobs:
+  build-ios:
+    if: github.repository == 'operationReact/AiTradingSystem' && github.ref == 'refs/heads/build/minttick-ios-unsigned-20261201'
+    runs-on: macos-latest
+    timeout-minutes: 28
+    env:
+      SOURCE_REVISION: '6b9e8a8a1c662b88990265d9dd72a086b7cf2b88'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '6b9e8a8a1c662b88990265d9dd72a086b7cf2b88'
+          persist-credentials: false
+      - name: Confirm reviewed application revision
+        run: test "$(git rev-parse HEAD)" = "$SOURCE_REVISION"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.0'
+          channel: stable
+          cache: true
+      - name: Build the application for an iOS device without signing
+        working-directory: apps/trading_client
+        run: |
+          set -euo pipefail
+          rm -rf ios
+          flutter create --platforms=ios --org in.aitradingsystem --project-name trading_client .
+          flutter pub get
+          flutter build ios --release --no-codesign \
+            --dart-define=API_BASE_URL=https://api.minttick.com \
+            --dart-define=MINTTICK_COGNITO_REGION=ap-south-1 \
+            --dart-define=MINTTICK_COGNITO_USER_POOL_ID=ap-south-1_jz2T8qbiY \
+            --dart-define=MINTTICK_COGNITO_CLIENT_ID=6jm18v2mdpcfraip92hrjhqjnd
+          app=build/ios/iphoneos/Runner.app
+          test -s "$app/Info.plist"
+          test -x "$app/Runner"
+          test "$(xcrun lipo -archs "$app/Runner")" = arm64
+          mkdir -p "$RUNNER_TEMP/minttick-ios"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$RUNNER_TEMP/minttick-ios/MintTick-iOS-unsigned.zip"
+          (cd "$RUNNER_TEMP/minttick-ios" && shasum -a 256 MintTick-iOS-unsigned.zip > SHA256SUMS)
+          printf '%s\n' "$SOURCE_REVISION" > "$RUNNER_TEMP/minttick-ios/source-revision.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MintTick-iOS-unsigned-${{ env.SOURCE_REVISION }}
+          path: ${{ runner.temp }}/minttick-ios/
+          if-no-files-found: error
+          retention-days: 7
