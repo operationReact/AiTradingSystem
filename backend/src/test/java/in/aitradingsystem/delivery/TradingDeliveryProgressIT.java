@@ -64,6 +64,41 @@ class TradingDeliveryProgressIT extends AbstractPostgresIT {
         assertThat(ticket("P00-02").receipt().sequence()).isEqualTo(accepted2.sequence());
     }
 
+    @Test void completionCountsWithoutReviewAndDoesNotUnlockAcceptance() {
+        var completion=service.record("P00-02",new TradingDeliveryProgressService.Request(
+            UUID.randomUUID(),0,1,"IN_PROGRESS","CI",REF,REV,"IMPLEMENTATION_COMPLETED"));
+        assertThat(ticket("P00-02").implementationCompleted()).isTrue();
+        assertThat(ticket("P00-02").completionReceipt()).isEqualTo(completion);
+        assertThat(ticket("P00-02").status()).isEqualTo("IN_PROGRESS");
+        var program=service.snapshot().programs().getFirst();
+        assertThat(program.completed()).isEqualTo(1);
+        assertThat(program.verified()).isZero();
+        var reviewed=review("P00-02",completion.sequence());
+        assertThat(ticket("P00-02").implementationCompleted()).isTrue();
+        assertThatThrownBy(()->accept("P00-02",reviewed.sequence()))
+            .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
+            .hasMessageContaining("Prerequisite acceptance required");
+        service.record("P00-02",request(reviewed.sequence(),"REOPENED","REVIEW",UUID.randomUUID()));
+        assertThat(ticket("P00-02").implementationCompleted()).isFalse();
+        assertThat(service.snapshot().programs().getFirst().completed()).isZero();
+        assertThat(service.snapshot().tradingAuthority()).isFalse();
+    }
+
+    @Test void completionRequiresExplicitEvidenceAndCannotOverwriteReview() {
+        var activity=service.record("P00-01",request(0,"IN_PROGRESS","CI",UUID.randomUUID()));
+        assertThat(ticket("P00-01").implementationCompleted()).isFalse();
+        var completion=service.record("P00-01",new TradingDeliveryProgressService.Request(
+            UUID.randomUUID(),activity.sequence(),1,"IN_PROGRESS","RUNTIME",REF,REV,"IMPLEMENTATION_COMPLETED"));
+        var reviewed=review("P00-01",completion.sequence());
+        assertThatThrownBy(()->service.record("P00-01",new TradingDeliveryProgressService.Request(
+            UUID.randomUUID(),reviewed.sequence(),1,"IN_PROGRESS","CI",REF,REV,"IMPLEMENTATION_COMPLETED")))
+            .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
+            .hasMessageContaining("cannot overwrite review");
+        accept("P00-01",reviewed.sequence());
+        assertThat(ticket("P00-01").implementationCompleted()).isTrue();
+        assertThat(service.snapshot().programs().getFirst().verified()).isEqualTo(1);
+    }
+
     @Test void stageEvidenceRetainsLatestOfEachKindWithoutGrantingAcceptance() {
         var ci=service.record("SH-01",request(0,"IN_PROGRESS","CI",UUID.randomUUID()));
         var runtime=service.record("SH-01",request(ci.sequence(),"IN_PROGRESS","RUNTIME",UUID.randomUUID()));

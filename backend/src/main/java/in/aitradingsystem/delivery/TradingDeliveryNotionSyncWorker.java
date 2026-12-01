@@ -83,7 +83,7 @@ public class TradingDeliveryNotionSyncWorker {
             var match=PAGE.matcher(ticket.notionUrl());
             if(!match.matches()) continue;
             String hash=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
-                .digest(("identity-v3|"+match.group(1)+"|"+ticket.status()+"|"+ticket.blocker()+"|"+ticket.definitionVersion()+"|"+ticket.receipt().sequence()).getBytes(StandardCharsets.UTF_8)));
+                .digest(("identity-v4|"+match.group(1)+"|"+ticket.implementationCompleted()+"|"+ticket.status()+"|"+ticket.blocker()+"|"+ticket.definitionVersion()+"|"+ticket.receipt().sequence()).getBytes(StandardCharsets.UTF_8)));
             var previous=jdbc.sql("""
                 SELECT projection_hash,status,last_attempt_at FROM trading_delivery_notion_sync WHERE ticket_id=:ticket
                 """).param("ticket",ticket.id()).query((rs,n)->new SyncState(
@@ -237,7 +237,8 @@ public class TradingDeliveryNotionSyncWorker {
         };
         String evidence="DB receipt "+receipt.sequence()+" | "+receipt.receiptKind()+" | "
             +receipt.evidenceRef()+" | "+receipt.revision()+" | "+receipt.observedAt()
-            +" | "+(ticket.blocker()==null?receipt.reasonCode():ticket.blocker());
+            +" | "+(ticket.blocker()==null?receipt.reasonCode():ticket.blocker())
+            +(ticket.implementationCompleted()?" | Implementation completed; formal status: "+status:"");
         // Exactly two database properties, never page content, credentials, market data or account details.
         return Map.of("properties",Map.of("Status",Map.of(type,Map.of("name",status)),
             "Evidence",Map.of("rich_text",java.util.List.of(Map.of("type","text",
