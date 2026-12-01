@@ -16,7 +16,8 @@ class CertificationDecisionGateTest {
     private Input complete() {
         return new Input("CERTIFIED", "p00-03.v1", true, false, "Evidence reviewed by owner",
                 NOW.plusSeconds(3600L * 24 * 30), NOW, true, "COMPLETED", "READY", "p00-03.v1",
-                "PASS", "PASS", List.of("backtest:11111111-1111-1111-1111-111111111111"), APPROVED);
+                "PASS", "PASS", List.of("backtest:11111111-1111-1111-1111-111111111111",
+                        "walkforward:22222222-2222-2222-2222-222222222222"), APPROVED);
     }
 
     @Test void fullyEvidencedCertificationWithApprovedPolicyIsAccepted() {
@@ -67,6 +68,14 @@ class CertificationDecisionGateTest {
     @Test void reproducibleEvidenceReferenceIsRequired() {
         var in = withEval(complete(), "COMPLETED", "PASS", "PASS", List.of("note:only"));
         assertThat(CertificationDecisionGate.blockingReasons(in))
+                .contains("REPRODUCIBLE_EVIDENCE_REFERENCE_MISSING");
+        var malformed = withEval(complete(), "COMPLETED", "PASS", "PASS",
+                List.of("backtest:not-a-uuid", "walkforward:22222222-2222-2222-2222-222222222222"));
+        assertThat(CertificationDecisionGate.blockingReasons(malformed))
+                .contains("REPRODUCIBLE_EVIDENCE_REFERENCE_MISSING");
+        var missingWalkForward = withEval(complete(), "COMPLETED", "PASS", "PASS",
+                List.of("backtest:11111111-1111-1111-1111-111111111111"));
+        assertThat(CertificationDecisionGate.blockingReasons(missingWalkForward))
                 .contains("REPRODUCIBLE_EVIDENCE_REFERENCE_MISSING");
     }
 

@@ -42,6 +42,35 @@ public final class CertificationDecisionGate {
     public record Policy(String status, boolean thresholdsRecorded, String approvedBy,
                          Integer maxValidityDays) {}
 
+    private static boolean hasCanonicalRunReferences(List<String> refs) {
+        if (refs == null || refs.size() != 2) return false;
+        boolean backtest = false;
+        boolean walkForward = false;
+        for (String ref : refs) {
+            if (ref == null) return false;
+            String prefix;
+            if (ref.startsWith("backtest:")) {
+                if (backtest) return false;
+                backtest = true;
+                prefix = "backtest:";
+            } else if (ref.startsWith("walkforward:")) {
+                if (walkForward) return false;
+                walkForward = true;
+                prefix = "walkforward:";
+            } else {
+                return false;
+            }
+            String value = ref.substring(prefix.length());
+            try {
+                java.util.UUID parsed = java.util.UUID.fromString(value);
+                if (!parsed.toString().equalsIgnoreCase(value)) return false;
+            } catch (IllegalArgumentException ex) {
+                return false;
+            }
+        }
+        return backtest && walkForward;
+    }
+
     public static List<String> blockingReasons(Input in) {
         var reasons = new ArrayList<String>();
         if (!DECISIONS.contains(in.requestedStatus())) {
@@ -75,9 +104,7 @@ public final class CertificationDecisionGate {
         if (!"PASS".equals(in.oosResult())) {
             reasons.add("OUT_OF_SAMPLE_EVIDENCE_MISSING");
         }
-        boolean hasBacktestRef = in.evidenceRefs() != null
-                && in.evidenceRefs().stream().anyMatch(r -> r != null && r.startsWith("backtest:"));
-        if (!hasBacktestRef) {
+        if (!hasCanonicalRunReferences(in.evidenceRefs())) {
             reasons.add("REPRODUCIBLE_EVIDENCE_REFERENCE_MISSING");
         }
         if (in.requestedPolicyVersion() == null || in.requestedPolicyVersion().isBlank()

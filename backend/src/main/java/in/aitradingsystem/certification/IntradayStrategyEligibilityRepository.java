@@ -75,6 +75,90 @@ public class IntradayStrategyEligibilityRepository {
         }
     }
 
+    /**
+     * Independently verify both source run references against persisted evaluation records.
+     * The certification registry's copied PASS flags are never sufficient by themselves.
+     */
+    public boolean hasMatchingPersistedCertificationEvidence(
+            String strategyId, String policyVersion, List<String> evidenceRefs) {
+        if (strategyId == null || policyVersion == null || evidenceRefs == null || evidenceRefs.size() != 2) {
+            return false;
+        }
+        java.util.UUID backtestId = evidenceId(evidenceRefs, "backtest:");
+        java.util.UUID walkForwardId = evidenceId(evidenceRefs, "walkforward:");
+        if (backtestId == null || walkForwardId == null) return false;
+
+        Boolean matches = jdbc.sql("""
+                SELECT EXISTS (
+                    SELECT 1
+                      FROM intraday_strategy_eligibility e
+                      JOIN intraday_certification_job_item i ON i.strategy_id=e.strategy_id
+                      JOIN intraday_certification_job j ON j.id=i.job_id
+                      JOIN paper_backtest_run b ON b.id=i.backtest_run_id
+                      JOIN backtest_walk_forward_run w ON w.id=i.walkforward_run_id
+                     WHERE e.strategy_id=:strategy
+                       AND e.certification_policy_version=:policy
+                       AND e.evaluation_status='COMPLETED'
+                       AND e.backtest_result='PASS' AND e.oos_result='PASS'
+                       AND i.status='DONE' AND i.evaluation_status='COMPLETED'
+                       AND i.backtest_result='PASS' AND i.oos_result='PASS'
+                       AND i.backtest_run_id=:backtest AND i.walkforward_run_id=:walkforward
+                       AND j.policy_version=:policy
+                       AND j.dataset IN ('MARKET_CANDLE','OWNER_PRIVATE_BROKER')
+                       AND b.status='SUCCEEDED' AND b.candles_evaluated > 0
+                       AND b.strategy_code=i.strategy_code
+                       AND b.instrument_id=j.instrument_id AND b.interval=j.interval
+                       AND b.from_date=j.date_from AND b.to_date=j.date_through
+                       AND b.strategy_version=w.strategy_version
+                       AND b.data_source=CASE WHEN j.dataset='OWNER_PRIVATE_BROKER'
+                           THEN 'ANGEL_ONE_OWNER_PRIVATE' ELSE 'MARKET_CANDLE' END
+                       AND w.status='SUCCEEDED' AND w.completed_at IS NOT NULL
+                       AND w.strategy_code=i.strategy_code
+                       AND w.instrument_id=j.instrument_id AND w.interval=j.interval
+                       AND w.from_date=j.date_from AND w.to_date=j.date_through
+                       AND EXISTS (SELECT 1 FROM backtest_walk_forward_fold f
+                                    WHERE f.walk_forward_id=w.id)
+                       AND NOT EXISTS (
+                           SELECT 1
+                             FROM backtest_walk_forward_fold f
+                             JOIN paper_backtest_run tr ON tr.id=f.training_run_id
+                             JOIN paper_backtest_run vr ON vr.id=f.validation_run_id
+                            WHERE f.walk_forward_id=w.id
+                              AND (tr.instrument_id<>j.instrument_id OR vr.instrument_id<>j.instrument_id
+                                OR tr.interval<>j.interval OR vr.interval<>j.interval
+                                OR tr.strategy_code<>i.strategy_code OR vr.strategy_code<>i.strategy_code
+                                OR tr.strategy_version<>w.strategy_version OR vr.strategy_version<>w.strategy_version
+                                OR tr.data_source<>b.data_source OR vr.data_source<>b.data_source
+                                OR tr.from_date<>f.training_from OR tr.to_date<>f.training_to
+                                OR vr.from_date<>f.validation_from OR vr.to_date<>f.validation_to
+                                OR tr.status<>'SUCCEEDED' OR vr.status<>'SUCCEEDED'
+                                OR tr.candles_evaluated<=0 OR vr.candles_evaluated<=0)
+                       )
+                )
+                """)
+            .param("strategy", strategyId).param("policy", policyVersion)
+            .param("backtest", backtestId).param("walkforward", walkForwardId)
+            .query(Boolean.class).single();
+        return Boolean.TRUE.equals(matches);
+    }
+
+    private java.util.UUID evidenceId(List<String> refs, String prefix) {
+        java.util.UUID found = null;
+        for (String ref : refs) {
+            if (ref == null || !ref.startsWith(prefix)) continue;
+            if (found != null) return null;
+            String value = ref.substring(prefix.length());
+            try {
+                java.util.UUID parsed = java.util.UUID.fromString(value);
+                if (!parsed.toString().equalsIgnoreCase(value)) return null;
+                found = parsed;
+            } catch (IllegalArgumentException ex) {
+                return null;
+            }
+        }
+        return found;
+    }
+
     /** Load the approved-policy state for a version, or empty when no such policy row exists. */
     public Optional<CertificationDecisionGate.Policy> findPolicy(String policyVersion) {
         if (policyVersion == null) return Optional.empty();
