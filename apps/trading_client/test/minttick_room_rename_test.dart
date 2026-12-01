@@ -66,7 +66,30 @@ class _DeletingPersistence implements RoomDraftPersistence, RoomDraftDeletion {
   }
 }
 
-void main() {
+void main() => roomLifecycleTests();
+
+// Native integration tests retain the actual device viewport and dismiss the
+// real keyboard before tapping the dialog action. Widget tests use a fixed phone size.
+Future<void> _submitName(WidgetTester tester) async {
+  FocusManager.instance.primaryFocus?.unfocus();
+  for (var i = 0; i < 40 && tester.view.viewInsets.bottom > 0; i++) {
+    await tester.pump(const Duration(milliseconds: 125));
+  }
+  await tester.pumpAndSettle();
+  final save = find.byKey(const ValueKey('room-rename-confirm'));
+  for (var i = 0; i < 40 && tester.widget<FilledButton>(save).onPressed == null; i++) {
+    await tester.pump(const Duration(milliseconds: 125));
+  }
+  final input = tester.widget<TextField>(
+      find.byKey(const ValueKey('room-rename-input')));
+  expect(tester.widget<FilledButton>(save).onPressed, isNotNull,
+      reason: 'Rename Save stayed disabled for input "${input.controller?.text}".');
+  await tester.ensureVisible(save);
+  await tester.tap(save);
+  await tester.pumpAndSettle();
+}
+
+void roomLifecycleTests({bool native = false}) {
   testWidgets('draft deletion requires confirmation and preserves funded or configured rooms',
       (tester) async {
     final persistence = _DeletingPersistence();
@@ -107,10 +130,12 @@ void main() {
 
   testWidgets('room list rename keeps a funded Paper room and stable ID',
       (tester) async {
-    tester.view.physicalSize = const Size(390, 844);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+    if (!native) {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+    }
     final persistence = _RenamingPersistence();
     final store = TradingRoomDraftStore(repository: persistence);
     final mode = TradingWorkspaceMode();
@@ -133,8 +158,7 @@ void main() {
     await tester.enterText(find.byKey(const ValueKey('room-rename-input')),
         '  Swing   Alpha   ');
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('room-rename-confirm')));
-    await tester.pumpAndSettle();
+    await _submitName(tester);
 
     expect(persistence.writes, 1);
     expect(find.text('Swing Alpha'), findsOneWidget);
@@ -146,10 +170,12 @@ void main() {
 
   testWidgets('rename conflict keeps existing title and allows retry',
       (tester) async {
-    tester.view.physicalSize = const Size(390, 844);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+    if (!native) {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+    }
     final persistence = _RenamingPersistence()..conflict = true;
     final store = TradingRoomDraftStore(repository: persistence);
     final mode = TradingWorkspaceMode();
@@ -167,17 +193,20 @@ void main() {
     await tester.enterText(find.byKey(const ValueKey('room-rename-input')),
       'Duplicate');
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('room-rename-confirm')));
-    await tester.pumpAndSettle();
+    await _submitName(tester);
     expect(find.textContaining('already uses this name'), findsOneWidget);
     expect(store.drafts.single.name, 'Old Swing');
 
     persistence.conflict = false;
-    await tester.enterText(find.byKey(const ValueKey('room-rename-input')),
-      'Unique Swing');
+    final renameInput = find.byKey(const ValueKey('room-rename-input'));
+    // The failed save explicitly dismissed the native keyboard. Refocus the
+    // field as a real user must before entering the retry value.
+    await tester.tap(renameInput);
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('room-rename-confirm')));
+    await tester.enterText(renameInput, 'Unique Swing');
     await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(renameInput).controller!.text, 'Unique Swing');
+    await _submitName(tester);
     expect(store.drafts.single.name, 'Unique Swing');
     expect(persistence.writes, 2);
     expect(tester.takeException(), isNull);
@@ -185,10 +214,12 @@ void main() {
 
   testWidgets('LIVE room can be renamed from header without changing room ID',
       (tester) async {
-    tester.view.physicalSize = const Size(390, 844);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+    if (!native) {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+    }
     const id = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
     var renameCount = 0;
     final api = AuthenticatedApiClient(
@@ -231,8 +262,7 @@ void main() {
     await tester.enterText(find.byKey(const ValueKey('room-rename-input')),
       'Live New');
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('room-rename-confirm')));
-    await tester.pumpAndSettle();
+    await _submitName(tester);
     expect(renameCount, 1);
     expect(find.text('Live New'), findsOneWidget);
     expect(tester.takeException(), isNull);

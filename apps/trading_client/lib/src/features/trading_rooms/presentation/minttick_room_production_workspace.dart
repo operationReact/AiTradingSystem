@@ -343,6 +343,9 @@ class _MintTickRoomProductionWorkspaceState
           : 'LIVE · Order dispatch blocked · check Mind readiness';
 
     return Scaffold(
+      // A modal rename/order dialog handles its own keyboard insets. Keep the
+      // fixed trading desk behind it at its normal height while the route is covered.
+      resizeToAvoidBottomInset: ModalRoute.of(context)?.isCurrent ?? true,
       body: SafeArea(child: Center(child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 520),
         child: Column(children: [
