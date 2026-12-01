@@ -27,11 +27,14 @@ class DeliveryTicket {
     required this.title, required this.acceptance, required this.notionUrl,
     required this.status, required this.dependsOn, this.blocker,
     this.receipt, this.stageEvidence = const [],
+    this.implementationCompleted = false, this.completionReceipt,
   });
   final String id, program, phase, title, acceptance, notionUrl, status;
   final List<String> dependsOn;
   final String? blocker;
   final Map<String, dynamic>? receipt;
+  final bool implementationCompleted;
+  final Map<String, dynamic>? completionReceipt;
   final List<Map<String, dynamic>> stageEvidence;
 
   // Evidence is a recorded activity, not an assertion that a stage passed.
@@ -62,6 +65,25 @@ class DeliveryTicket {
          receipt['receiptKind'] != 'REVIEW')) {
       throw const FormatException('Accepted ticket without reviewed evidence');
     }
+    final completion = raw['completionReceipt'];
+    final completed = raw['implementationCompleted'] ?? (raw['status'] == 'VERIFIED');
+    if (completed is! bool ||
+        (completion != null && (completion is! Map<String, dynamic> ||
+            receipt is! Map<String, dynamic> || completion['ticketId'] != id ||
+            completion['definitionVersion'] != raw['definitionVersion'] ||
+            completion['state'] != 'IN_PROGRESS' ||
+            completion['reasonCode'] != 'IMPLEMENTATION_COMPLETED' ||
+            !const ['CI','DATA','RUNTIME'].contains(completion['receiptKind']) ||
+            completion['revision'] != receipt['revision'] ||
+            completion['sequence'] is! int ||
+            (completion['sequence'] as int) > (receipt['sequence'] as int) ||
+            completion['evidenceRef'] is! String ||
+            DateTime.tryParse('${completion['observedAt']}') == null)) ||
+        (completed && completion == null &&
+            (receipt is! Map<String, dynamic> || receipt['state'] != 'VERIFIED')) ||
+        (!completed && (completion != null || raw['status'] == 'VERIFIED'))) {
+      throw const FormatException('Invalid implementation completion evidence');
+    }
     final stages = <Map<String, dynamic>>[];
     final kinds = <String>{};
     final rawStages = raw['stageEvidence'] ?? const [];
@@ -84,21 +106,22 @@ class DeliveryTicket {
       status: raw['status'] as String,
       dependsOn: List.unmodifiable((raw['dependsOn'] as List).map(_requiredText)),
       blocker: raw['blocker'] as String?, receipt: receipt as Map<String, dynamic>?,
-      stageEvidence: List.unmodifiable(stages));
+      stageEvidence: List.unmodifiable(stages), implementationCompleted: completed,
+      completionReceipt: completion as Map<String, dynamic>?);
   }
 }
 
 class DeliveryPhase {
-  const DeliveryPhase(this.name, this.total, this.verified, this.blocked);
+  const DeliveryPhase(this.name, this.total, this.verified, this.blocked, this.completed);
   final String name;
-  final int total, verified, blocked;
+  final int total, verified, blocked, completed;
 }
 
 class DeliveryProgram {
   const DeliveryProgram(this.id, this.total, this.verified, this.blocked,
-      this.inProgress, this.phases);
+      this.inProgress, this.phases, this.completed);
   final String id;
-  final int total, verified, blocked, inProgress;
+  final int total, verified, blocked, inProgress, completed;
   final List<DeliveryPhase> phases;
 }
 
@@ -158,8 +181,10 @@ class DeliverySnapshot {
       final total = _count(p['total']);
       final verified = _count(p['verified']);
       final blocked = _count(p['blocked']);
+      final completed = _count(p['completed'] ?? verified);
       final inProgress = _count(p['inProgress']);
-      if (total != rows.length || verified != rows.where((t) => t.status == 'VERIFIED').length ||
+      if (total != rows.length || completed != rows.where((t) => t.implementationCompleted).length ||
+          verified != rows.where((t) => t.status == 'VERIFIED').length ||
           blocked != rows.where((t) => t.status == 'BLOCKED').length ||
           inProgress != rows.where((t) => t.status == 'IN_PROGRESS' || t.status == 'REVIEW').length) {
         throw const FormatException('Program counts do not reconcile');
@@ -175,18 +200,20 @@ class DeliverySnapshot {
         final count = _count(phase['total']);
         final done = _count(phase['verified']);
         final stopped = _count(phase['blocked']);
+        final implemented = _count(phase['completed'] ?? done);
         if (!names.add(name) || count == 0 || count != group.length ||
+            implemented != group.where((t) => t.implementationCompleted).length ||
             done != group.where((t) => t.status == 'VERIFIED').length ||
             stopped != group.where((t) => t.status == 'BLOCKED').length) {
           throw const FormatException('Phase counts do not reconcile');
         }
-        phases.add(DeliveryPhase(name, count, done, stopped));
+        phases.add(DeliveryPhase(name, count, done, stopped, implemented));
       }
       if (phases.fold<int>(0, (sum, phase) => sum + phase.total) != total) {
         throw const FormatException('Incomplete phase inventory');
       }
       programs[id] = DeliveryProgram(id, total, verified, blocked, inProgress,
-          List.unmodifiable(phases));
+          List.unmodifiable(phases), completed);
     }
     if (programs.length != _programs.length) {
       throw const FormatException('Incomplete delivery program inventory');
@@ -381,11 +408,16 @@ class _TradingDeliveryProgressPageState extends State<TradingDeliveryProgressPag
         if (showTitle) Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Expanded(child: Text('${t.id} · ${t.title}', style: const TextStyle(fontWeight: FontWeight.w600))),
           const SizedBox(width: 8),
-          Text(t.status.replaceAll('_',' '), style: TextStyle(fontSize: 11,
-            fontWeight: FontWeight.w700, color: _statusColor(context,t.status))),
+          Text(t.implementationCompleted && t.status == 'IN_PROGRESS' ? 'COMPLETED' : t.status.replaceAll('_',' '), style: TextStyle(fontSize: 11,
+            fontWeight: FontWeight.w700, color: t.implementationCompleted && t.status == 'IN_PROGRESS' ? Theme.of(context).colorScheme.primary : _statusColor(context,t.status))),
         ]),
         const SizedBox(height: 4),
         Text(t.acceptance, style: Theme.of(context).textTheme.bodySmall),
+        if (t.implementationCompleted && t.status != 'VERIFIED')
+          const Text('Implementation completed · formal verification pending'),
+        if (t.completionReceipt != null)
+          SelectableText('Completion evidence: ${t.completionReceipt!['evidenceRef']} · ${t.completionReceipt!['revision']}',
+            style: Theme.of(context).textTheme.labelSmall),
         if (t.dependsOn.isNotEmpty) Text('Dependencies: ${t.dependsOn.join(', ')}',
           style: Theme.of(context).textTheme.labelSmall),
         if (t.blocker != null) Text('Blocker: ${t.blocker}', style: TextStyle(color: Theme.of(context).colorScheme.error)),
@@ -419,7 +451,7 @@ class _TradingDeliveryProgressPageState extends State<TradingDeliveryProgressPag
     final scheme = Theme.of(context).colorScheme;
     final rows = data?.tickets.where((t) => t.program == _selected).toList() ?? const <DeliveryTicket>[];
     final reviewing = rows.where((t) => t.status == 'REVIEW').length;
-    final active = rows.where((t) => t.status == 'IN_PROGRESS').length;
+    final active = rows.where((t) => t.status == 'IN_PROGRESS' && !t.implementationCompleted).length;
     final evidenced = rows.where((t) => t.hasEvidence).length;
     return Scaffold(
       appBar: AppBar(title: const Text('Trading Progress'), actions: [
@@ -447,11 +479,17 @@ class _TradingDeliveryProgressPageState extends State<TradingDeliveryProgressPag
                   Text('${_label(_selected)} · delivery acceptance', style: Theme.of(context).textTheme.titleMedium),
                   const SizedBox(height: 8),
                   Row(children: [
-                    _metric('Verified / total', '${program.verified}/${program.total}'),
+                    _metric('Completed / total', '${program.completed}/${program.total}'),
                     _metric('In progress', '$active'),
                     _metric('Under review', '$reviewing'),
                     _metric('Blocked', '${program.blocked}'),
                   ]),
+                  const SizedBox(height: 8),
+                  Text('Formal verification · ${program.verified}/${program.total} verified',
+                    style: Theme.of(context).textTheme.labelMedium),
+                  LinearProgressIndicator(minHeight: 4,
+                    value: program.total == 0 ? 0 : program.completed / program.total,
+                    color: scheme.primary),
                   const SizedBox(height: 8),
                   Text('Evidence recorded · $evidenced/${program.total} tickets',
                     style: Theme.of(context).textTheme.labelMedium),
@@ -462,13 +500,13 @@ class _TradingDeliveryProgressPageState extends State<TradingDeliveryProgressPag
                   const SizedBox(height: 8),
                   Text('Database snapshot · ${_time(data.generatedAt)}', style: Theme.of(context).textTheme.labelSmall),
                   const SizedBox(height: 6),
-                  Text('Evidence activity is not formal acceptance or trading readiness.',
+                  Text('Implementation completion is separate from formal acceptance and trading readiness.',
                     style: Theme.of(context).textTheme.bodySmall),
                 ]))),
                 if (_selected != 'SHARED' && shared != null)
                   Card(child: ListTile(
                     title: const Text('Shared dependencies'),
-                    subtitle: Text('${shared.verified}/${shared.total} verified · counted once'),
+                    subtitle: Text('${shared.completed}/${shared.total} completed · ${shared.verified}/${shared.total} verified · counted once'),
                     trailing: const Icon(Icons.chevron_right),
                     onTap: () => setState(() => _selected = 'SHARED'),
                   )),
@@ -499,8 +537,8 @@ class _TradingDeliveryProgressPageState extends State<TradingDeliveryProgressPag
                       tilePadding: const EdgeInsets.symmetric(horizontal: 12),
                       title: Text('${ticket.id} · ${ticket.title}', style: Theme.of(context).textTheme.bodyMedium),
                       subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text(_statusLabel(ticket.status), style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                          color: _statusColor(context, ticket.status), fontWeight: FontWeight.w700)),
+                        Text(ticket.implementationCompleted && ticket.status == 'IN_PROGRESS' ? 'Completed' : _statusLabel(ticket.status), style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                          color: ticket.implementationCompleted && ticket.status == 'IN_PROGRESS' ? scheme.primary : _statusColor(context, ticket.status), fontWeight: FontWeight.w700)),
                         _evidenceSummary(ticket, observed),
                       ]),
                       childrenPadding: const EdgeInsets.fromLTRB(12,0,12,8),
@@ -512,9 +550,9 @@ class _TradingDeliveryProgressPageState extends State<TradingDeliveryProgressPag
                     key: ValueKey('delivery-phase-${phase.name}'),
                     title: Text(phase.name),
                     subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text('${phase.verified}/${phase.total} verified · ${phase.blocked} blocked'),
+                      Text('${phase.completed}/${phase.total} completed · ${phase.verified}/${phase.total} verified · ${phase.blocked} blocked'),
                       const SizedBox(height: 5),
-                      LinearProgressIndicator(value: phase.verified / phase.total),
+                      LinearProgressIndicator(value: phase.completed / phase.total),
                     ]),
                     childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
                     children: [

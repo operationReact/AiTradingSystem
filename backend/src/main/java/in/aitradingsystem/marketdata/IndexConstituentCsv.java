@@ -11,7 +11,7 @@ import java.util.regex.Pattern;
 
 /**
  * Parses an official niftyindices.com constituent list
- * ({@code Company Name,Industry,Symbol,Series,ISIN Code}) into NSE cash-equity members.
+ * ({@code Company Name,Industry,Symbol,Series,ISIN Code}) into NSE constituent members, preserving the published series.
  *
  * Fails closed: a missing column, an unexpected series, an invalid symbol or a member count
  * outside the published index size means the file is rejected rather than partially applied.
@@ -63,12 +63,12 @@ public final class IndexConstituentCsv {
             String sector = cells.get(industry).trim();
             String isinCode = cells.get(isin).trim().toUpperCase(Locale.ROOT);
             if (!SYMBOL.matcher(code).matches()) throw invalid("Invalid constituent symbol on row " + i);
-            if (!"EQ".equals(rowSeries)) throw invalid("Unexpected constituent series on row " + i);
+            if (!java.util.Set.of("EQ", "BE", "RR").contains(rowSeries)) throw invalid("Unexpected constituent series on row " + i);
             if (company.isEmpty() || company.length() > 200) throw invalid("Invalid company name on row " + i);
             if (!ISIN.matcher(isinCode).matches()) throw invalid("Invalid ISIN on row " + i);
             if (sector.length() > 80) sector = sector.substring(0, 80);
             if (sector.isEmpty()) sector = "Unclassified";
-            Member member = new Member(code + "-EQ", company, sector, isinCode);
+            Member member = new Member(code + "-" + rowSeries, company, sector, isinCode);
             if (members.putIfAbsent(member.tradingSymbol(), member) != null) {
                 throw invalid("Duplicate constituent " + code);
             }

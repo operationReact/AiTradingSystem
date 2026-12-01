@@ -137,6 +137,9 @@ app:
       user-agent: ${OFFICIAL_SOURCE_USER_AGENT:AiTradingSystem/1.0 research-market-data}
       scheduler:
         enabled: ${OFFICIAL_SOURCE_SCHEDULER_ENABLED:false}
+        constituents-enabled: ${OFFICIAL_CONSTITUENT_REFRESH_ENABLED:false}
+        constituents-initial-delay-ms: ${OFFICIAL_CONSTITUENT_INITIAL_DELAY_MS:30000}
+        constituents-delay-ms: ${OFFICIAL_CONSTITUENT_REFRESH_DELAY_MS:21600000}
         cron: ${OFFICIAL_SOURCE_SCHEDULER_CRON:0 30 16 * * MON-FRI}
         zone: ${OFFICIAL_SOURCE_SCHEDULER_ZONE:Asia/Kolkata}
         max-requests-per-run: ${OFFICIAL_SOURCE_MAX_REQUESTS_PER_RUN:25}

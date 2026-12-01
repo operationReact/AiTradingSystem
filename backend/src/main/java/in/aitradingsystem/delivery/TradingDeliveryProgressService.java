@@ -1,5 +1,6 @@
 package in.aitradingsystem.delivery;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -22,6 +23,7 @@ import org.springframework.web.server.ResponseStatusException;
 public class TradingDeliveryProgressService {
     private static final Set<String> STATES = Set.of("IN_PROGRESS","BLOCKED","REVIEW","VERIFIED","REOPENED");
     private static final Set<String> KINDS = Set.of("CI","DATA","RUNTIME","REVIEW");
+    public static final String IMPLEMENTATION_COMPLETED = "IMPLEMENTATION_COMPLETED";
     private final JdbcClient jdbc;
     private final Clock clock;
 
@@ -36,7 +38,18 @@ public class TradingDeliveryProgressService {
         String state, String receiptKind, String evidenceRef, String revision, String reasonCode) {}
     public record Ticket(String id, String program, String phase, String title, String acceptance,
         String notionUrl, int definitionVersion, List<String> dependsOn, String status,
-        String blocker, Receipt receipt, List<StageEvidence> stageEvidence) {
+        String blocker, Receipt receipt, List<StageEvidence> stageEvidence, Receipt completionReceipt) {
+        public Ticket(String id, String program, String phase, String title, String acceptance,
+            String notionUrl, int definitionVersion, List<String> dependsOn, String status,
+            String blocker, Receipt receipt, List<StageEvidence> stageEvidence) {
+            this(id,program,phase,title,acceptance,notionUrl,definitionVersion,dependsOn,status,
+                blocker,receipt,stageEvidence,null);
+        }
+        @JsonProperty("implementationCompleted")
+        public boolean implementationCompleted() {
+            return completionReceipt!=null || (receipt!=null && receipt.definitionVersion()==definitionVersion
+                && "VERIFIED".equals(receipt.state()));
+        }
         public Ticket(String id, String program, String phase, String title, String acceptance,
             String notionUrl, int definitionVersion, List<String> dependsOn, String status,
             String blocker, Receipt receipt) {
@@ -47,9 +60,17 @@ public class TradingDeliveryProgressService {
     /** Latest receipt of each kind for the current definition. Historical evidence is not acceptance. */
     public record StageEvidence(String kind,String state,String evidenceRef,String revision,
         String reasonCode,Instant observedAt) {}
-    public record Phase(String program, String phase, int total, long verified, long blocked) {}
+    public record Phase(String program, String phase, int total, long verified, long blocked, long completed) {
+        public Phase(String program,String phase,int total,long verified,long blocked) {
+            this(program,phase,total,verified,blocked,verified);
+        }
+    }
     public record Program(String program, int total, long verified, long blocked, long inProgress,
-        List<Phase> phases) {}
+        List<Phase> phases, long completed) {
+        public Program(String program,int total,long verified,long blocked,long inProgress,List<Phase> phases) {
+            this(program,total,verified,blocked,inProgress,phases,verified);
+        }
+    }
     public record Observation(String program, String ticketId, String metric, Long count,
         String source, String state, Instant observedAt) {}
     public record Snapshot(String contractVersion, Instant generatedAt, List<Program> programs,
@@ -121,18 +142,34 @@ public class TradingDeliveryProgressService {
                 rs.getString("receipt_kind"),rs.getString("state"),rs.getString("evidence_ref"),
                 rs.getString("revision"),rs.getString("reason_code"),rs.getTimestamp("observed_at").toInstant())))
             .list().forEach(e->evidence.computeIfAbsent(e.getKey(),k->new ArrayList<>()).add(e.getValue()));
+        // Explicit engineering completion is an append-only attestation, not REVIEW.
+        // It survives later same-revision review, but not reopening, a blocker, or a new revision.
+        Map<String,Receipt> completion=new HashMap<>();
+        jdbc.sql("""
+            SELECT DISTINCT ON (e.ticket_id) e.*
+              FROM trading_delivery_event e JOIN trading_delivery_ticket t USING(ticket_id)
+             WHERE e.definition_version=t.definition_version AND e.state='IN_PROGRESS'
+               AND e.reason_code='IMPLEMENTATION_COMPLETED' AND e.receipt_kind IN ('CI','DATA','RUNTIME')
+               AND NOT EXISTS (SELECT 1 FROM trading_delivery_event n
+                   WHERE n.ticket_id=e.ticket_id AND n.sequence_id>e.sequence_id
+                     AND (n.state IN ('BLOCKED','REOPENED') OR n.revision<>e.revision
+                          OR n.definition_version<>e.definition_version))
+             ORDER BY e.ticket_id,e.sequence_id DESC
+            """).query(TradingDeliveryProgressService::receipt).list().forEach(e->completion.put(e.ticketId(),e));
         Map<String,Ticket> resolved=new HashMap<>();
         List<Ticket> tickets=new ArrayList<>();
-        for (var d:definitions) tickets.add(resolve(d.id(),byId,deps,latest,evidence,resolved,new HashSet<>()));
+        for (var d:definitions) tickets.add(resolve(d.id(),byId,deps,latest,evidence,completion,resolved,new HashSet<>()));
         List<Program> programs=new ArrayList<>();
         for (String program:List.of("INTRADAY","SWING","FNO","LONG_TERM","SHARED")) {
             var selected=tickets.stream().filter(t->t.program().equals(program)).toList();
             Map<String,List<Ticket>> grouped=new LinkedHashMap<>();
             selected.forEach(t->grouped.computeIfAbsent(t.phase(),k->new ArrayList<>()).add(t));
             List<Phase> phases=grouped.entrySet().stream().map(e->new Phase(program,e.getKey(),
-                e.getValue().size(),count(e.getValue(),"VERIFIED"),count(e.getValue(),"BLOCKED"))).toList();
+                e.getValue().size(),count(e.getValue(),"VERIFIED"),count(e.getValue(),"BLOCKED"),
+                e.getValue().stream().filter(Ticket::implementationCompleted).count())).toList();
             programs.add(new Program(program,selected.size(),count(selected,"VERIFIED"),
-                count(selected,"BLOCKED"),count(selected,"IN_PROGRESS")+count(selected,"REVIEW"),phases));
+                count(selected,"BLOCKED"),count(selected,"IN_PROGRESS")+count(selected,"REVIEW"),phases,
+                selected.stream().filter(Ticket::implementationCompleted).count()));
         }
         return new Snapshot("trading.delivery.v1",clock.instant(),List.copyOf(programs),List.copyOf(tickets),List.of(),false);
     }
@@ -143,7 +180,7 @@ public class TradingDeliveryProgressService {
 
     private static Ticket resolve(String id,Map<String,Definition> definitions,Map<String,List<String>> deps,
         Map<String,Receipt> latest,Map<String,List<StageEvidence>> evidence,
-        Map<String,Ticket> memo,Set<String> visiting) {
+        Map<String,Receipt> completion,Map<String,Ticket> memo,Set<String> visiting) {
         if (memo.containsKey(id)) return memo.get(id);
         Definition d=definitions.get(id);
         if (d==null || !visiting.add(id)) throw new IllegalStateException("Invalid delivery dependency registry");
@@ -155,7 +192,7 @@ public class TradingDeliveryProgressService {
             state="BLOCKED"; blocker="DEFINITION_CHANGED";
         }
         for(String dependency:dependencies) {
-            Ticket required=resolve(dependency,definitions,deps,latest,evidence,memo,visiting);
+            Ticket required=resolve(dependency,definitions,deps,latest,evidence,completion,memo,visiting);
             // A newer acceptance/reopening of a prerequisite invalidates old dependent approval.
             if("VERIFIED".equals(state) && (!"VERIFIED".equals(required.status()) ||
                     required.receipt()==null || required.receipt().sequence()>e.sequence())) {
@@ -164,7 +201,7 @@ public class TradingDeliveryProgressService {
         }
         visiting.remove(id);
         Ticket result=new Ticket(id,d.program(),d.phase(),d.title(),d.acceptance(),d.notionUrl(),
-            d.version(),dependencies,state,blocker,e,List.copyOf(evidence.getOrDefault(id,List.of())));
+            d.version(),dependencies,state,blocker,e,List.copyOf(evidence.getOrDefault(id,List.of())),completion.get(id));
         memo.put(id,result);
         return result;
     }
@@ -192,6 +229,9 @@ public class TradingDeliveryProgressService {
         long sequence=ticket.receipt()==null?0:ticket.receipt().sequence();
         if(sequence!=input.expectedSequence()||ticket.definitionVersion()!=input.definitionVersion())
             throw conflict("Ticket changed; refresh before recording evidence");
+        if(IMPLEMENTATION_COMPLETED.equals(input.reasonCode()) && ticket.receipt()!=null &&
+                Set.of("REVIEW","VERIFIED").contains(ticket.receipt().state()))
+            throw conflict("Completion cannot overwrite review or acceptance");
         if("VERIFIED".equals(input.state())) {
             Map<String,Ticket> index=new HashMap<>();
             snap.tickets().forEach(t->index.put(t.id(),t));
@@ -224,7 +264,9 @@ public class TradingDeliveryProgressService {
             r.reasonCode()==null||!r.reasonCode().matches("[A-Z0-9_]{1,80}")||
             r.evidenceRef()==null||!r.evidenceRef().matches(
                 "(https://github\\.com/operationReact/AiTradingSystem/(pull/[0-9]{1,12}|actions/runs/[0-9]{1,16}|commit/[a-f0-9]{40})|(RUN|SSM):[a-f0-9-]{36}|DATASET:[a-f0-9]{64})")||
-            ("VERIFIED".equals(r.state())&&!"REVIEW".equals(r.receiptKind()))) {
+            ("VERIFIED".equals(r.state())&&!"REVIEW".equals(r.receiptKind())) ||
+            (IMPLEMENTATION_COMPLETED.equals(r.reasonCode()) &&
+                (!"IN_PROGRESS".equals(r.state()) || "REVIEW".equals(r.receiptKind())))) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid delivery evidence");
         }
     }

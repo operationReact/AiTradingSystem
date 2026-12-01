@@ -34,9 +34,9 @@ class IndexConstituentCsvTest {
     }
 
     @Test
-    void rejectsNonEquitySeriesInvalidSymbolsAndDuplicates() {
+    void rejectsUnsupportedSeriesInvalidSymbolsAndDuplicates() {
         assertThatThrownBy(() -> IndexConstituentCsv.parse(csv("""
-                A Ltd.,X,AAA,BE,INE000A01010
+                A Ltd.,X,AAA,XX,INE000A01010
                 B Ltd.,X,BBB,EQ,INE000A01011
                 C Ltd.,X,CCC,EQ,INE000A01012
                 """), THREE)).hasMessageContaining("series");
@@ -50,6 +50,17 @@ class IndexConstituentCsvTest {
                 B Ltd.,X,AAA,EQ,INE000A01011
                 C Ltd.,X,CCC,EQ,INE000A01012
                 """), THREE)).hasMessageContaining("Duplicate");
+    }
+
+    @Test
+    void preservesPublishedEquityAndReitSeries() {
+        var members = IndexConstituentCsv.parse(csv("""
+                A Ltd.,X,AAA,EQ,INE000A01010
+                B Ltd.,X,BBB,BE,INE000A01011
+                C Trust,X,CCC,RR,INE000A01012
+                """), THREE);
+        assertThat(members).extracting(IndexConstituentCsv.Member::tradingSymbol)
+            .containsExactly("AAA-EQ", "BBB-BE", "CCC-RR");
     }
 
     @Test
