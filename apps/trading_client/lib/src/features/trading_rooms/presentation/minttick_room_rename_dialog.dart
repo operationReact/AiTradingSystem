@@ -49,6 +49,7 @@ class _MintTickRoomRenameDialogState extends State<MintTickRoomRenameDialog> {
   Future<void> _save() async {
     if (_saving || !_valid) return;
     final requested = _normalized;
+    FocusScope.of(context).unfocus();
     setState(() {
       _saving = true;
       _error = null;
@@ -77,6 +78,8 @@ class _MintTickRoomRenameDialogState extends State<MintTickRoomRenameDialog> {
   Widget build(BuildContext context) {
     final color = Theme.of(context).colorScheme;
     return AlertDialog(
+      scrollable: true,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
       title: const Text('Rename room'),
       content: Column(
         mainAxisSize: MainAxisSize.min,

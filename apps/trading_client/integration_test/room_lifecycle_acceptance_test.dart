@@ -5,5 +5,5 @@ import '../test/minttick_room_rename_test.dart' as room_lifecycle;
 // These are isolated fixture tests; no production room or broker is mutated.
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
-  room_lifecycle.main();
+  room_lifecycle.roomLifecycleTests(native: true);
 }
