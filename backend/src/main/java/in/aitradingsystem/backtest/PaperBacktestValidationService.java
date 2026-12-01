@@ -12,6 +12,8 @@ import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalTime;
+import in.aitradingsystem.marketdata.HistoricalCandleInterval;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
@@ -42,6 +44,7 @@ public class PaperBacktestValidationService {
     private final int slowPeriod;
     private final BigDecimal targetRiskReward;
     private final BigDecimal stopBufferPercent;
+    private final LocalTime squareOffTime;
 
     public PaperBacktestValidationService(
         InstrumentMasterService instruments,
@@ -54,7 +57,8 @@ public class PaperBacktestValidationService {
         @Value("${app.strategy.fast-period:5}") int fastPeriod,
         @Value("${app.strategy.slow-period:20}") int slowPeriod,
         @Value("${app.strategy.target-risk-reward:2}") BigDecimal targetRiskReward,
-        @Value("${app.strategy.stop-buffer-percent:0.5}") BigDecimal stopBufferPercent
+        @Value("${app.strategy.stop-buffer-percent:0.5}") BigDecimal stopBufferPercent,
+        @Value("${app.backtest.square-off-time:15:15}") String squareOffTime
     ) {
         this.instruments = instruments;
         this.marketData = marketData;
@@ -70,6 +74,7 @@ public class PaperBacktestValidationService {
         this.slowPeriod = slowPeriod;
         this.targetRiskReward = targetRiskReward;
         this.stopBufferPercent = stopBufferPercent;
+        this.squareOffTime = LocalTime.parse(squareOffTime);
     }
 
     @Transactional
@@ -111,11 +116,16 @@ public class PaperBacktestValidationService {
             capital, fastPeriod, slowPeriod, risk.riskPerTradePercent(), risk.feeRate(),
             risk.slippageRate(), stopBufferPercent, targetRiskReward);
 
-        BacktestEngineResult trainResult = engine.run(trainingCandles, config);
+        boolean intraday = request.interval() != HistoricalCandleInterval.ONE_DAY;
+        BacktestEngineResult trainResult = intraday
+            ? engine.runIntraday(trainingCandles, config, null, squareOffTime)
+            : engine.run(trainingCandles, config);
         // Use all candles for indicators, but allow entries only at/after the split timestamp.
         BacktestEngineResult holdoutResult;
         try {
-            holdoutResult = engine.run(candles, config, splitInstant);
+            holdoutResult = intraday
+                ? engine.runIntraday(candles, config, splitInstant, squareOffTime)
+                : engine.run(candles, config, splitInstant);
         } catch (IllegalArgumentException ex) {
             throw new BacktestException("INSUFFICIENT_HOLDOUT_HISTORY",
                 "The selected window must include warm-up candles before and evaluation candles after the split");
@@ -128,6 +138,12 @@ public class PaperBacktestValidationService {
             splitDate, request.toDate(), capital, holdoutResult, now);
         backtests.save(trainingRun, trainResult.trades());
         backtests.save(holdoutRun, holdoutResult.trades());
+        if (intraday) {
+            PaperBacktestService.recordSharedSmaIntradayEvidence(backtests, trainingRun.id(),
+                squareOffTime, trainingCandles);
+            PaperBacktestService.recordSharedSmaIntradayEvidence(backtests, holdoutRun.id(),
+                squareOffTime, candles.stream().filter(c -> !c.candleTime().isBefore(splitInstant)).toList());
+        }
 
         BigDecimal delta = holdoutResult.totalReturnPercent().subtract(trainResult.totalReturnPercent())
             .setScale(4, RoundingMode.HALF_UP);
@@ -174,7 +190,7 @@ public class PaperBacktestValidationService {
         return new BacktestRunSummary(
             UUID.randomUUID(), instrument.id(), instrument.exchange(), instrument.tradingSymbol(),
             instrument.symbolToken(), instrument.catalogueVersion(), interval, from, to,
-            fastPeriod, slowPeriod, SmaBacktestEngine.STRATEGY_VERSION, capital,
+            fastPeriod, slowPeriod, SmaBacktestEngine.versionForInterval(interval), capital,
             risk.riskPerTradePercent(), risk.feeRate(), risk.slippageRate(),
             stopBufferPercent, targetRiskReward, result.candlesEvaluated(), result.tradeCount(),
             result.winningTrades(), result.losingTrades(), result.winRatePercent(), result.grossPnl(),

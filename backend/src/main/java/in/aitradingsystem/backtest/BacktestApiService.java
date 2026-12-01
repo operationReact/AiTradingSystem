@@ -74,7 +74,8 @@ public class BacktestApiService {
             args.add(instrumentId);
         }
         if (normalizedStrategy != null) {
-            where.append(" AND strategy_version = ?");
+            where.append(" AND (strategy_version = ? OR strategy_code = ?)");
+            args.add(normalizedStrategy);
             args.add(normalizedStrategy);
         }
 

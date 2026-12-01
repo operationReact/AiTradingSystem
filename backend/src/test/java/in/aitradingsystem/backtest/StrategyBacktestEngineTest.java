@@ -197,6 +197,22 @@ class StrategyBacktestEngineTest {
     }
 
     @Test
+    void missingSameSessionExitRejectsReplayInsteadOfUsingNextDayOpen() {
+        List<MarketCandle> candles = List.of(
+            bar(at(2, 14, 50), "100", "101", "99", "100", 100),
+            bar(at(2, 14, 55), "100", "101", "99", "100", 100),
+            bar(at(2, 15, 0), "100", "101", "99", "100", 100),
+            bar(at(2, 15, 5), "100", "101", "99", "100", 100),
+            bar(at(2, 15, 10), "101", "102", "99", "101", 100),
+            bar(at(3, 9, 15), "120", "121", "119", "120", 100));
+
+        assertThatThrownBy(() -> new StrategyBacktestEngine().run(candles,
+            new ScriptedStrategy(3, "95", "110"), 3, config("0", "0"), null))
+            .isInstanceOfSatisfying(BacktestException.class,
+                ex -> assertThat(ex.code()).isEqualTo("SESSION_EXIT_DATA_MISSING"));
+    }
+
+    @Test
     void entriesAreRestrictedToTheEvaluationWindowWhileWarmUpUsesEarlierCandles() {
         List<MarketCandle> candles = new ArrayList<>();
         for (int m = 0; m < 12; m++) {
