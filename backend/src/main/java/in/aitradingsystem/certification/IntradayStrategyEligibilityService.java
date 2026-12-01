@@ -5,6 +5,8 @@ import in.aitradingsystem.backtest.PaperBacktestService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.io.InputStream;
+import java.time.Clock;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -29,11 +31,13 @@ public class IntradayStrategyEligibilityService {
 
     private final IntradayStrategyEligibilityRepository repository;
     private final ObjectMapper json;
+    private final Clock clock;
 
     public IntradayStrategyEligibilityService(IntradayStrategyEligibilityRepository repository,
-            ObjectMapper json) {
+            ObjectMapper json, Clock clock) {
         this.repository = repository;
         this.json = json;
+        this.clock = clock;
     }
 
     /**
@@ -88,11 +92,13 @@ public class IntradayStrategyEligibilityService {
 
     /** Fail-closed: a strategy with no registry row is never executable. */
     public boolean executableForPaper(String strategyId) {
-        return find(strategyId).map(IntradayStrategyEligibility::executableForPaper).orElse(false);
+        Instant now = clock.instant();
+        return find(strategyId).map(row -> row.executableForPaper(now)).orElse(false);
     }
 
     public boolean executableForLive(String strategyId) {
-        return find(strategyId).map(IntradayStrategyEligibility::executableForLive).orElse(false);
+        Instant now = clock.instant();
+        return find(strategyId).map(row -> row.executableForLive(now)).orElse(false);
     }
 
     public List<IntradayStrategyEligibility> intradayScope() {
@@ -111,7 +117,7 @@ public class IntradayStrategyEligibilityService {
         var row = repository.find(strategyId);
         var policy = repository.findPolicy(policyVersion).orElse(null);
         var in = new CertificationDecisionGate.Input(certificationStatus, policyVersion, paperReady,
-            liveReady, rationale, expiresAt, java.time.Instant.now(), row.isPresent(),
+            liveReady, rationale, expiresAt, clock.instant(), row.isPresent(),
             row.map(IntradayStrategyEligibility::evaluationStatus).orElse(null),
             row.map(IntradayStrategyEligibility::dataReadiness).orElse(null),
             row.map(IntradayStrategyEligibility::certificationPolicyVersion).orElse(null),
@@ -160,15 +166,28 @@ public class IntradayStrategyEligibilityService {
 
     /** Strategy-level metrics derived from rows for the Implementation Control Center (batch E). */
     public EligibilitySummary summary() {
-        var rows = repository.findIntradayScope();
+        return snapshot().summary();
+    }
+
+    /** A single row set and clock instant for both counters and individual eligibility views. */
+    public EligibilitySnapshot snapshot() {
+        var rows = List.copyOf(repository.findIntradayScope());
+        Instant now = clock.instant();
+        return new EligibilitySnapshot(now, rows, summarize(rows, now));
+    }
+
+    public record EligibilitySnapshot(Instant asOf, List<IntradayStrategyEligibility> rows,
+                                      EligibilitySummary summary) {}
+
+    static EligibilitySummary summarize(List<IntradayStrategyEligibility> rows, Instant now) {
         long implemented = rows.stream().filter(r -> !"NOT_STARTED".equals(r.implementationStatus())).count();
         long dataFeasible = rows.stream().filter(r -> "READY".equals(r.dataReadiness())).count();
         long dataBlocked = rows.stream().filter(r -> "BLOCKED".equals(r.dataReadiness())).count();
         long evaluated = rows.stream().filter(r -> "COMPLETED".equals(r.evaluationStatus())).count();
         long backtested = rows.stream().filter(r -> r.backtestResult() != null).count();
-        long certified = rows.stream().filter(r -> "CERTIFIED".equals(r.certificationStatus())).count();
-        long paperReady = rows.stream().filter(IntradayStrategyEligibility::paperReady).count();
-        long liveReady = rows.stream().filter(IntradayStrategyEligibility::liveReady).count();
+        long certified = rows.stream().filter(r -> "CERTIFIED".equals(r.effectiveCertificationStatus(now))).count();
+        long paperReady = rows.stream().filter(r -> r.executableForPaper(now)).count();
+        long liveReady = rows.stream().filter(r -> r.executableForLive(now)).count();
         return new EligibilitySummary(rows.size(), (int) implemented, (int) dataFeasible,
             (int) dataBlocked, (int) evaluated, (int) backtested, (int) certified, (int) paperReady,
             (int) liveReady);
