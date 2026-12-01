@@ -192,8 +192,11 @@ void roomLifecycleTests({bool native = false}) {
     expect(store.drafts.single.name, 'Old Swing');
 
     persistence.conflict = false;
-    await tester.enterText(find.byKey(const ValueKey('room-rename-input')),
-      'Unique Swing');
+    final renameInput = find.byKey(const ValueKey('room-rename-input'));
+    // The failed save explicitly dismissed the native keyboard. Refocus the
+    // field as a real user must before entering the retry value.
+    await tester.tap(renameInput);
+    await tester.enterText(renameInput, 'Unique Swing');
     await tester.pumpAndSettle();
     await _submitName(tester);
     expect(store.drafts.single.name, 'Unique Swing');
