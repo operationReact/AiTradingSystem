@@ -189,8 +189,18 @@ class TradingDeliveryProgressIT extends AbstractPostgresIT {
             .extracting(TradingDeliveryProgressService.Observation::count).containsExactly(before+1);
         assertThat(metrics).filteredOn(o->o.ticketId().equals("P02-06")&&o.metric().equals("REGISTRY_REPORTED_POLICY_PENDING"))
             .extracting(TradingDeliveryProgressService.Observation::count).containsExactly(reportedPolicyPending+1);
+        assertThat(metrics).filteredOn(o->o.ticketId().equals("P02-06")
+                && o.metric().equals("INDEPENDENT_CERTIFICATION_EVIDENCE_ADAPTER"))
+            .singleElement().satisfies(o->{
+                assertThat(o.count()).isZero();
+                assertThat(o.state()).isEqualTo("NO_EVIDENCE");
+            });
+        assertThat(metrics).filteredOn(o->o.ticketId().equals("P02-06")
+                && o.metric().equals("CERTIFICATION_JOBS_OBSERVED"))
+            .singleElement().extracting(TradingDeliveryProgressService.Observation::count)
+            .isEqualTo(0L);
         assertThat(metrics).filteredOn(o->o.metric().equals("INDEPENDENT_CERTIFICATION"))
-            .hasSize(4).allMatch(o->o.count()==null && "NOT_CONNECTED".equals(o.state()));
+            .hasSize(3).allMatch(o->o.count()==null && "NOT_CONNECTED".equals(o.state()));
         assertThat(ticket("P02-06").status()).isEqualTo("BACKLOG");
         assertThat(service.snapshot().tradingAuthority()).isFalse();
     }
