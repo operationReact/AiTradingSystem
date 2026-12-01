@@ -169,9 +169,19 @@ public class TradingDeliveryNotionSyncWorker {
 
     static boolean matchesTicketPage(JsonNode page,String pageId,String ticketId) {
         if(page==null || !"page".equals(page.path("object").asText())
-                || !pageId.equals(page.path("id").asText().replace("-",""))
-                || !page.path("archived").isBoolean() || page.path("archived").asBoolean()
-                || page.path("in_trash").asBoolean(false)) return false;
+                || !pageId.equals(page.path("id").asText().replace("-",""))) return false;
+        JsonNode archived=page.path("archived");
+        JsonNode inTrash=page.path("in_trash");
+        // Notion's current API omits the deprecated archived field and returns
+        // in_trash=false. Older responses may still provide archived instead.
+        boolean active;
+        if(archived.isBoolean()) {
+            active=!archived.asBoolean() && (!inTrash.isBoolean() || !inTrash.asBoolean());
+        } else {
+            active=(archived.isMissingNode() || archived.isNull())
+                && inTrash.isBoolean() && !inTrash.asBoolean();
+        }
+        if(!active) return false;
         JsonNode property=page.path("properties").path("Ticket");
         JsonNode parts=property.path("rich_text");
         if(!"rich_text".equals(property.path("type").asText()) || !parts.isArray() || parts.isEmpty())
