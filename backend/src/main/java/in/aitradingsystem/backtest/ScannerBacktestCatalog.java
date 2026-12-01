@@ -1,6 +1,8 @@
 package in.aitradingsystem.backtest;
 
+import in.aitradingsystem.marketdata.HistoricalCandleInterval;
 import in.aitradingsystem.scanner.ScannerStrategy;
+import java.util.Set;
 import in.aitradingsystem.scanner.StrategyRegistry;
 import java.util.Optional;
 import org.springframework.stereotype.Component;
@@ -15,7 +17,10 @@ import org.springframework.stereotype.Component;
 @Component
 public final class ScannerBacktestCatalog {
     /** A resolved strategy plus its warm-up requirement, taken from the scanner itself. */
-    public record Selection(String code, String version, BacktestStrategy strategy, int minimumCandles) {}
+    public record Selection(String code, String version, BacktestStrategy strategy, int minimumCandles,
+            Set<HistoricalCandleInterval> supportedIntervals) {
+        public Selection { supportedIntervals = Set.copyOf(supportedIntervals); }
+    }
 
     private final StrategyRegistry registry;
 
@@ -26,6 +31,6 @@ public final class ScannerBacktestCatalog {
     public Optional<Selection> require(String code) {
         Optional<ScannerStrategy> scanner = registry.require(code);
         return scanner.map(s -> new Selection(s.descriptor().code(), s.descriptor().version(),
-                new ScannerBacktestAdapter(s), s.minimumCandles()));
+                new ScannerBacktestAdapter(s), s.minimumCandles(), s.descriptor().supportedIntervals()));
     }
 }

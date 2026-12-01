@@ -150,6 +150,10 @@ public class PaperBacktestService {
         ScannerBacktestCatalog.Selection selection = scanners.require(code).orElseThrow(() ->
             new BacktestException("UNSUPPORTED_STRATEGY",
                 "Strategy code is not registered for historical evaluation: " + code));
+        if (!selection.supportedIntervals().contains(request.interval())) {
+            throw new BacktestException("UNSUPPORTED_STRATEGY_INTERVAL",
+                "Strategy " + code + " does not support " + request.interval().name());
+        }
 
         Instrument instrument = instruments.requireActiveInstrument(request.instrumentId());
         LocalDate from = request.fromDate();
