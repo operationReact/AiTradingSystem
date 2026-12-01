@@ -72,20 +72,23 @@ class IntradayStrategyEligibilityIT extends AbstractPostgresIT {
         assertThat(auditCount("strategy.STR-001")).isEqualTo(auditBefore);
     }
 
-    @Test void completedEvaluationPlusOperatorCertificationGrantsPaperButNeverLive() {
+    @Test void copiedPassFlagsAndFabricatedRunIdsCannotCertify() {
         repository.recordEvaluationOutcome("strategy.STR-001", "COMPLETED", "POLICY_PENDING", "PASS",
-            "PASS", TEST_POLICY, "", List.of("backtest:run-1"));
+            "PASS", TEST_POLICY, "", List.of(
+                "backtest:11111111-1111-1111-1111-111111111111",
+                "walkforward:22222222-2222-2222-2222-222222222222"));
         int auditBefore = auditCount("strategy.STR-001");
-        service.recordCertificationDecision("strategy.STR-001", "CERTIFIED", TEST_POLICY, true, false,
-            "operator@test", Instant.now().plusSeconds(86400L * 30), "Reviewed evidence run-1");
+        assertThatThrownBy(() -> service.recordCertificationDecision("strategy.STR-001", "CERTIFIED",
+            TEST_POLICY, true, false, "operator@test", Instant.now().plusSeconds(86400L * 30),
+            "Review attempted without persisted source runs"))
+            .isInstanceOf(IntradayStrategyEligibilityService.CertificationDecisionRefusedException.class)
+            .satisfies(ex -> assertThat(((IntradayStrategyEligibilityService.CertificationDecisionRefusedException) ex)
+                .reasons()).contains("PERSISTED_EVIDENCE_MISMATCH"));
         var row = repository.find("strategy.STR-001").orElseThrow();
-        assertThat(row.certificationStatus()).isEqualTo("CERTIFIED");
-        assertThat(row.paperReady()).isTrue();
-        assertThat(row.liveReady()).isFalse();
-        assertThat(row.certifiedBy()).isEqualTo("operator@test");
-        assertThat(service.executableForPaper("strategy.STR-001")).isTrue();
-        assertThat(service.executableForLive("strategy.STR-001")).isFalse();
-        assertThat(auditCount("strategy.STR-001")).isEqualTo(auditBefore + 1);
+        assertThat(row.certificationStatus()).isEqualTo("POLICY_PENDING");
+        assertThat(row.paperReady()).isFalse();
+        assertThat(service.executableForPaper("strategy.STR-001")).isFalse();
+        assertThat(auditCount("strategy.STR-001")).isEqualTo(auditBefore);
     }
 
     @Test void liveRequestedInCertificationIsRefusedAndNothingIsWritten() {
@@ -113,11 +116,15 @@ class IntradayStrategyEligibilityIT extends AbstractPostgresIT {
                 """)).isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
     }
 
-    @Test void auditRowsAreAppendOnly() {
+    @Test void unpersistedEvidenceIsNeverWrittenToTheDecisionAudit() {
         repository.recordEvaluationOutcome("strategy.STR-001", "COMPLETED", "POLICY_PENDING", "PASS",
             "PASS", TEST_POLICY, "", List.of("backtest:run-1"));
-        service.recordCertificationDecision("strategy.STR-001", "CERTIFIED", TEST_POLICY, true, false,
-            "operator@test", Instant.now().plusSeconds(86400L * 30), "audit me");
+        int auditBefore = auditCount("strategy.STR-001");
+        assertThatThrownBy(() -> service.recordCertificationDecision("strategy.STR-001", "CERTIFIED",
+            TEST_POLICY, true, false, "operator@test", Instant.now().plusSeconds(86400L * 30),
+            "audit must stay empty without source evidence"))
+            .isInstanceOf(IntradayStrategyEligibilityService.CertificationDecisionRefusedException.class);
+        assertThat(auditCount("strategy.STR-001")).isEqualTo(auditBefore);
         assertThatThrownBy(() -> jdbc.update(
                 "UPDATE intraday_certification_decision_audit SET rationale='tampered' WHERE strategy_id='strategy.STR-001'"))
             .isInstanceOf(org.springframework.dao.DataAccessException.class);
