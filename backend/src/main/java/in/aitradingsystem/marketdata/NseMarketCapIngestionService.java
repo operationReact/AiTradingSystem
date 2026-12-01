@@ -137,7 +137,7 @@ public class NseMarketCapIngestionService {
             String symbol=f.get(1),series=f.get(2);
             if (series.isEmpty() && f.get(4).isEmpty()) {
                 // Exchange aggregate rows are preserved in the raw report, not security rows.
-                if (++summaries>3) throw invalid("Too many summary rows");
+                if (!Set.of("Listed","Permitted","Total").contains(symbol) || !LocalDate.parse(f.get(0),DATE).equals(date) || ++summaries>3) throw invalid("Unexpected summary row");
                 continue;
             }
             if (!LocalDate.parse(f.get(0),DATE).equals(date) || !symbol.matches("[A-Z0-9&._-]{1,50}")
@@ -145,7 +145,7 @@ public class NseMarketCapIngestionService {
                 || !Set.of("Listed","Permitted").contains(f.get(4))) throw invalid("Invalid MCAP security identity");
             String key=symbol+"-"+series;
             if (!identities.add(key)) throw invalid("Duplicate MCAP security identity");
-            LocalDate last=f.get(5).isEmpty()?null:LocalDate.parse(f.get(5),DATE);
+            LocalDate last=f.get(5).isEmpty() || "Not Traded".equalsIgnoreCase(f.get(5)) ? null : LocalDate.parse(f.get(5),DATE);
             if (last!=null && last.isAfter(date)) throw invalid("Future last trade date");
             BigDecimal cap=new BigDecimal(f.get(9));
             if (cap.signum()<0) throw invalid("Negative market cap");
