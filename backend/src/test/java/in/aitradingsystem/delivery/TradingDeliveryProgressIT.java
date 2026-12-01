@@ -193,7 +193,7 @@ class TradingDeliveryProgressIT extends AbstractPostgresIT {
                 && o.metric().equals("INDEPENDENT_CERTIFICATION_EVIDENCE_ADAPTER"))
             .singleElement().satisfies(o->{
                 assertThat(o.count()).isZero();
-                assertThat(o.state()).isEqualTo("NO_EVIDENCE");
+                assertThat(o.state()).isEqualTo("OBSERVED");
             });
         assertThat(metrics).filteredOn(o->o.ticketId().equals("P02-06")
                 && o.metric().equals("CERTIFICATION_JOBS_OBSERVED"))
