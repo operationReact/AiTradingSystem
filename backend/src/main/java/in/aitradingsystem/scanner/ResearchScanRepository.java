@@ -22,18 +22,22 @@ public class ResearchScanRepository {
     private int mindMaxStocks = 1000;
     @org.springframework.beans.factory.annotation.Value("${MIND_MAX_NANO_STOCKS:250}")
     private int mindMaxNano = 250;
+    @org.springframework.beans.factory.annotation.Value("${MIND_MAX_OTHER_STOCKS:0}")
+    private int mindMaxOther;
+    @org.springframework.beans.factory.annotation.Value("${MIND_DEEP_SHORTLIST_LIMIT:100}")
+    private int mindDeepLimit = 100;
 
     public int mindStockLimit() {
-        if (mindMaxStocks < 1 || mindMaxStocks > 1000 || mindMaxNano < 0 || mindMaxNano > 250)
-            throw new IllegalStateException("Mind stock limits must be 1..1000 total and 0..250 nano");
+        MindRosterPolicy.validateLimits(mindMaxStocks,mindMaxNano,mindMaxOther,mindDeepLimit);
         return mindMaxStocks;
     }
     public int mindNanoLimit() { mindStockLimit(); return mindMaxNano; }
+    public int mindOtherLimit() { mindStockLimit(); return mindMaxOther; }
+    public int mindDeepLimit() { mindStockLimit(); return mindDeepLimit; }
     public boolean mindUniverseEnforced() { return mindUniverseEnforced; }
 
-    /** Deterministic shared NSE research roster; no order eligibility is implied. */
-    public List<Instrument> mindUniverse(int requestedLimit) {
-        if (requestedLimit < 1) throw new IllegalArgumentException("Positive limit required");
+    /** One deduplicated roster, sized by category before ordering by verified liquidity. */
+    public List<MindRosterPolicy.Stock> mindRoster() {
         return jdbc.query("""
             WITH membership AS (
                 SELECT trading_symbol, min(CASE universe_code
@@ -43,25 +47,81 @@ public class ResearchScanRepository {
                 FROM market_research_universe_member
                 WHERE universe_code IN ('NIFTY100','MIDCAP150','SMALLCAP250','MICROCAP250','NANOCAP')
                 GROUP BY trading_symbol
-            ), ranked AS (
-                SELECT i.*, m.segment_rank, row_number() OVER (
-                    PARTITION BY m.segment_rank ORDER BY cap.market_cap_inr DESC NULLS LAST,
-                    i.trading_symbol, i.instrument_id) AS segment_position
+            ), eligible AS (
+                SELECT i.*, coalesce(m.segment_rank,6) AS segment_rank, cap.market_cap_inr,
+                    CASE WHEN q.payload->>'source' IN ('ANGEL_ONE_SMARTAPI_FULL_APP','STORED_LAST_DETAIL')
+                        AND q.payload->>'exchange'='NSE'
+                        AND q.payload->>'tradingSymbol'=i.trading_symbol
+                        AND q.payload->>'instrumentId'=i.instrument_id::text
+                        AND (q.payload->>'exchangeAt')::timestamptz BETWEEN now()-interval '4 days' AND now()
+                        AND q.payload->>'ltp' ~ '^[0-9]+([.][0-9]+)?$'
+                        AND q.payload->>'volume' ~ '^[0-9]+$'
+                    THEN (q.payload->>'ltp')::numeric * (q.payload->>'volume')::numeric END AS turnover
                 FROM instrument_master i
                 JOIN instrument_catalogue_state s ON s.singleton_id=1 AND s.active_version=i.catalogue_version
-                JOIN membership m ON m.trading_symbol=i.trading_symbol
+                LEFT JOIN membership m ON m.trading_symbol=i.trading_symbol
                 LEFT JOIN market_cap_latest cap ON cap.trading_symbol=i.trading_symbol
+                LEFT JOIN market_detail_snapshot q ON q.instrument_id=i.instrument_id
                 WHERE i.active AND i.exchange='NSE' AND i.exchange_segment='NSE_CM'
                   AND i.trading_symbol LIKE '%-EQ'
                   AND upper(i.trading_symbol) NOT LIKE '%NSETEST%'
+                  AND upper(i.trading_symbol) NOT LIKE 'DUMMY%'
                   AND (coalesce(i.instrument_type,'')='' OR upper(i.instrument_type)='EQ')
+                  AND (m.segment_rank IS NOT NULL OR (
+                      cap.series='EQ' AND upper(cap.category)='LISTED'
+                      AND cap.market_cap_inr>=5000000000
+                      AND cap.report_date >= (now() AT TIME ZONE 'Asia/Kolkata')::date - 7
+                      AND cap.last_trade_date >= cap.report_date - 7
+                      AND upper(cap.security_name) !~ '(ETF|MUTUAL FUND|REIT|INVIT|EXCHANGE TRADED FUND|INDEX FUND)'
+                      AND (SELECT count(DISTINCT universe_code) FROM market_universe_member
+                          WHERE universe_code IN ('NIFTY100','MIDCAP150','SMALLCAP250','MICROCAP250'))=4
+                      AND NOT EXISTS (SELECT 1 FROM market_universe_member x
+                          WHERE x.trading_symbol=i.trading_symbol AND x.universe_code IN
+                          ('NIFTY50','NIFTY100','NIFTY500','MIDCAP150','SMALLCAP250','MICROCAP250'))
+                  ))
+            ), unique_listings AS (
+                SELECT *,count(*) OVER(PARTITION BY trading_symbol) AS identity_count FROM eligible
+            ), ranked AS (
+                SELECT *, row_number() OVER(PARTITION BY segment_rank ORDER BY
+                    turnover DESC NULLS LAST,market_cap_inr DESC NULLS LAST,trading_symbol,instrument_id) AS segment_position
+                FROM unique_listings WHERE identity_count=1
+            ), roster AS (
+                SELECT * FROM ranked
+                WHERE segment_position <= CASE segment_rank
+                    WHEN 1 THEN 100 WHEN 2 THEN 150 WHEN 3 THEN 250 WHEN 4 THEN 250 WHEN 5 THEN ? ELSE ? END
+                ORDER BY segment_rank,segment_position LIMIT ?
             )
-            SELECT * FROM ranked
-            WHERE segment_position <= CASE segment_rank
-                WHEN 1 THEN 100 WHEN 2 THEN 150 WHEN 3 THEN 250 WHEN 4 THEN 250 ELSE ? END
-            ORDER BY segment_rank, segment_position
-            LIMIT ?
-            """, instrumentMapper, mindNanoLimit(), Math.min(requestedLimit,mindStockLimit()));
+            SELECT * FROM roster ORDER BY turnover DESC NULLS LAST,segment_rank,trading_symbol,instrument_id
+            """, (rs,row)->new MindRosterPolicy.Stock(instrumentMapper.mapRow(rs,row),
+                rs.getInt("segment_rank"),rs.getBigDecimal("turnover")),
+                mindNanoLimit(),mindOtherLimit(),mindStockLimit());
+    }
+
+    public List<Instrument> mindUniverse(int requestedLimit) {
+        if (requestedLimit < 1) throw new IllegalArgumentException("Positive limit required");
+        return mindRoster().stream().limit(Math.min(requestedLimit,mindStockLimit()))
+            .map(MindRosterPolicy.Stock::instrument).toList();
+    }
+
+    public record MindShortlistEntry(long instrumentId,String tradingSymbol,String strategy,
+        double score,Instant dataCutoffAt) {}
+
+    /** A bounded, distinct-stock research shortlist, not an AI inference or trade recommendation. */
+    public List<MindShortlistEntry> mindShortlist(UUID runId) {
+        var run=requireRun(runId);
+        if (!"SUCCEEDED".equals(run.status())) return List.of();
+        var active=mindRoster().stream().map(x->x.instrument().id()).collect(java.util.stream.Collectors.toSet());
+        return jdbc.query("""
+            SELECT * FROM (
+                SELECT DISTINCT ON (instrument_id) instrument_id,trading_symbol,strategy,score,data_cutoff_at
+                FROM research_scan_candidate WHERE scan_run_id=?
+                    AND exchange='NSE' AND data_cutoff_at IS NOT NULL
+                    AND data_cutoff_at BETWEEN now()-interval '1 day' AND now()
+                ORDER BY instrument_id,score DESC,strategy,signal_candle_time DESC,id
+            ) c ORDER BY score DESC,trading_symbol,instrument_id
+            """,(rs,row)->new MindShortlistEntry(rs.getLong("instrument_id"),rs.getString("trading_symbol"),
+                rs.getString("strategy"),rs.getDouble("score"),instant(rs.getObject("data_cutoff_at",OffsetDateTime.class))),runId)
+            .stream().filter(x->active.contains(x.instrumentId())).limit(mindDeepLimit()).toList();
     }
 
     private final RowMapper<Instrument> instrumentMapper = (rs, row) -> new Instrument(
