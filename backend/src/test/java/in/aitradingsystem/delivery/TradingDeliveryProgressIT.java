@@ -224,6 +224,21 @@ class TradingDeliveryProgressIT extends AbstractPostgresIT {
             .extracting(TradingDeliveryProgressService.Observation::count).containsExactly(before+1);
         assertThat(metrics).filteredOn(o->o.ticketId().equals("P02-06")&&o.metric().equals("REGISTRY_REPORTED_POLICY_PENDING"))
             .extracting(TradingDeliveryProgressService.Observation::count).containsExactly(reportedPolicyPending+1);
+        var currentRows=certificationEvidence.findIntradayScope();
+        for (String metric : java.util.List.of("EFFECTIVE_CERTIFIED","EFFECTIVE_EXPIRED",
+                "EFFECTIVE_PAPER_READY","EFFECTIVE_LIVE_READY")) {
+            assertThat(metrics).filteredOn(o->o.metric().equals(metric)).singleElement().satisfies(o->{
+                assertThat(o.state()).isEqualTo("OBSERVED");
+                long expected=currentRows.stream().filter(row->switch(metric) {
+                    case "EFFECTIVE_CERTIFIED" -> "CERTIFIED".equals(row.effectiveCertificationStatus(o.observedAt()));
+                    case "EFFECTIVE_EXPIRED" -> "EXPIRED".equals(row.effectiveCertificationStatus(o.observedAt()));
+                    case "EFFECTIVE_PAPER_READY" -> row.executableForPaper(o.observedAt());
+                    case "EFFECTIVE_LIVE_READY" -> row.executableForLive(o.observedAt());
+                    default -> throw new IllegalArgumentException(metric);
+                }).count();
+                assertThat(o.count()).isEqualTo(expected);
+            });
+        }
         assertThat(metrics).filteredOn(o->o.ticketId().equals("P02-06")
                 && o.metric().equals("INDEPENDENT_CERTIFICATION_EVIDENCE_ADAPTER"))
             .singleElement().satisfies(o->{

@@ -209,6 +209,21 @@ public class TradingDeliveryObservationService {
         // acceptance decision. A registry PASS is counted only when both run references,
         // job policy, strategy/dataset identity and every persisted walk-forward fold match.
         var certificationRows=certificationEvidence.findIntradayScope();
+        // Keep reported decisions distinct from effective eligibility at the observation clock.
+        if (!certificationRows.isEmpty()) {
+            add(metrics,"P02-06","EFFECTIVE_CERTIFIED","INTRADAY_ELIGIBILITY_REGISTRY",now,
+                certificationRows.stream().filter(row -> "CERTIFIED".equals(row.effectiveCertificationStatus(now))).count());
+            add(metrics,"P11-01","EFFECTIVE_EXPIRED","INTRADAY_ELIGIBILITY_REGISTRY",now,
+                certificationRows.stream().filter(row -> "EXPIRED".equals(row.effectiveCertificationStatus(now))).count());
+            add(metrics,"P02-06","EFFECTIVE_PAPER_READY","INTRADAY_ELIGIBILITY_REGISTRY",now,
+                certificationRows.stream().filter(row -> row.executableForPaper(now)).count());
+            add(metrics,"P02-06","EFFECTIVE_LIVE_READY","INTRADAY_ELIGIBILITY_REGISTRY",now,
+                certificationRows.stream().filter(row -> row.executableForLive(now)).count());
+        } else {
+            for(String metric:List.of("EFFECTIVE_CERTIFIED","EFFECTIVE_PAPER_READY","EFFECTIVE_LIVE_READY"))
+                metrics.add(new Metric("P02-06",metric,"INTRADAY_ELIGIBILITY_REGISTRY","UNAVAILABLE",null,now));
+            metrics.add(new Metric("P11-01","EFFECTIVE_EXPIRED","INTRADAY_ELIGIBILITY_REGISTRY","UNAVAILABLE",null,now));
+        }
         long evidenceCandidates=certificationRows.stream().filter(row ->
             "COMPLETED".equals(row.evaluationStatus()) && "PASS".equals(row.backtestResult())
                 && "PASS".equals(row.oosResult())).count();
