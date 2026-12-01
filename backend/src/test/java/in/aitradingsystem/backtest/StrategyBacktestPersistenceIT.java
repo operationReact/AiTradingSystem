@@ -158,6 +158,17 @@ class StrategyBacktestPersistenceIT extends AbstractPostgresIT {
     }
 
     @Test
+    void unsupportedScannerIntervalIsRejectedBeforeReadingCandles() throws Exception {
+        mvc.perform(post("/api/backtests")
+                .header(KEY_HEADER, API_KEY)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(request("OPENING_RANGE_BREAKOUT_V1").replace("FIVE_MINUTE", "ONE_HOUR")))
+            .andExpect(status().isUnprocessableEntity())
+            .andExpect(jsonPath("$.code").value("UNSUPPORTED_STRATEGY_INTERVAL"));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM paper_backtest_run", Integer.class)).isZero();
+    }
+
+    @Test
     void newsImpactIsNotForcedIntoThePriceOnlyPath() throws Exception {
         seedBreakoutSession();
         mvc.perform(post("/api/backtests")
