@@ -88,7 +88,7 @@ public final class CustomerMarketUniverseController {
         CompanyIdentity listing = listings.get(0);
         List<IndustryProof> proofs = "NSE".equals(listing.exchange()) ? jdbc.query("""
             SELECT universe_code, sector, source, as_of
-              FROM market_universe_member
+              FROM market_research_universe_member
              WHERE trading_symbol = ?
                AND source IS NOT NULL AND TRIM(source) <> ''
                AND as_of IS NOT NULL
@@ -122,7 +122,8 @@ public final class CustomerMarketUniverseController {
         String size = codes.contains("NIFTY100") || codes.contains("NIFTY50") ? "LARGE"
             : codes.contains("MIDCAP150") ? "MID"
             : codes.contains("SMALLCAP250") ? "SMALL"
-            : codes.contains("MICROCAP250") ? "MICRO" : null;
+            : codes.contains("MICROCAP250") ? "MICRO"
+            : codes.contains("NANOCAP") ? "NANO" : null;
         return new CompanyProfile("customer.market.company-profile.v1", listing.instrumentId(),
             listing.tradingSymbol(), listing.companyName(), listing.exchange(),
             listing.instrumentType(), industry, size,
@@ -249,7 +250,7 @@ public final class CustomerMarketUniverseController {
             SELECT m.universe_code, COUNT(*) AS official_members,
                    COUNT(DISTINCT i.trading_symbol) AS matched,
                    MAX(m.as_of) AS as_of, MIN(m.source) AS member_source
-              FROM market_universe_member m
+              FROM market_research_universe_member m
               LEFT JOIN instrument_master i
                 ON i.exchange = 'NSE' AND i.exchange_segment = 'NSE_CM'
                AND i.active = TRUE AND i.trading_symbol = m.trading_symbol
@@ -280,7 +281,9 @@ public final class CustomerMarketUniverseController {
                 "Nifty 100 / Midcap 150 / Smallcap 250 official lists define large, mid and small cap"),
             new ClassificationState("MICRO_NANO_CAP",
                 loaded.contains("MICROCAP250") ? "AVAILABLE" : "DEFINITION_REQUIRED",
-                "Nifty Microcap 250 (ranks 501-750) defines micro cap; nano cap is not official"));
+                "Nifty Microcap 250 defines micro cap; nano cap is a custom classification"),
+            new ClassificationState("NANO_CAP", loaded.contains("NANOCAP") ? "AVAILABLE" : "NOT_FULLY_INGESTED",
+                "MintTick custom: verified full market cap below INR 500 crore outside the official index segments"));
 
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
             .body(new Facets("customer.market.universe.v1", Instant.now(),

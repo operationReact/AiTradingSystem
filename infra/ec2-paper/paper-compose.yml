@@ -155,6 +155,10 @@ services:
       OFFICIAL_SOURCE_SCHEDULER_ENABLED: "false"
       # Reference lists only; does not enable history ingestion or order execution.
       OFFICIAL_CONSTITUENT_REFRESH_ENABLED: ${OFFICIAL_CONSTITUENT_REFRESH_ENABLED:-true}
+      OFFICIAL_MARKET_CAP_REFRESH_ENABLED: ${OFFICIAL_MARKET_CAP_REFRESH_ENABLED:-false}
+      MIND_UNIVERSE_ENFORCED: ${MIND_UNIVERSE_ENFORCED:-false}
+      MIND_MAX_STOCKS: ${MIND_MAX_STOCKS:-1000}
+      MIND_MAX_NANO_STOCKS: ${MIND_MAX_NANO_STOCKS:-250}
       # News and AI paths remain off unless protected host-local runtime.env
       # explicitly opts in. Source policy separately gates ingest, retention,
       # display and Gemini transfer. Provider credentials stay backend-only.

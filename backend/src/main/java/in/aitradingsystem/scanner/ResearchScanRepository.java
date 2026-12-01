@@ -16,6 +16,54 @@ import org.springframework.stereotype.Repository;
 public class ResearchScanRepository {
     private final JdbcTemplate jdbc;
 
+    @org.springframework.beans.factory.annotation.Value("${app.mind.universe.enforced:false}")
+    private boolean mindUniverseEnforced;
+    @org.springframework.beans.factory.annotation.Value("${app.mind.universe.max-stocks:1000}")
+    private int mindMaxStocks = 1000;
+    @org.springframework.beans.factory.annotation.Value("${app.mind.universe.max-nano-stocks:250}")
+    private int mindMaxNano = 250;
+
+    public int mindStockLimit() {
+        if (mindMaxStocks < 1 || mindMaxStocks > 1000 || mindMaxNano < 0 || mindMaxNano > 250)
+            throw new IllegalStateException("Mind stock limits must be 1..1000 total and 0..250 nano");
+        return mindMaxStocks;
+    }
+    public int mindNanoLimit() { mindStockLimit(); return mindMaxNano; }
+    public boolean mindUniverseEnforced() { return mindUniverseEnforced; }
+
+    /** Deterministic shared NSE research roster; no order eligibility is implied. */
+    public List<Instrument> mindUniverse(int requestedLimit) {
+        if (requestedLimit < 1) throw new IllegalArgumentException("Positive limit required");
+        return jdbc.query("""
+            WITH membership AS (
+                SELECT trading_symbol, min(CASE universe_code
+                    WHEN 'NIFTY100' THEN 1 WHEN 'MIDCAP150' THEN 2
+                    WHEN 'SMALLCAP250' THEN 3 WHEN 'MICROCAP250' THEN 4
+                    WHEN 'NANOCAP' THEN 5 END) AS segment_rank
+                FROM market_research_universe_member
+                WHERE universe_code IN ('NIFTY100','MIDCAP150','SMALLCAP250','MICROCAP250','NANOCAP')
+                GROUP BY trading_symbol
+            ), ranked AS (
+                SELECT i.*, m.segment_rank, row_number() OVER (
+                    PARTITION BY m.segment_rank ORDER BY cap.market_cap_inr DESC NULLS LAST,
+                    i.trading_symbol, i.instrument_id) AS segment_position
+                FROM instrument_master i
+                JOIN instrument_catalogue_state s ON s.singleton_id=1 AND s.active_version=i.catalogue_version
+                JOIN membership m ON m.trading_symbol=i.trading_symbol
+                LEFT JOIN market_cap_latest cap ON cap.trading_symbol=i.trading_symbol
+                WHERE i.active AND i.exchange='NSE' AND i.exchange_segment='NSE_CM'
+                  AND i.trading_symbol LIKE '%-EQ'
+                  AND upper(i.trading_symbol) NOT LIKE '%NSETEST%'
+                  AND (coalesce(i.instrument_type,'')='' OR upper(i.instrument_type)='EQ')
+            )
+            SELECT * FROM ranked
+            WHERE segment_position <= CASE segment_rank
+                WHEN 1 THEN 100 WHEN 2 THEN 150 WHEN 3 THEN 250 WHEN 4 THEN 250 ELSE ? END
+            ORDER BY segment_rank, segment_position
+            LIMIT ?
+            """, instrumentMapper, mindNanoLimit(), Math.min(requestedLimit,mindStockLimit()));
+    }
+
     private final RowMapper<Instrument> instrumentMapper = (rs, row) -> new Instrument(
             rs.getLong("instrument_id"), rs.getString("exchange_segment"), rs.getString("exchange"),
             rs.getString("symbol_token"), rs.getString("trading_symbol"), rs.getString("instrument_name"),
@@ -100,6 +148,7 @@ public class ResearchScanRepository {
 
     /** Bounded active cash-equity universe only; excludes derivatives and inactive catalogue rows. */
     public List<Instrument> activeCashEquityUniverse(int limit) {
+        if (mindUniverseEnforced) return mindUniverse(limit);
         return jdbc.query("""
                 SELECT i.instrument_id, i.exchange_segment, i.exchange, i.symbol_token, i.trading_symbol,
                        i.instrument_name, i.instrument_type, i.expiry, i.strike, i.lot_size, i.tick_size,

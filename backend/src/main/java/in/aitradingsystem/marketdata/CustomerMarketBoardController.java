@@ -44,7 +44,7 @@ public class CustomerMarketBoardController {
 
     @GetMapping
     public ResponseEntity<MarketBoardService.Board> board(Authentication authentication,
-            @RequestParam(defaultValue = "ALL") @Pattern(regexp = "ALL|NIFTY50|LARGE|MID|SMALL|MICRO") String segment,
+            @RequestParam(defaultValue = "ALL") @Pattern(regexp = "ALL|NIFTY50|LARGE|MID|SMALL|MICRO|NANO") String segment,
             @RequestParam(defaultValue = "GAINERS")
                 @Pattern(regexp = "CHANGE|GAINERS|LOSERS|ACTIVE|VOLUME|HIGH52|LOW52|GAP_UP|GAP_DOWN") String sort,
             @RequestParam(required = false) @Size(max = 80) @Pattern(regexp = "[A-Za-z0-9 &,.()/-]*") String sector,
