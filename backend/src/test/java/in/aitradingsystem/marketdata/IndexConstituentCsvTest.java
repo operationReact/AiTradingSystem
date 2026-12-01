@@ -64,6 +64,47 @@ class IndexConstituentCsvTest {
     }
 
     @Test
+    void retainsGenuineMembersAndExcludesOfficialCorporateActionPlaceholder() {
+        var universe = new IndexConstituentCsv.Universe("MICROCAP250", 3, 1);
+        var members = IndexConstituentCsv.parse(csv("""
+                A Ltd.,X,AAA,EQ,INE000A01010
+                B Ltd.,X,BBB,BE,INE000A01011
+                C Ltd.,X,CCC,EQ,INE000A01012
+                Dummy Inox Green Ltd.,Construction,DUMMYINXGN,EQ,DUM510W01014
+                """), universe);
+        assertThat(members).extracting(IndexConstituentCsv.Member::tradingSymbol)
+            .containsExactly("AAA-EQ", "BBB-BE", "CCC-EQ");
+    }
+
+    @Test
+    void rejectsMalformedNonPlaceholderIsinAndMismatchedDummyMarkers() {
+        var universe = new IndexConstituentCsv.Universe("TEST", 1, 1);
+        assertThatThrownBy(() -> IndexConstituentCsv.parse(csv("""
+                A Ltd.,X,AAA,EQ,DUM510W01014
+                """), universe)).hasMessageContaining("Invalid ISIN");
+        assertThatThrownBy(() -> IndexConstituentCsv.parse(csv("""
+                A Ltd.,X,DUMMYINXGN,EQ,DUM510W01014
+                """), universe)).hasMessageContaining("Invalid ISIN");
+        assertThatThrownBy(() -> IndexConstituentCsv.parse(csv("""
+                Dummy Inox Green Ltd.,X,DUMMYINXGN,EQ,INE000A01010
+                """), universe)).hasMessageContaining("Invalid ISIN");
+    }
+
+    @Test
+    void rejectsDuplicatePlaceholdersAndTruncatedGenuineLists() {
+        var universe = new IndexConstituentCsv.Universe("TEST", 3, 1);
+        assertThatThrownBy(() -> IndexConstituentCsv.parse(csv("""
+                A Ltd.,X,AAA,EQ,INE000A01010
+                Dummy Inox Green Ltd.,X,DUMMYINXGN,EQ,DUM510W01014
+                Dummy Inox Green Ltd.,X,DUMMYINXGN,EQ,DUM510W01014
+                """), universe)).hasMessageContaining("Duplicate");
+        assertThatThrownBy(() -> IndexConstituentCsv.parse(csv("""
+                A Ltd.,X,AAA,EQ,INE000A01010
+                Dummy Inox Green Ltd.,X,DUMMYINXGN,EQ,DUM510W01014
+                """), universe)).hasMessageContaining("expected 3");
+    }
+
+    @Test
     void rejectsMissingColumns() {
         byte[] payload = "Company Name,Symbol,Series\nA,AAA,EQ\n".getBytes(StandardCharsets.UTF_8);
         assertThatThrownBy(() -> IndexConstituentCsv.parse(payload, THREE)).hasMessageContaining("industry");

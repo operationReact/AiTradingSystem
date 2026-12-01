@@ -19,6 +19,9 @@ import java.util.regex.Pattern;
 public final class IndexConstituentCsv {
     private static final Pattern SYMBOL = Pattern.compile("[A-Z0-9&._-]{1,46}");
     private static final Pattern ISIN = Pattern.compile("IN[A-Z0-9]{10}");
+    private static final Pattern DUMMY_SYMBOL = Pattern.compile("DUMMY[A-Z0-9]{1,41}");
+    private static final Pattern DUMMY_ISIN = Pattern.compile("DUM[A-Z0-9]{9}");
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(IndexConstituentCsv.class);
 
     private IndexConstituentCsv() {}
 
@@ -53,6 +56,8 @@ public final class IndexConstituentCsv {
         int isin = column(header, "isin code");
 
         Map<String, Member> members = new LinkedHashMap<>();
+        java.util.Set<String> publishedIdentities = new java.util.HashSet<>();
+        List<String> excludedPlaceholders = new ArrayList<>();
         for (int i = 1; i < lines.length; i++) {
             if (lines[i].isBlank()) continue;
             List<String> cells = splitCsv(lines[i]);
@@ -65,18 +70,40 @@ public final class IndexConstituentCsv {
             if (!SYMBOL.matcher(code).matches()) throw invalid("Invalid constituent symbol on row " + i);
             if (!java.util.Set.of("EQ", "BE", "RR").contains(rowSeries)) throw invalid("Unexpected constituent series on row " + i);
             if (company.isEmpty() || company.length() > 200) throw invalid("Invalid company name on row " + i);
-            if (!ISIN.matcher(isinCode).matches()) throw invalid("Invalid ISIN on row " + i);
-            if (sector.length() > 80) sector = sector.substring(0, 80);
-            if (sector.isEmpty()) sector = "Unclassified";
-            Member member = new Member(code + "-" + rowSeries, company, sector, isinCode);
-            if (members.putIfAbsent(member.tradingSymbol(), member) != null) {
+            String tradingSymbol = code + "-" + rowSeries;
+            if (!publishedIdentities.add(tradingSymbol)) {
                 throw invalid("Duplicate constituent " + code);
             }
+            // NSE adds temporary non-tradable dummy identities for demergers.
+            // Require all three published markers; never repair or invent an ISIN.
+            // The original payload, including this row, remains in the immutable archive.
+            if ("EQ".equals(rowSeries) && DUMMY_SYMBOL.matcher(code).matches()
+                    && DUMMY_ISIN.matcher(isinCode).matches()
+                    && company.toUpperCase(Locale.ROOT).startsWith("DUMMY ")) {
+                excludedPlaceholders.add(code);
+                continue;
+            }
+            if (!ISIN.matcher(isinCode).matches() || code.startsWith("DUMMY")) {
+                throw invalid("Invalid ISIN or placeholder identity on row " + i);
+            }
+            if (sector.length() > 80) sector = sector.substring(0, 80);
+            if (sector.isEmpty()) sector = "Unclassified";
+            Member member = new Member(tradingSymbol, company, sector, isinCode);
+            members.put(tradingSymbol, member);
         }
         int count = members.size();
         if (Math.abs(count - universe.expectedMembers()) > universe.tolerance()) {
             throw invalid(universe.code() + " list has " + count + " members, expected "
                 + universe.expectedMembers());
+        }
+        int publishedCount = publishedIdentities.size();
+        if (Math.abs(publishedCount - universe.expectedMembers()) > universe.tolerance()) {
+            throw invalid(universe.code() + " published list has " + publishedCount + " rows, expected "
+                + universe.expectedMembers());
+        }
+        if (!excludedPlaceholders.isEmpty()) {
+            log.info("Official universe {} excluded {} non-tradable corporate-action placeholders: {}",
+                    universe.code(), excludedPlaceholders.size(), excludedPlaceholders);
         }
         return List.copyOf(members.values());
     }
