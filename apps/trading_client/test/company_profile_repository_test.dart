@@ -37,13 +37,26 @@ void main() {
     expect(result.indexMemberships, isEmpty);
   });
 
+  test('parses custom nano classification without inventing industry', () {
+    final result = CustomerCompanyProfile.fromJson(profile()
+      ..['sizeSegment'] = 'NANO'
+      ..['industry'] = null
+      ..['indexMemberships'] = [
+        {'indexCode': 'NANOCAP', 'source': 'MINTTICK_CUSTOM_NANO_NSE_MCAP',
+          'sourceAsOf': '2026-12-01'},
+      ]);
+    expect(result.sizeSegment, 'NANO');
+    expect(result.industry, isNull);
+    expect(result.indexMemberships.single.indexCode, 'NANOCAP');
+  });
+
   test('invalid identity and unsupported data contracts are rejected', () {
     expect(() => CustomerCompanyProfile.fromJson(
       profile()..['instrumentId'] = 0), throwsFormatException);
     expect(() => CustomerCompanyProfile.fromJson(
       profile()..['contractVersion'] = 'v2'), throwsFormatException);
     expect(() => CustomerCompanyProfile.fromJson(
-      profile()..['sizeSegment'] = 'NANO'), throwsFormatException);
+      profile()..['sizeSegment'] = 'UNKNOWN'), throwsFormatException);
     expect(() => CustomerCompanyProfile.fromJson(
       profile()..['indexMemberships'] = [
         {'indexCode': 'MIDCAP150', 'source': '', 'sourceAsOf': 'fake'}]),

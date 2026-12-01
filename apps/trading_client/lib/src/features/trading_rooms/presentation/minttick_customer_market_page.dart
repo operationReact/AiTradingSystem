@@ -29,8 +29,8 @@ const _overviewPoll = Duration(seconds: 30);
 const _boardPoll = Duration(seconds: 60);
 
 const _tabLabels = ['Explore', 'Movers', 'Sectors', 'Stocks', 'F&O'];
-const _segments = ['ALL', 'LARGE', 'MID', 'SMALL', 'MICRO'];
-const _segmentChips = ['All NSE', 'Large', 'Mid', 'Small', 'Micro'];
+const _segments = ['ALL', 'LARGE', 'MID', 'SMALL', 'MICRO', 'NANO'];
+const _segmentChips = ['All NSE', 'Large', 'Mid', 'Small', 'Micro', 'Nano'];
 const _moverSorts = ['GAINERS', 'LOSERS', 'ACTIVE', 'VOLUME', 'HIGH52', 'LOW52', 'GAP_UP', 'GAP_DOWN'];
 const _moverSortLabels = ['Gainers', 'Losers', 'Most active', 'Volume', '52W high', '52W low',
   'Gap up', 'Gap down'];
@@ -702,7 +702,7 @@ class _MintTickCustomerMarketPageState extends State<MintTickCustomerMarketPage>
     final scheme = theme.colorScheme;
     final all = summary.segment('ALL');
     final segmentCode = _segments[_exploreSegment];
-    final caps = [for (final code in const ['LARGE', 'MID', 'SMALL', 'MICRO'])
+    final caps = [for (final code in const ['LARGE', 'MID', 'SMALL', 'MICRO', 'NANO'])
       ?summary.segment(code)];
     final sectorScale = summary.sectors.fold<double>(0,
         (m, s) => math.max(m, s.avgChangePct.abs().toDouble()));
@@ -714,7 +714,7 @@ class _MintTickCustomerMarketPageState extends State<MintTickCustomerMarketPage>
       if (all != null) _MarketMoodCard(all: all, freshness: summary.freshness),
       MarketSectionHeader(
         title: 'Market cap',
-        subtitle: 'Official Nifty 100 · Midcap 150 · Smallcap 250 · Microcap 250 lists',
+        subtitle: 'Official Nifty segments · custom nano below ₹500 Cr',
       ),
       _SegmentGrid(segments: caps, onOpen: (code) => _showMovers(
           segment: _segments.indexOf(code), sort: 0)),
@@ -802,7 +802,7 @@ class _MintTickCustomerMarketPageState extends State<MintTickCustomerMarketPage>
       return [if (_exploreLoading) const LinearProgressIndicator(minHeight: 2)];
     }
     if (!board.available) {
-      return [const MintTickInfoText('This segment\'s official list has not been imported yet.')];
+      return [const MintTickInfoText('This segment\'s classification data has not been imported yet.')];
     }
     if (board.rows.isEmpty) return [_EmptyLine(empty)];
     return [
@@ -1179,7 +1179,7 @@ class _MintTickCustomerMarketPageState extends State<MintTickCustomerMarketPage>
               for (final s in summary.segments.where((s) => s.segment != 'ALL'))
                 Text('${s.label}: ${s.available ? '${s.quoted}/${s.members} quoted · list as of '
                     '${s.membershipAsOf == null ? 'unknown' : isoDate(s.membershipAsOf!)}'
-                    : 'official list not imported'}', style: muted),
+                    : 'classification data not imported'}', style: muted),
             ],
             const SizedBox(height: 10),
             Text('Prices are Angel One FULL quotes verified against the NSE trading calendar. '
@@ -1453,7 +1453,7 @@ class _MoverCarousel extends StatelessWidget {
       Text(title, style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w800)),
       const SizedBox(height: 6),
       if (board != null && !board!.available)
-        const _EmptyLine('This segment\'s official list has not been imported yet.')
+        const _EmptyLine('This segment\'s classification data has not been imported yet.')
       else if (rows.isEmpty)
         _EmptyLine(empty)
       else

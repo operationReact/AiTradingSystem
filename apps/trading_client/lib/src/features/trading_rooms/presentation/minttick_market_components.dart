@@ -69,11 +69,11 @@ Color directionColor(ColorScheme scheme, num value) =>
 
 const segmentLabels = {
   'ALL': 'All NSE', 'NIFTY50': 'Nifty 50', 'LARGE': 'Large cap', 'MID': 'Mid cap',
-  'SMALL': 'Small cap', 'MICRO': 'Micro cap',
+  'SMALL': 'Small cap', 'MICRO': 'Micro cap', 'NANO': 'Nano cap',
 };
 
 const segmentRanks = {
-  'LARGE': 'Top 100', 'MID': 'Rank 101–250', 'SMALL': 'Rank 251–500', 'MICRO': 'Rank 501–750',
+  'LARGE': 'Top 100', 'MID': 'Rank 101–250', 'SMALL': 'Rank 251–500', 'MICRO': 'Rank 501–750', 'NANO': 'Custom · below ₹500 Cr',
 };
 
 // ---------------------------------------------------------------------------
@@ -300,7 +300,7 @@ class SegmentTile extends StatelessWidget {
       label: ready
           ? '${segment.label}, average change ${signedPct(avg)}, ${b.advancers} advancing, '
               '${b.decliners} declining, ${segment.quoted} quoted.'
-          : '${segment.label}, ${segment.available ? 'no quotes yet' : 'official list not imported yet'}.',
+          : '${segment.label}, ${segment.available ? 'no quotes yet' : 'classification data not imported yet'}.',
       child: ExcludeSemantics(
         child: Material(
           color: ready ? color.withValues(alpha: 0.07) : scheme.surfaceContainerLow,
