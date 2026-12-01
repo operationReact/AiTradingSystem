@@ -16,11 +16,11 @@ import org.springframework.stereotype.Repository;
 public class ResearchScanRepository {
     private final JdbcTemplate jdbc;
 
-    @org.springframework.beans.factory.annotation.Value("${app.mind.universe.enforced:false}")
+    @org.springframework.beans.factory.annotation.Value("${MIND_UNIVERSE_ENFORCED:false}")
     private boolean mindUniverseEnforced;
-    @org.springframework.beans.factory.annotation.Value("${app.mind.universe.max-stocks:1000}")
+    @org.springframework.beans.factory.annotation.Value("${MIND_MAX_STOCKS:1000}")
     private int mindMaxStocks = 1000;
-    @org.springframework.beans.factory.annotation.Value("${app.mind.universe.max-nano-stocks:250}")
+    @org.springframework.beans.factory.annotation.Value("${MIND_MAX_NANO_STOCKS:250}")
     private int mindMaxNano = 250;
 
     public int mindStockLimit() {
