@@ -72,6 +72,14 @@ public class TradingDeliveryNotionSyncWorker {
     // Recheck remote identity and projection even when the canonical receipt is unchanged.
     private static final Duration RECONCILE_INTERVAL=Duration.ofHours(6);
     private record SyncState(String hash,String status,Instant lastAttempt) {}
+
+    /** Reconcile immediately when the versioned projection changes; otherwise apply bounded retry delay. */
+    static boolean shouldSkipRetry(String hash,String priorHash,String priorStatus,Instant lastAttempt,Instant now) {
+        if(!hash.equals(priorHash)) return false;
+        if("SYNCED".equals(priorStatus)) return now.isBefore(lastAttempt.plus(RECONCILE_INTERVAL));
+        long wait="BLOCKED".equals(priorStatus)?1800:300;
+        return now.isBefore(lastAttempt.plusSeconds(wait));
+    }
     void synchronize() throws Exception {
         Instant permitted=jdbc.sql("SELECT retry_after FROM trading_delivery_notion_control WHERE id=1")
             .query((rs,n)->rs.getTimestamp(1).toInstant()).single();
@@ -83,7 +91,7 @@ public class TradingDeliveryNotionSyncWorker {
             var match=PAGE.matcher(ticket.notionUrl());
             if(!match.matches()) continue;
             String hash=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
-                .digest(("identity-v4|"+match.group(1)+"|"+ticket.implementationCompleted()+"|"+ticket.status()+"|"+ticket.blocker()+"|"+ticket.definitionVersion()+"|"+ticket.receipt().sequence()).getBytes(StandardCharsets.UTF_8)));
+                .digest(("identity-v5|"+match.group(1)+"|"+ticket.implementationCompleted()+"|"+ticket.status()+"|"+ticket.blocker()+"|"+ticket.definitionVersion()+"|"+ticket.receipt().sequence()).getBytes(StandardCharsets.UTF_8)));
             var previous=jdbc.sql("""
                 SELECT projection_hash,status,last_attempt_at FROM trading_delivery_notion_sync WHERE ticket_id=:ticket
                 """).param("ticket",ticket.id()).query((rs,n)->new SyncState(
@@ -91,10 +99,7 @@ public class TradingDeliveryNotionSyncWorker {
             Instant now=clock.instant();
             if(previous.isPresent()) {
                 var prior=previous.get();
-                if(hash.equals(prior.hash()) && "SYNCED".equals(prior.status())
-                        && now.isBefore(prior.lastAttempt().plus(RECONCILE_INTERVAL))) continue;
-                long wait="BLOCKED".equals(prior.status())?1800:300;
-                if(!"SYNCED".equals(prior.status()) && now.isBefore(prior.lastAttempt().plusSeconds(wait))) continue;
+                if(shouldSkipRetry(hash,prior.hash(),prior.status(),prior.lastAttempt(),now)) continue;
             }
             URI page=URI.create("https://api.notion.com/v1/pages/"+match.group(1));
             int code;
@@ -169,9 +174,19 @@ public class TradingDeliveryNotionSyncWorker {
 
     static boolean matchesTicketPage(JsonNode page,String pageId,String ticketId) {
         if(page==null || !"page".equals(page.path("object").asText())
-                || !pageId.equals(page.path("id").asText().replace("-",""))
-                || !page.path("archived").isBoolean() || page.path("archived").asBoolean()
-                || page.path("in_trash").asBoolean(false)) return false;
+                || !pageId.equals(page.path("id").asText().replace("-",""))) return false;
+        JsonNode archived=page.path("archived");
+        JsonNode inTrash=page.path("in_trash");
+        // Notion's current API omits the deprecated archived field and returns
+        // in_trash=false. Older responses may still provide archived instead.
+        boolean active;
+        if(archived.isBoolean()) {
+            active=!archived.asBoolean() && (!inTrash.isBoolean() || !inTrash.asBoolean());
+        } else {
+            active=(archived.isMissingNode() || archived.isNull())
+                && inTrash.isBoolean() && !inTrash.asBoolean();
+        }
+        if(!active) return false;
         JsonNode property=page.path("properties").path("Ticket");
         JsonNode parts=property.path("rich_text");
         if(!"rich_text".equals(property.path("type").asText()) || !parts.isArray() || parts.isEmpty())

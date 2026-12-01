@@ -33,6 +33,20 @@ class TradingDeliveryNotionSyncWorkerTest {
         return root;
     }
 
+    @Test void changedProjectionVersionRetriesPreviouslyBlockedPageImmediately() {
+        Instant attempted=Instant.parse("2026-12-01T12:00:00Z");
+        assertThat(TradingDeliveryNotionSyncWorker.shouldSkipRetry(
+            "identity-v5","identity-v4","BLOCKED",attempted,attempted.plusSeconds(1))).isFalse();
+        assertThat(TradingDeliveryNotionSyncWorker.shouldSkipRetry(
+            "identity-v5","identity-v5","BLOCKED",attempted,attempted.plusSeconds(1))).isTrue();
+        assertThat(TradingDeliveryNotionSyncWorker.shouldSkipRetry(
+            "identity-v5","identity-v5","RETRY",attempted,attempted.plusSeconds(120))).isTrue();
+        assertThat(TradingDeliveryNotionSyncWorker.shouldSkipRetry(
+            "identity-v5","identity-v5","SYNCED",attempted,attempted.plusSeconds(3600))).isTrue();
+        assertThat(TradingDeliveryNotionSyncWorker.shouldSkipRetry(
+            "identity-v5","identity-v5","SYNCED",attempted,attempted.plusSeconds(21600))).isFalse();
+    }
+
     @Test void exactStableTicketAndPageIdentityRequired() {
         assertThat(TradingDeliveryNotionSyncWorker.matchesTicketPage(page("SH-02"),ID,"SH-02")).isTrue();
         assertThat(TradingDeliveryNotionSyncWorker.matchesTicketPage(page("SH-01"),ID,"SH-02")).isFalse();
@@ -40,6 +54,16 @@ class TradingDeliveryNotionSyncWorkerTest {
         assertThat(TradingDeliveryNotionSyncWorker.matchesTicketPage(page("SH-02 "),ID,"SH-02")).isFalse();
         assertThat(TradingDeliveryNotionSyncWorker.matchesTicketPage(page("SH-02").put("archived",true),ID,"SH-02")).isFalse();
         assertThat(TradingDeliveryNotionSyncWorker.matchesTicketPage(page("SH-02").put("in_trash",true),ID,"SH-02")).isFalse();
+        var currentApiPage=page("SH-02");
+        currentApiPage.remove("archived");
+        assertThat(TradingDeliveryNotionSyncWorker.matchesTicketPage(currentApiPage,ID,"SH-02")).isTrue();
+        var legacyApiPage=page("SH-02");
+        legacyApiPage.remove("in_trash");
+        assertThat(TradingDeliveryNotionSyncWorker.matchesTicketPage(legacyApiPage,ID,"SH-02")).isTrue();
+        var noActiveState=page("SH-02");
+        noActiveState.remove("archived");
+        noActiveState.remove("in_trash");
+        assertThat(TradingDeliveryNotionSyncWorker.matchesTicketPage(noActiveState,ID,"SH-02")).isFalse();
         var malformed=page("SH-02");
         malformed.remove("properties");
         assertThat(TradingDeliveryNotionSyncWorker.matchesTicketPage(malformed,ID,"SH-02")).isFalse();
