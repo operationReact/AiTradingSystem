@@ -72,7 +72,7 @@ public class WalkForwardValidationService {
         BacktestWalkForwardRun run = new BacktestWalkForwardRun(
                 id, instrument.id(), instrument.exchange(), instrument.tradingSymbol(), request.interval().name(),
                 strategyCode==null?STRATEGY_CODE:strategyCode,
-                strategyVersion==null?SmaBacktestEngine.STRATEGY_VERSION:strategyVersion,
+                strategyVersion==null?SmaBacktestEngine.versionForInterval(request.interval().name()):strategyVersion,
                 request.fromDate(), request.toDate(), request.trainingWindowDays(), request.validationWindowDays(),
                 request.stepDays(), "RUNNING", startedAt, null, null);
         repository.create(run);
