@@ -77,7 +77,13 @@ Future<void> _submitName(WidgetTester tester) async {
   }
   await tester.pumpAndSettle();
   final save = find.byKey(const ValueKey('room-rename-confirm'));
-  expect(tester.widget<FilledButton>(save).onPressed, isNotNull);
+  for (var i = 0; i < 40 && tester.widget<FilledButton>(save).onPressed == null; i++) {
+    await tester.pump(const Duration(milliseconds: 125));
+  }
+  final input = tester.widget<TextField>(
+      find.byKey(const ValueKey('room-rename-input')));
+  expect(tester.widget<FilledButton>(save).onPressed, isNotNull,
+      reason: 'Rename Save stayed disabled for input "${input.controller?.text}".');
   await tester.ensureVisible(save);
   await tester.tap(save);
   await tester.pumpAndSettle();
