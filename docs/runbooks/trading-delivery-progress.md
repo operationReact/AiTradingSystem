@@ -55,6 +55,8 @@ Every 120 seconds, the source receipt worker (only with a valid APP_BUILD_REVISI
 
 A completed shared MARKET_CANDLE intraday certification job with actual attempted items, only terminal item dispositions and coherent persisted source clocks can emit the first P02-03 lifecycle observation using adapter version `shared-certification-job-v1`. BLOCKED or FAILED items remain lifecycle evidence, not a successful evaluation, implementation-completion marker or certification. Owner-private job IDs are excluded from this shared receipt path because the job ledger has no explicit owner column. Existing operator receipts take precedence.
 
+The F&O data adapter projects the existing STR-176 source reader's rights-joined as-of eligible rows and potential seven-session windows separately from retained custody rows. Its fixed candidate date/expiry scope, model-inference rights, verified trading calendar, retention and first-known clock checks are reused without duplicating SQL. These metrics are potential input evidence only; independent FO-05 strategy certification remains disconnected.
+
 ## Remaining integration tickets (do not mark complete from this PR)
 
 ### Shared closure checkpoint — 30 November 2026
