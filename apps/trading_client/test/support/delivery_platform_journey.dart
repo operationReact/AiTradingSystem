@@ -69,7 +69,7 @@ void deliveryPlatformJourney() {
     await _awaitVisible(tester, sharedTab);
     await tester.tap(sharedTab);
     await _awaitVisible(tester, find.text('Shared · delivery acceptance'));
-    await _awaitVisible(tester, find.text('${original.programs['SHARED']!.verified}/9'));
+    await _awaitVisible(tester, find.text('${original.programs['SHARED']!.completed}/9'));
     await _awaitVisible(tester, find.textContaining('Evidence recorded'));
     final firstCalls = calls;
     final refresh = find.byKey(const ValueKey('delivery-refresh'));

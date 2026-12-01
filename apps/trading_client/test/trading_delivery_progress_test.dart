@@ -55,6 +55,28 @@ void main() {
     expect(() => DeliverySnapshot.parse(inconsistent), throwsFormatException);
   });
 
+  test('implementation completion is independently reconciled and does not verify', () {
+    final data = fixture();
+    final row = (data['tickets'] as List).first as Map<String, dynamic>;
+    final receipt = <String, dynamic>{
+      'ticketId':'P00-01','sequence':1,'definitionVersion':1,
+      'state':'IN_PROGRESS','receiptKind':'CI','reasonCode':'IMPLEMENTATION_COMPLETED',
+      'evidenceRef':'https://github.com/operationReact/AiTradingSystem/pull/2221',
+      'revision':'abc','observedAt':DateTime.now().toUtc().toIso8601String(),
+    };
+    row.addAll({'definitionVersion':1,'status':'IN_PROGRESS','receipt':receipt,
+      'implementationCompleted':true,'completionReceipt':receipt});
+    final program = (data['programs'] as List).first as Map<String, dynamic>;
+    program.addAll({'inProgress':1,'completed':1});
+    (program['phases'] as List).first['completed'] = 1;
+    final parsed = DeliverySnapshot.parse(data);
+    expect(parsed.tickets.first.implementationCompleted, isTrue);
+    expect(parsed.programs['INTRADAY']!.completed, 1);
+    expect(parsed.programs['INTRADAY']!.verified, 0);
+    program['completed'] = 0;
+    expect(() => DeliverySnapshot.parse(data), throwsFormatException);
+  });
+
   test('stage receipts are visible without accepting a ticket', () {
     final data = fixture();
     final row = (data['tickets'] as List).last as Map<String, dynamic>;
