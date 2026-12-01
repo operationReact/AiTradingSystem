@@ -125,6 +125,11 @@ class IntradayStrategyEligibilityIT extends AbstractPostgresIT {
             "audit must stay empty without source evidence"))
             .isInstanceOf(IntradayStrategyEligibilityService.CertificationDecisionRefusedException.class);
         assertThat(auditCount("strategy.STR-001")).isEqualTo(auditBefore);
+    }
+
+    @Test void auditRowsAreAppendOnly() {
+        repository.appendAudit("strategy.STR-001", "NOT_CERTIFIED", "REJECTED", TEST_POLICY,
+            "operator@test", "test-only audit fixture", null, "[]", false);
         assertThatThrownBy(() -> jdbc.update(
                 "UPDATE intraday_certification_decision_audit SET rationale='tampered' WHERE strategy_id='strategy.STR-001'"))
             .isInstanceOf(org.springframework.dao.DataAccessException.class);

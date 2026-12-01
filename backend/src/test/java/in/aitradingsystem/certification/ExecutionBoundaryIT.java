@@ -67,23 +67,31 @@ class ExecutionBoundaryIT extends AbstractPostgresIT {
         verify(orders, never()).placeOrder(any(OrderCommand.class), any());
     }
 
-    @Test void certifiedStrategyIsTheOnlyPathToAnAutomatedPaperOrder() {
+    @Test void fabricatedEvidenceCannotCertifyOrDriveAnAutomatedPaperOrder() {
         repository.recordEvaluationOutcome("strategy.STR-001", "COMPLETED", "POLICY_PENDING", "PASS", "PASS",
             TEST_POLICY, "", List.of("backtest:run-1"));
-        eligibility.recordCertificationDecision("strategy.STR-001", "CERTIFIED", TEST_POLICY, true, false,
-            "operator@test", Instant.now().plusSeconds(86400L * 30), "boundary test decision");
-        var orders = runAutomatedWith("sig-certified");
-        verify(orders).placeOrder(any(OrderCommand.class), eq("auto-paper-signal:sig-certified"));
+        assertThat(org.assertj.core.api.Assertions.catchThrowable(() ->
+            eligibility.recordCertificationDecision("strategy.STR-001", "CERTIFIED", TEST_POLICY, true, false,
+                "operator@test", Instant.now().plusSeconds(86400L * 30), "boundary test decision")))
+            .isInstanceOf(IntradayStrategyEligibilityService.CertificationDecisionRefusedException.class);
+        var row = repository.find("strategy.STR-001").orElseThrow();
+        assertThat(row.certificationStatus()).isEqualTo("POLICY_PENDING");
+        assertThat(row.paperReady()).isFalse();
+        var orders = runAutomatedWith("sig-fabricated");
+        verify(orders, never()).placeOrder(any(OrderCommand.class), any());
     }
 
     @Test void expiredCertificationCannotDriveAnAutomatedPaperOrder() {
-        repository.recordEvaluationOutcome("strategy.STR-001", "COMPLETED", "POLICY_PENDING", "PASS", "PASS",
-            TEST_POLICY, "", List.of("backtest:run-1"));
-        eligibility.recordCertificationDecision("strategy.STR-001", "CERTIFIED", TEST_POLICY, true, false,
-            "operator@test", Instant.now().plusSeconds(3600), "short-lived decision");
-        // Move expiry into the past at the database level to simulate time passing after certification.
-        jdbc.update("UPDATE intraday_strategy_eligibility SET certification_expires_at = now() - interval '1 minute' "
-            + "WHERE strategy_id='strategy.STR-001'");
+        // Isolate the expiry guard with a deliberately expired test-only registry fixture. This bypasses
+        // the service solely to model a previously recorded decision whose validity has elapsed.
+        jdbc.update("""
+                UPDATE intraday_strategy_eligibility
+                   SET evaluation_status='COMPLETED', certification_status='CERTIFIED',
+                       certification_policy_version=?, backtest_result='PASS', oos_result='PASS',
+                       paper_ready=TRUE, live_ready=FALSE,
+                       certification_expires_at=now() - interval '1 minute'
+                 WHERE strategy_id='strategy.STR-001'
+                """, TEST_POLICY);
         var orders = runAutomatedWith("sig-expired");
         verify(orders, never()).placeOrder(any(OrderCommand.class), any());
     }
