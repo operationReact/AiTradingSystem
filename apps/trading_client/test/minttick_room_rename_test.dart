@@ -196,8 +196,10 @@ void roomLifecycleTests({bool native = false}) {
     // The failed save explicitly dismissed the native keyboard. Refocus the
     // field as a real user must before entering the retry value.
     await tester.tap(renameInput);
+    await tester.pumpAndSettle();
     await tester.enterText(renameInput, 'Unique Swing');
     await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(renameInput).controller!.text, 'Unique Swing');
     await _submitName(tester);
     expect(store.drafts.single.name, 'Unique Swing');
     expect(persistence.writes, 2);
