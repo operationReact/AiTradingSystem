@@ -72,6 +72,14 @@ public class TradingDeliveryNotionSyncWorker {
     // Recheck remote identity and projection even when the canonical receipt is unchanged.
     private static final Duration RECONCILE_INTERVAL=Duration.ofHours(6);
     private record SyncState(String hash,String status,Instant lastAttempt) {}
+
+    /** Reconcile immediately when the versioned projection changes; otherwise apply bounded retry delay. */
+    static boolean shouldSkipRetry(String hash,String priorHash,String priorStatus,Instant lastAttempt,Instant now) {
+        if(!hash.equals(priorHash)) return false;
+        if("SYNCED".equals(priorStatus)) return now.isBefore(lastAttempt.plus(RECONCILE_INTERVAL));
+        long wait="BLOCKED".equals(priorStatus)?1800:300;
+        return now.isBefore(lastAttempt.plusSeconds(wait));
+    }
     void synchronize() throws Exception {
         Instant permitted=jdbc.sql("SELECT retry_after FROM trading_delivery_notion_control WHERE id=1")
             .query((rs,n)->rs.getTimestamp(1).toInstant()).single();
@@ -83,7 +91,7 @@ public class TradingDeliveryNotionSyncWorker {
             var match=PAGE.matcher(ticket.notionUrl());
             if(!match.matches()) continue;
             String hash=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
-                .digest(("identity-v4|"+match.group(1)+"|"+ticket.implementationCompleted()+"|"+ticket.status()+"|"+ticket.blocker()+"|"+ticket.definitionVersion()+"|"+ticket.receipt().sequence()).getBytes(StandardCharsets.UTF_8)));
+                .digest(("identity-v5|"+match.group(1)+"|"+ticket.implementationCompleted()+"|"+ticket.status()+"|"+ticket.blocker()+"|"+ticket.definitionVersion()+"|"+ticket.receipt().sequence()).getBytes(StandardCharsets.UTF_8)));
             var previous=jdbc.sql("""
                 SELECT projection_hash,status,last_attempt_at FROM trading_delivery_notion_sync WHERE ticket_id=:ticket
                 """).param("ticket",ticket.id()).query((rs,n)->new SyncState(
@@ -91,10 +99,7 @@ public class TradingDeliveryNotionSyncWorker {
             Instant now=clock.instant();
             if(previous.isPresent()) {
                 var prior=previous.get();
-                if(hash.equals(prior.hash()) && "SYNCED".equals(prior.status())
-                        && now.isBefore(prior.lastAttempt().plus(RECONCILE_INTERVAL))) continue;
-                long wait="BLOCKED".equals(prior.status())?1800:300;
-                if(!"SYNCED".equals(prior.status()) && now.isBefore(prior.lastAttempt().plusSeconds(wait))) continue;
+                if(shouldSkipRetry(hash,prior.hash(),prior.status(),prior.lastAttempt(),now)) continue;
             }
             URI page=URI.create("https://api.notion.com/v1/pages/"+match.group(1));
             int code;
