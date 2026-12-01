@@ -150,6 +150,8 @@ public class PaperBacktestService {
         ScannerBacktestCatalog.Selection selection = scanners.require(code).orElseThrow(() ->
             new BacktestException("UNSUPPORTED_STRATEGY",
                 "Strategy code is not registered for historical evaluation: " + code));
+        boolean owner = OwnerPrivateCandleDataset.isOwnerDataset(request.dataset());
+        if (owner) requireOwnerDataset().validateAvailability(request.interval());
         if (!selection.supportedIntervals().contains(request.interval())) {
             throw new BacktestException("UNSUPPORTED_STRATEGY_INTERVAL",
                 "Strategy " + code + " does not support " + request.interval().name());
@@ -160,7 +162,6 @@ public class PaperBacktestService {
         LocalDate to = request.toDate();
         Instant fromInclusive = from.atStartOfDay(MARKET_ZONE).toInstant();
         Instant toExclusive = to.plusDays(1).atStartOfDay(MARKET_ZONE).toInstant();
-        boolean owner = OwnerPrivateCandleDataset.isOwnerDataset(request.dataset());
         OwnerPrivateCandleDataset.Loaded ownerLoaded = owner
             ? requireOwnerDataset().load(instrument, request.interval(), from, to) : null;
         List<MarketCandle> candles = owner ? ownerLoaded.candles() : marketData.backtestCandles(
