@@ -33,6 +33,20 @@ class TradingDeliveryNotionSyncWorkerTest {
         return root;
     }
 
+    @Test void changedProjectionVersionRetriesPreviouslyBlockedPageImmediately() {
+        Instant attempted=Instant.parse("2026-12-01T12:00:00Z");
+        assertThat(TradingDeliveryNotionSyncWorker.shouldSkipRetry(
+            "identity-v5","identity-v4","BLOCKED",attempted,attempted.plusSeconds(1))).isFalse();
+        assertThat(TradingDeliveryNotionSyncWorker.shouldSkipRetry(
+            "identity-v5","identity-v5","BLOCKED",attempted,attempted.plusSeconds(1))).isTrue();
+        assertThat(TradingDeliveryNotionSyncWorker.shouldSkipRetry(
+            "identity-v5","identity-v5","RETRY",attempted,attempted.plusSeconds(120))).isTrue();
+        assertThat(TradingDeliveryNotionSyncWorker.shouldSkipRetry(
+            "identity-v5","identity-v5","SYNCED",attempted,attempted.plusSeconds(3600))).isTrue();
+        assertThat(TradingDeliveryNotionSyncWorker.shouldSkipRetry(
+            "identity-v5","identity-v5","SYNCED",attempted,attempted.plusSeconds(21600))).isFalse();
+    }
+
     @Test void exactStableTicketAndPageIdentityRequired() {
         assertThat(TradingDeliveryNotionSyncWorker.matchesTicketPage(page("SH-02"),ID,"SH-02")).isTrue();
         assertThat(TradingDeliveryNotionSyncWorker.matchesTicketPage(page("SH-01"),ID,"SH-02")).isFalse();
