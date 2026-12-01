@@ -2,6 +2,7 @@ package in.aitradingsystem.delivery;
 
 import in.aitradingsystem.api.FnoHistoryProgressController;
 import in.aitradingsystem.backtest.PaperBacktestService;
+import in.aitradingsystem.marketdata.FnoVerifiedCompletedOhlcvOiStore;
 import in.aitradingsystem.certification.IntradayStrategyEligibility;
 import in.aitradingsystem.certification.IntradayStrategyEligibilityRepository;
 import java.time.Clock;
@@ -22,13 +23,15 @@ public class TradingDeliveryObservationService {
     private final JdbcClient jdbc;
     private final Clock clock;
     private final FnoHistoryProgressController fno;
+    private final FnoVerifiedCompletedOhlcvOiStore fnoSource;
     private final IntradayStrategyEligibilityRepository certificationEvidence;
     private final boolean notionConfigured;
     public TradingDeliveryObservationService(JdbcClient jdbc,Clock clock,FnoHistoryProgressController fno,
         IntradayStrategyEligibilityRepository certificationEvidence,
+        FnoVerifiedCompletedOhlcvOiStore fnoSource,
         @Value("${MINTTICK_DELIVERY_NOTION_SYNC_ENABLED:false}") boolean notionEnabled,
         @Value("${MINTTICK_DELIVERY_NOTION_TOKEN:}") String notionToken) {
-        this.jdbc=jdbc;this.clock=clock;this.fno=fno;this.certificationEvidence=certificationEvidence;
+        this.jdbc=jdbc;this.clock=clock;this.fno=fno;this.certificationEvidence=certificationEvidence;this.fnoSource=fnoSource;
         this.notionConfigured=notionEnabled && notionToken!=null && !notionToken.isBlank();
     }
     private record Metric(String ticket,String metric,String source,String state,Long count,Instant at) {}
@@ -75,6 +78,14 @@ public class TradingDeliveryObservationService {
         add(metrics,"FO-02","STORED_OHLCV_OI_SESSION_ROWS","FNO_V102_SOURCE_CUSTODY",now,
             jdbc.sql("SELECT count(*) FROM fno_verified_completed_ohlcv_oi_session WHERE retain_until>=CURRENT_DATE")
                 .query(Long.class).single());
+        // Use the actual original-source reader's rights, calendar, retention and
+        // as-of constraints, rather than treating retained rows as usable evidence.
+        // This narrow STR-176 candidate window is not a full F&O certification count.
+        var fnoEligibility=fnoSource.inspectHistoricalEligibility(now);
+        add(metrics,"FO-02","STR176_RIGHTS_JOINED_AS_OF_ROWS","FNO_V102_VERIFIED_SOURCE",now,
+            fnoEligibility.rightsJoinedAsOfRows());
+        add(metrics,"FO-02","STR176_POSSIBLE_SEVEN_SESSION_WINDOWS","FNO_V102_VERIFIED_SOURCE",now,
+            fnoEligibility.possibleSevenSessionWindows());
         var preparation=fno.progress();
         if("PREPARATION_ONLY".equals(preparation.state()) && preparation.totalBatches()!=null) {
             Instant observed=Instant.parse(preparation.generatedAt());

@@ -27,6 +27,7 @@ class TradingDeliveryProgressIT extends AbstractPostgresIT {
     @Autowired MockMvc mvc;
     @Autowired CustomerIdentityStore identities;
     @Autowired TradingDeliveryObservationService observations;
+    @Autowired in.aitradingsystem.marketdata.FnoVerifiedCompletedOhlcvOiStore fnoSource;
     @Autowired IntradayStrategyEligibilityRepository certificationEvidence;
     @Autowired TradingDeliverySourceReceiptService sourceReceipts;
     private static final String REV="a".repeat(40);
@@ -163,6 +164,24 @@ class TradingDeliveryProgressIT extends AbstractPostgresIT {
         assertThat(service.ownerSnapshot(owner+"-other",customer.id()).observations()).isEmpty();
         assertThat(observed).anyMatch(o->o.program().equals("SWING") && o.metric().equals("NSE_DAILY_BACKFILL_ATTEMPTS_SUCCEEDED"));
         assertThat(observed).anyMatch(o->o.program().equals("FNO") && o.metric().equals("STORED_OHLCV_OI_SESSION_ROWS"));
+        assertThat(observed).filteredOn(o->o.ticketId().equals("FO-02")
+                && o.metric().equals("STR176_RIGHTS_JOINED_AS_OF_ROWS"))
+            .singleElement().satisfies(o->{
+                assertThat(o.state()).isEqualTo("OBSERVED");
+                assertThat(o.source()).isEqualTo("FNO_V102_VERIFIED_SOURCE");
+                assertThat(o.count()).isEqualTo(fnoSource.inspectHistoricalEligibility(o.observedAt()).rightsJoinedAsOfRows());
+            });
+        assertThat(observed).filteredOn(o->o.ticketId().equals("FO-02")
+                && o.metric().equals("STR176_POSSIBLE_SEVEN_SESSION_WINDOWS"))
+            .singleElement().satisfies(o->{
+                assertThat(o.count()).isEqualTo(fnoSource.inspectHistoricalEligibility(o.observedAt()).possibleSevenSessionWindows());
+            });
+        assertThat(observed).filteredOn(o->o.ticketId().equals("FO-05")
+                && o.metric().equals("INDEPENDENT_CERTIFICATION"))
+            .singleElement().satisfies(o->{
+                assertThat(o.state()).isEqualTo("NOT_CONNECTED");
+                assertThat(o.count()).isNull();
+            });
         assertThat(observed).anyMatch(o->o.program().equals("LONG_TERM") && o.metric().equals("MIND_PAPER_CYCLES"));
         assertThat(observed).filteredOn(o->o.metric().equals("REGISTERED_TICKET_DEFINITIONS"))
             .extracting(TradingDeliveryProgressService.Observation::count).containsExactly(93L);
