@@ -14,6 +14,7 @@ public class OfficialMarketSourceIngestionScheduler {
 
     private final OfficialMarketSourceIngestionService ingestion;
     private final boolean enabled;
+    private boolean constituentRefreshEnabled;
     private final int maxRequestsPerRun;
     private final AtomicBoolean running = new AtomicBoolean(false);
 
@@ -29,6 +30,27 @@ public class OfficialMarketSourceIngestionScheduler {
         this.maxRequestsPerRun = maxRequestsPerRun;
     }
 
+    @Value("${app.market-data.official-sources.scheduler.constituents-enabled:false}")
+    void configureConstituentRefresh(boolean enabled) {
+        this.constituentRefreshEnabled = enabled;
+    }
+
+    /** Independently enabled, bounded reference-data refresh; no history or trading dispatch. */
+    @Scheduled(initialDelayString = "${app.market-data.official-sources.scheduler.constituents-initial-delay-ms:30000}",
+            fixedDelayString = "${app.market-data.official-sources.scheduler.constituents-delay-ms:21600000}")
+    public void refreshConstituents() {
+        if (!constituentRefreshEnabled || !running.compareAndSet(false, true)) return;
+        try {
+            for (var request : ingestion.scheduledRequests()) {
+                if (IndexConstituentCsv.universeFor(request.family()).isPresent()) {
+                    ingestSafely(request);
+                }
+            }
+        } finally {
+            running.set(false);
+        }
+    }
+
     @Scheduled(
             cron = "${app.market-data.official-sources.scheduler.cron:0 30 16 * * MON-FRI}",
             zone = "${app.market-data.official-sources.scheduler.zone:Asia/Kolkata}")
@@ -40,15 +62,19 @@ public class OfficialMarketSourceIngestionScheduler {
             for (OfficialMarketSourceIngestionService.SourceRequest request : requests) {
                 if (attempted >= maxRequestsPerRun) break;
                 attempted++;
-                try {
-                    ingestion.ingest(request);
-                } catch (RuntimeException ex) {
-                    log.warn("Official market source ingestion failed for family={} variant={}: {}",
-                            request.family(), request.variant(), ex.getMessage());
-                }
+                if (constituentRefreshEnabled && IndexConstituentCsv.universeFor(request.family()).isPresent()) continue;
+                ingestSafely(request);
             }
         } finally {
             running.set(false);
+        }
+    }
+    private void ingestSafely(OfficialMarketSourceIngestionService.SourceRequest request) {
+        try {
+            ingestion.ingest(request);
+        } catch (RuntimeException ex) {
+            log.warn("Official market source ingestion failed for family={} variant={}: {}",
+                    request.family(), request.variant(), ex.getMessage());
         }
     }
 }
