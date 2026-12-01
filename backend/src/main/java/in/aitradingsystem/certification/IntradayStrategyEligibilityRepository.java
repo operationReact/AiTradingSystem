@@ -80,7 +80,7 @@ public class IntradayStrategyEligibilityRepository {
      * The certification registry's copied PASS flags are never sufficient by themselves.
      */
     public boolean hasMatchingPersistedCertificationEvidence(
-            String strategyId, String policyVersion, List<String> evidenceRefs) {
+            String strategyId, String policyVersion, List<String> evidenceRefs, int minimumEligibleSessions) {
         if (strategyId == null || policyVersion == null || evidenceRefs == null || evidenceRefs.size() != 2) {
             return false;
         }
@@ -102,10 +102,12 @@ public class IntradayStrategyEligibilityRepository {
                        AND e.backtest_result='PASS' AND e.oos_result='PASS'
                        AND i.status='DONE' AND i.evaluation_status='COMPLETED'
                        AND i.backtest_result='PASS' AND i.oos_result='PASS'
+                       AND i.eligible_sessions >= :minimumSessions
                        AND i.backtest_run_id=:backtest AND i.walkforward_run_id=:walkforward
                        AND j.policy_version=:policy
                        AND j.dataset IN ('MARKET_CANDLE','OWNER_PRIVATE_BROKER')
                        AND b.status='SUCCEEDED' AND b.candles_evaluated > 0
+                       AND b.fee_rate >= 0 AND b.slippage_rate >= 0 AND b.total_fees >= 0
                        AND b.strategy_code=i.strategy_code
                        AND b.instrument_id=j.instrument_id AND b.interval=j.interval
                        AND b.from_date=j.date_from AND b.to_date=j.date_through
@@ -129,6 +131,9 @@ public class IntradayStrategyEligibilityRepository {
                                 OR tr.strategy_code<>i.strategy_code OR vr.strategy_code<>i.strategy_code
                                 OR tr.strategy_version<>w.strategy_version OR vr.strategy_version<>w.strategy_version
                                 OR tr.data_source<>b.data_source OR vr.data_source<>b.data_source
+                                OR tr.fee_rate<>b.fee_rate OR vr.fee_rate<>b.fee_rate
+                                OR tr.slippage_rate<>b.slippage_rate OR vr.slippage_rate<>b.slippage_rate
+                                OR tr.total_fees<0 OR vr.total_fees<0
                                 OR tr.from_date<>f.training_from OR tr.to_date<>f.training_to
                                 OR vr.from_date<>f.validation_from OR vr.to_date<>f.validation_to
                                 OR tr.status<>'SUCCEEDED' OR vr.status<>'SUCCEEDED'
@@ -137,6 +142,7 @@ public class IntradayStrategyEligibilityRepository {
                 )
                 """)
             .param("strategy", strategyId).param("policy", policyVersion)
+            .param("minimumSessions", minimumEligibleSessions)
             .param("backtest", backtestId).param("walkforward", walkForwardId)
             .query(Boolean.class).single();
         return Boolean.TRUE.equals(matches);
