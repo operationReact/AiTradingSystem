@@ -89,6 +89,17 @@ Future<void> _submitName(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
+
+Future<void> _enterRoomName(WidgetTester tester, String value) async {
+  final input = find.byKey(const ValueKey('room-rename-input'));
+  await tester.ensureVisible(input);
+  await tester.tap(input);
+  await tester.pumpAndSettle();
+  await tester.enterText(input, value);
+  await tester.pumpAndSettle();
+  expect(tester.widget<TextField>(input).controller!.text, value);
+}
+
 void roomLifecycleTests({bool native = false}) {
   testWidgets('draft deletion requires confirmation and preserves funded or configured rooms',
       (tester) async {
@@ -155,9 +166,7 @@ void roomLifecycleTests({bool native = false}) {
     expect(find.text('Rename room'), findsOneWidget);
     expect(find.text('Old Swing'), findsWidgets);
 
-    await tester.enterText(find.byKey(const ValueKey('room-rename-input')),
-        '  Swing   Alpha   ');
-    await tester.pumpAndSettle();
+    await _enterRoomName(tester, '  Swing   Alpha   ');
     await _submitName(tester);
 
     expect(persistence.writes, 1);
@@ -190,23 +199,14 @@ void roomLifecycleTests({bool native = false}) {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('room-rename-p1')));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byKey(const ValueKey('room-rename-input')),
-      'Duplicate');
-    await tester.pumpAndSettle();
+    await _enterRoomName(tester, 'Duplicate');
     await _submitName(tester);
     expect(find.textContaining('already uses this name'), findsOneWidget);
     expect(store.drafts.single.name, 'Old Swing');
 
     persistence.conflict = false;
-    final renameInput = find.byKey(const ValueKey('room-rename-input'));
-    // The failed save dismissed the native keyboard. Bring the field into
-    // view and refocus it before entering a retry, as on a real device.
-    await tester.ensureVisible(renameInput);
-    await tester.tap(renameInput);
-    await tester.pumpAndSettle();
-    await tester.enterText(renameInput, 'Unique Swing');
-    await tester.pumpAndSettle();
-    expect(tester.widget<TextField>(renameInput).controller!.text, 'Unique Swing');
+    // A retry must refocus after the failed save dismissed the keyboard.
+    await _enterRoomName(tester, 'Unique Swing');
     await _submitName(tester);
     expect(store.drafts.single.name, 'Unique Swing');
     expect(persistence.writes, 2);
@@ -260,9 +260,7 @@ void roomLifecycleTests({bool native = false}) {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Rename room'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byKey(const ValueKey('room-rename-input')),
-      'Live New');
-    await tester.pumpAndSettle();
+    await _enterRoomName(tester, 'Live New');
     await _submitName(tester);
     expect(renameCount, 1);
     expect(find.text('Live New'), findsOneWidget);
