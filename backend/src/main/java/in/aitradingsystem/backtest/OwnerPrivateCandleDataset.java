@@ -89,6 +89,17 @@ public final class OwnerPrivateCandleDataset {
      *                           DATA_COVERAGE_INCOMPLETE when any expected slot is missing or any candle is unexpected
      */
     public Loaded load(Instrument instrument, HistoricalCandleInterval interval, LocalDate from, LocalDate to) {
+        validateAvailability(interval);
+        if (!"NSE".equals(instrument.exchange())) {
+            throw new BacktestException("DATASET_NOT_AVAILABLE_FOR_INSTRUMENT",
+                "The owner-private dataset is available for NSE instruments only");
+        }
+
+        return loadAvailable(instrument, interval, from, to);
+    }
+
+    /** Preserve dataset authorization and interval errors before selecting the evaluator. No data is read. */
+    void validateAvailability(HistoricalCandleInterval interval) {
         if (!bound()) {
             throw new BacktestException("DATASET_NOT_AUTHORIZED",
                 "The owner-private dataset is not available: no owner binding is configured");
@@ -97,11 +108,9 @@ public final class OwnerPrivateCandleDataset {
             throw new BacktestException("DATASET_INTERVAL_NOT_AVAILABLE",
                 "The owner-private dataset holds FIVE_MINUTE and ONE_HOUR candles only; " + interval + " is not available");
         }
-        if (!"NSE".equals(instrument.exchange())) {
-            throw new BacktestException("DATASET_NOT_AVAILABLE_FOR_INSTRUMENT",
-                "The owner-private dataset is available for NSE instruments only");
-        }
+    }
 
+    private Loaded loadAvailable(Instrument instrument, HistoricalCandleInterval interval, LocalDate from, LocalDate to) {
         Instant fromInclusive = from.atStartOfDay(java.time.ZoneId.of("Asia/Kolkata")).toInstant();
         Instant toExclusive = to.plusDays(1).atStartOfDay(java.time.ZoneId.of("Asia/Kolkata")).toInstant();
         List<MarketCandle> candles = jdbc.sql("""
