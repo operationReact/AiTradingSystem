@@ -1,6 +1,7 @@
 package in.aitradingsystem.certification;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import in.aitradingsystem.backtest.PaperBacktestService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.io.InputStream;
@@ -121,7 +122,8 @@ public class IntradayStrategyEligibilityService {
         var reasons = new java.util.ArrayList<>(CertificationDecisionGate.blockingReasons(in));
         if ("CERTIFIED".equals(certificationStatus)
                 && !repository.hasMatchingPersistedCertificationEvidence(strategyId, policyVersion,
-                    row.map(IntradayStrategyEligibility::evidenceRefs).orElse(List.of()))) {
+                    row.map(IntradayStrategyEligibility::evidenceRefs).orElse(List.of()),
+                    PaperBacktestService.CERTIFICATION_MIN_SESSIONS)) {
             reasons.add("PERSISTED_EVIDENCE_MISMATCH");
         }
         if (!reasons.isEmpty()) {
