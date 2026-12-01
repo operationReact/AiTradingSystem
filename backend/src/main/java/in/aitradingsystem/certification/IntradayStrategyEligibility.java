@@ -36,13 +36,29 @@ public record IntradayStrategyEligibility(
         Instant updatedAt,
         Instant certificationExpiresAt) {
 
-    /** Executable for PAPER only with an explicit CERTIFIED decision, paper readiness and ready data. */
-    public boolean executableForPaper() {
-        return "CERTIFIED".equals(certificationStatus) && paperReady && "READY".equals(dataReadiness);
+    /** Derive expiry at read time without rewriting the recorded operator decision. */
+    public String effectiveCertificationStatus(Instant now) {
+        if ("CERTIFIED".equals(certificationStatus)
+                && (now == null || certificationExpiresAt == null || !certificationExpiresAt.isAfter(now))) {
+            return "EXPIRED";
+        }
+        return certificationStatus;
     }
 
-    /** Executable for LIVE additionally requires the live-ready flag. */
+    public boolean executableForPaper(Instant now) {
+        return "CERTIFIED".equals(effectiveCertificationStatus(now))
+            && paperReady && "READY".equals(dataReadiness);
+    }
+
+    public boolean executableForLive(Instant now) {
+        return executableForPaper(now) && liveReady;
+    }
+
+    public boolean executableForPaper() {
+        return executableForPaper(Instant.now());
+    }
+
     public boolean executableForLive() {
-        return executableForPaper() && liveReady;
+        return executableForLive(Instant.now());
     }
 }

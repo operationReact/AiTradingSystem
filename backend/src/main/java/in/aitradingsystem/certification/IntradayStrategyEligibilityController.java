@@ -46,12 +46,14 @@ public final class IntradayStrategyEligibilityController {
                 || jwt.getAuthorities().stream().noneMatch(a -> "ROLE_CUSTOMER".equals(a.getAuthority()))) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Owner-only strategy eligibility");
         }
-        var views = service.intradayScope().stream().map(e -> new StrategyEligibilityView(
+        var snapshot = service.snapshot();
+        var views = snapshot.rows().stream().map(e -> new StrategyEligibilityView(
                 e.strategyId(), e.name(), e.family(), e.assetClass(), e.tradingHorizons(),
                 e.intradayClassification(), e.implementationStatus(), e.dataReadiness(),
-                e.evaluationStatus(), e.certificationStatus(), e.backtestResult(), e.oosResult(),
-                e.paperReady(), e.liveReady(), e.blockingReasons(), e.evidenceRefs())).toList();
-        var report = new EligibilityReport("minttick.intraday.eligibility.v1", service.summary(), views);
+                e.evaluationStatus(), e.effectiveCertificationStatus(snapshot.asOf()), e.backtestResult(), e.oosResult(),
+                e.executableForPaper(snapshot.asOf()), e.executableForLive(snapshot.asOf()),
+                e.blockingReasons(), e.evidenceRefs())).toList();
+        var report = new EligibilityReport("minttick.intraday.eligibility.v1", snapshot.summary(), views);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(report);
     }
 }
