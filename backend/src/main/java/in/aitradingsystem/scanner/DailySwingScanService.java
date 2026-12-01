@@ -97,6 +97,11 @@ public class DailySwingScanService {
     }
 
     public ResearchScanSummary run(int requestedLimit) {
+        return runSelected(requestedLimit,null);
+    }
+
+    // Package-private: scheduler reuses the same quality/freshness/strategy gates.
+    ResearchScanSummary runSelected(int requestedLimit,List<Instrument> selected) {
         if (requestedLimit < 1 || requestedLimit > maxUniverseSize) {
             throw new IllegalArgumentException("requestedLimit must be between 1 and " + maxUniverseSize);
         }
@@ -120,7 +125,8 @@ public class DailySwingScanService {
         try {
             Instant evaluatedAt = clock.instant();
             Instant expectedLatestSlot = mostRecentCompletedDailySlot(evaluatedAt);
-            List<Instrument> universe = scans.activeCashEquityUniverse(requestedLimit);
+            List<Instrument> universe = selected == null ? scans.activeCashEquityUniverse(requestedLimit) : List.copyOf(selected);
+            if (universe.size() > requestedLimit) throw new IllegalArgumentException("Roster exceeds requested limit");
             for (Instrument instrument : universe) {
                 try {
                     InstrumentOutcome outcome = evaluateInstrument(

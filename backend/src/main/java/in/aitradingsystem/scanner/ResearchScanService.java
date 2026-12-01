@@ -87,6 +87,11 @@ public class ResearchScanService {
     }
 
     public ResearchScanSummary run(HistoricalCandleInterval interval, int requestedLimit) {
+        return runSelected(interval, requestedLimit, null);
+    }
+
+    // Package-private: only the trusted scheduled roster can supply an explicit selection.
+    ResearchScanSummary runSelected(HistoricalCandleInterval interval, int requestedLimit, List<Instrument> selected) {
         if (interval == null) throw new IllegalArgumentException("A supported interval is required");
         if (requestedLimit < 1 || requestedLimit > maxUniverseSize) {
             throw new IllegalArgumentException("requestedLimit must be between 1 and " + maxUniverseSize);
@@ -105,7 +110,8 @@ public class ResearchScanService {
         int diagnosticCount = 0;
         int incompleteHistoryCount = 0;
         try {
-            List<Instrument> universe = scans.activeCashEquityUniverse(requestedLimit);
+            List<Instrument> universe = selected == null ? scans.activeCashEquityUniverse(requestedLimit) : List.copyOf(selected);
+            if (universe.size() > requestedLimit) throw new IllegalArgumentException("Roster exceeds requested limit");
             Instant evaluatedAt = clock.instant();
             for (Instrument instrument : universe) {
                 try {
