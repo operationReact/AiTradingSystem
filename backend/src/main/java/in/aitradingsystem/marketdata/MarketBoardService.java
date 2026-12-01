@@ -31,9 +31,9 @@ import org.springframework.stereotype.Service;
  * segments, sector heat, top gainers/losers, most active and 52-week extremes.
  *
  * Every value comes from a stored, identity- and session-verified Angel One FULL quote. Rows from an
- * older session are excluded rather than mixed into today's movers. Cap segments come only from the
+ * older session are excluded rather than mixed into today's movers. Official cap segments come from the
  * official Nifty 100 / Midcap 150 / Smallcap 250 / Microcap 250 lists; an un-ingested list is reported
- * as unavailable, never inferred from price or volume.
+ * as unavailable, never inferred from price or volume. Nano is derived separately from NSE full market cap.
  *
  * While the cash session is open and a customer has recently looked at the board, index members
  * (at most {@link #MAX_REFRESH_TARGETS} stocks) are refreshed in 50-token FULL batches no more often
@@ -58,7 +58,8 @@ public class MarketBoardService {
         LARGE("NIFTY100", "Large cap"),
         MID("MIDCAP150", "Mid cap"),
         SMALL("SMALLCAP250", "Small cap"),
-        MICRO("MICROCAP250", "Micro cap");
+        MICRO("MICROCAP250", "Micro cap"),
+        NANO("NANOCAP", "Nano cap");
 
         final String universe;
         final String label;
@@ -224,6 +225,7 @@ public class MarketBoardService {
         if (universes.contains("MIDCAP150")) return "MID";
         if (universes.contains("SMALLCAP250")) return "SMALL";
         if (universes.contains("MICROCAP250")) return "MICRO";
+        if (universes.contains("NANOCAP")) return "NANO";
         return null;
     }
 

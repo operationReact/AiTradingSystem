@@ -177,7 +177,10 @@ class MarketBoardServiceTest {
 
     @Test
     void rejectsUnknownSegmentAndSort() {
-        assertThatThrownBy(() -> MarketBoardService.parseSegment("NANO")).isInstanceOf(MarketDataException.class);
+        assertThat(MarketBoardService.parseSegment("NANO")).isEqualTo(MarketBoardService.Segment.NANO);
+        assertThat(MarketBoardService.capSegment(java.util.Set.of("NANOCAP"))).isEqualTo("NANO");
+        assertThat(MarketBoardService.capSegment(java.util.Set.of("NANOCAP", "MICROCAP250"))).isEqualTo("MICRO");
+        assertThatThrownBy(() -> MarketBoardService.parseSegment("UNKNOWN")).isInstanceOf(MarketDataException.class);
         assertThatThrownBy(() -> MarketBoardService.parseSort("RANDOM")).isInstanceOf(MarketDataException.class);
     }
 }

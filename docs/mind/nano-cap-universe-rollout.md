@@ -1,0 +1,9 @@
+# Nano-cap and Mind universe rollout (2026-12-01)
+
+Evidence: official NSE press bundle https://nsearchives.nseindia.com/archives/equities/bhavcopy/pr/PR011226.zip returned on the PAPER host; 3251 CSV data lines including three exchange aggregate rows; 3248 security rows. NSE circular CMTR60423 documents market cap in INR. The entire source CSV is retained in the new report custody table when ingestion is enabled. Do not interpret all rows as ordinary shares.
+
+Custom Nano: below INR 5,000,000,000 full market cap, listed EQ series, active NSE mainboard identity, recent report and last trade, outside all official broad segments. No price-only inference, no order permission. Unclassified securities remain unclassified. Fund-name filtering is conservative, not a substitute for verified security type/surveillance/eligibility data.
+
+Mind roster: 1000 stock hard cap; segment maxima 100/150/250/250/250. Current active EQ membership only; market cap descending, stable tie break; data gaps are not fabricated. Config flags OFFICIAL_MARKET_CAP_REFRESH_ENABLED and MIND_UNIVERSE_ENFORCED default false pending source-rights review, parser and migration CI, and deployed coverage verification. Config MIND_MAX_STOCKS and MIND_MAX_NANO_STOCKS. The existing shared intraday, swing and news-first research scanners use the roster when enforced; existing broad quote/history acquisition is untouched. Other explicit single-stock research routes are not governed by this batch roster.
+
+Acceptance still required: run import on PAPER, verify row and match counts, classification disjointness, actual Mind scan outcomes, data completeness, UI verification and risk/surveillance gates. Full financials, news, twenty-year history, corporate actions and model rights/completeness are separate gates, not implied by MCAP ingestion. No LIVE dispatch change.

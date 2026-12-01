@@ -397,7 +397,7 @@ class CustomerCompanyProfile {
         exchange is! String || !const {'NSE', 'BSE'}.contains(exchange) ||
         name is! String || type is! String ||
         (industry != null && industry is! String) ||
-        (segment != null && !const {'LARGE','MID','SMALL','MICRO'}.contains(segment)) ||
+        (segment != null && !const {'LARGE','MID','SMALL','MICRO','NANO'}.contains(segment)) ||
         memberships is! List) {
       throw const FormatException('Invalid company profile response');
     }
@@ -982,7 +982,7 @@ class CustomerBoardRow {
   final String tradingSymbol;
   final String companyName;
   final String? industry;
-  /// LARGE, MID, SMALL or MICRO from official Nifty lists; null when unclassified.
+  /// LARGE, MID, SMALL, MICRO or custom NANO; null when unclassified.
   final String? capSegment;
   final num ltp;
   final num previousClose;
@@ -1010,7 +1010,7 @@ class CustomerBoardRow {
     final id = value['instrumentId'];
     final segment = value['capSegment'];
     if (id is! num || id < 1 ||
-        (segment != null && !const {'LARGE', 'MID', 'SMALL', 'MICRO'}.contains(segment))) {
+        (segment != null && !const {'LARGE', 'MID', 'SMALL', 'MICRO', 'NANO'}.contains(segment))) {
       throw const FormatException('Invalid market board row');
     }
     final row = CustomerBoardRow(

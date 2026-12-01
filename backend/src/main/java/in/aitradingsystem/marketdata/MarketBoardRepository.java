@@ -55,7 +55,7 @@ public class MarketBoardRepository {
                            string_agg(universe_code, ',' ORDER BY universe_code) AS universes,
                            max(company_name) AS company_name,
                            max(sector) AS industry
-                      FROM market_universe_member GROUP BY trading_symbol
+                      FROM market_research_universe_member GROUP BY trading_symbol
                 )
                 SELECT e.instrument_id, e.trading_symbol,
                        coalesce(m.company_name, e.instrument_name) AS company_name,
@@ -89,7 +89,7 @@ public class MarketBoardRepository {
     public List<UniverseState> universes() {
         return jdbc.query("""
                 SELECT universe_code, COUNT(*) AS members, MAX(as_of) AS as_of
-                  FROM market_universe_member GROUP BY universe_code ORDER BY universe_code
+                  FROM market_research_universe_member GROUP BY universe_code ORDER BY universe_code
                 """, (rs, row) -> new UniverseState(rs.getString("universe_code"),
                 rs.getInt("members"), rs.getObject("as_of", LocalDate.class)));
     }
@@ -103,7 +103,7 @@ public class MarketBoardRepository {
                 )
                 SELECT DISTINCT e.instrument_id, e.trading_symbol, e.symbol_token
                   FROM eligible e
-                  JOIN market_universe_member m ON m.trading_symbol = e.trading_symbol
+                  JOIN market_research_universe_member m ON m.trading_symbol = e.trading_symbol
                  WHERE m.universe_code IN (""" + placeholders + """
                 ) ORDER BY e.trading_symbol
                 """, (rs, row) -> new RefreshTarget(rs.getLong("instrument_id"),

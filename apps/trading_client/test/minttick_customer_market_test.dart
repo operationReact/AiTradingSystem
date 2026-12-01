@@ -1332,7 +1332,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('market-full-quote-coverage')), findsOneWidget);
     expect(find.text('Stored FULL quotes 620/2756 · not live'), findsOneWidget);
-    expect(find.textContaining('Micro cap: official list not imported'), findsOneWidget);
+    expect(find.textContaining('Micro cap: classification data not imported'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -1357,7 +1357,9 @@ void main() {
 
     test('rows reject unknown segments, non-positive prices and inverted ranges', () {
       expect(() => CustomerBoardRow.fromJson(
-          _boardRow(1, 'X-EQ', 'X', 10, 9, segment: 'NANO')), throwsFormatException);
+          _boardRow(1, 'X-EQ', 'X', 10, 9, segment: 'UNKNOWN')), throwsFormatException);
+      expect(CustomerBoardRow.fromJson(
+          _boardRow(1, 'X-EQ', 'X', 10, 9, segment: 'NANO')).capSegment, 'NANO');
       expect(() => CustomerBoardRow.fromJson(_boardRow(1, 'X-EQ', 'X', 0, 9)),
           throwsFormatException);
       final inverted = _boardRow(1, 'X-EQ', 'X', 10, 9)..['high'] = 5..['low'] = 8;
