@@ -1,6 +1,9 @@
 package in.aitradingsystem.delivery;
 
 import in.aitradingsystem.api.FnoHistoryProgressController;
+import in.aitradingsystem.backtest.PaperBacktestService;
+import in.aitradingsystem.certification.IntradayStrategyEligibility;
+import in.aitradingsystem.certification.IntradayStrategyEligibilityRepository;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -19,11 +22,13 @@ public class TradingDeliveryObservationService {
     private final JdbcClient jdbc;
     private final Clock clock;
     private final FnoHistoryProgressController fno;
+    private final IntradayStrategyEligibilityRepository certificationEvidence;
     private final boolean notionConfigured;
     public TradingDeliveryObservationService(JdbcClient jdbc,Clock clock,FnoHistoryProgressController fno,
+        IntradayStrategyEligibilityRepository certificationEvidence,
         @Value("${MINTTICK_DELIVERY_NOTION_SYNC_ENABLED:false}") boolean notionEnabled,
         @Value("${MINTTICK_DELIVERY_NOTION_TOKEN:}") String notionToken) {
-        this.jdbc=jdbc;this.clock=clock;this.fno=fno;
+        this.jdbc=jdbc;this.clock=clock;this.fno=fno;this.certificationEvidence=certificationEvidence;
         this.notionConfigured=notionEnabled && notionToken!=null && !notionToken.isBlank();
     }
     private record Metric(String ticket,String metric,String source,String state,Long count,Instant at) {}
@@ -189,8 +194,37 @@ public class TradingDeliveryObservationService {
                 add(metrics,"P02-06","REGISTRY_REPORTED_"+status,"INTRADAY_ELIGIBILITY_REGISTRY",now,
                     byStatus.getOrDefault(status,0L));
         }
-        // Independent evidence needs its own persisted source-run and policy validation.
-        for(String ticket:List.of("P02-06","SW-03","FO-05","LT-04"))
+        // This adapter observes the persisted certification pipeline but never casts an
+        // acceptance decision. A registry PASS is counted only when both run references,
+        // job policy, strategy/dataset identity and every persisted walk-forward fold match.
+        var certificationRows=certificationEvidence.findIntradayScope();
+        long evidenceCandidates=certificationRows.stream().filter(row ->
+            "COMPLETED".equals(row.evaluationStatus()) && "PASS".equals(row.backtestResult())
+                && "PASS".equals(row.oosResult())).count();
+        long validatedPairs=0;
+        for(IntradayStrategyEligibility row:certificationRows) {
+            if("COMPLETED".equals(row.evaluationStatus()) && "PASS".equals(row.backtestResult())
+                    && "PASS".equals(row.oosResult())
+                    && certificationEvidence.hasMatchingPersistedCertificationEvidence(
+                        row.strategyId(),row.certificationPolicyVersion(),row.evidenceRefs(),
+                        PaperBacktestService.CERTIFICATION_MIN_SESSIONS)) {
+                validatedPairs++;
+            }
+        }
+        long certificationJobs=jdbc.sql("SELECT count(*) FROM intraday_certification_job")
+            .query(Long.class).single();
+        long certificationItems=jdbc.sql("SELECT count(*) FROM intraday_certification_job_item")
+            .query(Long.class).single();
+        add(metrics,"P02-06","CERTIFICATION_JOBS_OBSERVED","INTRADAY_CERTIFICATION_JOB_LEDGER",now,certificationJobs);
+        add(metrics,"P02-06","CERTIFICATION_ITEMS_OBSERVED","INTRADAY_CERTIFICATION_JOB_LEDGER",now,certificationItems);
+        metrics.add(new Metric("P02-06","INDEPENDENT_CERTIFICATION_EVIDENCE_ADAPTER",
+            "PERSISTED_CERTIFICATION_RUNS","OBSERVED",
+            evidenceCandidates,now));
+        add(metrics,"P02-06","PERSISTED_RUN_PAIRS_VALIDATED","PERSISTED_CERTIFICATION_RUNS",now,validatedPairs);
+        add(metrics,"P02-06","PERSISTED_RUN_PAIRS_REJECTED","PERSISTED_CERTIFICATION_RUNS",now,
+            evidenceCandidates-validatedPairs);
+        // Swing/F&O/long-term certification sources have separate registries and remain disconnected.
+        for(String ticket:List.of("SW-03","FO-05","LT-04"))
             metrics.add(new Metric(ticket,"INDEPENDENT_CERTIFICATION","CERTIFICATION_REGISTRY","NOT_CONNECTED",null,now));
         // Commit the whole observation set atomically; failed refresh leaves timestamped prior evidence.
         jdbc.sql("DELETE FROM trading_delivery_observation WHERE owner_subject=:subject")

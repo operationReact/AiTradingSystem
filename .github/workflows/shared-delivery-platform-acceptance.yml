@@ -2,7 +2,7 @@ name: Shared dashboard and room lifecycle acceptance (isolated fixtures)
 
 on:
   push:
-    branches: [finalize/shared-platform-acceptance-20261130, finalize/shared-room-platform-acceptance-20261201]
+    branches: [finalize/shared-platform-acceptance-20261130, finalize/shared-room-platform-acceptance-20261201, fix/rm03-native-rename-retry-20261201]
   workflow_dispatch:
 
 permissions:

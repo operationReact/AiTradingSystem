@@ -6,6 +6,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import in.aitradingsystem.backtest.PaperBacktestService;
+import in.aitradingsystem.certification.IntradayStrategyEligibility;
+import in.aitradingsystem.certification.IntradayStrategyEligibilityRepository;
 import in.aitradingsystem.support.AbstractPostgresIT;
 import in.aitradingsystem.user.CustomerIdentityStore;
 import java.util.UUID;
@@ -24,6 +27,7 @@ class TradingDeliveryProgressIT extends AbstractPostgresIT {
     @Autowired MockMvc mvc;
     @Autowired CustomerIdentityStore identities;
     @Autowired TradingDeliveryObservationService observations;
+    @Autowired IntradayStrategyEligibilityRepository certificationEvidence;
     @Autowired TradingDeliverySourceReceiptService sourceReceipts;
     private static final String REV="a".repeat(40);
     private static final String REF="https://github.com/operationReact/AiTradingSystem/pull/2148";
@@ -178,6 +182,18 @@ class TradingDeliveryProgressIT extends AbstractPostgresIT {
             .query(Long.class).single();
         long reportedPolicyPending=jdbc.sql("SELECT count(*) FROM intraday_strategy_eligibility WHERE intraday_in_scope AND certification_status='POLICY_PENDING'")
             .query(Long.class).single();
+        long jobsBefore=jdbc.sql("SELECT count(*) FROM intraday_certification_job").query(Long.class).single();
+        long itemsBefore=jdbc.sql("SELECT count(*) FROM intraday_certification_job_item").query(Long.class).single();
+        var certificationRows=certificationEvidence.findIntradayScope();
+        long evidenceCandidates=certificationRows.stream().filter(row ->
+            "COMPLETED".equals(row.evaluationStatus()) && "PASS".equals(row.backtestResult())
+                && "PASS".equals(row.oosResult())).count();
+        long validatedPairs=certificationRows.stream().filter(row ->
+            "COMPLETED".equals(row.evaluationStatus()) && "PASS".equals(row.backtestResult())
+                && "PASS".equals(row.oosResult())
+                && certificationEvidence.hasMatchingPersistedCertificationEvidence(
+                    row.strategyId(),row.certificationPolicyVersion(),row.evidenceRefs(),
+                    PaperBacktestService.CERTIFICATION_MIN_SESSIONS)).count();
         jdbc.sql("""
             INSERT INTO intraday_strategy_eligibility(strategy_id,name,family,asset_class,trading_horizons,
                 intraday_in_scope,intraday_classification,implementation_status,certification_status)
@@ -189,8 +205,30 @@ class TradingDeliveryProgressIT extends AbstractPostgresIT {
             .extracting(TradingDeliveryProgressService.Observation::count).containsExactly(before+1);
         assertThat(metrics).filteredOn(o->o.ticketId().equals("P02-06")&&o.metric().equals("REGISTRY_REPORTED_POLICY_PENDING"))
             .extracting(TradingDeliveryProgressService.Observation::count).containsExactly(reportedPolicyPending+1);
+        assertThat(metrics).filteredOn(o->o.ticketId().equals("P02-06")
+                && o.metric().equals("INDEPENDENT_CERTIFICATION_EVIDENCE_ADAPTER"))
+            .singleElement().satisfies(o->{
+                assertThat(o.count()).isEqualTo(evidenceCandidates);
+                assertThat(o.state()).isEqualTo("OBSERVED");
+            });
+        assertThat(metrics).filteredOn(o->o.ticketId().equals("P02-06")
+                && o.metric().equals("CERTIFICATION_JOBS_OBSERVED"))
+            .singleElement().extracting(TradingDeliveryProgressService.Observation::count)
+            .isEqualTo(jobsBefore);
+        assertThat(metrics).filteredOn(o->o.ticketId().equals("P02-06")
+                && o.metric().equals("CERTIFICATION_ITEMS_OBSERVED"))
+            .singleElement().extracting(TradingDeliveryProgressService.Observation::count)
+            .isEqualTo(itemsBefore);
+        assertThat(metrics).filteredOn(o->o.ticketId().equals("P02-06")
+                && o.metric().equals("PERSISTED_RUN_PAIRS_VALIDATED"))
+            .singleElement().extracting(TradingDeliveryProgressService.Observation::count)
+            .isEqualTo(validatedPairs);
+        assertThat(metrics).filteredOn(o->o.ticketId().equals("P02-06")
+                && o.metric().equals("PERSISTED_RUN_PAIRS_REJECTED"))
+            .singleElement().extracting(TradingDeliveryProgressService.Observation::count)
+            .isEqualTo(evidenceCandidates-validatedPairs);
         assertThat(metrics).filteredOn(o->o.metric().equals("INDEPENDENT_CERTIFICATION"))
-            .hasSize(4).allMatch(o->o.count()==null && "NOT_CONNECTED".equals(o.state()));
+            .hasSize(3).allMatch(o->o.count()==null && "NOT_CONNECTED".equals(o.state()));
         assertThat(ticket("P02-06").status()).isEqualTo("BACKLOG");
         assertThat(service.snapshot().tradingAuthority()).isFalse();
     }
