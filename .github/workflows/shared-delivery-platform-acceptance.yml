@@ -1,8 +1,8 @@
-name: Shared delivery platform acceptance (DB fixture)
+name: Shared dashboard and room lifecycle acceptance (isolated fixtures)
 
 on:
   push:
-    branches: [finalize/shared-platform-acceptance-20261130]
+    branches: [finalize/shared-platform-acceptance-20261130, finalize/shared-room-platform-acceptance-20261201]
   workflow_dispatch:
 
 permissions:
@@ -41,7 +41,7 @@ jobs:
           cache: maven
           cache-dependency-path: backend/pom.xml
       - working-directory: backend
-        run: mvn --batch-mode --no-transfer-progress -Dtest=CustomerTradingDeliveryProgressIT test
+        run: mvn --batch-mode --no-transfer-progress -Dtest=CustomerTradingDeliveryProgressIT,CustomerTradingRoomRenameIT test
       - name: Prepare non-secret test-only fixture for Flutter
         run: |
           python3 - <<'PY'
@@ -76,10 +76,11 @@ jobs:
         run: |
           flutter pub get
           flutter test --platform chrome --dart-define-from-file=/tmp/delivery-defines.json test/delivery_platform_acceptance_test.dart
+          flutter test --platform chrome test/minttick_room_rename_test.dart
   android:
     needs: database-fixture
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -110,11 +111,11 @@ jobs:
           profile: pixel_6
           emulator-boot-timeout: 300
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -no-metrics
-          script: cd apps/trading_client && flutter test integration_test/delivery_platform_acceptance_test.dart -d emulator-5554 --dart-define-from-file=/tmp/delivery-defines.json
+          script: cd apps/trading_client && flutter test integration_test/delivery_platform_acceptance_test.dart -d emulator-5554 --dart-define-from-file=/tmp/delivery-defines.json && flutter test integration_test/room_lifecycle_acceptance_test.dart -d emulator-5554
   ios:
     needs: database-fixture
     runs-on: macos-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -156,3 +157,7 @@ jobs:
         working-directory: apps/trading_client
         timeout-minutes: 16
         run: flutter test --verbose integration_test/delivery_platform_acceptance_test.dart -d "$(cat /tmp/shared-simulator)" --dart-define-from-file=/tmp/delivery-defines.json
+      - name: Run room lifecycle regression on iOS
+        working-directory: apps/trading_client
+        timeout-minutes: 16
+        run: flutter test integration_test/room_lifecycle_acceptance_test.dart -d "$(cat /tmp/shared-simulator)"
