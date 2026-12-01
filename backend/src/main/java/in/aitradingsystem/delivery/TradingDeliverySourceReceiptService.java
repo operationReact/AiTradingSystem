@@ -89,6 +89,25 @@ public class TradingDeliverySourceReceiptService {
                 "DATASET:"+rs.getString(3))).optional();
         if(dataset.isPresent())
             emitted+=first("P01-04",dataset.get(),observerRevision,"AUTO_DATASET_CUSTODY_OBSERVED");
+        // A completed orchestration job is lifecycle evidence, not an economic PASS.
+        // Shared receipts must never expose IDs from the unscoped owner-private job ledger.
+        var certificationJob=jdbc.sql("""
+            SELECT j.id,j.updated_at FROM intraday_certification_job j
+             WHERE j.dataset='MARKET_CANDLE' AND j.interval<>'ONE_DAY'
+               AND j.status='COMPLETED' AND j.updated_at>=j.created_at
+               AND j.updated_at<=clock_timestamp()
+               AND EXISTS (SELECT 1 FROM intraday_certification_job_item i
+                           WHERE i.job_id=j.id AND i.attempts>0)
+               AND NOT EXISTS (SELECT 1 FROM intraday_certification_job_item i
+                               WHERE i.job_id=j.id AND
+                                 (i.status NOT IN ('DONE','BLOCKED','FAILED')
+                                  OR i.updated_at>j.updated_at OR i.updated_at<j.created_at))
+             ORDER BY j.updated_at DESC,j.id LIMIT 1
+            """).query((rs,n)->new Source(rs.getObject(1,UUID.class),rs.getTimestamp(2).toInstant(),
+                "RUN:"+rs.getObject(1,UUID.class))).optional();
+        if(certificationJob.isPresent())
+            emitted+=first("P02-03",certificationJob.get(),observerRevision,
+                "AUTO_SHARED_CERTIFICATION_JOB_OBSERVED",null,"shared-certification-job-v1");
         // The adapter's own first persisted source is evidence of integration
         // activity only. It cannot review or accept SH-04.
         Source integration=daily.orElse(replay.orElse(dailyReplay.orElse(dataset.orElse(null))));

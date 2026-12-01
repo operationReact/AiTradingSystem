@@ -360,6 +360,54 @@ class TradingDeliveryProgressIT extends AbstractPostgresIT {
         assertThat(service.snapshot().tradingAuthority()).isFalse();
     }
 
+    @Test void certificationJobReceiptRequiresTerminalSharedJobAndPreservesReview() {
+        UUID job=UUID.randomUUID();
+        jdbc.sql("""
+            INSERT INTO intraday_certification_job(id,idempotency_key,policy_version,dataset,interval,
+                instrument_id,date_from,date_through,status,created_at,updated_at)
+            VALUES(:id,:key,'fixture-policy','OWNER_PRIVATE_BROKER','FIVE_MINUTE',1,
+                '2026-09-01','2026-11-30','COMPLETED',now()-interval '2 minutes',now()-interval '1 minute')
+            """).param("id",job).param("key","delivery-"+job).update();
+        jdbc.sql("""
+            INSERT INTO intraday_certification_job_item(job_id,strategy_id,strategy_code,status,attempts,
+                failure_code,updated_at)
+            VALUES(:id,'DELIVERY-FIXTURE','VOLUME_BREAKOUT_V1','BLOCKED',1,
+                'INSUFFICIENT_HISTORY',now()-interval '90 seconds')
+            """).param("id",job).update();
+        sourceReceipts.capture(REV);
+        assertThat(ticket("P02-03").receipt()).isNull();
+        jdbc.sql("UPDATE intraday_certification_job SET dataset='MARKET_CANDLE', status='RUNNING' WHERE id=:id")
+            .param("id",job).update();
+        sourceReceipts.capture(REV);
+        assertThat(ticket("P02-03").receipt()).isNull();
+        jdbc.sql("UPDATE intraday_certification_job SET status='COMPLETED' WHERE id=:id")
+            .param("id",job).update();
+        jdbc.sql("UPDATE intraday_certification_job_item SET status='RUNNING' WHERE job_id=:id")
+            .param("id",job).update();
+        sourceReceipts.capture(REV);
+        assertThat(ticket("P02-03").receipt()).isNull();
+        jdbc.sql("UPDATE intraday_certification_job_item SET status='BLOCKED' WHERE job_id=:id")
+            .param("id",job).update();
+        sourceReceipts.capture(REV);
+        var receipt=ticket("P02-03").receipt();
+        assertThat(receipt.state()).isEqualTo("IN_PROGRESS");
+        assertThat(receipt.evidenceRef()).isEqualTo("RUN:"+job);
+        assertThat(receipt.reasonCode()).isEqualTo("AUTO_SHARED_CERTIFICATION_JOB_OBSERVED");
+        assertThat(ticket("P02-03").implementationCompleted()).isFalse();
+        assertThat(ticket("P02-06").receipt()).isNull();
+        assertThat(jdbc.sql("""
+            SELECT count(*) FROM trading_delivery_source_provenance p
+            JOIN intraday_certification_job j ON j.id=p.source_id
+            WHERE p.receipt_sequence=:receipt AND p.source_recorded_at=j.updated_at
+              AND p.adapter_version='shared-certification-job-v1'
+            """).param("receipt",receipt.sequence()).query(Long.class).single()).isEqualTo(1L);
+        assertThat(sourceReceipts.capture(REV)).isZero();
+        var reviewed=review("P02-03",receipt.sequence());
+        sourceReceipts.capture("b".repeat(40));
+        assertThat(ticket("P02-03").receipt()).isEqualTo(reviewed);
+        assertThat(service.snapshot().tradingAuthority()).isFalse();
+    }
+
     @Test void standaloneCoverageCannotManufactureDatasetReceipt() {
         UUID provider=UUID.randomUUID();
         jdbc.sql("""
