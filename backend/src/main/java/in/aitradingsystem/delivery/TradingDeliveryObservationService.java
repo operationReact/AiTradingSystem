@@ -218,7 +218,7 @@ public class TradingDeliveryObservationService {
         add(metrics,"P02-06","CERTIFICATION_JOBS_OBSERVED","INTRADAY_CERTIFICATION_JOB_LEDGER",now,certificationJobs);
         add(metrics,"P02-06","CERTIFICATION_ITEMS_OBSERVED","INTRADAY_CERTIFICATION_JOB_LEDGER",now,certificationItems);
         metrics.add(new Metric("P02-06","INDEPENDENT_CERTIFICATION_EVIDENCE_ADAPTER",
-            "PERSISTED_CERTIFICATION_RUNS",evidenceCandidates==0?"NO_EVIDENCE":"OBSERVED",
+            "PERSISTED_CERTIFICATION_RUNS","OBSERVED",
             evidenceCandidates,now));
         add(metrics,"P02-06","PERSISTED_RUN_PAIRS_VALIDATED","PERSISTED_CERTIFICATION_RUNS",now,validatedPairs);
         add(metrics,"P02-06","PERSISTED_RUN_PAIRS_REJECTED","PERSISTED_CERTIFICATION_RUNS",now,
