@@ -118,7 +118,12 @@ public class IntradayStrategyEligibilityService {
             row.map(IntradayStrategyEligibility::oosResult).orElse(null),
             row.map(IntradayStrategyEligibility::evidenceRefs).orElse(List.of()),
             policy);
-        var reasons = CertificationDecisionGate.blockingReasons(in);
+        var reasons = new java.util.ArrayList<>(CertificationDecisionGate.blockingReasons(in));
+        if ("CERTIFIED".equals(certificationStatus)
+                && !repository.hasMatchingPersistedCertificationEvidence(strategyId, policyVersion,
+                    row.map(IntradayStrategyEligibility::evidenceRefs).orElse(List.of()))) {
+            reasons.add("PERSISTED_EVIDENCE_MISMATCH");
+        }
         if (!reasons.isEmpty()) {
             // Fail closed: the decision is refused and nothing is written (no state, readiness or audit).
             throw new CertificationDecisionRefusedException(strategyId, reasons);
