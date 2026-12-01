@@ -24,7 +24,8 @@ import org.springframework.stereotype.Component;
  * <p>Intraday-specific rules: a position never carries across an IST session boundary, new entries
  * are blocked at or after the square-off time, and any open position is flattened at the square-off
  * time. Missing candles are never synthesized; a signal whose execution candle is not in the same
- * session is skipped.
+ * session is skipped. If a position is still open when the next session begins,
+ * the required prior-session exit observation is missing and the replay fails closed.
  *
  * <p>The engine performs no broker call, reads no live price and writes nothing. It reuses
  * strategy logic from the scanner classes and does not duplicate it.
@@ -220,7 +221,9 @@ public final class StrategyBacktestEngine {
 
     private Exit exitForPosition(Position position, MarketCandle candle, LocalTime squareOff) {
         if (!session(candle.candleTime()).equals(position.entrySession())) {
-            return new Exit(candle.open(), "SESSION_END");
+            throw new BacktestException("SESSION_EXIT_DATA_MISSING",
+                "No observed same-session exit for an open intraday position on " + position.entrySession()
+                    + "; next-session opening prices cannot be substituted");
         }
         if (!localTime(candle.candleTime()).isBefore(squareOff)) {
             return new Exit(candle.open(), "AUTO_SQUARE_OFF");
