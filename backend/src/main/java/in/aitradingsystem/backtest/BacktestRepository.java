@@ -153,7 +153,7 @@ public class BacktestRepository {
     }
 
     /**
-     * Additive evidence for strategy-specific runs. SMA runs keep the column defaults and never call this.
+     * Additive evidence for strategy-specific runs, including the versioned intraday SMA path.
      * {@code reasonsJson} and {@code coverageJson} must be JSON arrays/objects produced by the caller.
      */
     public void recordStrategyEvidence(UUID runId, String strategyCode, String engine, String squareOffTime,

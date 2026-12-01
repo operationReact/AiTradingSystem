@@ -68,6 +68,58 @@ class SmaBacktestEngineTest {
             () -> engine.run(history, config(), Instant.parse("2025-12-31T00:00:00Z")));
     }
 
+    @Test
+    void intradaySquaresOffAtObservedCutoffWithoutChangingDailyMode() {
+        var bars = lateSession();
+        bars.add(at(8, "2026-01-01T09:45:00Z", "106", "106.1"));
+        var intraday = engine.runIntraday(bars, config(), null, java.time.LocalTime.of(15, 15));
+        assertEquals(1, intraday.tradeCount());
+        assertEquals("AUTO_SQUARE_OFF", intraday.trades().getFirst().exitReason());
+        assertEquals(bars.getLast().candleTime(), intraday.trades().getFirst().exitAt());
+        assertEquals("END_OF_PERIOD", engine.run(bars, config()).trades().getFirst().exitReason());
+    }
+
+    @Test
+    void intradayMissingExitFailsInsteadOfUsingNextSessionOrArbitraryWindowEnd() {
+        var bars = lateSession();
+        var cutoff = java.time.LocalTime.of(15, 15);
+        var missing = assertThrows(BacktestException.class,
+            () -> engine.runIntraday(bars, config(), null, cutoff));
+        assertEquals("SESSION_EXIT_DATA_MISSING", missing.code());
+        bars.add(at(8, "2026-01-02T03:45:00Z", "120", "120.1"));
+        assertEquals("SESSION_EXIT_DATA_MISSING", assertThrows(BacktestException.class,
+            () -> engine.runIntraday(bars, config(), null, cutoff)).code());
+    }
+
+    @Test
+    void intradayDoesNotExecutePreviousSessionSignal() {
+        var bars = lateSession();
+        bars.removeLast();
+        bars.add(at(7, "2026-01-02T03:45:00Z", "105.5", "105.6"));
+        assertEquals(0, engine.runIntraday(bars, config(), null,
+            java.time.LocalTime.of(15, 15)).tradeCount());
+    }
+
+    private static ArrayList<MarketCandle> lateSession() {
+        var bars = new ArrayList<MarketCandle>();
+        Instant start = Instant.parse("2026-01-01T09:10:00Z");
+        for (int i=0;i<6;i++) {
+            bars.add(at(i+1,start.plusSeconds(i*300L).toString(),
+                Integer.toString(100+i), Integer.toString(100+i)));
+        }
+        bars.add(at(7,"2026-01-01T09:40:00Z","105.5","105.6"));
+        return bars;
+    }
+
+    private static MarketCandle at(int id,String instant,String open,String close) {
+        Instant time=Instant.parse(instant);
+        BigDecimal o=new BigDecimal(open), c=new BigDecimal(close);
+        return new MarketCandle(id,101L,"NSE","TEST-EQ","test-token",
+            UUID.fromString("123e4567-e89b-12d3-a456-426614174000"),"FIVE_MINUTE",time,
+            o,o.max(c).add(new BigDecimal("0.1")),o.min(c).subtract(new BigDecimal("0.1")),c,
+            10000L+id*100L,"TEST_FIXTURE",time);
+    }
+
     private static SmaBacktestEngine.Config config() {
         return new SmaBacktestEngine.Config(
             new BigDecimal("100000"), 3, 5, new BigDecimal("0.25"),

@@ -4,6 +4,7 @@ import in.aitradingsystem.marketdata.MarketCandle;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
+import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.List;
 import org.springframework.stereotype.Component;
@@ -22,6 +23,12 @@ public final class SmaBacktestEngine {
     private static final BigDecimal ZERO_PRICE = new BigDecimal("0.000000");
     private static final int MAX_QUANTITY = 10_000;
     public static final String STRATEGY_VERSION = "SMA_TREND_VOLUME_V1";
+    public static final String INTRADAY_VERSION = "SMA_TREND_VOLUME_INTRADAY_V2";
+    static final String INTRADAY_ENGINE = "SMA_INTRADAY_BACKTEST_ENGINE";
+
+    static String versionForInterval(String interval) {
+        return "ONE_DAY".equals(interval) ? STRATEGY_VERSION : INTRADAY_VERSION;
+    }
 
     public record Config(
         BigDecimal initialCapital,
@@ -84,6 +91,18 @@ public final class SmaBacktestEngine {
      * the evaluation window, preventing training-period trades from contaminating holdout metrics.
      */
     public BacktestEngineResult run(List<MarketCandle> candles, Config config, Instant evaluationStartInclusive) {
+        return runInternal(candles, config, evaluationStartInclusive, null);
+    }
+
+    /** Same signal, sizing and costs as legacy SMA, with an explicit no-carry execution contract. */
+    public BacktestEngineResult runIntraday(List<MarketCandle> candles, Config config,
+            Instant evaluationStartInclusive, LocalTime squareOffTime) {
+        java.util.Objects.requireNonNull(squareOffTime, "squareOffTime");
+        return runInternal(candles, config, evaluationStartInclusive, squareOffTime);
+    }
+
+    private BacktestEngineResult runInternal(List<MarketCandle> candles, Config config,
+            Instant evaluationStartInclusive, LocalTime squareOffTime) {
         if (candles == null || config == null || candles.size() < config.slowPeriod() + 2) {
             throw new IllegalArgumentException("Insufficient candles: at least slowPeriod + 2 are required");
         }
@@ -114,7 +133,15 @@ public final class SmaBacktestEngine {
             boolean exitedThisCandle = false;
 
             if (position != null) {
-                Exit exit = exitForExistingPosition(position, candle);
+                if (squareOffTime != null && !StrategyBacktestEngine.session(position.entryAt())
+                        .equals(StrategyBacktestEngine.session(candle.candleTime()))) {
+                    throw new BacktestException("SESSION_EXIT_DATA_MISSING",
+                        "Missing observed same-session SMA position exit");
+                }
+                Exit exit = squareOffTime != null
+                        && !StrategyBacktestEngine.localTime(candle.candleTime()).isBefore(squareOffTime)
+                    ? new Exit(candle.open(), "AUTO_SQUARE_OFF")
+                    : exitForExistingPosition(position, candle);
                 if (exit != null) {
                     CloseResult closed = close(position, candle.candleTime(), exit.rawPrice(), exit.reason(),
                         cash, config);
@@ -132,7 +159,11 @@ public final class SmaBacktestEngine {
 
             boolean inEvaluationWindow = evaluationStartInclusive == null
                 || !candle.candleTime().isBefore(evaluationStartInclusive);
-            if (position == null && !exitedThisCandle && inEvaluationWindow
+            boolean allowedEntry = squareOffTime == null ||
+                (StrategyBacktestEngine.session(candles.get(i - 1).candleTime())
+                    .equals(StrategyBacktestEngine.session(candle.candleTime()))
+                 && StrategyBacktestEngine.localTime(candle.candleTime()).isBefore(squareOffTime));
+            if (position == null && !exitedThisCandle && inEvaluationWindow && allowedEntry
                     && isBuySignal(candles, i - 1, config)) {
                 MarketCandle signalCandle = candles.get(i - 1);
                 position = openAtNextBar(signalCandle, candle, trades.size() + 1, cash, config);
@@ -168,6 +199,10 @@ public final class SmaBacktestEngine {
         }
 
         if (position != null) {
+            if (squareOffTime != null) {
+                throw new BacktestException("SESSION_EXIT_DATA_MISSING",
+                    "Intraday SMA replay ends before an observed position exit");
+            }
             MarketCandle last = candles.getLast();
             CloseResult closed = close(position, last.candleTime(), last.close(), "END_OF_PERIOD", cash, config);
             cash = closed.cashAfter();

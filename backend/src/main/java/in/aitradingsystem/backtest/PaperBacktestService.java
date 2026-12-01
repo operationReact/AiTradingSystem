@@ -328,13 +328,16 @@ public class PaperBacktestService {
         SmaBacktestEngine.Config config = new SmaBacktestEngine.Config(
             capital, fastPeriod, slowPeriod, risk.riskPerTradePercent(), risk.feeRate(),
             risk.slippageRate(), stopBufferPercent, targetRiskReward);
-        BacktestEngineResult result = engine.run(candles, config);
+        boolean intraday = request.interval() != HistoricalCandleInterval.ONE_DAY;
+        BacktestEngineResult result = intraday
+            ? engine.runIntraday(candles, config, null, squareOffTime)
+            : engine.run(candles, config);
         Instant now = clock.instant();
 
         BacktestRunSummary summary = new BacktestRunSummary(
             UUID.randomUUID(), instrument.id(), instrument.exchange(), instrument.tradingSymbol(),
             instrument.symbolToken(), instrument.catalogueVersion(), request.interval().name(),
-            from, to, fastPeriod, slowPeriod, SmaBacktestEngine.STRATEGY_VERSION,
+            from, to, fastPeriod, slowPeriod, SmaBacktestEngine.versionForInterval(request.interval().name()),
             capital, risk.riskPerTradePercent(), risk.feeRate(), risk.slippageRate(),
             stopBufferPercent, targetRiskReward, result.candlesEvaluated(), result.tradeCount(),
             result.winningTrades(), result.losingTrades(), result.winRatePercent(), result.grossPnl(),
@@ -343,8 +346,11 @@ public class PaperBacktestService {
 
         backtests.save(summary, result.trades());
         if (owner) {
-            recordOwnerEvidence(summary.id(), SmaBacktestEngine.STRATEGY_VERSION, "SMA_BACKTEST_ENGINE", null,
-                ownerLoaded.coverage(), sessionsOf(candles));
+            recordOwnerEvidence(summary.id(), SmaBacktestEngine.STRATEGY_VERSION,
+                intraday ? SmaBacktestEngine.INTRADAY_ENGINE : "SMA_BACKTEST_ENGINE",
+                intraday ? squareOffTime.toString() : null, ownerLoaded.coverage(), sessionsOf(candles));
+        } else if (intraday) {
+            recordSharedSmaIntradayEvidence(backtests, summary.id(), squareOffTime, candles);
         }
         if (analyticsRepository != null) {
             BacktestMetricsCalculator.Calculated calculated = BacktestMetricsCalculator.calculate(candles, result.trades(), capital);
@@ -363,6 +369,19 @@ public class PaperBacktestService {
             "maxDrawdownPercent", result.maxDrawdownPercent()
         ));
         return new PaperBacktestDetail(summary, result.trades());
+    }
+
+    static void recordSharedSmaIntradayEvidence(BacktestRepository repository, UUID runId,
+            LocalTime squareOff, List<MarketCandle> candles) {
+        int sessions = sessionsOf(candles);
+        // Observed dates are not complete-session proof. Certification remains independent.
+        String coverage = "{\"sessions\":" + sessions + ",\"candles\":" + candles.size()
+            + ",\"minimumSessionsForCertification\":" + CERTIFICATION_MIN_SESSIONS + "}";
+        String status = sessions < CERTIFICATION_MIN_SESSIONS
+            ? "PRELIMINARY_INSUFFICIENT_COVERAGE" : "NOT_CERTIFIED";
+        repository.recordStrategyEvidence(runId, SmaBacktestEngine.STRATEGY_VERSION,
+            SmaBacktestEngine.INTRADAY_ENGINE, squareOff.toString(), "MARKET_CANDLE", status,
+            "[\"OUT_OF_SAMPLE_NOT_CERTIFIED\",\"COMPLETE_SESSION_COVERAGE_NOT_ATTESTED\"]", coverage);
     }
 
     public java.util.Optional<BacktestRepository.RunEvidence> evidence(UUID id) {
