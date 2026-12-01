@@ -40,6 +40,16 @@ class TradingDeliveryNotionSyncWorkerTest {
         assertThat(TradingDeliveryNotionSyncWorker.matchesTicketPage(page("SH-02 "),ID,"SH-02")).isFalse();
         assertThat(TradingDeliveryNotionSyncWorker.matchesTicketPage(page("SH-02").put("archived",true),ID,"SH-02")).isFalse();
         assertThat(TradingDeliveryNotionSyncWorker.matchesTicketPage(page("SH-02").put("in_trash",true),ID,"SH-02")).isFalse();
+        var currentApiPage=page("SH-02");
+        currentApiPage.remove("archived");
+        assertThat(TradingDeliveryNotionSyncWorker.matchesTicketPage(currentApiPage,ID,"SH-02")).isTrue();
+        var legacyApiPage=page("SH-02");
+        legacyApiPage.remove("in_trash");
+        assertThat(TradingDeliveryNotionSyncWorker.matchesTicketPage(legacyApiPage,ID,"SH-02")).isTrue();
+        var noActiveState=page("SH-02");
+        noActiveState.remove("archived");
+        noActiveState.remove("in_trash");
+        assertThat(TradingDeliveryNotionSyncWorker.matchesTicketPage(noActiveState,ID,"SH-02")).isFalse();
         var malformed=page("SH-02");
         malformed.remove("properties");
         assertThat(TradingDeliveryNotionSyncWorker.matchesTicketPage(malformed,ID,"SH-02")).isFalse();
