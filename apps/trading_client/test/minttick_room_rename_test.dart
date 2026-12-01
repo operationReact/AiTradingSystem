@@ -199,8 +199,9 @@ void roomLifecycleTests({bool native = false}) {
 
     persistence.conflict = false;
     final renameInput = find.byKey(const ValueKey('room-rename-input'));
-    // The failed save explicitly dismissed the native keyboard. Refocus the
-    // field as a real user must before entering the retry value.
+    // The failed save dismissed the native keyboard. Bring the field into
+    // view and refocus it before entering a retry, as on a real device.
+    await tester.ensureVisible(renameInput);
     await tester.tap(renameInput);
     await tester.pumpAndSettle();
     await tester.enterText(renameInput, 'Unique Swing');
