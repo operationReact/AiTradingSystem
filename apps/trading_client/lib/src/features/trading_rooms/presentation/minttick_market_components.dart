@@ -293,57 +293,117 @@ class SegmentTile extends StatelessWidget {
     final scheme = theme.colorScheme;
     final avg = segment.avgChangePct;
     final ready = segment.available && segment.quoted > 0 && avg != null;
-    final color = ready ? directionColor(scheme, avg) : scheme.onSurfaceVariant;
-    final b = segment.breadth;
+    final customNano = segment.segment == 'NANO';
+    final accent = customNano
+        ? scheme.tertiary
+        : ready ? directionColor(scheme, avg!) : scheme.primary;
+    final breadth = segment.breadth;
+    final count = segment.members;
+    final quotedLabel = segment.available
+        ? '${segment.quoted} of $count quoted'
+        : 'List not imported';
+
     return Semantics(
       button: true,
       label: ready
-          ? '${segment.label}, average change ${signedPct(avg)}, ${b.advancers} advancing, '
-              '${b.decliners} declining, ${segment.quoted} quoted.'
-          : '${segment.label}, ${segment.available ? 'no quotes yet' : 'classification data not imported yet'}.',
+          ? '${segment.label}, $count eligible stocks, average change ${signedPct(avg!)}, '
+              '${breadth.advancers} advancing, ${breadth.decliners} declining, '
+              '${segment.quoted} quoted. Opens this stock segment.'
+          : '${segment.label}, $count eligible stocks, $quotedLabel. Opens this stock segment.',
       child: ExcludeSemantics(
         child: Material(
-          color: ready ? color.withValues(alpha: 0.07) : scheme.surfaceContainerLow,
-          borderRadius: BorderRadius.circular(14),
+          color: scheme.surfaceContainerLow,
+          borderRadius: BorderRadius.circular(18),
           child: InkWell(
             key: ValueKey('market-segment-${segment.segment}'),
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(18),
             onTap: onTap,
             child: Container(
-              padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+              constraints: const BoxConstraints(minHeight: 150),
+              padding: const EdgeInsets.all(13),
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: ready ? color.withValues(alpha: 0.28)
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: customNano
+                    ? scheme.tertiary.withValues(alpha: 0.5)
                     : scheme.outlineVariant.withValues(alpha: 0.8)),
               ),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Row(children: [
-                  Expanded(child: Text(segment.label, maxLines: 1, overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w800))),
-                  Icon(Icons.chevron_right_rounded, size: 16, color: scheme.onSurfaceVariant),
+                  Container(
+                    width: 30,
+                    height: 30,
+                    decoration: BoxDecoration(
+                      color: accent.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(9),
+                    ),
+                    child: Icon(customNano ? Icons.auto_graph_rounded
+                        : Icons.stacked_line_chart_rounded, size: 17, color: accent),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(segment.label, maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelLarge?.copyWith(
+                          fontWeight: FontWeight.w800))),
+                  Icon(Icons.chevron_right_rounded, size: 17,
+                      color: scheme.onSurfaceVariant),
                 ]),
-                Text(segmentRanks[segment.segment] ?? '', style: theme.textTheme.labelSmall
-                    ?.copyWith(color: scheme.onSurfaceVariant, fontSize: 10.5)),
-                const SizedBox(height: 6),
-                if (ready) ...[
-                  Text(signedPct(avg), style: theme.textTheme.titleMedium?.copyWith(
-                      color: color, fontWeight: FontWeight.w800,
-                      fontFeatures: const [FontFeature.tabularFigures()])),
-                  const SizedBox(height: 6),
-                  BreadthBar(advancers: b.advancers, decliners: b.decliners,
-                      unchanged: b.unchanged, height: 4, showCounts: false),
-                  const SizedBox(height: 4),
-                  Text('▲ ${b.advancers}  ▼ ${b.decliners}', style: theme.textTheme.labelSmall
-                      ?.copyWith(color: scheme.onSurfaceVariant,
+                const SizedBox(height: 5),
+                Text(customNano ? 'MintTick · below ₹500 Cr'
+                    : (segmentRanks[segment.segment] ?? 'NSE constituent tier'),
+                    maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                        color: customNano ? accent : scheme.onSurfaceVariant,
+                        fontWeight: customNano ? FontWeight.w700 : FontWeight.w500)),
+                const SizedBox(height: 11),
+                Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                  Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                    Text('$count', style: theme.textTheme.headlineSmall?.copyWith(
+                        fontWeight: FontWeight.w800, height: 1,
+                        fontFeatures: const [FontFeature.tabularFigures()])),
+                    const SizedBox(height: 3),
+                    Text('eligible stocks', style: theme.textTheme.labelSmall?.copyWith(
+                        color: scheme.onSurfaceVariant)),
+                  ])),
+                  if (ready)
+                    Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                      Text(signedPct(avg!), style: theme.textTheme.titleMedium?.copyWith(
+                          color: accent, fontWeight: FontWeight.w800,
                           fontFeatures: const [FontFeature.tabularFigures()])),
-                ] else ...[
-                  Text('—', style: theme.textTheme.titleMedium?.copyWith(
-                      color: scheme.onSurfaceVariant, fontWeight: FontWeight.w800)),
+                      Text('session avg', style: theme.textTheme.labelSmall?.copyWith(
+                          color: scheme.onSurfaceVariant)),
+                    ])
+                  else
+                    Text(segment.available ? '—' : 'Not ready',
+                        style: theme.textTheme.labelMedium?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                            fontWeight: FontWeight.w700)),
+                ]),
+                const Spacer(),
+                if (ready) ...[
+                  BreadthBar(advancers: breadth.advancers,
+                      decliners: breadth.decliners, unchanged: breadth.unchanged,
+                      height: 4, showCounts: false),
                   const SizedBox(height: 6),
-                  Text(segment.available ? 'No quotes this session' : 'List not imported',
-                      maxLines: 2, style: theme.textTheme.labelSmall
-                          ?.copyWith(color: scheme.onSurfaceVariant)),
                 ],
+                Row(children: [
+                  Icon(segment.available ? Icons.check_circle_outline_rounded
+                      : Icons.info_outline_rounded,
+                      size: 14, color: segment.available
+                          ? scheme.onSurfaceVariant : scheme.error),
+                  const SizedBox(width: 5),
+                  Expanded(child: Text(quotedLabel, maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                          color: scheme.onSurfaceVariant))),
+                  if (!segment.available)
+                    const SizedBox(width: 2)
+                  else if (ready)
+                    Text('▲ ${breadth.advancers}  ▼ ${breadth.decliners}',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                            fontFeatures: const [FontFeature.tabularFigures()])),
+                ]),
               ]),
             ),
           ),
