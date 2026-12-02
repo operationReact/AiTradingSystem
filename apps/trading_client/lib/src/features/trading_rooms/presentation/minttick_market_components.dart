@@ -301,7 +301,7 @@ class SegmentTile extends StatelessWidget {
     final count = segment.members;
     final quotedLabel = segment.available
         ? '${segment.quoted} of $count quoted'
-        : 'Constituent list unavailable';
+        : 'List not imported';
 
     return Semantics(
       button: true,
