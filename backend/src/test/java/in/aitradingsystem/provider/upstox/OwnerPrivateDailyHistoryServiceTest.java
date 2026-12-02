@@ -54,6 +54,11 @@ class OwnerPrivateDailyHistoryServiceTest {
                 new BigDecimal("104"), 1000, 0);
     }
 
+    private UpstoxAnalyticsSource.HistoricalCandleBatch batch(
+            List<UpstoxAnalyticsSource.Candle> candles) {
+        return new UpstoxAnalyticsSource.HistoricalCandleBatch(candles, 0);
+    }
+
     private void baseSuccess() {
         when(source.enabled()).thenReturn(true);
         when(instruments.requireActiveInstrument(17)).thenReturn(instrument());
@@ -63,8 +68,8 @@ class OwnerPrivateDailyHistoryServiceTest {
                 .thenReturn(List.of(new ExpectedCandleSlot(SESSION_OPEN, HistoricalCandleInterval.ONE_DAY)));
         when(calendar.expectedSessionDates(DAY, DAY, HistoricalCandleInterval.ONE_DAY))
                 .thenReturn(List.of(DAY));
-        when(source.historicalEquityCandles("NSE_EQ|" + ISIN, "days", 1, DAY, DAY))
-                .thenReturn(List.of(candle(DAY)));
+        when(source.historicalEquityCandleBatch("NSE_EQ|" + ISIN, "days", 1, DAY, DAY))
+                .thenReturn(batch(List.of(candle(DAY))));
         when(archive.count(OWNER, ISIN, DAY, DAY)).thenReturn(1L);
     }
 
@@ -92,8 +97,8 @@ class OwnerPrivateDailyHistoryServiceTest {
         when(calendar.expectedSessionDates(DAY, second, HistoricalCandleInterval.ONE_DAY))
                 .thenReturn(List.of(DAY, second));
         when(archive.claim(OWNER, ISIN, DAY, second, CLOCK.instant())).thenReturn(true);
-        when(source.historicalEquityCandles("NSE_EQ|" + ISIN, "days", 1, DAY, second))
-                .thenReturn(List.of(candle(DAY)));
+        when(source.historicalEquityCandleBatch("NSE_EQ|" + ISIN, "days", 1, DAY, second))
+                .thenReturn(batch(List.of(candle(DAY))));
         when(archive.count(OWNER, ISIN, DAY, second)).thenReturn(1L);
 
         var result = service().acquire(OWNER, 17, DAY, second);
@@ -108,8 +113,8 @@ class OwnerPrivateDailyHistoryServiceTest {
     void outOfCalendarProviderSessionIsExcludedWhileVerifiedSessionsAreRetained() {
         baseSuccess();
         LocalDate unexpected = DAY.plusDays(1);
-        when(source.historicalEquityCandles("NSE_EQ|" + ISIN, "days", 1, DAY, DAY))
-                .thenReturn(List.of(candle(DAY), candle(unexpected)));
+        when(source.historicalEquityCandleBatch("NSE_EQ|" + ISIN, "days", 1, DAY, DAY))
+                .thenReturn(batch(List.of(candle(DAY), candle(unexpected))));
 
         var result = service().acquire(OWNER, 17, DAY, DAY);
 
@@ -122,12 +127,29 @@ class OwnerPrivateDailyHistoryServiceTest {
     }
 
     @Test
+    void invalidProviderRowsAreExcludedAndWindowRemainsIncomplete() {
+        baseSuccess();
+        when(source.historicalEquityCandleBatch("NSE_EQ|" + ISIN, "days", 1, DAY, DAY))
+                .thenReturn(new UpstoxAnalyticsSource.HistoricalCandleBatch(
+                        List.of(candle(DAY)), 1));
+
+        var result = service().acquire(OWNER, 17, DAY, DAY);
+
+        assertThat(result.complete()).isFalse();
+        assertThat(result.status()).isEqualTo("INCOMPLETE");
+        assertThat(result.receivedSessions()).isEqualTo(1);
+        verify(archive).finish(eq(OWNER), eq(instrument()), eq(ISIN), eq(DAY), eq(DAY),
+                eq(CLOCK.instant()), eq(CLOCK.instant()), anyList(), eq(1), eq(false),
+                eq("UPSTOX_INVALID_CANDLES"));
+    }
+
+    @Test
     void zeroVolumeProviderSessionIsRetainedButNotMarkedResearchReady() {
         baseSuccess();
-        when(source.historicalEquityCandles("NSE_EQ|" + ISIN, "days", 1, DAY, DAY))
-                .thenReturn(List.of(new UpstoxAnalyticsSource.Candle(SESSION_OPEN,
+        when(source.historicalEquityCandleBatch("NSE_EQ|" + ISIN, "days", 1, DAY, DAY))
+                .thenReturn(batch(List.of(new UpstoxAnalyticsSource.Candle(SESSION_OPEN,
                         new BigDecimal("100"), new BigDecimal("105"), new BigDecimal("99"),
-                        new BigDecimal("104"), 0, 0)));
+                        new BigDecimal("104"), 0, 0))));
 
         var result = service().acquire(OWNER, 17, DAY, DAY);
 
@@ -144,8 +166,8 @@ class OwnerPrivateDailyHistoryServiceTest {
         var duplicate = new UpstoxAnalyticsSource.Candle(SESSION_OPEN.plusSeconds(60),
                 new BigDecimal("100.00"), new BigDecimal("105.0"), new BigDecimal("99.00"),
                 new BigDecimal("104.000"), 1000, 0);
-        when(source.historicalEquityCandles("NSE_EQ|" + ISIN, "days", 1, DAY, DAY))
-                .thenReturn(List.of(candle(DAY), duplicate));
+        when(source.historicalEquityCandleBatch("NSE_EQ|" + ISIN, "days", 1, DAY, DAY))
+                .thenReturn(batch(List.of(candle(DAY), duplicate)));
 
         var result = service().acquire(OWNER, 17, DAY, DAY);
 
@@ -161,8 +183,8 @@ class OwnerPrivateDailyHistoryServiceTest {
         var conflict = new UpstoxAnalyticsSource.Candle(SESSION_OPEN.plusSeconds(60),
                 new BigDecimal("101"), new BigDecimal("106"), new BigDecimal("98"),
                 new BigDecimal("103"), 1200, 0);
-        when(source.historicalEquityCandles("NSE_EQ|" + ISIN, "days", 1, DAY, DAY))
-                .thenReturn(List.of(candle(DAY), conflict));
+        when(source.historicalEquityCandleBatch("NSE_EQ|" + ISIN, "days", 1, DAY, DAY))
+                .thenReturn(batch(List.of(candle(DAY), conflict)));
         when(archive.count(OWNER, ISIN, DAY, DAY)).thenReturn(0L);
 
         var result = service().acquire(OWNER, 17, DAY, DAY);
@@ -191,8 +213,8 @@ class OwnerPrivateDailyHistoryServiceTest {
         when(calendar.expectedSlots(any(LocalDate.class), eq(HistoricalCandleInterval.ONE_DAY)))
                 .thenReturn(List.of(new ExpectedCandleSlot(SESSION_OPEN,
                         HistoricalCandleInterval.ONE_DAY)));
-        when(source.historicalEquityCandles("NSE_EQ|" + ISIN, "days", 1, from, through))
-                .thenReturn(candles);
+        when(source.historicalEquityCandleBatch("NSE_EQ|" + ISIN, "days", 1, from, through))
+                .thenReturn(batch(candles));
         when(archive.count(OWNER, ISIN, from, through)).thenReturn(1100L);
 
         var result = service().acquire(OWNER, 17, from, through);

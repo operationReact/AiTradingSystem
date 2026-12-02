@@ -87,8 +87,9 @@ public final class OwnerPrivateDailyHistoryService {
             throw new DailyHistoryException("HISTORY_WINDOW_ALREADY_RUNNING");
         }
         try {
-            List<UpstoxAnalyticsSource.Candle> received = source.historicalEquityCandles(
-                    "NSE_EQ|" + isin, "days", 1, from, through);
+            UpstoxAnalyticsSource.HistoricalCandleBatch candleBatch =
+                    source.historicalEquityCandleBatch("NSE_EQ|" + isin, "days", 1, from, through);
+            List<UpstoxAnalyticsSource.Candle> received = candleBatch.candles();
             Set<LocalDate> expected = new HashSet<>(calendar.expectedSessionDates(from, through,
                     in.aitradingsystem.marketdata.HistoricalCandleInterval.ONE_DAY));
             Map<LocalDate, UpstoxAnalyticsSource.Candle> candlesBySession = new HashMap<>();
@@ -124,11 +125,13 @@ public final class OwnerPrivateDailyHistoryService {
                 bars.add(new OwnerPrivateDailyHistoryRepository.DailyBar(session, canonicalTime,
                         candle.open(), candle.high(), candle.low(), candle.close(), candle.volume()));
             }
-            boolean complete = conflictingSessions.isEmpty() && outOfCalendarSessions.isEmpty()
+            boolean complete = candleBatch.rejectedRows() == 0
+                    && conflictingSessions.isEmpty() && outOfCalendarSessions.isEmpty()
                     && !expected.isEmpty() && candlesBySession.keySet().containsAll(expected)
                     && bars.stream().allMatch(bar -> bar.volume() > 0);
-            String qualityErrorCode = !outOfCalendarSessions.isEmpty()
-                    ? "UPSTOX_DAILY_SESSION_MISMATCH"
+            String qualityErrorCode = candleBatch.rejectedRows() > 0
+                    ? "UPSTOX_INVALID_CANDLES"
+                    : !outOfCalendarSessions.isEmpty() ? "UPSTOX_DAILY_SESSION_MISMATCH"
                     : !conflictingSessions.isEmpty() ? "UPSTOX_DUPLICATE_SESSION_CONFLICT" : null;
             archive.finish(ownerSubject, instrument, isin, from, through, attemptedAt,
                     fetchedAt, bars, expected.size(), complete, qualityErrorCode);
