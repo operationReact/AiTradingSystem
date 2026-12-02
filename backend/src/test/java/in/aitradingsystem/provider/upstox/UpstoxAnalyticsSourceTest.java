@@ -225,6 +225,27 @@ class UpstoxAnalyticsSourceTest {
     }
 
     @Test
+    void ownerHistoryBatchRetainsValidRowsAndCountsInvalidProviderCandles() {
+        token();
+        server.expect(requestTo(org.hamcrest.Matchers.containsString(
+                "/days/1/2026-11-11/2026-11-09")))
+                .andRespond(withSuccess("""
+                    {"status":"success","data":{"candles":[
+                      ["2026-11-09T09:15:00+05:30",100,102,99,101,42,0],
+                      ["2026-11-10T09:15:00+05:30",100,98,99,101,42,0],
+                      ["2026-11-11T09:15:00+05:30",100,102,99,101,42,0]
+                    ]}}
+                    """, MediaType.APPLICATION_JSON));
+
+        var batch = source.historicalEquityCandleBatch("NSE_EQ|INE002A01018", "days", 1,
+                java.time.LocalDate.parse("2026-11-09"), java.time.LocalDate.parse("2026-11-11"));
+
+        assertThat(batch.candles()).hasSize(2);
+        assertThat(batch.rejectedRows()).isEqualTo(1);
+        server.verify();
+    }
+
+    @Test
     void providerUnauthorizedDoesNotLeakBearerOrResponse() {
         token();
         server.expect(requestTo(org.hamcrest.Matchers.containsString("key-ratios")))

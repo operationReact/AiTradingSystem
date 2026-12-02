@@ -69,6 +69,12 @@ public final class UpstoxAnalyticsSource {
 
     public record Candle(Instant time, BigDecimal open, BigDecimal high,
                          BigDecimal low, BigDecimal close, long volume, long openInterest) {}
+    public record HistoricalCandleBatch(List<Candle> candles, int rejectedRows) {
+        public HistoricalCandleBatch {
+            candles = List.copyOf(candles);
+            if (rejectedRows < 0) throw new IllegalArgumentException("Invalid rejected candle count");
+        }
+    }
     public record Ratio(String name, String companyValue, String sectorValue) {}
 
     /** Preserve the conservative existing operator probe's 31-day daily window. */
@@ -90,6 +96,15 @@ public final class UpstoxAnalyticsSource {
      */
     public List<Candle> historicalEquityCandles(String instrumentKey, String unit,
                                                 int interval, LocalDate from, LocalDate through) {
+        HistoricalCandleBatch batch = historicalEquityCandleBatch(
+                instrumentKey, unit, interval, from, through);
+        if (batch.rejectedRows() > 0) throw unavailable("UPSTOX_INVALID_CANDLES");
+        return batch.candles();
+    }
+
+    /** Owner-private history path that preserves good rows and reports rejected provider rows. */
+    public HistoricalCandleBatch historicalEquityCandleBatch(String instrumentKey, String unit,
+            int interval, LocalDate from, LocalDate through) {
         long maxDays = allowedWindowDays(unit, interval);
         if (instrumentKey == null || !instrumentKey.matches(EQUITY_KEY)
                 || maxDays < 0 || from == null || through == null
@@ -98,7 +113,7 @@ public final class UpstoxAnalyticsSource {
                 || through.isAfter(LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")))) {
             throw new IllegalArgumentException("Invalid bounded Upstox historical-candle request");
         }
-        return readValidatedHistoricalCandles(instrumentKey, unit, interval, from, through);
+        return readHistoricalCandleBatch(instrumentKey, unit, interval, from, through);
     }
 
     /**
@@ -118,6 +133,14 @@ public final class UpstoxAnalyticsSource {
 
     private List<Candle> readValidatedHistoricalCandles(String instrumentKey, String unit,
             int interval, LocalDate from, LocalDate through) {
+        HistoricalCandleBatch batch = readHistoricalCandleBatch(
+                instrumentKey, unit, interval, from, through);
+        if (batch.rejectedRows() > 0) throw unavailable("UPSTOX_INVALID_CANDLES");
+        return batch.candles();
+    }
+
+    private HistoricalCandleBatch readHistoricalCandleBatch(String instrumentKey, String unit,
+            int interval, LocalDate from, LocalDate through) {
         JsonNode root = get("/v3/historical-candle/{key}/{unit}/{interval}/{to}/{from}",
                 instrumentKey, unit, interval, through.toString(), from.toString());
         JsonNode data = root.path("data").path("candles");
@@ -128,10 +151,30 @@ public final class UpstoxAnalyticsSource {
         Set<Instant> times = new HashSet<>();
         Instant previousProviderTime = null;
         int providerDirection = 0;
+        int rejectedRows = 0;
         for (JsonNode row : data) {
-            if (!row.isArray() || row.size() != 7) throw unavailable("UPSTOX_INVALID_CANDLES");
+            if (!row.isArray() || row.size() != 7) {
+                rejectedRows++;
+                continue;
+            }
+            Instant at;
             try {
-                Instant at = OffsetDateTime.parse(row.get(0).asText()).toInstant();
+                at = OffsetDateTime.parse(row.get(0).asText()).toInstant();
+            } catch (RuntimeException malformedTime) {
+                rejectedRows++;
+                continue;
+            }
+            if (previousProviderTime != null) {
+                int direction = Integer.signum(at.compareTo(previousProviderTime));
+                if (direction == 0 || (providerDirection != 0 && direction != providerDirection)) {
+                    rejectedRows++;
+                    continue;
+                }
+                if (providerDirection == 0) providerDirection = direction;
+            }
+            previousProviderTime = at;
+
+            try {
                 BigDecimal open = row.get(1).decimalValue();
                 BigDecimal high = row.get(2).decimalValue();
                 BigDecimal low = row.get(3).decimalValue();
@@ -139,28 +182,23 @@ public final class UpstoxAnalyticsSource {
                 long volume = row.get(5).bigIntegerValue().longValueExact();
                 long oi = row.get(6).bigIntegerValue().longValueExact();
                 LocalDate session = at.atZone(java.time.ZoneId.of("Asia/Kolkata")).toLocalDate();
-                if (session.isBefore(from) || session.isAfter(through)
-                        || !times.add(at) || volume < 0 || oi < 0
-                        || low.signum() <= 0 || open.signum() <= 0 || close.signum() <= 0
+                if (session.isBefore(from) || session.isAfter(through) || times.contains(at)
+                        || volume < 0 || oi < 0 || low.signum() <= 0
+                        || open.signum() <= 0 || close.signum() <= 0
                         || high.compareTo(low) < 0 || high.compareTo(open) < 0
                         || high.compareTo(close) < 0 || low.compareTo(open) > 0
-                        || low.compareTo(close) > 0) throw unavailable("UPSTOX_INVALID_CANDLES");
-                // Upstox may return newest-first. Preserve the original order long
-                // enough to reject a mixed/oscillating response before normalizing.
-                if (previousProviderTime != null) {
-                    int direction = Integer.signum(at.compareTo(previousProviderTime));
-                    if (direction == 0 || (providerDirection != 0 && direction != providerDirection))
-                        throw unavailable("UPSTOX_INVALID_CANDLES");
-                    providerDirection = direction;
+                        || low.compareTo(close) > 0) {
+                    rejectedRows++;
+                    continue;
                 }
-                previousProviderTime = at;
+                times.add(at);
                 candles.add(new Candle(at, open, high, low, close, volume, oi));
-            } catch (RuntimeException ex) {
-                throw unavailable("UPSTOX_INVALID_CANDLES");
+            } catch (RuntimeException invalidValues) {
+                rejectedRows++;
             }
         }
         candles.sort(Comparator.comparing(Candle::time));
-        return List.copyOf(candles);
+        return new HistoricalCandleBatch(candles, rejectedRows);
     }
 
 
