@@ -3,6 +3,7 @@ package in.aitradingsystem.marketdata;
 import java.time.*;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -13,13 +14,21 @@ public class IndianCashMarketCalendar implements MarketSessionCalendar {
     public static final ZoneId ZONE = ZoneId.of("Asia/Kolkata");
     private static final LocalTime OPEN = LocalTime.of(9, 15);
     private static final LocalTime CLOSE = LocalTime.of(15, 30);
-    // NSE/CMTR/76941: special Diwali Muhurat cash trading on Sunday 2026-11-08.
-    // Without per-security CAS classification, terminate the common continuous
-    // session at 15:15 IST (the earliest cash close), not 15:30 for non-CAS.
-    // Never treat the exception as a general weekend-trading permission.
-    private static final LocalDate MUHURAT_2026 = LocalDate.of(2026, 11, 8);
-    private static final LocalTime MUHURAT_OPEN = LocalTime.of(14, 20);
-    private static final LocalTime MUHURAT_CONSERVATIVE_CLOSE = LocalTime.of(15, 15);
+    // Verified NSE weekend Muhurat cash sessions (NSE archive refs include
+    // CMTR/6946, CMTR/13174, CMTR/24773, CMTR/33424, CMTR/42483,
+    // CMTR/46230, CMTR/59124 and CMTR/76941). These explicit dates support
+    // historical daily-bar validation; an unlisted weekend remains closed.
+    private static final Map<LocalDate, MarketSession> WEEKEND_MUHURAT_SESSIONS = Map.of(
+        LocalDate.of(2003, 10, 25), specialSession(2003, 10, 25, 18, 10, 19, 25),
+        LocalDate.of(2006, 10, 21), specialSession(2006, 10, 21, 18, 15, 19, 30),
+        LocalDate.of(2009, 10, 17), specialSession(2009, 10, 17, 18, 15, 19, 15),
+        LocalDate.of(2013, 11, 3), specialSession(2013, 11, 3, 18, 15, 19, 30),
+        LocalDate.of(2016, 10, 30), specialSession(2016, 10, 30, 18, 30, 19, 30),
+        LocalDate.of(2019, 10, 27), specialSession(2019, 10, 27, 18, 15, 19, 15),
+        LocalDate.of(2020, 11, 14), specialSession(2020, 11, 14, 18, 15, 19, 15),
+        LocalDate.of(2023, 11, 12), specialSession(2023, 11, 12, 18, 15, 19, 30),
+        LocalDate.of(2026, 11, 8), specialSession(2026, 11, 8, 14, 20, 15, 15)
+    );
     private final JdbcTemplate jdbc;
 
     public IndianCashMarketCalendar(JdbcTemplate jdbc) {
@@ -29,7 +38,7 @@ public class IndianCashMarketCalendar implements MarketSessionCalendar {
     @Override
     public boolean isTradingDay(LocalDate date) {
         if (date == null) throw new IllegalArgumentException("date is required");
-        if (MUHURAT_2026.equals(date)) return true;
+        if (WEEKEND_MUHURAT_SESSIONS.containsKey(date)) return true;
         if (date.getDayOfWeek() == DayOfWeek.SATURDAY || date.getDayOfWeek() == DayOfWeek.SUNDAY) return false;
         return jdbc.queryForObject("SELECT NOT EXISTS (SELECT 1 FROM market_holiday WHERE trade_date = ? AND market = 'NSE_CASH')",
                 Boolean.class, date);
@@ -38,10 +47,8 @@ public class IndianCashMarketCalendar implements MarketSessionCalendar {
     @Override
     public MarketSession session(LocalDate date) {
         boolean trading = isTradingDay(date);
-        if (MUHURAT_2026.equals(date)) {
-            return new MarketSession(date, ZonedDateTime.of(date, MUHURAT_OPEN, ZONE),
-                    ZonedDateTime.of(date, MUHURAT_CONSERVATIVE_CLOSE, ZONE), trading);
-        }
+        MarketSession special = WEEKEND_MUHURAT_SESSIONS.get(date);
+        if (special != null) return special;
         return new MarketSession(date, ZonedDateTime.of(date, OPEN, ZONE),
                 ZonedDateTime.of(date, CLOSE, ZONE), trading);
     }
@@ -96,7 +103,7 @@ public class IndianCashMarketCalendar implements MarketSessionCalendar {
             for (LocalDate date = from; !date.isAfter(through); date = date.plusDays(1)) {
                 boolean weekend = date.getDayOfWeek() == DayOfWeek.SATURDAY
                         || date.getDayOfWeek() == DayOfWeek.SUNDAY;
-                boolean specialWeekendSession = MUHURAT_2026.equals(date);
+                boolean specialWeekendSession = WEEKEND_MUHURAT_SESSIONS.containsKey(date);
                 if (specialWeekendSession || (!weekend && !holidays.contains(date))) dates.add(date);
             }
             return List.copyOf(dates);
@@ -131,5 +138,13 @@ public class IndianCashMarketCalendar implements MarketSessionCalendar {
             case ONE_HOUR -> Duration.ofHours(1);
             case ONE_DAY -> Duration.ofDays(1);
         };
+    }
+
+    private static MarketSession specialSession(int year, int month, int day,
+            int openHour, int openMinute, int closeHour, int closeMinute) {
+        LocalDate date = LocalDate.of(year, month, day);
+        return new MarketSession(date, ZonedDateTime.of(date,
+                LocalTime.of(openHour, openMinute), ZONE), ZonedDateTime.of(date,
+                LocalTime.of(closeHour, closeMinute), ZONE), true);
     }
 }
