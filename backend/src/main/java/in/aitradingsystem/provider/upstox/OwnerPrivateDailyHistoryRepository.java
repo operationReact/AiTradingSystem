@@ -15,7 +15,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /** Owner-scoped Upstox daily archive; never reads or writes shared market candles. */
 @Repository
-public final class OwnerPrivateDailyHistoryRepository {
+public class OwnerPrivateDailyHistoryRepository {
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transaction;
 
