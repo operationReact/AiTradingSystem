@@ -79,7 +79,7 @@ class OwnerPrivateDailyHistoryServiceTest {
         assertThat(result.receivedSessions()).isEqualTo(1);
         assertThat(result.storedCandles()).isEqualTo(1);
         verify(archive).finish(eq(OWNER), eq(instrument()), eq(ISIN), eq(DAY), eq(DAY),
-                eq(CLOCK.instant()), eq(CLOCK.instant()), anyList(), eq(1), eq(true));
+                eq(CLOCK.instant()), eq(CLOCK.instant()), anyList(), eq(1), eq(true), eq(null));
     }
 
     @Test
@@ -101,7 +101,7 @@ class OwnerPrivateDailyHistoryServiceTest {
         assertThat(result.complete()).isFalse();
         assertThat(result.status()).isEqualTo("INCOMPLETE");
         verify(archive).finish(eq(OWNER), eq(instrument()), eq(ISIN), eq(DAY), eq(second),
-                eq(CLOCK.instant()), eq(CLOCK.instant()), anyList(), eq(2), eq(false));
+                eq(CLOCK.instant()), eq(CLOCK.instant()), anyList(), eq(2), eq(false), eq(null));
     }
 
     @Test
@@ -118,7 +118,7 @@ class OwnerPrivateDailyHistoryServiceTest {
         assertThat(result.complete()).isFalse();
         assertThat(result.status()).isEqualTo("INCOMPLETE");
         verify(archive).finish(eq(OWNER), eq(instrument()), eq(ISIN), eq(DAY), eq(DAY),
-                eq(CLOCK.instant()), eq(CLOCK.instant()), anyList(), eq(1), eq(false));
+                eq(CLOCK.instant()), eq(CLOCK.instant()), anyList(), eq(1), eq(false), eq(null));
     }
 
     @Test
