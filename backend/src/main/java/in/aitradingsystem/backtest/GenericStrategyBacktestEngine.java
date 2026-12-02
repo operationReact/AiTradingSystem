@@ -141,7 +141,10 @@ public final class GenericStrategyBacktestEngine {
 
             boolean inWindow = evaluationStartInclusive == null || !candle.candleTime().isBefore(evaluationStartInclusive);
             if (position == null && !exitedThisCandle && inWindow) {
-                BacktestSignal signal = evaluateAt(strategy, candles, i - 1, cash);
+                // Evaluate the prior completed bar as of the next bar's open. Using the prior
+                // candle's timestamp as the cutoff is unsafe for date-labelled daily candles,
+                // whose timestamp may be midnight even though their close is only known later.
+                BacktestSignal signal = evaluateAt(strategy, candles, i - 1, candle.candleTime(), cash);
                 if (signal != null && signal.triggered()) {
                     position = openAtNextBar(signal, candles, i, trades.size() + 1, cash, config);
                     if (position != null) {
@@ -197,12 +200,13 @@ public final class GenericStrategyBacktestEngine {
     }
 
     /** Evaluates the strategy on completed bars [0, signalIndex] with a point-in-time cutoff. */
-    private BacktestSignal evaluateAt(BacktestStrategy strategy, List<MarketCandle> candles, int signalIndex, BigDecimal cash) {
+    private BacktestSignal evaluateAt(BacktestStrategy strategy, List<MarketCandle> candles, int signalIndex,
+            Instant asOf, BigDecimal cash) {
         List<MarketCandle> view = new ArrayList<>(candles.subList(0, signalIndex + 1));
         MarketCandle signalCandle = candles.get(signalIndex);
         BacktestContext context = new BacktestContext(
                 signalCandle.instrumentId(), signalCandle.tradingSymbol(), signalCandle.exchange(),
-                signalCandle.interval(), signalCandle.candleTime(), view, null,
+                signalCandle.interval(), asOf, view, null,
                 new BacktestAccountState(money(cash), money(cash), BigDecimal.ZERO));
         return strategy.evaluate(context);
     }

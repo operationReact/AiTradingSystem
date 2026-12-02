@@ -56,6 +56,30 @@ class GenericStrategyBacktestEngineTest {
     }
 
     @Test
+    void evaluatesCompletedBarAsOfTheFollowingBarOpen() {
+        List<MarketCandle> candles = List.of(
+                candle(0, 98, 99, 97, 98, 1000),
+                candle(1, 99, 101, 98, 100, 1000),
+                candle(2, 101, 103, 100, 102, 1000));
+        List<Instant> cutoffs = new ArrayList<>();
+        BacktestStrategy captureCutoff = new BacktestStrategy() {
+            @Override public String code() { return "CUTOFF_TEST_V1"; }
+            @Override public String version() { return "1"; }
+            @Override public BacktestSignal evaluate(BacktestContext context) {
+                cutoffs.add(context.cutoff());
+                assertTrue(context.candles().getLast().candleTime().isBefore(context.cutoff()),
+                        "the completed signal candle must precede the next-bar entry cutoff");
+                return BacktestSignal.none();
+            }
+        };
+
+        engine.run(captureCutoff, candles, config);
+
+        assertEquals(candles.get(1).candleTime(), cutoffs.getFirst());
+        assertEquals(candles.get(2).candleTime(), cutoffs.get(1));
+    }
+
+    @Test
     void stopIsAssumedFirstWhenBothStopAndTargetTouchInOneCandle() {
         List<MarketCandle> candles = List.of(
                 candle(0, 98, 99, 97, 98, 1000),
