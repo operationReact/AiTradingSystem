@@ -94,7 +94,7 @@ public class MarketBoardRepository {
                 rs.getInt("members"), rs.getObject("as_of", LocalDate.class)));
     }
 
-    /** Index members that resolve to the active NSE catalogue; used for bounded intraday refresh. */
+    /** Classified universe members that resolve to the active NSE catalogue; used for bounded intraday refresh. */
     public List<RefreshTarget> refreshTargets(Set<String> universeCodes) {
         if (universeCodes.isEmpty()) return List.of();
         String placeholders = universeCodes.stream().map(code -> "?").collect(Collectors.joining(","));
