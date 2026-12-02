@@ -356,6 +356,7 @@ Map<String, dynamic> boardSummaryJson() => {
         _segment('MID', 'Mid cap', members: 150, adv: 80, dec: 70, unch: 0, avg: 0.9),
         _segment('SMALL', 'Small cap', members: 250, adv: 100, dec: 150, unch: 0, avg: -1.1),
         _segment('MICRO', 'Micro cap', available: false, members: 0),
+        _segment('NANO', 'Nano cap', members: 527, adv: 42, dec: 36, unch: 2, avg: 0.38),
       ],
       'sectors': [
         {'sector': 'Information Technology', 'quoted': 40, 'advancers': 30, 'decliners': 10,
@@ -1218,7 +1219,7 @@ void main() {
         expect(find.text('Advancing 1204'), findsOneWidget);
         expect(find.text('Declining 1120'), findsOneWidget);
         expect(find.textContaining('2,412 of 2,751 NSE stocks'), findsOneWidget);
-        for (final code in ['LARGE', 'MID', 'SMALL', 'MICRO']) {
+        for (final code in ['LARGE', 'MID', 'SMALL', 'MICRO', 'NANO']) {
           expect(find.byKey(ValueKey('market-segment-$code')), findsOneWidget);
         }
         expect(find.text('+0.90%'), findsOneWidget); // mid cap average
@@ -1253,6 +1254,25 @@ void main() {
     await tester.pumpAndSettle();
     expect(fake.boardRequests.last, 'MID/LOSERS');
     expect(find.byKey(const ValueKey('market-board-row-301')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('Nano Cap card shows its policy and opens the Nano stock list', (tester) async {
+    final fake = _BoardMarketFake();
+    await tester.pumpWidget(MaterialApp(
+      theme: buildTheme(Brightness.dark),
+      home: MintTickCustomerMarketPage(repository: fake),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.text('MintTick · below ₹500 Cr'), findsOneWidget);
+    expect(find.text('527'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('market-segment-NANO')));
+    await tester.pumpAndSettle();
+
+    expect(fake.boardRequests, contains('NANO/GAINERS'));
+    expect(find.text('Gainers · Nano cap'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });

@@ -908,8 +908,10 @@ class _MintTickCustomerMarketPageState extends State<MintTickCustomerMarketPage>
       if (_moverLoading && board == null) const LinearProgressIndicator(minHeight: 2),
       if (_moverError != null) MintTickInfoText(_moverError!, icon: Icons.cloud_off_outlined),
       if (board != null && !board.available)
-        MintTickInfoText('The official ${segmentLabels[segmentCode]} list has not been '
-            'imported yet, so this segment cannot be shown. All NSE stocks remain available.')
+        MintTickInfoText(segmentCode == 'NANO'
+            ? 'Nano Cap classification has not been imported yet. All NSE stocks remain available.'
+            : 'The official ${segmentLabels[segmentCode]} list has not been imported yet, '
+              'so this segment cannot be shown. All NSE stocks remain available.')
       else if (board != null && board.rows.isEmpty)
         const _EmptyLine('No stock matches this view in the latest session.')
       else if (board != null)
@@ -1365,21 +1367,28 @@ class _SegmentGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final rows = <Widget>[];
-    for (var i = 0; i < segments.length; i += 2) {
-      rows.add(Padding(
-        padding: const EdgeInsets.only(bottom: 8),
-        child: IntrinsicHeight(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Expanded(child: SegmentTile(segment: segments[i],
-              onTap: () => onOpen(segments[i].segment))),
-          const SizedBox(width: 8),
-          Expanded(child: i + 1 < segments.length
-              ? SegmentTile(segment: segments[i + 1], onTap: () => onOpen(segments[i + 1].segment))
-              : const SizedBox.shrink()),
-        ])),
-      ));
-    }
-    return Column(children: rows);
+    return LayoutBuilder(builder: (context, constraints) {
+      final columns = (constraints.maxWidth / 250).floor().clamp(1, 5).toInt();
+      return GridView.builder(
+        key: const ValueKey('market-cap-segment-grid'),
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        itemCount: segments.length,
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: columns,
+          mainAxisExtent: 170,
+          mainAxisSpacing: 10,
+          crossAxisSpacing: 10,
+        ),
+        itemBuilder: (context, index) {
+          final segment = segments[index];
+          return SegmentTile(
+            segment: segment,
+            onTap: () => onOpen(segment.segment),
+          );
+        },
+      );
+    });
   }
 }
 
