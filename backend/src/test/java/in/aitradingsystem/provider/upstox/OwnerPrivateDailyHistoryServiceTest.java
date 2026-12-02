@@ -79,7 +79,7 @@ class OwnerPrivateDailyHistoryServiceTest {
         assertThat(result.receivedSessions()).isEqualTo(1);
         assertThat(result.storedCandles()).isEqualTo(1);
         verify(archive).finish(eq(OWNER), eq(instrument()), eq(ISIN), eq(DAY), eq(DAY),
-                eq(CLOCK.instant()), eq(CLOCK.instant()), anyList(), eq(1), eq(true));
+                eq(CLOCK.instant()), eq(CLOCK.instant()), anyList(), eq(1), eq(true), eq(null));
     }
 
     @Test
@@ -101,7 +101,7 @@ class OwnerPrivateDailyHistoryServiceTest {
         assertThat(result.complete()).isFalse();
         assertThat(result.status()).isEqualTo("INCOMPLETE");
         verify(archive).finish(eq(OWNER), eq(instrument()), eq(ISIN), eq(DAY), eq(second),
-                eq(CLOCK.instant()), eq(CLOCK.instant()), anyList(), eq(2), eq(false));
+                eq(CLOCK.instant()), eq(CLOCK.instant()), anyList(), eq(2), eq(false), eq(null));
     }
 
     @Test
@@ -118,7 +118,72 @@ class OwnerPrivateDailyHistoryServiceTest {
         assertThat(result.complete()).isFalse();
         assertThat(result.status()).isEqualTo("INCOMPLETE");
         verify(archive).finish(eq(OWNER), eq(instrument()), eq(ISIN), eq(DAY), eq(DAY),
-                eq(CLOCK.instant()), eq(CLOCK.instant()), anyList(), eq(1), eq(false));
+                eq(CLOCK.instant()), eq(CLOCK.instant()), anyList(), eq(1), eq(false), eq(null));
+    }
+
+    @Test
+    void identicalDuplicateProviderRowsAreDeduplicatedBySession() {
+        baseSuccess();
+        var duplicate = new UpstoxAnalyticsSource.Candle(SESSION_OPEN.plusSeconds(60),
+                new BigDecimal("100.00"), new BigDecimal("105.0"), new BigDecimal("99.00"),
+                new BigDecimal("104.000"), 1000, 0);
+        when(source.historicalEquityCandles("NSE_EQ|" + ISIN, "days", 1, DAY, DAY))
+                .thenReturn(List.of(candle(DAY), duplicate));
+
+        var result = service().acquire(OWNER, 17, DAY, DAY);
+
+        assertThat(result.complete()).isTrue();
+        assertThat(result.receivedSessions()).isEqualTo(1);
+        verify(archive).finish(eq(OWNER), eq(instrument()), eq(ISIN), eq(DAY), eq(DAY),
+                eq(CLOCK.instant()), eq(CLOCK.instant()), anyList(), eq(1), eq(true), eq(null));
+    }
+
+    @Test
+    void conflictingDuplicateProviderRowsExcludeOnlyAmbiguousSessionAndRecordQualityCode() {
+        baseSuccess();
+        var conflict = new UpstoxAnalyticsSource.Candle(SESSION_OPEN.plusSeconds(60),
+                new BigDecimal("101"), new BigDecimal("106"), new BigDecimal("98"),
+                new BigDecimal("103"), 1200, 0);
+        when(source.historicalEquityCandles("NSE_EQ|" + ISIN, "days", 1, DAY, DAY))
+                .thenReturn(List.of(candle(DAY), conflict));
+        when(archive.count(OWNER, ISIN, DAY, DAY)).thenReturn(0L);
+
+        var result = service().acquire(OWNER, 17, DAY, DAY);
+
+        assertThat(result.complete()).isFalse();
+        assertThat(result.status()).isEqualTo("INCOMPLETE");
+        assertThat(result.receivedSessions()).isZero();
+        verify(archive).finish(eq(OWNER), eq(instrument()), eq(ISIN), eq(DAY), eq(DAY),
+                eq(CLOCK.instant()), eq(CLOCK.instant()), anyList(), eq(1), eq(false),
+                eq("UPSTOX_DUPLICATE_SESSION_CONFLICT"));
+    }
+
+    @Test
+    void decadeWindowCanPersistMoreThanOneThousandDailySessions() {
+        LocalDate from = LocalDate.of(2010, 1, 1);
+        LocalDate through = from.plusDays(1099);
+        List<LocalDate> sessions = java.util.stream.IntStream.rangeClosed(0, 1099)
+                .mapToObj(from::plusDays).toList();
+        List<UpstoxAnalyticsSource.Candle> candles = sessions.stream().map(this::candle).toList();
+        when(source.enabled()).thenReturn(true);
+        when(instruments.requireActiveInstrument(17)).thenReturn(instrument());
+        when(isinSource.resolve("NSE", SYMBOL)).thenReturn(Optional.of(ISIN));
+        when(archive.claim(OWNER, ISIN, from, through, CLOCK.instant())).thenReturn(true);
+        when(calendar.expectedSessionDates(from, through, HistoricalCandleInterval.ONE_DAY))
+                .thenReturn(sessions);
+        when(calendar.expectedSlots(any(LocalDate.class), eq(HistoricalCandleInterval.ONE_DAY)))
+                .thenReturn(List.of(new ExpectedCandleSlot(SESSION_OPEN,
+                        HistoricalCandleInterval.ONE_DAY)));
+        when(source.historicalEquityCandles("NSE_EQ|" + ISIN, "days", 1, from, through))
+                .thenReturn(candles);
+        when(archive.count(OWNER, ISIN, from, through)).thenReturn(1100L);
+
+        var result = service().acquire(OWNER, 17, from, through);
+
+        assertThat(result.complete()).isTrue();
+        assertThat(result.receivedSessions()).isEqualTo(1100);
+        verify(archive).finish(eq(OWNER), eq(instrument()), eq(ISIN), eq(from), eq(through),
+                eq(CLOCK.instant()), eq(CLOCK.instant()), anyList(), eq(1100), eq(true), eq(null));
     }
 
     @Test
