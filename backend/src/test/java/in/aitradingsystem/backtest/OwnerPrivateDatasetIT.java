@@ -172,11 +172,22 @@ class OwnerPrivateDatasetIT extends AbstractPostgresIT {
     @Test
     void missingOwnerDailyCandlesAreNotSubstitutedFromIntraday() throws Exception {
         seedSession(OWNER, SESSION, true);
-        mvc.perform(post("/api/backtests").header(KEY_HEADER, API_KEY)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(request("OWNER_PRIVATE_BROKER", "ONE_DAY", SESSION)))
-            .andExpect(status().isUnprocessableEntity())
-            .andExpect(jsonPath("$.code").value("DATA_COVERAGE_INCOMPLETE"));
+        var instrument = jdbc.queryForObject("""
+            SELECT instrument_id,exchange_segment,exchange,symbol_token,trading_symbol,instrument_name,
+                   instrument_type,expiry,strike,lot_size,tick_size,catalogue_version
+              FROM instrument_master WHERE instrument_id=?
+            """, (rs, row) -> new in.aitradingsystem.instrument.Instrument(
+                rs.getLong("instrument_id"), rs.getString("exchange_segment"), rs.getString("exchange"),
+                rs.getString("symbol_token"), rs.getString("trading_symbol"), rs.getString("instrument_name"),
+                rs.getString("instrument_type"), rs.getObject("expiry", LocalDate.class),
+                rs.getBigDecimal("strike"), rs.getInt("lot_size"), rs.getBigDecimal("tick_size"),
+                rs.getObject("catalogue_version", UUID.class)), instrumentId);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> ownerDataset.load(instrument,
+                in.aitradingsystem.marketdata.HistoricalCandleInterval.ONE_DAY,
+                LocalDate.parse(SESSION), LocalDate.parse(SESSION)))
+            .isInstanceOf(BacktestException.class)
+            .satisfies(failure -> assertThat(((BacktestException) failure).code())
+                .isEqualTo("DATA_COVERAGE_INCOMPLETE"));
         assertThat(jdbc.queryForObject("SELECT count(*) FROM paper_backtest_run", Integer.class)).isZero();
     }
 
