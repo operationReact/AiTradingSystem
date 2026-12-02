@@ -1365,25 +1365,28 @@ class _SegmentGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(builder: (context, constraints) => GridView.builder(
-      key: const ValueKey('market-cap-segment-grid'),
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      itemCount: segments.length,
-      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-        maxCrossAxisExtent: 250,
-        mainAxisExtent: 170,
-        mainAxisSpacing: 10,
-        crossAxisSpacing: 10,
-      ),
-      itemBuilder: (context, index) {
-        final segment = segments[index];
-        return SegmentTile(
-          segment: segment,
-          onTap: () => onOpen(segment.segment),
-        );
-      },
-    ));
+    return LayoutBuilder(builder: (context, constraints) {
+      final columns = (constraints.maxWidth / 250).ceil().clamp(1, 5).toInt();
+      return GridView.builder(
+        key: const ValueKey('market-cap-segment-grid'),
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        itemCount: segments.length,
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: columns,
+          mainAxisExtent: 170,
+          mainAxisSpacing: 10,
+          crossAxisSpacing: 10,
+        ),
+        itemBuilder: (context, index) {
+          final segment = segments[index];
+          return SegmentTile(
+            segment: segment,
+            onTap: () => onOpen(segment.segment),
+          );
+        },
+      );
+    });
   }
 }
 
