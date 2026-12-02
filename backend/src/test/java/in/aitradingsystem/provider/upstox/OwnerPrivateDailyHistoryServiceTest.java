@@ -61,6 +61,8 @@ class OwnerPrivateDailyHistoryServiceTest {
         when(archive.claim(OWNER, ISIN, DAY, DAY, CLOCK.instant())).thenReturn(true);
         when(calendar.expectedSlots(DAY, HistoricalCandleInterval.ONE_DAY))
                 .thenReturn(List.of(new ExpectedCandleSlot(SESSION_OPEN, HistoricalCandleInterval.ONE_DAY)));
+        when(calendar.expectedSessionDates(DAY, DAY, HistoricalCandleInterval.ONE_DAY))
+                .thenReturn(List.of(DAY));
         when(source.historicalEquityCandles("NSE_EQ|" + ISIN, "days", 1, DAY, DAY))
                 .thenReturn(List.of(candle(DAY)));
         when(archive.count(OWNER, ISIN, DAY, DAY)).thenReturn(1L);
@@ -87,6 +89,8 @@ class OwnerPrivateDailyHistoryServiceTest {
         when(calendar.expectedSlots(second, HistoricalCandleInterval.ONE_DAY))
                 .thenReturn(List.of(new ExpectedCandleSlot(SESSION_OPEN.plusSeconds(86_400),
                         HistoricalCandleInterval.ONE_DAY)));
+        when(calendar.expectedSessionDates(DAY, second, HistoricalCandleInterval.ONE_DAY))
+                .thenReturn(List.of(DAY, second));
         when(archive.claim(OWNER, ISIN, DAY, second, CLOCK.instant())).thenReturn(true);
         when(source.historicalEquityCandles("NSE_EQ|" + ISIN, "days", 1, DAY, second))
                 .thenReturn(List.of(candle(DAY)));
