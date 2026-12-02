@@ -103,6 +103,45 @@ public class ResearchScanRepository {
             .map(MindRosterPolicy.Stock::instrument).toList();
     }
 
+    /**
+     * Cheap shared-store preflight for the scheduled research path. Read the latest bounded
+     * rows exactly as the scanner does; exclude incomplete, future, stale, zero-volume or
+     * not-yet-observed bars. This is NOT certification or the full candle quality gate.
+     * Owner-private candles are deliberately never queried here.
+     */
+    public List<Instrument> scheduledReadyStocks(List<Instrument> selected, String interval,
+            int minimumBars, Instant expectedLatest, Instant evaluatedAt) {
+        if (selected.isEmpty() || expectedLatest == null) return List.of();
+        if (selected.size() > MindRosterPolicy.CEILING || minimumBars < 1 || minimumBars > 10000
+                || evaluatedAt == null || expectedLatest.isAfter(evaluatedAt)
+                || !java.util.Set.of("FIVE_MINUTE","FIFTEEN_MINUTE","ONE_DAY").contains(interval))
+            throw new IllegalArgumentException("Invalid scheduled readiness request");
+        var ids=selected.stream().map(Instrument::id).distinct().toList();
+        String values=String.join(",",java.util.Collections.nCopies(ids.size(),"(?)"));
+        var args=new java.util.ArrayList<Object>(ids);
+        args.add(interval); args.add(minimumBars); args.add(minimumBars);
+        args.add(expectedLatest.atOffset(ZoneOffset.UTC));
+        args.add(evaluatedAt.atOffset(ZoneOffset.UTC));
+        var ready=new java.util.HashSet<>(jdbc.query("""
+            SELECT requested.instrument_id
+            FROM (VALUES """ + values + """
+            ) AS requested(instrument_id)
+            CROSS JOIN LATERAL (
+                SELECT count(*) AS bars,max(candle_time) AS latest,
+                    max(fetched_at) AS last_observed,
+                    bool_and(volume>0 AND fetched_at IS NOT NULL) AS valid_volume
+                FROM (
+                    SELECT candle_time,fetched_at,volume FROM market_candle
+                    WHERE instrument_id=requested.instrument_id AND interval=?
+                    ORDER BY candle_time DESC LIMIT ?
+                ) recent
+            ) evidence
+            WHERE evidence.bars=? AND evidence.latest=?
+              AND evidence.last_observed<=? AND evidence.valid_volume
+            """,(rs,row)->rs.getLong(1),args.toArray()));
+        return selected.stream().filter(x->ready.contains(x.id())).toList();
+    }
+
     public record MindShortlistEntry(long instrumentId,String tradingSymbol,String strategy,
         double score,Instant dataCutoffAt) {}
 
