@@ -218,6 +218,37 @@ class OwnerPrivateDatasetIT extends AbstractPostgresIT {
     }
 
     @Test
+    void ownerPrivateDailyArchiveAcceptsLegitimateWindowsLargerThanOneThousandSessions() {
+        LocalDate from = LocalDate.of(2010, 1, 1);
+        LocalDate through = from.plusDays(1099);
+        Instant attempted = Instant.now();
+        Instant fetched = attempted.plusSeconds(1);
+        assertThat(dailyHistory.claim(OWNER, "INE002A01018", from, through, attempted)).isTrue();
+        var instrument = new in.aitradingsystem.instrument.Instrument(instrumentId, "NSE_CM", "NSE",
+                "owner-token", "OWNER-EQ", "Owner Equity", "EQ", null, null, 1,
+                new BigDecimal("0.05"), catalogue);
+        var bars = java.util.stream.IntStream.rangeClosed(0, 1099).mapToObj(offset -> {
+            LocalDate session = from.plusDays(offset);
+            Instant candleTime = session.atTime(9, 15).atZone(java.time.ZoneId.of("Asia/Kolkata")).toInstant();
+            return new in.aitradingsystem.provider.upstox.OwnerPrivateDailyHistoryRepository.DailyBar(
+                    session, candleTime, new BigDecimal("100"), new BigDecimal("105"),
+                    new BigDecimal("99"), new BigDecimal("104"), 1000);
+        }).toList();
+
+        dailyHistory.finish(OWNER, instrument, "INE002A01018", from, through,
+                attempted, fetched, bars, 1100, true);
+
+        assertThat(jdbc.queryForObject("""
+            SELECT count(*) FROM owner_private_daily_candle
+             WHERE owner_subject=? AND isin=? AND session_date BETWEEN ? AND ?
+            """, Integer.class, OWNER, "INE002A01018", from, through)).isEqualTo(1100);
+        assertThat(jdbc.queryForObject("""
+            SELECT received_sessions FROM owner_private_daily_history_window
+             WHERE owner_subject=? AND isin=? AND date_from=? AND date_through=?
+            """, Integer.class, OWNER, "INE002A01018", from, through)).isEqualTo(1100);
+    }
+
+    @Test
     void ownerDatasetRequiresTheOperatorCredential() throws Exception {
         seedSession(OWNER, SESSION, true);
         mvc.perform(post("/api/backtests")

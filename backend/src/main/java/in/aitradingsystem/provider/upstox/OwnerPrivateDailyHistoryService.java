@@ -9,8 +9,10 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.springframework.beans.factory.annotation.Value;
@@ -89,24 +91,41 @@ public final class OwnerPrivateDailyHistoryService {
                     "NSE_EQ|" + isin, "days", 1, from, through);
             Set<LocalDate> expected = new HashSet<>(calendar.expectedSessionDates(from, through,
                     in.aitradingsystem.marketdata.HistoricalCandleInterval.ONE_DAY));
-            List<OwnerPrivateDailyHistoryRepository.DailyBar> bars = new ArrayList<>(received.size());
-            Set<LocalDate> seen = new HashSet<>();
+            Map<LocalDate, UpstoxAnalyticsSource.Candle> candlesBySession = new HashMap<>();
+            Set<LocalDate> conflictingSessions = new HashSet<>();
             Instant fetchedAt = clock.instant();
             for (UpstoxAnalyticsSource.Candle candle : received) {
                 LocalDate session = candle.time().atZone(IST).toLocalDate();
-                if (!expected.contains(session) || !seen.add(session)) {
+                if (!expected.contains(session)) {
                     throw new DailyHistoryException("UPSTOX_DAILY_SESSION_MISMATCH");
                 }
+                if (conflictingSessions.contains(session)) continue;
+                UpstoxAnalyticsSource.Candle previous = candlesBySession.putIfAbsent(session, candle);
+                if (previous != null) {
+                    if (sameDailyValues(previous, candle)) continue;
+                    // Preserve the rest of a valid response while excluding the
+                    // ambiguous day. The window remains incomplete and carries
+                    // an explicit quality code for later review/retry.
+                    candlesBySession.remove(session);
+                    conflictingSessions.add(session);
+                }
+            }
+            List<OwnerPrivateDailyHistoryRepository.DailyBar> bars = new ArrayList<>(candlesBySession.size());
+            for (Map.Entry<LocalDate, UpstoxAnalyticsSource.Candle> entry : candlesBySession.entrySet()) {
+                LocalDate session = entry.getKey();
+                UpstoxAnalyticsSource.Candle candle = entry.getValue();
                 Instant canonicalTime = calendar.expectedSlots(session,
                         in.aitradingsystem.marketdata.HistoricalCandleInterval.ONE_DAY)
                         .getFirst().timestamp();
                 bars.add(new OwnerPrivateDailyHistoryRepository.DailyBar(session, canonicalTime,
                         candle.open(), candle.high(), candle.low(), candle.close(), candle.volume()));
             }
-            boolean complete = !expected.isEmpty() && seen.containsAll(expected)
+            boolean complete = conflictingSessions.isEmpty() && !expected.isEmpty()
+                    && candlesBySession.keySet().containsAll(expected)
                     && bars.stream().allMatch(bar -> bar.volume() > 0);
             archive.finish(ownerSubject, instrument, isin, from, through, attemptedAt,
-                    fetchedAt, bars, expected.size(), complete);
+                    fetchedAt, bars, expected.size(), complete,
+                    conflictingSessions.isEmpty() ? null : "UPSTOX_DUPLICATE_SESSION_CONFLICT");
             return new Result(instrument.id(), instrument.tradingSymbol(), "UPSTOX_OWNER_PRIVATE",
                     from, through, expected.size(), bars.size(),
                     archive.count(ownerSubject, isin, from, through), complete,
@@ -119,6 +138,15 @@ public final class OwnerPrivateDailyHistoryService {
             archive.fail(ownerSubject, isin, from, through, attemptedAt, code);
             throw new DailyHistoryException(code);
         }
+    }
+
+    private static boolean sameDailyValues(UpstoxAnalyticsSource.Candle left,
+            UpstoxAnalyticsSource.Candle right) {
+        return left.open().compareTo(right.open()) == 0
+                && left.high().compareTo(right.high()) == 0
+                && left.low().compareTo(right.low()) == 0
+                && left.close().compareTo(right.close()) == 0
+                && left.volume() == right.volume();
     }
 
     /** One durable backfill step for the server-side, owner-only full-universe collector. */
