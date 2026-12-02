@@ -1368,7 +1368,7 @@ class _SegmentGrid extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(builder: (context, constraints) {
-      final columns = (constraints.maxWidth / 250).ceil().clamp(1, 5).toInt();
+      final columns = (constraints.maxWidth / 250).floor().clamp(1, 5).toInt();
       return GridView.builder(
         key: const ValueKey('market-cap-segment-grid'),
         shrinkWrap: true,
