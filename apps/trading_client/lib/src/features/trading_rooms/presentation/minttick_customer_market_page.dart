@@ -908,8 +908,10 @@ class _MintTickCustomerMarketPageState extends State<MintTickCustomerMarketPage>
       if (_moverLoading && board == null) const LinearProgressIndicator(minHeight: 2),
       if (_moverError != null) MintTickInfoText(_moverError!, icon: Icons.cloud_off_outlined),
       if (board != null && !board.available)
-        MintTickInfoText('The official ${segmentLabels[segmentCode]} list has not been '
-            'imported yet, so this segment cannot be shown. All NSE stocks remain available.')
+        MintTickInfoText(segmentCode == 'NANO'
+            ? 'Nano Cap classification has not been imported yet. All NSE stocks remain available.'
+            : 'The official ${segmentLabels[segmentCode]} list has not been imported yet, '
+              'so this segment cannot be shown. All NSE stocks remain available.')
       else if (board != null && board.rows.isEmpty)
         const _EmptyLine('No stock matches this view in the latest session.')
       else if (board != null)
