@@ -43,6 +43,12 @@ class UpstoxAnalyticsSourceTest {
     }
 
     @Test
+    void dailyHistoryWindowMatchesDocumentedDecadeLimit() {
+        assertThat(UpstoxAnalyticsSource.allowedWindowDays("days", 1)).isEqualTo(3650);
+        assertThat(UpstoxAnalyticsSource.allowedWindowDays("days", 2)).isEqualTo(-1);
+    }
+
+    @Test
     void readsAndValidatesV3DailyCandlesIncludingSeventhOiColumn() {
         token();
         server.expect(requestTo(org.hamcrest.Matchers.containsString("/v3/historical-candle/")))

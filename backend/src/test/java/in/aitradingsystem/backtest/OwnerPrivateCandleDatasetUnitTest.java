@@ -40,9 +40,9 @@ class OwnerPrivateCandleDatasetUnitTest {
     }
 
     @Test
-    void dailyIntervalIsNeverSubstitutedAndNoReadHappens() {
+    void unsupportedMinuteIntervalIsRejectedBeforeAnyRead() {
         var dataset = new OwnerPrivateCandleDataset(jdbc, calendar, "owner-sub");
-        assertThatThrownBy(() -> dataset.load(nseInstrument(), HistoricalCandleInterval.ONE_DAY,
+        assertThatThrownBy(() -> dataset.load(nseInstrument(), HistoricalCandleInterval.ONE_MINUTE,
                 LocalDate.of(2026, 11, 2), LocalDate.of(2026, 11, 2)))
             .isInstanceOfSatisfying(BacktestException.class,
                 ex -> assertThat(ex.code()).isEqualTo("DATASET_INTERVAL_NOT_AVAILABLE"));
@@ -87,6 +87,6 @@ class OwnerPrivateCandleDatasetUnitTest {
         return new in.aitradingsystem.marketdata.MarketCandle(0L, instrument.id(),
             instrument.exchange(), instrument.tradingSymbol(), instrument.symbolToken(),
             instrument.catalogueVersion(), "FIVE_MINUTE", at,
-            price,price,price,price,volume,"ANGEL_ONE_OWNER_PRIVATE",at.plusSeconds(300));
+            price,price,price,price,volume,"OWNER_PRIVATE_BROKER",at.plusSeconds(300));
     }
 }

@@ -113,7 +113,7 @@ public class IntradayStrategyEligibilityRepository {
                        AND b.from_date=j.date_from AND b.to_date=j.date_through
                        AND b.strategy_version=w.strategy_version
                        AND b.data_source=CASE WHEN j.dataset='OWNER_PRIVATE_BROKER'
-                           THEN 'ANGEL_ONE_OWNER_PRIVATE' ELSE 'MARKET_CANDLE' END
+                           THEN 'OWNER_PRIVATE_BROKER' ELSE 'MARKET_CANDLE' END
                        AND w.status='SUCCEEDED' AND w.completed_at IS NOT NULL
                        AND w.strategy_code=i.strategy_code
                        AND w.instrument_id=j.instrument_id AND w.interval=j.interval
