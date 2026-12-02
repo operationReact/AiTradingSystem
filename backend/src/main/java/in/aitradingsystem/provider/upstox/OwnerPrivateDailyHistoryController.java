@@ -16,7 +16,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @Validated
 @RequestMapping("/api/customer/owner-research/v1")
-public final class OwnerPrivateDailyHistoryController {
+public class OwnerPrivateDailyHistoryController {
     private final OwnerPrivateDailyHistoryService service;
 
     public OwnerPrivateDailyHistoryController(OwnerPrivateDailyHistoryService service) {
