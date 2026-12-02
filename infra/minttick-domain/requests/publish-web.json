@@ -1,8 +1,8 @@
 {
-    "application": "MintTick",
-    "environment": "live",
-    "aws_account": "098859530205",
-    "site": "www.minttick.com",
-    "operation": "publish-cloudfront-web",
-    "authorization": "USER_APPROVED_MINTTICK_LIVE_WEB_2026-11-29"
+  "application": "MintTick",
+  "environment": "live",
+  "aws_account": "098859530205",
+  "site": "www.minttick.com",
+  "operation": "publish-cloudfront-web",
+  "authorization": "USER_APPROVED_MINTTICK_LIVE_WEB_2026-11-29"
 }
