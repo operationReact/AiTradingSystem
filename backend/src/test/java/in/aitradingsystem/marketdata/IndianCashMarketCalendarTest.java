@@ -38,6 +38,29 @@ class IndianCashMarketCalendarTest {
     }
 
     @Test
+    void verifiedHistoricalMuhuratWeekendSessionsAreTradingDays() {
+        var sessions = java.util.Map.of(
+            LocalDate.of(2003, 10, 25), new LocalTime[]{LocalTime.of(18, 10), LocalTime.of(19, 25)},
+            LocalDate.of(2006, 10, 21), new LocalTime[]{LocalTime.of(18, 15), LocalTime.of(19, 30)},
+            LocalDate.of(2009, 10, 17), new LocalTime[]{LocalTime.of(18, 15), LocalTime.of(19, 15)},
+            LocalDate.of(2013, 11, 3), new LocalTime[]{LocalTime.of(18, 15), LocalTime.of(19, 30)},
+            LocalDate.of(2016, 10, 30), new LocalTime[]{LocalTime.of(18, 30), LocalTime.of(19, 30)},
+            LocalDate.of(2019, 10, 27), new LocalTime[]{LocalTime.of(18, 15), LocalTime.of(19, 15)},
+            LocalDate.of(2020, 11, 14), new LocalTime[]{LocalTime.of(18, 15), LocalTime.of(19, 15)},
+            LocalDate.of(2023, 11, 12), new LocalTime[]{LocalTime.of(18, 15), LocalTime.of(19, 30)}
+        );
+
+        sessions.forEach((date, hours) -> {
+            assertTrue(calendar.isTradingDay(date), date.toString());
+            MarketSession session = calendar.session(date);
+            assertEquals(hours[0], session.open().toLocalTime(), date.toString());
+            assertEquals(hours[1], session.close().toLocalTime(), date.toString());
+            assertEquals(1, calendar.expectedSlots(date, HistoricalCandleInterval.ONE_DAY).size());
+        });
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
     void otherSundayRemainsClosedAndCannotInheritMuhuratHours() {
         LocalDate date = LocalDate.of(2026, 11, 15);
         assertFalse(calendar.isTradingDay(date));
