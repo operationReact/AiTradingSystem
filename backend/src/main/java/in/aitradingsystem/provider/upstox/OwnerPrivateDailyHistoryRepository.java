@@ -16,6 +16,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 /** Owner-scoped Upstox daily archive; never reads or writes shared market candles. */
 @Repository
 public class OwnerPrivateDailyHistoryRepository {
+    // A 10-year request can legitimately contain more than 1,000 NSE sessions.
+    // Keep a defensive ceiling above the ~2,600-session calendar maximum.
+    private static final int MAX_EXPECTED_SESSIONS_PER_WINDOW = 3_000;
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transaction;
 
@@ -113,13 +116,22 @@ public class OwnerPrivateDailyHistoryRepository {
     public void finish(String owner, Instrument instrument, String isin, LocalDate from,
             LocalDate through, Instant attemptedAt, Instant fetchedAt, List<DailyBar> bars,
             int expectedSessions, boolean complete) {
+        finish(owner, instrument, isin, from, through, attemptedAt, fetchedAt, bars,
+                expectedSessions, complete, null);
+    }
+
+    public void finish(String owner, Instrument instrument, String isin, LocalDate from,
+            LocalDate through, Instant attemptedAt, Instant fetchedAt, List<DailyBar> bars,
+            int expectedSessions, boolean complete, String qualityErrorCode) {
         validateOwner(owner);
         if (instrument == null || !"NSE".equals(instrument.exchange())
                 || instrument.id() < 1 || instrument.tradingSymbol() == null
                 || instrument.symbolToken() == null || instrument.catalogueVersion() == null
                 || isin == null || !isin.matches("[A-Z]{2}[A-Z0-9]{9}[0-9]")
-                || bars == null || bars.size() > 1024 || expectedSessions < 0
-                || bars.size() > expectedSessions || fetchedAt == null || attemptedAt == null) {
+                || bars == null || expectedSessions < 0
+                || expectedSessions > MAX_EXPECTED_SESSIONS_PER_WINDOW
+                || bars.size() > expectedSessions || fetchedAt == null || attemptedAt == null
+                || qualityErrorCode != null && !qualityErrorCode.matches("[A-Z0-9_]{1,80}")) {
             throw new IllegalArgumentException("Invalid owner-private daily history result");
         }
         transaction.executeWithoutResult(status -> {
@@ -144,11 +156,11 @@ public class OwnerPrivateDailyHistoryRepository {
             }
             int updated = jdbc.update("""
                 UPDATE owner_private_daily_history_window
-                   SET status=?,completed_at=?,expected_sessions=?,received_sessions=?,error_code=NULL
+                   SET status=?,completed_at=?,expected_sessions=?,received_sessions=?,error_code=?
                  WHERE owner_subject=? AND exchange='NSE' AND isin=? AND date_from=? AND date_through=?
                    AND attempted_at=? AND status='RUNNING'
                 """, complete ? "SUCCEEDED" : "INCOMPLETE", utc(fetchedAt), expectedSessions,
-                bars.size(), owner, isin, from, through, utc(attemptedAt));
+                bars.size(), qualityErrorCode, owner, isin, from, through, utc(attemptedAt));
             if (updated != 1) throw new IllegalStateException("Owner-private daily history claim expired");
         });
     }
