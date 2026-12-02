@@ -93,11 +93,15 @@ public final class OwnerPrivateDailyHistoryService {
                     in.aitradingsystem.marketdata.HistoricalCandleInterval.ONE_DAY));
             Map<LocalDate, UpstoxAnalyticsSource.Candle> candlesBySession = new HashMap<>();
             Set<LocalDate> conflictingSessions = new HashSet<>();
+            Set<LocalDate> outOfCalendarSessions = new HashSet<>();
             Instant fetchedAt = clock.instant();
             for (UpstoxAnalyticsSource.Candle candle : received) {
                 LocalDate session = candle.time().atZone(IST).toLocalDate();
                 if (!expected.contains(session)) {
-                    throw new DailyHistoryException("UPSTOX_DAILY_SESSION_MISMATCH");
+                    // Keep verified in-calendar dates while excluding this row. The
+                    // source/calendar discrepancy remains visible as INCOMPLETE.
+                    outOfCalendarSessions.add(session);
+                    continue;
                 }
                 if (conflictingSessions.contains(session)) continue;
                 UpstoxAnalyticsSource.Candle previous = candlesBySession.putIfAbsent(session, candle);
@@ -120,12 +124,14 @@ public final class OwnerPrivateDailyHistoryService {
                 bars.add(new OwnerPrivateDailyHistoryRepository.DailyBar(session, canonicalTime,
                         candle.open(), candle.high(), candle.low(), candle.close(), candle.volume()));
             }
-            boolean complete = conflictingSessions.isEmpty() && !expected.isEmpty()
-                    && candlesBySession.keySet().containsAll(expected)
+            boolean complete = conflictingSessions.isEmpty() && outOfCalendarSessions.isEmpty()
+                    && !expected.isEmpty() && candlesBySession.keySet().containsAll(expected)
                     && bars.stream().allMatch(bar -> bar.volume() > 0);
+            String qualityErrorCode = !outOfCalendarSessions.isEmpty()
+                    ? "UPSTOX_DAILY_SESSION_MISMATCH"
+                    : !conflictingSessions.isEmpty() ? "UPSTOX_DUPLICATE_SESSION_CONFLICT" : null;
             archive.finish(ownerSubject, instrument, isin, from, through, attemptedAt,
-                    fetchedAt, bars, expected.size(), complete,
-                    conflictingSessions.isEmpty() ? null : "UPSTOX_DUPLICATE_SESSION_CONFLICT");
+                    fetchedAt, bars, expected.size(), complete, qualityErrorCode);
             return new Result(instrument.id(), instrument.tradingSymbol(), "UPSTOX_OWNER_PRIVATE",
                     from, through, expected.size(), bars.size(),
                     archive.count(ownerSubject, isin, from, through), complete,
