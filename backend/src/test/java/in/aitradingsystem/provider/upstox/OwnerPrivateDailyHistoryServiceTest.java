@@ -105,6 +105,23 @@ class OwnerPrivateDailyHistoryServiceTest {
     }
 
     @Test
+    void outOfCalendarProviderSessionIsExcludedWhileVerifiedSessionsAreRetained() {
+        baseSuccess();
+        LocalDate unexpected = DAY.plusDays(1);
+        when(source.historicalEquityCandles("NSE_EQ|" + ISIN, "days", 1, DAY, DAY))
+                .thenReturn(List.of(candle(DAY), candle(unexpected)));
+
+        var result = service().acquire(OWNER, 17, DAY, DAY);
+
+        assertThat(result.complete()).isFalse();
+        assertThat(result.status()).isEqualTo("INCOMPLETE");
+        assertThat(result.receivedSessions()).isEqualTo(1);
+        verify(archive).finish(eq(OWNER), eq(instrument()), eq(ISIN), eq(DAY), eq(DAY),
+                eq(CLOCK.instant()), eq(CLOCK.instant()), anyList(), eq(1), eq(false),
+                eq("UPSTOX_DAILY_SESSION_MISMATCH"));
+    }
+
+    @Test
     void zeroVolumeProviderSessionIsRetainedButNotMarkedResearchReady() {
         baseSuccess();
         when(source.historicalEquityCandles("NSE_EQ|" + ISIN, "days", 1, DAY, DAY))
