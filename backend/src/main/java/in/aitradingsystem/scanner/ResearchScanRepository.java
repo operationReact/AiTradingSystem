@@ -18,10 +18,10 @@ public class ResearchScanRepository {
 
     @org.springframework.beans.factory.annotation.Value("${MIND_UNIVERSE_ENFORCED:false}")
     private boolean mindUniverseEnforced;
-    @org.springframework.beans.factory.annotation.Value("${MIND_MAX_STOCKS:1000}")
-    private int mindMaxStocks = 1000;
-    @org.springframework.beans.factory.annotation.Value("${MIND_MAX_NANO_STOCKS:250}")
-    private int mindMaxNano = 250;
+    @org.springframework.beans.factory.annotation.Value("${MIND_MAX_STOCKS:1500}")
+    private int mindMaxStocks = 1500;
+    @org.springframework.beans.factory.annotation.Value("${MIND_MAX_NANO_STOCKS:500}")
+    private int mindMaxNano = 500;
     @org.springframework.beans.factory.annotation.Value("${MIND_MAX_OTHER_STOCKS:0}")
     private int mindMaxOther;
     @org.springframework.beans.factory.annotation.Value("${MIND_DEEP_SHORTLIST_LIMIT:100}")
