@@ -83,6 +83,28 @@ public class IndianCashMarketCalendar implements MarketSessionCalendar {
     }
 
     @Override
+    public List<LocalDate> expectedSessionDates(LocalDate from, LocalDate through,
+            HistoricalCandleInterval interval) {
+        if (from == null || through == null || from.isAfter(through) || interval == null) {
+            throw new IllegalArgumentException("valid session date range and interval are required");
+        }
+        if (interval == HistoricalCandleInterval.ONE_DAY) {
+            var holidays = new java.util.HashSet<>(jdbc.query(
+                    "SELECT trade_date FROM market_holiday WHERE market='NSE_CASH' AND trade_date BETWEEN ? AND ?",
+                    (rs, row) -> rs.getObject(1, LocalDate.class), from, through));
+            List<LocalDate> dates = new ArrayList<>();
+            for (LocalDate date = from; !date.isAfter(through); date = date.plusDays(1)) {
+                boolean weekend = date.getDayOfWeek() == DayOfWeek.SATURDAY
+                        || date.getDayOfWeek() == DayOfWeek.SUNDAY;
+                boolean specialWeekendSession = MUHURAT_2026.equals(date);
+                if (specialWeekendSession || (!weekend && !holidays.contains(date))) dates.add(date);
+            }
+            return List.copyOf(dates);
+        }
+        return MarketSessionCalendar.super.expectedSessionDates(from, through, interval);
+    }
+
+    @Override
     public Optional<Instant> previousExpectedCandle(Instant candle, HistoricalCandleInterval interval) {
         if (candle == null || interval == null) return Optional.empty();
         LocalDate date = candle.atZone(ZONE).toLocalDate();

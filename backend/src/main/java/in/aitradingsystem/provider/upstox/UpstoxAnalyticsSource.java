@@ -40,7 +40,7 @@ public final class UpstoxAnalyticsSource {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final String EQUITY_KEY = "(NSE_EQ|BSE_EQ)\\|[A-Z0-9]{12}";
     private static final String ISIN = "[A-Z]{2}[A-Z0-9]{10}";
-    private static final int MAX_CANDLES = 1024;
+    private static final int MAX_CANDLES = 4096;
     private final boolean enabled;
     private final SsmClient suppliedSsm;
     private final RestClient client;
@@ -166,8 +166,8 @@ public final class UpstoxAnalyticsSource {
 
     /**
      * Inclusive windows: one or two calendar days for fast minute bars, a
-     * month for slower intraday bars, one year for daily and ten years for
-     * weekly/monthly. These are application ceilings, not provider guarantees.
+     * month for slower intraday bars, one decade for daily, weekly and
+     * monthly. These are bounded to the documented historical endpoint limits.
      */
     static long allowedWindowDays(String unit, int interval) {
         if (unit == null) return -1;
@@ -175,7 +175,7 @@ public final class UpstoxAnalyticsSource {
             case "minutes" -> interval >= 1 && interval <= 300
                     ? (interval <= 15 ? 1L : 30L) : -1L;
             case "hours" -> interval >= 1 && interval <= 5 ? 30L : -1L;
-            case "days" -> interval == 1 ? 365L : -1L;
+            case "days" -> interval == 1 ? 3650L : -1L;
             case "weeks", "months" -> interval == 1 ? 3650L : -1L;
             default -> -1L;
         };

@@ -28,4 +28,17 @@ public interface MarketSessionCalendar {
     }
     Optional<Instant> previousExpectedCandle(Instant candle, HistoricalCandleInterval interval);
     List<ExpectedCandleSlot> expectedSlots(LocalDate date, HistoricalCandleInterval interval);
+
+    /** Trading dates for a bounded range; calendars may override to batch holiday reads. */
+    default List<LocalDate> expectedSessionDates(LocalDate from, LocalDate through,
+            HistoricalCandleInterval interval) {
+        if (from == null || through == null || from.isAfter(through) || interval == null) {
+            throw new IllegalArgumentException("valid session date range and interval are required");
+        }
+        List<LocalDate> dates = new ArrayList<>();
+        for (LocalDate date = from; !date.isAfter(through); date = date.plusDays(1)) {
+            if (!expectedSlots(date, interval).isEmpty()) dates.add(date);
+        }
+        return List.copyOf(dates);
+    }
 }

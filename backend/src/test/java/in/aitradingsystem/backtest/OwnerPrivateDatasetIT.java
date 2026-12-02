@@ -8,6 +8,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import in.aitradingsystem.support.AbstractPostgresIT;
 import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -32,6 +34,8 @@ class OwnerPrivateDatasetIT extends AbstractPostgresIT {
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
+    @Autowired OwnerPrivateCandleDataset ownerDataset;
+    @Autowired in.aitradingsystem.provider.upstox.OwnerPrivateDailyHistoryRepository dailyHistory;
 
     private long instrumentId;
     private UUID catalogue;
@@ -42,6 +46,9 @@ class OwnerPrivateDatasetIT extends AbstractPostgresIT {
         jdbc.update("DELETE FROM paper_backtest_trade");
         jdbc.update("DELETE FROM paper_backtest_run");
         jdbc.update("DELETE FROM market_candle");
+        jdbc.update("DELETE FROM owner_private_daily_history_window");
+        jdbc.update("DELETE FROM owner_private_daily_acquisition_limit");
+        jdbc.update("DELETE FROM owner_private_daily_candle");
         jdbc.update("DELETE FROM owner_private_intraday_candle");
         jdbc.update("UPDATE instrument_catalogue_state SET active_version = NULL, activated_at = NULL WHERE singleton_id = 1");
         jdbc.update("DELETE FROM instrument_master");
@@ -105,7 +112,7 @@ class OwnerPrivateDatasetIT extends AbstractPostgresIT {
         var run = jdbc.queryForMap(
             "SELECT id, data_source, strategy_code, certification_status, coverage::text AS coverage, trade_count "
             + "FROM paper_backtest_run");
-        assertThat(run.get("data_source")).isEqualTo("ANGEL_ONE_OWNER_PRIVATE");
+        assertThat(run.get("data_source")).isEqualTo("OWNER_PRIVATE_BROKER");
         assertThat(run.get("strategy_code")).isEqualTo("VOLUME_BREAKOUT_V1");
         assertThat(run.get("certification_status")).isEqualTo("PRELIMINARY_INSUFFICIENT_COVERAGE");
         assertThat(((Number) run.get("trade_count")).intValue()).isEqualTo(1);
@@ -116,7 +123,7 @@ class OwnerPrivateDatasetIT extends AbstractPostgresIT {
 
         mvc.perform(get("/api/backtests/" + run.get("id") + "/evidence").header(KEY_HEADER, API_KEY))
             .andExpect(status().isOk())
-            .andExpect(jsonPath("$.dataSource").value("ANGEL_ONE_OWNER_PRIVATE"))
+            .andExpect(jsonPath("$.dataSource").value("OWNER_PRIVATE_BROKER"))
             .andExpect(jsonPath("$.strategyCode").value("VOLUME_BREAKOUT_V1"))
             .andExpect(jsonPath("$.certificationStatus").value("PRELIMINARY_INSUFFICIENT_COVERAGE"));
     }
@@ -163,14 +170,40 @@ class OwnerPrivateDatasetIT extends AbstractPostgresIT {
     }
 
     @Test
-    void dailyCandlesAreNeverSubstitutedForTheOwnerIntradayDataset() throws Exception {
+    void missingOwnerDailyCandlesAreNotSubstitutedFromIntraday() throws Exception {
         seedSession(OWNER, SESSION, true);
         mvc.perform(post("/api/backtests").header(KEY_HEADER, API_KEY)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(request("OWNER_PRIVATE_BROKER", "ONE_DAY", SESSION)))
             .andExpect(status().isUnprocessableEntity())
-            .andExpect(jsonPath("$.code").value("DATASET_INTERVAL_NOT_AVAILABLE"));
+            .andExpect(jsonPath("$.code").value("DATA_COVERAGE_INCOMPLETE"));
         assertThat(jdbc.queryForObject("SELECT count(*) FROM paper_backtest_run", Integer.class)).isZero();
+    }
+
+    @Test
+    void upstoxDailyRowsAreReadableOnlyFromTheBoundOwnerDataset() throws Exception {
+        LocalDate day = LocalDate.parse(SESSION);
+        Instant attempted = Instant.now();
+        Instant fetched = attempted.plusSeconds(1);
+        assertThat(dailyHistory.claim(OWNER, "INE002A01018", day, day, attempted)).isTrue();
+        var instrument = new in.aitradingsystem.instrument.Instrument(instrumentId, "NSE_CM", "NSE",
+                "owner-token", "OWNER-EQ", "Owner Equity", "EQ", null, null, 1,
+                new BigDecimal("0.05"), catalogue);
+        dailyHistory.finish(OWNER, instrument, "INE002A01018", day, day, attempted, fetched,
+                java.util.List.of(new in.aitradingsystem.provider.upstox.OwnerPrivateDailyHistoryRepository.DailyBar(
+                    day, Instant.parse("2026-11-02T03:45:00Z"), new BigDecimal("100"),
+                    new BigDecimal("105"), new BigDecimal("99"), new BigDecimal("104"), 1000)), 1, true);
+
+        var loaded = ownerDataset.load(instrument,
+                in.aitradingsystem.marketdata.HistoricalCandleInterval.ONE_DAY,
+                day, day);
+
+        assertThat(loaded.candles()).hasSize(1);
+        assertThat(loaded.candles().getFirst().source()).isEqualTo("UPSTOX_OWNER_PRIVATE");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM market_candle", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("""
+            SELECT count(*) FROM owner_private_daily_candle WHERE owner_subject=? AND source='UPSTOX_OWNER_PRIVATE'
+            """, Integer.class, OWNER)).isEqualTo(1);
     }
 
     @Test

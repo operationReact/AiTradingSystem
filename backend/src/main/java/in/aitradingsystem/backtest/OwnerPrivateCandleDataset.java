@@ -37,9 +37,11 @@ import org.springframework.stereotype.Component;
 public final class OwnerPrivateCandleDataset {
     public static final String DATASET_MARKET = "MARKET_CANDLE";
     public static final String DATASET_OWNER_PRIVATE = "OWNER_PRIVATE_BROKER";
-    public static final String SOURCE_OWNER_PRIVATE = "ANGEL_ONE_OWNER_PRIVATE";
+    /** Backtest-level label; individual candles retain their exact broker in source. */
+    public static final String SOURCE_OWNER_PRIVATE = "OWNER_PRIVATE_BROKER";
     private static final Set<HistoricalCandleInterval> AVAILABLE_INTERVALS =
-        EnumSet.of(HistoricalCandleInterval.FIVE_MINUTE, HistoricalCandleInterval.ONE_HOUR);
+        EnumSet.of(HistoricalCandleInterval.FIVE_MINUTE, HistoricalCandleInterval.ONE_HOUR,
+            HistoricalCandleInterval.ONE_DAY);
     private static final int MAX_LISTED_INCOMPLETE_SESSIONS = 20;
 
     /** Explicit coverage for the window. Counts and dates only: no candle values. */
@@ -106,14 +108,16 @@ public final class OwnerPrivateCandleDataset {
         }
         if (!AVAILABLE_INTERVALS.contains(interval)) {
             throw new BacktestException("DATASET_INTERVAL_NOT_AVAILABLE",
-                "The owner-private dataset holds FIVE_MINUTE and ONE_HOUR candles only; " + interval + " is not available");
+                "The owner-private dataset holds FIVE_MINUTE, ONE_HOUR and ONE_DAY candles; " + interval + " is not available");
         }
     }
 
     private Loaded loadAvailable(Instrument instrument, HistoricalCandleInterval interval, LocalDate from, LocalDate to) {
         Instant fromInclusive = from.atStartOfDay(java.time.ZoneId.of("Asia/Kolkata")).toInstant();
         Instant toExclusive = to.plusDays(1).atStartOfDay(java.time.ZoneId.of("Asia/Kolkata")).toInstant();
-        List<MarketCandle> candles = jdbc.sql("""
+        List<MarketCandle> candles = interval == HistoricalCandleInterval.ONE_DAY
+            ? loadDaily(instrument, interval, from, toExclusive)
+            : jdbc.sql("""
                 SELECT candle_time, open_price, high_price, low_price, close_price, volume, source, fetched_at
                   FROM owner_private_intraday_candle
                  WHERE owner_subject = :owner
@@ -152,6 +156,39 @@ public final class OwnerPrivateCandleDataset {
                 + ". No candles were synthesized or substituted.");
         }
         return new Loaded(candles, coverage);
+    }
+
+    private List<MarketCandle> loadDaily(Instrument instrument, HistoricalCandleInterval interval,
+            LocalDate from, Instant toExclusive) {
+        Instant fromInclusive = from.atStartOfDay(java.time.ZoneId.of("Asia/Kolkata")).toInstant();
+        return jdbc.sql("""
+                SELECT candle_time, open_price, high_price, low_price, close_price, volume, source, fetched_at
+                  FROM owner_private_daily_candle
+                 WHERE owner_subject = :owner AND exchange = :exchange
+                   AND instrument_id = :instrumentId AND trading_symbol = :symbol
+                   AND symbol_token = :token AND catalogue_version = :catalogueVersion
+                   AND interval = :interval
+                   AND candle_time >= :from AND candle_time < :to
+                 ORDER BY candle_time
+                """)
+            .param("owner", ownerSubject)
+            .param("exchange", instrument.exchange())
+            .param("instrumentId", instrument.id())
+            .param("symbol", instrument.tradingSymbol())
+            .param("token", instrument.symbolToken())
+            .param("catalogueVersion", instrument.catalogueVersion())
+            .param("interval", interval.name())
+            .param("from", fromInclusive.atOffset(ZoneOffset.UTC))
+            .param("to", toExclusive.atOffset(ZoneOffset.UTC))
+            .query((rs, row) -> new MarketCandle(
+                0L, instrument.id(), instrument.exchange(), instrument.tradingSymbol(),
+                instrument.symbolToken(), instrument.catalogueVersion(), interval.name(),
+                rs.getTimestamp("candle_time").toInstant(),
+                rs.getBigDecimal("open_price"), rs.getBigDecimal("high_price"),
+                rs.getBigDecimal("low_price"), rs.getBigDecimal("close_price"),
+                rs.getLong("volume"), rs.getString("source"),
+                rs.getTimestamp("fetched_at").toInstant()))
+            .list();
     }
 
     Coverage coverage(List<MarketCandle> candles, HistoricalCandleInterval interval, LocalDate from, LocalDate to) {

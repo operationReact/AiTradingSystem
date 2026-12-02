@@ -95,6 +95,9 @@ services:
       # the backend instance role; no token is injected into Compose or Flutter.
       MINTTICK_UPSTOX_ANALYTICS_ENABLED: ${MINTTICK_UPSTOX_ANALYTICS_ENABLED:-false}
       MINTTICK_UPSTOX_ANALYTICS_PROBE_ENABLED: ${MINTTICK_UPSTOX_ANALYTICS_PROBE_ENABLED:-false}
+      # Personal API data is retained only in the owner-scoped private archive.
+      # This never populates shared market_candle or authorizes model sharing.
+      MINTTICK_UPSTOX_OWNER_PRIVATE_HISTORY_ENABLED: ${MINTTICK_UPSTOX_OWNER_PRIVATE_HISTORY_ENABLED:-false}
       # F&O WebSocket and PAPER option premium engine are independently OFF by default.
       # A source read does not authorize data retention, PAPER use or real orders.
       MINTTICK_UPSTOX_FNO_V3_FEED_ENABLED: ${MINTTICK_UPSTOX_FNO_V3_FEED_ENABLED:-false}
