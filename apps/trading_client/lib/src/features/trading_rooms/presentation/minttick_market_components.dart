@@ -296,7 +296,7 @@ class SegmentTile extends StatelessWidget {
     final customNano = segment.segment == 'NANO';
     final accent = customNano
         ? scheme.tertiary
-        : ready ? directionColor(scheme, avg!) : scheme.primary;
+        : ready ? directionColor(scheme, avg) : scheme.primary;
     final breadth = segment.breadth;
     final count = segment.members;
     final quotedLabel = segment.available
@@ -306,7 +306,7 @@ class SegmentTile extends StatelessWidget {
     return Semantics(
       button: true,
       label: ready
-          ? '${segment.label}, $count eligible stocks, average change ${signedPct(avg!)}, '
+          ? '${segment.label}, $count eligible stocks, average change ${signedPct(avg)}, '
               '${breadth.advancers} advancing, ${breadth.decliners} declining, '
               '${segment.quoted} quoted. Opens this stock segment.'
           : '${segment.label}, $count eligible stocks, $quotedLabel. Opens this stock segment.',
@@ -367,7 +367,7 @@ class SegmentTile extends StatelessWidget {
                   ])),
                   if (ready)
                     Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                      Text(signedPct(avg!), style: theme.textTheme.titleMedium?.copyWith(
+                      Text(signedPct(avg), style: theme.textTheme.titleMedium?.copyWith(
                           color: accent, fontWeight: FontWeight.w800,
                           fontFeatures: const [FontFeature.tabularFigures()])),
                       Text('session avg', style: theme.textTheme.labelSmall?.copyWith(
