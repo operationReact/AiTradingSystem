@@ -44,7 +44,10 @@ public class MarketBoardService {
     private static final Logger log = LoggerFactory.getLogger(MarketBoardService.class);
     static final ZoneId MARKET_ZONE = ZoneId.of("Asia/Kolkata");
     static final int PROVIDER_BATCH = 50;
-    static final int MAX_REFRESH_TARGETS = 800;
+    // The five classified research segments contain up to 1,500 bounded
+    // listings. Keep the board quote refresh able to cover Nano as well as
+    // official index members instead of silently truncating the custom tier.
+    static final int MAX_REFRESH_TARGETS = 1500;
     static final int MAX_LIMIT = 100;
     static final Duration READ_CACHE = Duration.ofSeconds(15);
     static final Duration DEMAND_WINDOW = Duration.ofMinutes(3);
@@ -400,7 +403,7 @@ public class MarketBoardService {
         List<MarketBoardRepository.RefreshTarget> targets;
         try {
             targets = repository.refreshTargets(Set.of("NIFTY50", "NIFTY100", "NIFTY500", "MIDCAP150",
-                "SMALLCAP250", "MICROCAP250"));
+                "SMALLCAP250", "MICROCAP250", "NANOCAP"));
         } catch (DataAccessException ex) {
             return 0;
         }

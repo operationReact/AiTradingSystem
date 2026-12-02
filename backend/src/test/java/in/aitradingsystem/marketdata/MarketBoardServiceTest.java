@@ -9,6 +9,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.ArgumentMatchers.argThat;
 
 import in.aitradingsystem.provider.angelone.AppAngelOneMarketFeedService;
 import java.math.BigDecimal;
@@ -173,6 +174,21 @@ class MarketBoardServiceTest {
         var noDemand = service(Instant.parse("2026-11-13T05:00:00Z"));
         noDemand.refreshTick();
         verify(feed, never()).details(anyList());
+    }
+
+    @Test
+    void demandedIntradayRefreshIncludesTheNanoUniverse() {
+        var target = new MarketBoardRepository.RefreshTarget(9, "NANOCO-EQ", "9999");
+        when(repository.refreshTargets(any())).thenReturn(List.of(target));
+        when(feed.available()).thenReturn(true);
+        when(feed.details(anyList())).thenReturn(java.util.Map.of());
+        var board = service(TODAY_TICK);
+        board.summary();
+
+        board.refreshTick();
+
+        verify(repository).refreshTargets(argThat(codes -> codes.contains("NANOCAP")));
+        verify(feed).details(anyList());
     }
 
     @Test
