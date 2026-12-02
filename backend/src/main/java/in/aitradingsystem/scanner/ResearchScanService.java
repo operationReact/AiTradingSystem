@@ -20,7 +20,7 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class ResearchScanService {
-    private static final int REQUIRED_CANDLES = 64;
+    static final int REQUIRED_CANDLES = 64;
 
     private final ResearchScanRepository scans;
     private final MarketDataRepository marketData;

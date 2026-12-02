@@ -3,6 +3,10 @@ package in.aitradingsystem.scanner;
 import in.aitradingsystem.marketdata.HistoricalCandleInterval;
 import in.aitradingsystem.marketdata.MarketSessionCalendar;
 import java.time.Clock;
+import java.time.Instant;
+import java.time.Duration;
+import java.util.List;
+import in.aitradingsystem.instrument.Instrument;
 import java.time.ZoneId;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -31,14 +35,20 @@ public class MindTieredResearchScheduler {
     @Scheduled(cron="0 */5 * * * MON-FRI",zone="Asia/Kolkata")
     public synchronized void priority() {
         if (!ready() || !calendar.isInsideCashSession(clock.instant())) return;
-        var stocks=plan().priority();
-        if (!stocks.isEmpty()) record("PRIORITY",intraday.runSelected(HistoricalCandleInterval.FIVE_MINUTE,stocks.size(),stocks));
+        var now=clock.instant();
+        var interval=HistoricalCandleInterval.FIVE_MINUTE;
+        var stocks=readyStocks("PRIORITY",plan().priority(),interval,ResearchScanService.REQUIRED_CANDLES,
+            completedIntradaySlot(now,interval,Duration.ofMinutes(5)),now);
+        if (!stocks.isEmpty()) record("PRIORITY",intraday.runSelected(interval,stocks.size(),stocks));
     }
     @Scheduled(cron="30 0,30 * * * MON-FRI",zone="Asia/Kolkata")
     public synchronized void active() {
         if (!ready() || !calendar.isInsideCashSession(clock.instant())) return;
-        var stocks=plan().active();
-        if (!stocks.isEmpty()) record("ACTIVE",intraday.runSelected(HistoricalCandleInterval.FIFTEEN_MINUTE,stocks.size(),stocks));
+        var now=clock.instant();
+        var interval=HistoricalCandleInterval.FIFTEEN_MINUTE;
+        var stocks=readyStocks("ACTIVE",plan().active(),interval,ResearchScanService.REQUIRED_CANDLES,
+            completedIntradaySlot(now,interval,Duration.ofMinutes(15)),now);
+        if (!stocks.isEmpty()) record("ACTIVE",intraday.runSelected(interval,stocks.size(),stocks));
     }
     @Scheduled(cron="0 30 18 * * MON-FRI",zone="Asia/Kolkata")
     public synchronized void daily() {
@@ -46,9 +56,28 @@ public class MindTieredResearchScheduler {
         var now=clock.instant().atZone(IST);
         var session=calendar.session(now.toLocalDate());
         if (!session.tradingDay() || now.toInstant().isBefore(session.close().toInstant())) return;
-        var stocks=plan().all();
+        var strategies=swing.swingStrategies();
+        if (strategies.isEmpty()) return;
+        int required=strategies.stream().mapToInt(ScannerStrategy::minimumCandles).max().orElseThrow();
+        var stocks=readyStocks("DAILY",plan().all(),HistoricalCandleInterval.ONE_DAY,required,
+            swing.mostRecentCompletedDailySlot(now.toInstant()),now.toInstant());
         if (!stocks.isEmpty()) record("DAILY",swing.runSelected(stocks.size(),stocks));
     }
+    Instant completedIntradaySlot(Instant now,HistoricalCandleInterval interval,Duration step) {
+        var day=now.atZone(IST).toLocalDate();
+        return calendar.expectedSlots(day,interval).stream()
+            .map(slot->slot.timestamp()).filter(at->!at.plus(step).isAfter(now))
+            .max(Instant::compareTo).orElse(null);
+    }
+
+    private List<Instrument> readyStocks(String tier,List<Instrument> selected,
+            HistoricalCandleInterval interval,int required,Instant latest,Instant now) {
+        var eligible=repository.scheduledReadyStocks(selected,interval.name(),required,latest,now);
+        log.info("Mind tier={} planned={} preflightReady={} excluded={}",tier,
+            selected.size(),eligible.size(),selected.size()-eligible.size());
+        return eligible;
+    }
+
     private void record(String tier,ResearchScanSummary run) {
         log.info("Mind tier={} run={} status={} scanned={} candidates={}",tier,run.id(),run.status(),run.scannedCount(),run.candidateCount());
     }
