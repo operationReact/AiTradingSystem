@@ -14,6 +14,7 @@ class MintTickBrokerHubPage extends StatefulWidget {
     required this.upstox,
     required this.onAngelOne,
     required this.onUpstox,
+    required this.onFlattrade,
     super.key,
   });
 
@@ -21,6 +22,7 @@ class MintTickBrokerHubPage extends StatefulWidget {
   final HttpCustomerUpstoxRepository upstox;
   final VoidCallback onAngelOne;
   final VoidCallback onUpstox;
+  final VoidCallback onFlattrade;
 
   @override
   State<MintTickBrokerHubPage> createState() => _MintTickBrokerHubPageState();
@@ -99,6 +101,16 @@ class _MintTickBrokerHubPageState extends State<MintTickBrokerHubPage> {
         onTap: widget.onUpstox,
         key: const ValueKey('broker-hub-upstox'),
       ),
+      const SizedBox(height: 11),
+      _BrokerOption(
+        name: 'FLATTRADE',
+        description: 'Explore funds, holdings and orders',
+        connected: false,
+        preview: true,
+        detail: 'Pi API V2 · Mock data only',
+        onTap: widget.onFlattrade,
+        key: const ValueKey('broker-hub-flattrade'),
+      ),
       AnimatedSwitcher(
         duration: kMintTickMotion,
         child: _busy
@@ -134,6 +146,7 @@ class _BrokerOption extends StatelessWidget {
     required this.detail,
     required this.connected,
     required this.onTap,
+    this.preview = false,
     super.key,
   });
   final String name;
@@ -141,6 +154,7 @@ class _BrokerOption extends StatelessWidget {
   final String detail;
   final bool connected;
   final VoidCallback onTap;
+  final bool preview;
 
   @override
   Widget build(BuildContext context) {
@@ -161,6 +175,8 @@ class _BrokerOption extends StatelessWidget {
           child: Row(children: [
             if (name == 'Angel One')
               const AngelOneSymbol(size: 44)
+            else if (preview)
+              const MintTickIconTile(Icons.account_balance_outlined)
             else
               const UpstoxSymbol(),
             const SizedBox(width: 13),
@@ -173,7 +189,10 @@ class _BrokerOption extends StatelessWidget {
                   children: [
                     Text(name, style: Theme.of(context).textTheme.titleMedium
                         ?.copyWith(fontWeight: FontWeight.w800)),
-                    if (connected) const MintTickStatusLabel('CONNECTED'),
+                    if (preview)
+                      const MintTickStatusLabel('DEMO', warning: true)
+                    else if (connected)
+                      const MintTickStatusLabel('CONNECTED'),
                   ],
                 ),
                 const SizedBox(height: 5),

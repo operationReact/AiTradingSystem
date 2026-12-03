@@ -162,6 +162,7 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     var visitedUpstox = false;
+    var visitedFlattrade = false;
     await tester.pumpWidget(MaterialApp(
       theme: buildTheme(Brightness.dark),
       home: MintTickBrokerHubPage(
@@ -169,6 +170,7 @@ void main() {
         upstox: _Upstox(),
         onAngelOne: () {},
         onUpstox: () => visitedUpstox = true,
+        onFlattrade: () => visitedFlattrade = true,
       ),
     ));
     await tester.pumpAndSettle();
@@ -177,6 +179,14 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('broker-hub-upstox')));
     await tester.pumpAndSettle();
     expect(visitedUpstox, isTrue);
+    final flat = find.byKey(const ValueKey('broker-hub-flattrade'));
+    await tester.ensureVisible(flat);
+    expect(find.text('FLATTRADE'), findsOneWidget);
+    expect(find.text('DEMO'), findsOneWidget);
+    expect(find.text('CONNECTED'), findsOneWidget);
+    await tester.tap(flat);
+    await tester.pumpAndSettle();
+    expect(visitedFlattrade, isTrue);
     expect(tester.takeException(), isNull);
   });
 

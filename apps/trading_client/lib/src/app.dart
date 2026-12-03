@@ -70,6 +70,7 @@ import 'features/trading_rooms/data/customer_market_repository.dart';
 import 'features/trading_rooms/data/customer_upstox_repository.dart';
 import 'features/trading_rooms/presentation/minttick_upstox_page.dart';
 import 'features/trading_rooms/presentation/minttick_broker_hub_page.dart';
+import 'features/trading_rooms/presentation/minttick_flattrade_preview_page.dart';
 import 'features/trading_rooms/presentation/minttick_customer_broker_page.dart';
 import 'features/trading_rooms/data/customer_home_summary_repository.dart';
 import 'features/trading_rooms/data/customer_home_live_portfolio.dart';
@@ -293,7 +294,11 @@ class _TradingAppState extends State<TradingApp> {
                 upstox: HttpCustomerUpstoxRepository(_api),
                 onAngelOne: () => _navigate('/broker/angel-one'),
                 onUpstox: () => _navigate('/broker/upstox'),
+                onFlattrade: () => _navigate('/broker/flattrade'),
               )
+            : _overviewPage(),
+        '/broker/flattrade': (_) => widget.session.isCustomerAuthenticated
+            ? MintTickFlattradePreviewPage(onBack: _backToPreviousScreen)
             : _overviewPage(),
         '/broker/upstox': (_) => widget.session.isCustomerAuthenticated
             ? MintTickUpstoxPage(
@@ -1040,7 +1045,7 @@ class _MoreProductSheet extends StatelessWidget {
   static const _customerDestinations = <(String, IconData, String, String)>[
     ('/rooms', Icons.layers_outlined, 'Trading Rooms', 'Your room plans'),
     ('/trading-progress', Icons.analytics_outlined, 'Trading Progress', 'Equity, F&O and shared delivery evidence'),
-    ('/brokers', Icons.account_balance_outlined, 'Connected brokers', 'Angel One and Upstox'),
+    ('/brokers', Icons.account_balance_outlined, 'Connected brokers', 'Angel One, Upstox and FLATTRADE demo'),
     ('/mind', Icons.psychology_outlined, 'MintTick Mind', 'Prototype UI with mock-only strategy data'),
     ('/activity', Icons.history_rounded, 'Mind activity', 'Decisions and audit history'),
     ('/notifications', Icons.notifications_none_rounded, 'Notifications', 'Account updates'),
