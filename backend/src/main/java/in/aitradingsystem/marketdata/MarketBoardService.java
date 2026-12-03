@@ -419,15 +419,16 @@ public class MarketBoardService {
                 continue; // Preserve rows from other batches; never synthesize a failed batch.
             }
             if (details == null) continue;
+            Instant observedAt = clock.instant();
             for (var target : batch) {
                 var detail = details.get(target.symbolToken());
-                if (detail == null || !VerifiedFullQuoteSession.accepts("NSE", detail.exchangeAt(), now, calendar)) {
+                if (detail == null || !VerifiedFullQuoteSession.accepts("NSE", detail.exchangeAt(), observedAt, calendar)) {
                     continue;
                 }
                 try {
                     store.save(new CustomerMarketDataController.DetailQuote(target.instrumentId(), "NSE",
                         target.tradingSymbol(), detail.ltp(), detail.open(), detail.high(), detail.low(),
-                        detail.previousClose(), detail.volume(), detail.exchangeAt(), now,
+                        detail.previousClose(), detail.volume(), detail.exchangeAt(), observedAt,
                         "ANGEL_ONE_SMARTAPI_FULL_APP", "ON_DEMAND", detail.averagePrice(),
                         detail.week52High(), detail.week52Low(), detail.totalBuyQuantity(),
                         detail.totalSellQuantity(), detail.bids(), detail.asks()));

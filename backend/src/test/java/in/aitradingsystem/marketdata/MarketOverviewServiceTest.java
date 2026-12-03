@@ -82,6 +82,33 @@ class MarketOverviewServiceTest {
     }
 
     @Test
+    void quotePublishedWhileProviderRequestIsInFlightIsNotRejectedAsFuture() {
+        var repository = mock(MarketOverviewRepository.class);
+        var feed = mock(AppAngelOneMarketFeedService.class);
+        var calendar = mock(MarketSessionCalendar.class);
+        var store = mock(MarketOverviewSnapshotStore.class);
+        var clock = mock(Clock.class);
+        when(clock.instant()).thenReturn(NOW, NOW.plusSeconds(3));
+        when(repository.universe("NIFTY50")).thenReturn(List.of(
+            new MarketOverviewRepository.Member("AAA-EQ", "Alpha", "Banks", AS_OF, "src")));
+        when(repository.resolveEquityTokens(List.of("AAA-EQ"))).thenReturn(Map.of("AAA-EQ", "1"));
+        when(repository.indices()).thenReturn(List.of());
+        when(calendar.session(AS_OF)).thenReturn(new MarketSession(AS_OF,
+            java.time.ZonedDateTime.of(AS_OF, java.time.LocalTime.of(9, 15),
+                java.time.ZoneId.of("Asia/Kolkata")),
+            java.time.ZonedDateTime.of(AS_OF, java.time.LocalTime.of(15, 30),
+                java.time.ZoneId.of("Asia/Kolkata")), true));
+        when(feed.details(anyList())).thenReturn(Map.of("1",
+            detailAt("110", "105", "100", NOW.plusSeconds(1).toString())));
+
+        var overview = new MarketOverviewService(repository, feed, calendar, clock, store).overview();
+
+        assertThat(overview.universe().returned()).isEqualTo(1);
+        assertThat(overview.exchangeAsOf()).isEqualTo(NOW.plusSeconds(1));
+        assertThat(overview.generatedAt()).isEqualTo(NOW.plusSeconds(3));
+    }
+
+    @Test
     void holidayStampedBulkQuotesCannotProduceFalseMarketEvidence() {
         var holiday = LocalDate.of(2026, 11, 10);
         var now = Instant.parse("2026-11-10T05:30:00Z");

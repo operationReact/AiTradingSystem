@@ -103,7 +103,7 @@ public class MarketOverviewService {
         Instant now = clock.instant();
         if (cached != null && now.isBefore(cached.generatedAt().plus(CACHE_TTL))) return cached;
         try {
-            cached = retainMissingVerifiedIndices(computeLive(now));
+            cached = retainMissingVerifiedIndices(computeLive());
         } catch (RuntimeException ex) {
             Optional<Overview> stored = storedOverview();
             if (stored.isPresent()) return stored.get();
@@ -187,7 +187,7 @@ public class MarketOverviewService {
         }
     }
 
-    private Overview computeLive(Instant now) {
+    private Overview computeLive() {
         List<MarketOverviewRepository.Member> members = repository.universe(UNIVERSE_CODE);
         List<MarketOverviewRepository.IndexDefinition> indexDefinitions = repository.indices();
         Map<String, String> tokens = repository.resolveEquityTokens(
@@ -211,16 +211,17 @@ public class MarketOverviewService {
         // Resolve each date once to avoid one PostgreSQL holiday lookup per row.
         Map<LocalDate, MarketSession> sessions = new HashMap<>();
         Map<String, AngelOneQuoteDetailParser.Detail> stockDetails =
-            validSessionQuotes(fetchInBatches(stockExpected), now, sessions);
+            validSessionQuotes(fetchInBatches(stockExpected), clock.instant(), sessions);
         Map<String, AngelOneQuoteDetailParser.Detail> indexDetails =
-            validSessionQuotes(fetchInBatches(indexExpected), now, sessions);
+            validSessionQuotes(fetchInBatches(indexExpected), clock.instant(), sessions);
         // A broker outage must not overwrite a previously verified overview
         // with an empty "success" snapshot.
         if (stockDetails.isEmpty() && indexDetails.isEmpty()) {
             throw new MarketDataException("MARKET_OVERVIEW_NO_VALID_QUOTES",
                 "Market overview has no verified constituent or index quotes");
         }
-        return compute(now, members, tokens, stockDetails, indexDefinitions, indexDetails, indexSession(now));
+        Instant observedAt = clock.instant();
+        return compute(observedAt, members, tokens, stockDetails, indexDefinitions, indexDetails, indexSession(observedAt));
     }
 
     private IndexSession indexSession(Instant now) {
