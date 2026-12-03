@@ -180,10 +180,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(visitedUpstox, isTrue);
     final flat = find.byKey(const ValueKey('broker-hub-flattrade'));
+    await tester.scrollUntilVisible(flat, 160, scrollable: find.byType(Scrollable).first);
     await tester.ensureVisible(flat);
+    await tester.pumpAndSettle();
     expect(find.text('FLATTRADE'), findsOneWidget);
     expect(find.text('DEMO'), findsOneWidget);
     expect(find.text('CONNECTED'), findsOneWidget);
+    expect(flat.hitTestable(), findsOneWidget);
     await tester.tap(flat);
     await tester.pumpAndSettle();
     expect(visitedFlattrade, isTrue);

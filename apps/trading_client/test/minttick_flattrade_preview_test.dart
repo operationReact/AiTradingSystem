@@ -40,8 +40,13 @@ void main() {
     final connect = find.widgetWithText(OutlinedButton, 'Connect FLATTRADE · Not available yet');
     await tester.dragUntilVisible(connect, find.byType(ListView), const Offset(0, -180));
     expect(tester.widget<OutlinedButton>(connect).onPressed, isNull);
-    await tester.dragUntilVisible(find.byTooltip('Back to brokers'), find.byType(ListView), const Offset(0, 180));
-    await tester.tap(find.byTooltip('Back to brokers'));
+    final scrollable = tester.state<ScrollableState>(find.byType(Scrollable).first);
+    scrollable.position.jumpTo(0);
+    await tester.pumpAndSettle();
+    final backButton = find.byWidgetPredicate((widget) => widget is IconButton && widget.tooltip == 'Back to brokers');
+    expect(backButton.hitTestable(), findsOneWidget);
+    await tester.tap(backButton);
+    await tester.pumpAndSettle();
     expect(back, isTrue);
   });
 }
