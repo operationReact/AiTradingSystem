@@ -133,15 +133,16 @@ public final class OwnerPostCloseFullQuoteWarmer {
                 log.warn("Post-close broker FULL quote batch unavailable: {}", ex.getClass().getSimpleName());
             }
             if (fetched == null) fetched = Map.of();
+            Instant observedAt = clock.instant();
             for (Instrument instrument : batch) {
                 var detail = fetched.get(instrument.symbolToken());
                 if (detail != null && VerifiedFullQuoteSession.accepts(
-                        instrument.exchange(), detail.exchangeAt(), now, calendar)
+                        instrument.exchange(), detail.exchangeAt(), observedAt, calendar)
                         && detail.exchangeAt().atZone(IST).toLocalDate().equals(sessionDate)) {
                     store.save(new CustomerMarketDataController.DetailQuote(
                         instrument.id(), instrument.exchange(), instrument.tradingSymbol(),
                         detail.ltp(), detail.open(), detail.high(), detail.low(),
-                        detail.previousClose(), detail.volume(), detail.exchangeAt(), now,
+                        detail.previousClose(), detail.volume(), detail.exchangeAt(), observedAt,
                         "ANGEL_ONE_SMARTAPI_FULL_APP", "ON_DEMAND",
                         detail.averagePrice(), detail.week52High(), detail.week52Low(),
                         detail.totalBuyQuantity(), detail.totalSellQuantity(),
