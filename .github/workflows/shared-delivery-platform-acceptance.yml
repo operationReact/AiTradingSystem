@@ -2,7 +2,7 @@ name: Shared dashboard and room lifecycle acceptance (isolated fixtures)
 
 on:
   push:
-    branches: [finalize/shared-platform-acceptance-20261130, finalize/shared-room-platform-acceptance-20261201, fix/rm03-native-rename-retry-20261201]
+    branches: [finalize/shared-platform-acceptance-20261130, finalize/shared-room-platform-acceptance-20261201, fix/rm03-native-rename-retry-20261201, fix/shared-acceptance-gaps-20261208]
   workflow_dispatch:
 
 permissions:
@@ -13,6 +13,54 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  shared-backend-regression:
+    name: Shared acceptance - ${{ matrix.scope }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - scope: room custody and isolation
+            tests: CustomerTradingRoomHttpLifecycleIT,CustomerTradingRoomRenameIT,CustomerPaperWalletServiceIT,CustomerExecutionReadinessServiceIT,CustomerFnoLiveRoomReadinessIT,CustomerLiveEquityDispatchOffIT,CustomerLiveEquityReconciliationIT
+          - scope: source and mirror integrity
+            tests: TradingDeliveryProgressIT,TradingDeliveryExternalSourceIT,TradingDeliveryOwnerSourceReceiptIT,TradingDeliveryNotionRecoveryIT,TradingDeliveryNotionSyncWorkerTest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: aitrading
+          POSTGRES_USER: aitrading
+          POSTGRES_PASSWORD: aitrading
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U aitrading -d aitrading"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      ATS_TEST_POSTGRES_JDBC_URL: jdbc:postgresql://127.0.0.1:5432/aitrading
+      ATS_TEST_POSTGRES_USERNAME: aitrading
+      ATS_TEST_POSTGRES_PASSWORD: aitrading
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: backend/pom.xml
+      - name: Run targeted isolated PostgreSQL acceptance regressions
+        working-directory: backend
+        env:
+          ACCEPTANCE_TESTS: ${{ matrix.tests }}
+        run: mvn --batch-mode --no-transfer-progress "-Dtest=$ACCEPTANCE_TESTS" -Dsurefire.failIfNoSpecifiedTests=true test
+      - name: Preserve test receipts even when a test fails
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shared-backend-${{ strategy.job-index }}-test-results
+          path: backend/target/surefire-reports/TEST-*.xml
+          if-no-files-found: warn
+          retention-days: 7
   database-fixture:
     runs-on: ubuntu-latest
     timeout-minutes: 20
