@@ -115,11 +115,14 @@ public class IntradayStrategyEligibilityRepository {
                        AND b.data_source=CASE WHEN j.dataset='OWNER_PRIVATE_BROKER'
                            THEN 'OWNER_PRIVATE_BROKER' ELSE 'MARKET_CANDLE' END
                        AND w.status='SUCCEEDED' AND w.completed_at IS NOT NULL
+                       AND w.completed_at >= w.created_at
+                       AND w.completed_at <= clock_timestamp()
                        AND w.strategy_code=i.strategy_code
                        AND w.instrument_id=j.instrument_id AND w.interval=j.interval
                        AND w.from_date=j.date_from AND w.to_date=j.date_through
-                       AND EXISTS (SELECT 1 FROM backtest_walk_forward_fold f
-                                    WHERE f.walk_forward_id=w.id)
+                       AND (w.to_date-w.from_date+1) >= (w.training_window_days+w.validation_window_days)
+                       AND (SELECT count(*) FROM backtest_walk_forward_fold f WHERE f.walk_forward_id=w.id)
+                           = 1 + ((w.to_date-w.from_date+1-w.training_window_days-w.validation_window_days)/w.step_days)
                        AND NOT EXISTS (
                            SELECT 1
                              FROM backtest_walk_forward_fold f
@@ -130,7 +133,16 @@ public class IntradayStrategyEligibilityRepository {
                                 OR tr.interval<>j.interval OR vr.interval<>j.interval
                                 OR tr.strategy_code<>i.strategy_code OR vr.strategy_code<>i.strategy_code
                                 OR tr.strategy_version<>w.strategy_version OR vr.strategy_version<>w.strategy_version
-                                OR tr.data_source<>b.data_source OR vr.data_source<>b.data_source
+                                OR tr.data_source IS DISTINCT FROM b.data_source
+                                OR vr.data_source IS DISTINCT FROM b.data_source
+                                OR tr.exchange<>b.exchange OR vr.exchange<>b.exchange
+                                OR tr.trading_symbol<>b.trading_symbol OR vr.trading_symbol<>b.trading_symbol
+                                OR tr.id=vr.id OR tr.id=b.id OR vr.id=b.id
+                                OR f.training_from<>w.from_date+(f.fold_number-1)*w.step_days
+                                OR f.training_to<>f.training_from+w.training_window_days-1
+                                OR f.validation_from<>f.training_to+1
+                                OR f.validation_to<>f.validation_from+w.validation_window_days-1
+                                OR f.validation_to>w.to_date
                                 OR tr.fee_rate<>b.fee_rate OR vr.fee_rate<>b.fee_rate
                                 OR tr.slippage_rate<>b.slippage_rate OR vr.slippage_rate<>b.slippage_rate
                                 OR tr.total_fees<0 OR vr.total_fees<0
