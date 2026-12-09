@@ -26,15 +26,18 @@ public class TradingDeliveryObservationService {
     private final FnoVerifiedCompletedOhlcvOiStore fnoSource;
     private final IntradayStrategyEligibilityRepository certificationEvidence;
     private final FnoOriginalSourceObservationService fnoOriginalSources;
+    private final TradingDeliveryNotionProjectionAudit notionAudit;
     private final boolean notionConfigured;
     public TradingDeliveryObservationService(JdbcClient jdbc,Clock clock,FnoHistoryProgressController fno,
         IntradayStrategyEligibilityRepository certificationEvidence,
         FnoVerifiedCompletedOhlcvOiStore fnoSource,
         FnoOriginalSourceObservationService fnoOriginalSources,
+        TradingDeliveryNotionProjectionAudit notionAudit,
         @Value("${MINTTICK_DELIVERY_NOTION_SYNC_ENABLED:false}") boolean notionEnabled,
         @Value("${MINTTICK_DELIVERY_NOTION_TOKEN:}") String notionToken) {
         this.jdbc=jdbc;this.clock=clock;this.fno=fno;this.certificationEvidence=certificationEvidence;this.fnoSource=fnoSource;
         this.fnoOriginalSources=fnoOriginalSources;
+        this.notionAudit=notionAudit;
         this.notionConfigured=notionEnabled && notionToken!=null && !notionToken.isBlank();
     }
     private record Metric(String ticket,String metric,String source,String state,Long count,Instant at) {}
@@ -197,6 +200,17 @@ public class TradingDeliveryObservationService {
         }
         metrics.add(new Metric("SH-05","NOTION_MIRROR_CONFIGURATION","DELIVERY_NOTION_SYNC_LEDGER",
             notionConfigured?"OBSERVED":"NOT_CONNECTED",notionConfigured?1L:null,now));
+        // Aggregate counts alone cannot demonstrate row-level parity. Compare the
+        // current canonical projection hash for every receipt with fresh v6 readbacks.
+        if(notionConfigured) {
+            var audit=notionAudit.inspect(now);
+            add(metrics,"SH-05","NOTION_PROJECTIONS_EXPECTED","NOTION_READBACK_V6",now,audit.expected());
+            add(metrics,"SH-05","NOTION_PROJECTIONS_READBACK_MATCHED","NOTION_READBACK_V6",now,audit.matched());
+            add(metrics,"SH-05","NOTION_PROJECTIONS_READBACK_PENDING","NOTION_READBACK_V6",now,audit.expected()-audit.matched());
+        } else {
+            for(String metric:List.of("NOTION_PROJECTIONS_EXPECTED","NOTION_PROJECTIONS_READBACK_MATCHED","NOTION_PROJECTIONS_READBACK_PENDING"))
+                metrics.add(new Metric("SH-05",metric,"NOTION_READBACK_V6","NOT_CONNECTED",null,now));
+        }
         // V154 is a provisional registry, not independent certification evidence.
         // Project its persisted states separately and never infer certification from a seed,
         // a mutable PASS flag, a count of strategies or a readiness boolean.

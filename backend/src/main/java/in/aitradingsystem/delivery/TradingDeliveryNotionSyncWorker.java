@@ -70,7 +70,7 @@ public class TradingDeliveryNotionSyncWorker {
     @PreDestroy void close() { executor.shutdownNow(); }
 
     // Recheck remote identity and projection even when the canonical receipt is unchanged.
-    private static final Duration RECONCILE_INTERVAL=Duration.ofHours(6);
+    static final Duration RECONCILE_INTERVAL=Duration.ofHours(6);
     private record SyncState(String hash,String status,Instant lastAttempt) {}
 
     /** Reconcile immediately when the versioned projection changes; otherwise apply bounded retry delay. */
@@ -90,8 +90,7 @@ public class TradingDeliveryNotionSyncWorker {
             if(ticket.receipt()==null) continue; // Do not overwrite planning-only Notion statuses.
             var match=PAGE.matcher(ticket.notionUrl());
             if(!match.matches()) continue;
-            String hash=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
-                .digest(("identity-v5|"+match.group(1)+"|"+ticket.implementationCompleted()+"|"+ticket.status()+"|"+ticket.blocker()+"|"+ticket.definitionVersion()+"|"+ticket.receipt().sequence()).getBytes(StandardCharsets.UTF_8)));
+            String hash=projectionHash(ticket);
             var previous=jdbc.sql("""
                 SELECT projection_hash,status,last_attempt_at FROM trading_delivery_notion_sync WHERE ticket_id=:ticket
                 """).param("ticket",ticket.id()).query((rs,n)->new SyncState(
@@ -127,6 +126,19 @@ public class TradingDeliveryNotionSyncWorker {
                                 var patched=http.send(request,HttpResponse.BodyHandlers.discarding());
                                 code=patched.statusCode();
                                 retryHeader=patched.headers().firstValue("Retry-After").orElse(null);
+                                if(code==200) {
+                                    // A successful write is not proof of persisted remote equality.
+                                    // Re-read the same active, stable ticket before recording SYNCED.
+                                    var readback=http.send(pageRequest(page).GET().build(),HttpResponse.BodyHandlers.ofString());
+                                    code=readback.statusCode();
+                                    retryHeader=readback.headers().firstValue("Retry-After").orElse(null);
+                                    if(code==200) {
+                                        JsonNode confirmed=json.readTree(readback.body());
+                                        if(!matchesTicketPage(confirmed,match.group(1),ticket.id())
+                                                || mirrorStatusType(confirmed)==null) code=409;
+                                        else if(!matchesProjection(confirmed,json.readTree(payload))) code=503;
+                                    }
+                                }
                             }
                         }
                     }
@@ -149,6 +161,23 @@ public class TradingDeliveryNotionSyncWorker {
                 """).param("ticket",ticket.id()).param("hash",hash)
                 .param("now",java.sql.Timestamp.from(now)).param("status",status).update();
             if(++attempted>=4 || code==429 || code==401 || code==403) return;
+        }
+    }
+
+    /**
+     * Version change invalidates all previous write-acknowledgement-only rows.
+     * Every current SYNCED v6 projection is backed by an exact successful GET.
+     */
+    static String projectionHash(TradingDeliveryProgressService.Ticket ticket) {
+        var match=PAGE.matcher(ticket.notionUrl());
+        if(ticket.receipt()==null || !match.matches()) return null;
+        String value="identity-v6-readback|"+match.group(1)+"|"+ticket.implementationCompleted()
+            +"|"+ticket.status()+"|"+ticket.blocker()+"|"+ticket.definitionVersion()+"|"+ticket.receipt().sequence();
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                .digest(value.getBytes(StandardCharsets.UTF_8)));
+        } catch(java.security.NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException("SHA-256 unavailable",impossible);
         }
     }
 
