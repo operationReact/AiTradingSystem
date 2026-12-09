@@ -354,6 +354,16 @@ Resources:
                       "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
                       "x-content-type-options": "nosniff",
                   }, "body": "" if method == "HEAD" else title + " - registration only; broker integration not active."}
+              # Empty POST is a connectivity probe only. Never acknowledge or consume
+              # an order payload, credentials, a query parameter or malformed input.
+              if (method == "POST" and path == FLATTRADE_POSTBACK
+                      and not event.get("rawQueryString") and not event.get("isBase64Encoded")
+                      and event.get("body") in (None, "", '""', "{}")):
+                  print("flattrade_registration_probe method=POST result=200")
+                  return reply(200, {"status": "registration_probe_only",
+                                     "integrationActive": False, "orderAccepted": False})
+              # Record only method and endpoint category, never query, body or headers.
+              print("flattrade_registration_request result=503")
               return reply(503, {"error": "FLATTRADE_INTEGRATION_NOT_ACTIVE"})
           
           
