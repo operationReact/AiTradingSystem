@@ -1210,6 +1210,31 @@ class AccountProxyTest(unittest.TestCase):
                 self.assertEqual(proxy.handler(event(method, path), None)["statusCode"], 404)
             send.assert_not_called()
 
+    def test_flattrade_postback_empty_probe_does_not_acknowledge_orders(self):
+        for payload in ("", '""', "{}"):
+            request = event("POST", proxy.FLATTRADE_POSTBACK, jwt={"claims": {}},
+                            bearer="", body=payload)
+            with mock.patch.object(proxy.urllib.request, "urlopen") as send:
+                result = proxy.handler(request, None)
+            self.assertEqual(result["statusCode"], 200)
+            self.assertEqual(json.loads(result["body"]), {
+                "status": "registration_probe_only",
+                "integrationActive": False, "orderAccepted": False})
+            send.assert_not_called()
+        for payload in ('{"norenordno":"123"}', "[]", "null", "malformed"):
+            request = event("POST", proxy.FLATTRADE_POSTBACK, jwt={"claims": {}},
+                            bearer="", body=payload)
+            with mock.patch.object(proxy.urllib.request, "urlopen") as send:
+                self.assertEqual(proxy.handler(request, None)["statusCode"], 503)
+            send.assert_not_called()
+        request = event("POST", proxy.FLATTRADE_POSTBACK, jwt={"claims": {}},
+                        bearer="", body="{}")
+        request["rawQueryString"] = "code=private"
+        self.assertEqual(proxy.handler(request, None)["statusCode"], 503)
+        request["rawQueryString"] = ""
+        request["isBase64Encoded"] = True
+        self.assertEqual(proxy.handler(request, None)["statusCode"], 503)
+
     def test_flattrade_registration_route_template(self):
         text = Path(__file__).with_name("bootstrap-account-api.yml").read_text()
         for method, path in (("GET", proxy.FLATTRADE_CALLBACK), ("HEAD", proxy.FLATTRADE_CALLBACK),
