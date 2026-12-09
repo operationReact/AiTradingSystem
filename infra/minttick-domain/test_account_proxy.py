@@ -1173,6 +1173,50 @@ class AccountProxyTest(unittest.TestCase):
         self.assertFalse(proxy.allowed("POST", root + "orders"))
         self.assertFalse(proxy.allowed("GET", root + "orders"))
 
+    def test_flattrade_registration_routes_are_inert_and_never_forward(self):
+        for path in (proxy.FLATTRADE_CALLBACK, proxy.FLATTRADE_POSTBACK):
+            for method in ("GET", "HEAD"):
+                request = event(method, path, jwt={"claims": {}}, bearer="")
+                with mock.patch.object(proxy.urllib.request, "urlopen") as send:
+                    result = proxy.handler(request, None)
+                self.assertEqual(result["statusCode"], 200)
+                self.assertEqual(result["headers"]["cache-control"], "no-store")
+                self.assertEqual(result["headers"]["referrer-policy"], "no-referrer")
+                if method == "GET":
+                    self.assertIn("registration only", result["body"])
+                else:
+                    self.assertEqual(result["body"], "")
+                send.assert_not_called()
+            request = event("GET", path, jwt={"claims": {}}, bearer="")
+            request["rawQueryString"] = "code=DO_NOT_REFLECT&client=PRIVATE_ACCOUNT"
+            with mock.patch.object(proxy.urllib.request, "urlopen") as send:
+                result = proxy.handler(request, None)
+            self.assertEqual(result["statusCode"], 503)
+            self.assertNotIn("DO_NOT_REFLECT", result["body"])
+            self.assertNotIn("PRIVATE_ACCOUNT", result["body"])
+            send.assert_not_called()
+        request = event("POST", proxy.FLATTRADE_POSTBACK, jwt={"claims": {}},
+                        bearer="", body='{"order":"unverified"}')
+        with mock.patch.object(proxy.urllib.request, "urlopen") as send:
+            result = proxy.handler(request, None)
+        self.assertEqual(result["statusCode"], 503)
+        self.assertNotIn("unverified", result["body"])
+        send.assert_not_called()
+        for method, path in (("POST", proxy.FLATTRADE_CALLBACK),
+                             ("GET", "/api/customer/brokers/flattrade/funds"),
+                             ("POST", "/api/customer/brokers/flattrade/orders"),
+                             ("GET", proxy.FLATTRADE_CALLBACK + "/extra")):
+            with mock.patch.object(proxy.urllib.request, "urlopen") as send:
+                self.assertEqual(proxy.handler(event(method, path), None)["statusCode"], 404)
+            send.assert_not_called()
+
+    def test_flattrade_registration_route_template(self):
+        text = Path(__file__).with_name("bootstrap-account-api.yml").read_text()
+        for method, path in (("GET", proxy.FLATTRADE_CALLBACK), ("HEAD", proxy.FLATTRADE_CALLBACK),
+                             ("GET", proxy.FLATTRADE_POSTBACK), ("HEAD", proxy.FLATTRADE_POSTBACK),
+                             ("POST", proxy.FLATTRADE_POSTBACK)):
+            self.assertEqual(text.count("RouteKey: '" + method + " " + path + "'"), 1)
+
     def test_template_embeds_identical_reviewed_python_source(self):
         text=Path(__file__).with_name("bootstrap-account-api.yml").read_text()
         anchor="        ZipFile: |\n"
