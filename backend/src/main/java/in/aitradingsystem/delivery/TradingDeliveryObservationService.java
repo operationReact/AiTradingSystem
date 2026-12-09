@@ -25,13 +25,16 @@ public class TradingDeliveryObservationService {
     private final FnoHistoryProgressController fno;
     private final FnoVerifiedCompletedOhlcvOiStore fnoSource;
     private final IntradayStrategyEligibilityRepository certificationEvidence;
+    private final FnoOriginalSourceObservationService fnoOriginalSources;
     private final boolean notionConfigured;
     public TradingDeliveryObservationService(JdbcClient jdbc,Clock clock,FnoHistoryProgressController fno,
         IntradayStrategyEligibilityRepository certificationEvidence,
         FnoVerifiedCompletedOhlcvOiStore fnoSource,
+        FnoOriginalSourceObservationService fnoOriginalSources,
         @Value("${MINTTICK_DELIVERY_NOTION_SYNC_ENABLED:false}") boolean notionEnabled,
         @Value("${MINTTICK_DELIVERY_NOTION_TOKEN:}") String notionToken) {
         this.jdbc=jdbc;this.clock=clock;this.fno=fno;this.certificationEvidence=certificationEvidence;this.fnoSource=fnoSource;
+        this.fnoOriginalSources=fnoOriginalSources;
         this.notionConfigured=notionEnabled && notionToken!=null && !notionToken.isBlank();
     }
     private record Metric(String ticket,String metric,String source,String state,Long count,Instant at) {}
@@ -86,6 +89,14 @@ public class TradingDeliveryObservationService {
             fnoEligibility.rightsJoinedAsOfRows());
         add(metrics,"FO-02","STR176_POSSIBLE_SEVEN_SESSION_WINDOWS","FNO_V102_VERIFIED_SOURCE",now,
             fnoEligibility.possibleSevenSessionWindows());
+        // Distinct original envelopes for STR-203..212, using the actual persisted
+        // source readers' rights, canonical digest, expiry and uniqueness checks.
+        // This is source custody, NOT historical/OOS certification or trading authority.
+        var original=fnoOriginalSources.inspect(now);
+        add(metrics,"FO-02","ORIGINAL_ENVELOPE_STRATEGIES_AUDITED","FNO_ORIGINAL_SOURCE_READERS_V1",now,original.audited());
+        add(metrics,"FO-02","ORIGINAL_ENVELOPE_STRATEGIES_ATTESTED","FNO_ORIGINAL_SOURCE_READERS_V1",now,original.attested());
+        add(metrics,"FO-02","ORIGINAL_ENVELOPE_STRATEGIES_MISSING","FNO_ORIGINAL_SOURCE_READERS_V1",now,original.missing());
+        add(metrics,"FO-02","ORIGINAL_ENVELOPE_STRATEGIES_QUERY_FAILED","FNO_ORIGINAL_SOURCE_READERS_V1",now,original.unavailable());
         var preparation=fno.progress();
         if("PREPARATION_ONLY".equals(preparation.state()) && preparation.totalBatches()!=null) {
             Instant observed=Instant.parse(preparation.generatedAt());
