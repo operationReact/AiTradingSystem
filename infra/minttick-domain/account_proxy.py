@@ -97,6 +97,8 @@ EXACT = {
 MIND_ASSISTANT_QUERY = "/api/customer/mind/v1/assistant/query"
 WATCHLIST_ITEM = re.compile(r"^/api/customer/watchlist/items/[1-9][0-9]*$")
 UPSTOX_CALLBACK = "/api/customer/brokers/upstox/callback"
+FLATTRADE_CALLBACK = "/api/customer/brokers/flattrade/callback"
+FLATTRADE_POSTBACK = "/api/customer/brokers/flattrade/postback"
 ROOM = re.compile(r"^/api/customer/trading-rooms/[0-9a-fA-F-]{36}$")
 ROOM_RENAME = re.compile(r"^/api/customer/trading-rooms/[0-9a-fA-F-]{36}/name$")
 ROOM_THESIS = re.compile(r"^/api/customer/trading-rooms/[0-9a-fA-F-]{36}/thesis$")
@@ -258,9 +260,28 @@ def authorized(event):
             and isinstance(claims.get("sub"), str)
             and len(claims["sub"]) > 0)
 
+def flattrade_registration_response(method, path, event):
+    # Registration landing pages only. Never accept codes or order updates
+    # until owner-bound sessions and verified reconciliation are implemented.
+    if method in {"GET", "HEAD"} and not event.get("rawQueryString") and not event.get("body"):
+        title = ("Flattrade redirect endpoint" if path == FLATTRADE_CALLBACK
+                 else "Flattrade postback endpoint")
+        return {"statusCode": 200, "headers": {
+            "content-type": "text/plain; charset=utf-8",
+            "cache-control": "no-store",
+            "referrer-policy": "no-referrer",
+            "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
+            "x-content-type-options": "nosniff",
+        }, "body": "" if method == "HEAD" else title + " - registration only; broker integration not active."}
+    return reply(503, {"error": "FLATTRADE_INTEGRATION_NOT_ACTIVE"})
+
+
 def handler(event, context):
     method = event.get("requestContext", {}).get("http", {}).get("method", "")
     path = event.get("rawPath", "")
+    if ((path == FLATTRADE_CALLBACK and method in {"GET", "HEAD"})
+            or (path == FLATTRADE_POSTBACK and method in {"GET", "HEAD", "POST"})):
+        return flattrade_registration_response(method, path, event)
     is_health = method == "GET" and path == "/actuator/health/readiness"
     is_callback = method == "GET" and path == UPSTOX_CALLBACK
     if method == "OPTIONS" and ROOM.fullmatch(path):
