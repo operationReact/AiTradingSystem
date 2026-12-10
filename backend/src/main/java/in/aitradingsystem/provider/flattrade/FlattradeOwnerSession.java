@@ -137,6 +137,12 @@ public final class FlattradeOwnerSession {
         return new BrowserLaunch(pi.authorizationUrl(key), cookie);
     }
 
+    /** Pi V2 documents request_code only; the exchanged token response must
+     * independently match the configured broker account. */
+    public synchronized void complete(String cookie, String code) {
+        complete(cookie, code, client);
+    }
+
     /** Callback must carry the same browser's HttpOnly, Secure, SameSite=Lax cookie. */
     public synchronized void complete(String cookie, String code, String returnedClient) {
         requireReady();
