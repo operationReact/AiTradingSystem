@@ -254,6 +254,32 @@ public class CustomerLiveEquityOrderService {
     }
 
     /**
+     * Atomically consume a fresh, already-authorized delivery claim before
+     * broker I/O. This is separate from the intraday claim path. The current
+     * schema cannot create FLATTRADE/DELIVERY rows; a dedicated migration and
+     * preflight must establish them before this path can become executable.
+     * The marker is never reset on failure or restart.
+     */
+    @Transactional
+    public boolean beginFlattradeDeliveryDispatch(UUID owner, UUID roomId,
+            UUID orderId, String brokerTag) {
+        if (owner == null || roomId == null || orderId == null
+                || !LiveEquityCorrelationTag.isValid(brokerTag)) return false;
+        return jdbc.sql("""
+            UPDATE customer_live_equity_order
+               SET outcome_code='FLATTRADE_DISPATCH_STARTED', updated_at=NOW()
+             WHERE id=:id AND user_id=:owner AND room_id=:room
+               AND mode='LIVE' AND broker='FLATTRADE' AND product_type='DELIVERY'
+               AND side='BUY' AND order_type='LIMIT' AND duration='DAY'
+               AND broker_tag=:tag AND state='SUBMITTING'
+               AND outcome_code='FLATTRADE_DELIVERY_ORDER_CLAIMED'
+               AND created_at >= NOW() - INTERVAL '10 seconds'
+               AND EXISTS (SELECT 1 FROM trading_control WHERE id=1 AND new_orders_halted=false)
+            """).param("id", orderId).param("owner", owner).param("room", roomId)
+            .param("tag", brokerTag).update() == 1;
+    }
+
+    /**
      * Record the single dispatch outcome. The write succeeds only from
      * SUBMITTING, so a stale or duplicate writer cannot overwrite a recorded
      * state. An ACKNOWLEDGED outcome without a broker order id is downgraded to
