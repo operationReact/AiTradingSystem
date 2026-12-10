@@ -118,6 +118,45 @@ class OwnerPrivateIntradayCollectorTest {
             anyString(),contains("2026-11-20 15:30"));
     }
 
+    @Test void sessionCloseBoundaryIsExcludedAndFinalHourlyBarUsesActualClose() {
+        var afterClose=Clock.fixed(Instant.parse("2026-11-20T10:12:00Z"),ZoneOffset.UTC);
+        when(feed.available()).thenReturn(true);
+        when(instruments.activeInstrumentBySymbol("NSE","RELIANCE-EQ")).thenReturn(
+            Optional.of(new Instrument(42,"NSE_CM","NSE","2885","RELIANCE-EQ",
+                "Reliance","EQ",null,null,1,new BigDecimal("0.05"),UUID.randomUUID())));
+        when(repository.claim(eq("my-owner"),eq("2885"),anyString(),any(),any(Duration.class))).thenReturn(true);
+        var five=new ObjectMapper().createArrayNode();
+        five.addArray().add("2026-11-20T15:25:00+05:30").add(100).add(110).add(90).add(105).add(12);
+        five.addArray().add("2026-11-20T15:30:00+05:30").add(100).add(110).add(90).add(105).add(3);
+        var hour=new ObjectMapper().createArrayNode();
+        hour.addArray().add("2026-11-20T15:15:00+05:30").add(100).add(110).add(90).add(105).add(12);
+        when(feed.historicalCandles(eq("NSE"),eq("2885"),eq("FIVE_MINUTE"),anyString(),anyString())).thenReturn(five);
+        when(feed.historicalCandles(eq("NSE"),eq("2885"),eq("ONE_HOUR"),anyString(),anyString())).thenReturn(hour);
+        var collector=new OwnerPrivateIntradayCollector(instruments,feed,new HistoricalCandleParser(),
+            repository,"my-owner",afterClose,cashCalendar(),rollingOnly());
+        collector.collectOne();
+        collector.collectOne();
+        verify(repository).save(eq("my-owner"),eq("2885"),eq("RELIANCE-EQ"),eq("FIVE_MINUTE"),any(),any(),
+            argThat(rows->rows.size()==1 && rows.getFirst().candleTime().equals(Instant.parse("2026-11-20T09:55:00Z"))));
+        verify(repository).save(eq("my-owner"),eq("2885"),eq("RELIANCE-EQ"),eq("ONE_HOUR"),any(),any(),
+            argThat(rows->rows.size()==1 && rows.getFirst().candleTime().equals(Instant.parse("2026-11-20T09:45:00Z"))));
+    }
+
+    @Test void unexpectedInteriorSlotFailsWithoutSaving() {
+        when(feed.available()).thenReturn(true);
+        when(instruments.activeInstrumentBySymbol("NSE","RELIANCE-EQ")).thenReturn(
+            Optional.of(new Instrument(42,"NSE_CM","NSE","2885","RELIANCE-EQ",
+                "Reliance","EQ",null,null,1,new BigDecimal("0.05"),UUID.randomUUID())));
+        when(repository.claim(eq("my-owner"),eq("2885"),anyString(),any(),any(Duration.class))).thenReturn(true);
+        var source=new ObjectMapper().createArrayNode();
+        source.addArray().add("2026-11-19T09:17:00+05:30").add(100).add(110).add(90).add(105).add(12);
+        when(feed.historicalCandles(eq("NSE"),eq("2885"),eq("FIVE_MINUTE"),anyString(),anyString())).thenReturn(source);
+        new OwnerPrivateIntradayCollector(instruments,feed,new HistoricalCandleParser(),repository,
+            "my-owner",clock,cashCalendar(),rollingOnly()).collectOne();
+        verify(repository).failed("my-owner","2885","FIVE_MINUTE","HISTORY_OFF_CALENDAR_SLOT");
+        verify(repository,never()).save(any(),any(),any(),any(),any(),any(),any());
+    }
+
     @Test void noOwnerIdentityNeverCallsProviderOrPersists() {
         when(feed.available()).thenReturn(true);
         new OwnerPrivateIntradayCollector(instruments,feed,new HistoricalCandleParser(),
