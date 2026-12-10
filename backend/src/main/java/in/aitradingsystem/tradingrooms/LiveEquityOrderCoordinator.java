@@ -7,6 +7,9 @@ import in.aitradingsystem.provider.angelone.AngelOneIntradayEquityOrderPayload;
 import in.aitradingsystem.provider.angelone.CustomerAngelOneSessionService;
 import in.aitradingsystem.provider.upstox.CustomerUpstoxOAuthService;
 import in.aitradingsystem.provider.upstox.UpstoxIntradayEquityOrderPayload;
+import in.aitradingsystem.provider.flattrade.FlattradeOwnerSession;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import java.math.BigDecimal;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -46,17 +49,32 @@ public class LiveEquityOrderCoordinator {
     private final CustomerAngelOneSessionService angelOne;
     private final CustomerUpstoxOAuthService upstox;
     private final LiveEquityExecutionPolicy policy;
+    private final FlattradeOwnerSession flattrade;
+    private final boolean etfDeliveryEnabled;
+    static final String ETF_DELIVERY_CONSENT = "CONFIRM_LIVE_FLATTRADE_ETF_DELIVERY";
 
     public LiveEquityOrderCoordinator(CustomerLiveEquityOrderService orders,
             CustomerExecutionReadinessService readiness,
             InstrumentMasterService instruments, CustomerAngelOneSessionService angelOne,
             CustomerUpstoxOAuthService upstox, LiveEquityExecutionPolicy policy) {
+        this(orders, readiness, instruments, angelOne, upstox, policy, null, false);
+    }
+
+    @Autowired
+    public LiveEquityOrderCoordinator(CustomerLiveEquityOrderService orders,
+            CustomerExecutionReadinessService readiness,
+            InstrumentMasterService instruments, CustomerAngelOneSessionService angelOne,
+            CustomerUpstoxOAuthService upstox, LiveEquityExecutionPolicy policy,
+            FlattradeOwnerSession flattrade,
+            @Value("${minttick.live-flattrade-etf.dispatch-enabled:false}") boolean etfDeliveryEnabled) {
         this.orders = orders;
         this.readiness = readiness;
         this.instruments = instruments;
         this.angelOne = angelOne;
         this.upstox = upstox;
         this.policy = policy == null ? LiveEquityExecutionPolicy.DISABLED : policy;
+        this.flattrade = flattrade;
+        this.etfDeliveryEnabled = etfDeliveryEnabled;
     }
 
     /** {@code created=false} is an idempotent replay; no broker request was made on this call. */
@@ -119,6 +137,51 @@ public class LiveEquityOrderCoordinator {
         CustomerLiveEquityOrderService.Order recorded = orders.recordDispatchOutcome(owner,
             roomId, claim.order().id(), outcome.state(), outcome.brokerOrderId(), outcome.code());
         return new Dispatch(recorded, true);
+    }
+
+    /**
+     * Delivery-only handoff for a newly committed, dedicated ETF claim.
+     * Never called by the existing intraday submit methods. The durable
+     * compare-and-set must commit before the single provider call.
+     * A dedicated delivery preflight and claim producer are prerequisites.
+     */
+    Dispatch dispatchClaimedFlattradeEtfDelivery(UUID owner, UUID roomId,
+            CustomerLiveEquityOrderService.Claim claim, String confirmation) {
+        if (!policy.dispatchEnabled() || !etfDeliveryEnabled || flattrade == null)
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "ETF delivery dispatch disabled");
+        if (!ETF_DELIVERY_CONSENT.equals(confirmation))
+            throw new ResponseStatusException(HttpStatus.PRECONDITION_REQUIRED, "Explicit ETF delivery confirmation required");
+        if (claim == null || !claim.created() || claim.order() == null
+                || !LiveEquityCorrelationTag.isValid(claim.brokerTag()))
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Fresh ETF delivery claim required");
+        var order = orders.beginFlattradeDeliveryDispatch(owner, roomId, claim.order().id(), claim.brokerTag())
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "ETF delivery claim unavailable or already consumed"));
+        Outcome outcome;
+        try {
+            Instrument instrument = instruments.requireActiveInstrument(order.instrumentId());
+            if (!"FLATTRADE".equals(order.broker()) || !"BUY".equals(order.side())
+                    || !"ETF".equalsIgnoreCase(instrument.instrumentType())
+                    || !order.exchange().equals(instrument.exchange())
+                    || !order.tradingSymbol().equals(instrument.tradingSymbol())
+                    || !("NSE".equals(order.exchange()) || "BSE".equals(order.exchange()))
+                    || instrument.tickSize() == null || instrument.tickSize().signum() <= 0
+                    || order.limitPrice().signum() <= 0
+                    || order.limitPrice().remainder(instrument.tickSize()).signum() != 0)
+                throw new IllegalArgumentException("ETF instrument mismatch");
+        } catch (RuntimeException invalidBeforeSend) {
+            var rejected = orders.recordDispatchOutcome(owner, roomId, order.id(),
+                LiveEquityOrderState.REJECTED, null, "FLATTRADE_ETF_INSTRUMENT_NOT_VERIFIED");
+            return new Dispatch(rejected, true);
+        }
+        try {
+            var submitted = flattrade.submitClaimedEtfDeliveryOnce(owner, order.exchange(),
+                order.tradingSymbol(), order.quantity(), order.limitPrice(), claim.brokerTag());
+            outcome = map(submitted.outcome(), submitted.orderId(), submitted.code());
+        } catch (RuntimeException ambiguous) {
+            outcome = new Outcome(LiveEquityOrderState.UNKNOWN, null, "FLATTRADE_DISPATCH_UNCERTAIN");
+        }
+        return new Dispatch(orders.recordDispatchOutcome(owner, roomId, order.id(),
+            outcome.state(), outcome.brokerOrderId(), outcome.code()), true);
     }
 
     /**
