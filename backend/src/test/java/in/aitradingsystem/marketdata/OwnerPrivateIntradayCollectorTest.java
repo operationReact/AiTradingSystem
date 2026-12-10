@@ -22,6 +22,16 @@ class OwnerPrivateIntradayCollectorTest {
     private final OwnerPrivateIntradayRepository repository=mock(OwnerPrivateIntradayRepository.class);
     private final Clock clock=Clock.fixed(Instant.parse("2026-11-20T11:00:00Z"),ZoneOffset.UTC);
 
+    private MarketSessionCalendar cashCalendar() {
+        var jdbc=mock(org.springframework.jdbc.core.JdbcTemplate.class);
+        when(jdbc.queryForObject(anyString(),eq(Boolean.class),any(LocalDate.class))).thenReturn(true);
+        return new IndianCashMarketCalendar(jdbc);
+    }
+
+    private OwnerIntradayHistoryPlan rollingOnly() {
+        return new OwnerIntradayHistoryPlan(java.util.List.of(),java.util.List.of(),java.util.List.of());
+    }
+
     @Test void storedProviderCandlesStayInExactOwnerPrivateTableForBothIntervals() throws Exception {
         when(feed.available()).thenReturn(true);
         when(instruments.activeInstrumentBySymbol("NSE","RELIANCE-EQ")).thenReturn(
@@ -35,7 +45,7 @@ class OwnerPrivateIntradayCollectorTest {
         when(feed.historicalCandles(eq("NSE"),eq("2885"),anyString(),
             anyString(),anyString())).thenReturn(source);
         var collector=new OwnerPrivateIntradayCollector(instruments,feed,
-            new HistoricalCandleParser(),repository,"my-owner",clock);
+            new HistoricalCandleParser(),repository,"my-owner",clock,cashCalendar(),rollingOnly());
         collector.collectOne();
         collector.collectOne();
         verify(repository).save(eq("my-owner"),eq("2885"),eq("RELIANCE-EQ"),
@@ -59,14 +69,20 @@ class OwnerPrivateIntradayCollectorTest {
         var source=new ObjectMapper().createArrayNode();
         source.addArray().add("2026-11-20T09:15:00+05:30")
             .add(100).add(110).add(90).add(105).add(12345);
-        // 10:25 is a forming 5m candle at 10:30, and forming 1H too.
+        // 10:25 is a forming 5m candle at 10:30. The hour-aligned 10:15
+        // candle is independently still forming; 10:25 is not an hourly slot.
+        var hourly=source.deepCopy();
         source.addArray().add("2026-11-20T10:25:00+05:30")
             .add(106).add(112).add(105).add(109).add(2000);
-        when(feed.historicalCandles(eq("NSE"),eq("2885"),anyString(),
+        hourly.addArray().add("2026-11-20T10:15:00+05:30")
+            .add(106).add(112).add(105).add(109).add(2000);
+        when(feed.historicalCandles(eq("NSE"),eq("2885"),eq("FIVE_MINUTE"),
             anyString(),anyString())).thenReturn(source);
+        when(feed.historicalCandles(eq("NSE"),eq("2885"),eq("ONE_HOUR"),
+            anyString(),anyString())).thenReturn(hourly);
 
         var collector=new OwnerPrivateIntradayCollector(instruments,feed,
-            new HistoricalCandleParser(),repository,"my-owner",duringMarket);
+            new HistoricalCandleParser(),repository,"my-owner",duringMarket,cashCalendar(),rollingOnly());
         collector.collectOne();
         collector.collectOne();
 
@@ -95,7 +111,7 @@ class OwnerPrivateIntradayCollectorTest {
         when(feed.historicalCandles(eq("NSE"),eq("2885"),anyString(),
             anyString(),anyString())).thenReturn(new ObjectMapper().createArrayNode());
         new OwnerPrivateIntradayCollector(instruments,feed,
-            new HistoricalCandleParser(),repository,"my-owner",weekend).collectOne();
+            new HistoricalCandleParser(),repository,"my-owner",weekend,cashCalendar(),rollingOnly()).collectOne();
         verify(repository).claim(eq("my-owner"),eq("2885"),eq("FIVE_MINUTE"),
             any(),eq(Duration.ofHours(12)));
         verify(feed).historicalCandles(eq("NSE"),eq("2885"),eq("FIVE_MINUTE"),
@@ -105,7 +121,7 @@ class OwnerPrivateIntradayCollectorTest {
     @Test void noOwnerIdentityNeverCallsProviderOrPersists() {
         when(feed.available()).thenReturn(true);
         new OwnerPrivateIntradayCollector(instruments,feed,new HistoricalCandleParser(),
-            repository,"",clock).collectOne();
+            repository,"",clock,cashCalendar(),rollingOnly()).collectOne();
         verifyNoInteractions(instruments,repository);
         verify(feed,never()).historicalCandles(any(),any(),any(),any(),any());
     }
@@ -114,6 +130,7 @@ class OwnerPrivateIntradayCollectorTest {
         var calendar=mock(MarketSessionCalendar.class);
         var day=LocalDate.of(2026,11,19);
         var interval=HistoricalCandleInterval.FIVE_MINUTE;
+        when(calendar.session(day)).thenReturn(cashCalendar().session(day));
         when(calendar.expectedSlots(day,interval)).thenReturn(java.util.List.of(
             new ExpectedCandleSlot(Instant.parse("2026-11-19T03:45:00Z"),interval),
             new ExpectedCandleSlot(Instant.parse("2026-11-19T03:50:00Z"),interval)));
@@ -141,6 +158,7 @@ class OwnerPrivateIntradayCollectorTest {
         var calendar=mock(MarketSessionCalendar.class);
         var day=LocalDate.of(2026,11,19);
         var interval=HistoricalCandleInterval.FIVE_MINUTE;
+        when(calendar.session(day)).thenReturn(cashCalendar().session(day));
         when(calendar.expectedSlots(day,interval)).thenReturn(java.util.List.of(
             new ExpectedCandleSlot(Instant.parse("2026-11-19T03:45:00Z"),interval)));
         when(feed.available()).thenReturn(true);
