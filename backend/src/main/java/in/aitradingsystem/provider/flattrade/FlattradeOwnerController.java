@@ -33,6 +33,37 @@ public class FlattradeOwnerController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(session.status(owner(auth)));
     }
 
+    @GetMapping("/funds")
+    public ResponseEntity<com.fasterxml.jackson.databind.JsonNode> funds(Authentication auth) {
+        return accountRead(auth, FlattradePiClient.AccountRead.FUNDS);
+    }
+
+    @GetMapping("/holdings")
+    public ResponseEntity<com.fasterxml.jackson.databind.JsonNode> holdings(Authentication auth) {
+        return accountRead(auth, FlattradePiClient.AccountRead.HOLDINGS);
+    }
+
+    @GetMapping("/positions")
+    public ResponseEntity<com.fasterxml.jackson.databind.JsonNode> positions(Authentication auth) {
+        return accountRead(auth, FlattradePiClient.AccountRead.POSITIONS);
+    }
+
+    @GetMapping("/orders")
+    public ResponseEntity<com.fasterxml.jackson.databind.JsonNode> orders(Authentication auth) {
+        return accountRead(auth, FlattradePiClient.AccountRead.ORDERS);
+    }
+
+    @GetMapping("/trades")
+    public ResponseEntity<com.fasterxml.jackson.databind.JsonNode> trades(Authentication auth) {
+        return accountRead(auth, FlattradePiClient.AccountRead.TRADES);
+    }
+
+    private ResponseEntity<com.fasterxml.jackson.databind.JsonNode> accountRead(
+            Authentication auth, FlattradePiClient.AccountRead kind) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+            .body(FlattradeAccountView.project(kind, session.read(owner(auth), kind)));
+    }
+
     @PostMapping("/start")
     public ResponseEntity<Map<String,String>> start(Authentication auth) {
         var launch = session.start(owner(auth));
