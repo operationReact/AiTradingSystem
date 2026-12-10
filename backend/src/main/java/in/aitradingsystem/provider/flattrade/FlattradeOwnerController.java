@@ -1,0 +1,99 @@
+package in.aitradingsystem.provider.flattrade;
+
+import in.aitradingsystem.user.CustomerIdentityStore;
+import java.time.Duration;
+import java.util.Map;
+import java.util.UUID;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.*;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
+
+/** Owner-authenticated session entry points; no order mutation route. */
+@RestController
+@RequestMapping("/api/customer/brokers/flattrade")
+public class FlattradeOwnerController {
+    private static final String PATH = "/api/customer/brokers/flattrade";
+    private static final String COOKIE = "__Secure-minttick-flattrade";
+    private final FlattradeOwnerSession session;
+    private final CustomerIdentityStore identities;
+    private final String ownerSubject;
+
+    public FlattradeOwnerController(FlattradeOwnerSession session, CustomerIdentityStore identities,
+            @Value("${MINTTICK_ANGEL_ONE_OWNER_SUB:}") String ownerSubject) {
+        this.session = session;
+        this.identities = identities;
+        this.ownerSubject = ownerSubject;
+    }
+
+    @GetMapping("/status")
+    public ResponseEntity<FlattradeOwnerSession.Status> status(Authentication auth) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(session.status(owner(auth)));
+    }
+
+    @PostMapping("/start")
+    public ResponseEntity<Map<String,String>> start(Authentication auth) {
+        var launch = session.start(owner(auth));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+            .body(Map.of("launchPath", PATH + "/launch?ticket=" + launch.ticket()));
+    }
+
+    @PostMapping("/disconnect")
+    public ResponseEntity<Void> disconnect(Authentication auth) {
+        session.disconnect(owner(auth));
+        return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
+    }
+
+    @GetMapping("/launch")
+    public ResponseEntity<Void> launch(@RequestParam("ticket") String ticket) {
+        var launch = session.openBrowser(ticket);
+        return ResponseEntity.status(HttpStatus.SEE_OTHER).location(launch.authorizationUrl())
+            .cacheControl(CacheControl.noStore()).header("Referrer-Policy", "no-referrer")
+            .header(HttpHeaders.SET_COOKIE, cookie(launch.cookie(), Duration.ofMinutes(5)).toString())
+            .build();
+    }
+
+    @GetMapping("/callback")
+    public ResponseEntity<String> callback(
+            @CookieValue(name=COOKIE, required=false) String cookie,
+            @RequestParam(name="request_code", required=false) String code) {
+        try {
+            session.complete(cookie, code);
+            return callbackResponse(HttpStatus.OK, "Flattrade connected. Return to MintTick.");
+        } catch (FlattradePiClient.ProviderFailure ex) {
+            return callbackResponse(HttpStatus.BAD_REQUEST, "Flattrade connection failed. Return to MintTick and reconnect.");
+        }
+    }
+
+    private static ResponseEntity<String> callbackResponse(HttpStatus status, String message) {
+        return ResponseEntity.status(status).contentType(MediaType.TEXT_PLAIN)
+            .cacheControl(CacheControl.noStore()).header("Referrer-Policy", "no-referrer")
+            .header(HttpHeaders.SET_COOKIE, cookie("", Duration.ZERO).toString()).body(message);
+    }
+
+    private static ResponseCookie cookie(String value, Duration age) {
+        return ResponseCookie.from(COOKIE, value).httpOnly(true).secure(true)
+            .sameSite("Lax").path(PATH + "/callback").maxAge(age).build();
+    }
+
+    @ExceptionHandler(FlattradePiClient.ProviderFailure.class)
+    public ResponseEntity<Map<String,String>> rejected(FlattradePiClient.ProviderFailure ex) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).cacheControl(CacheControl.noStore())
+            .header("Referrer-Policy", "no-referrer")
+            .body(Map.of("code", ex.getMessage()));
+    }
+
+    private UUID owner(Authentication auth) {
+        if (ownerSubject.isBlank() || !(auth instanceof JwtAuthenticationToken jwt)
+                || !ownerSubject.equals(jwt.getToken().getSubject())
+                || jwt.getToken().getIssuer() == null
+                || jwt.getAuthorities().stream().noneMatch(a -> "ROLE_CUSTOMER".equals(a.getAuthority())))
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Owner access required");
+        return identities.find("cognito", jwt.getToken().getIssuer().toString(), jwt.getToken().getSubject())
+            .filter(a -> "ACTIVE".equals(a.status()) && "CUSTOMER".equals(a.role()))
+            .map(CustomerIdentityStore.CustomerAccount::id)
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Owner access required"));
+    }
+}
