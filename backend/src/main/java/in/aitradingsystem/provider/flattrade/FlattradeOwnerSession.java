@@ -173,6 +173,27 @@ public final class FlattradeOwnerSession {
         if (connected != null && connected.owner().equals(owner)) connected = null;
     }
 
+    /** Sanitized result; provider token and raw response stay in this service. */
+    public record DeliverySubmission(String outcome, String orderId, String code) {}
+
+    /**
+     * Internal adapter for the delivery coordinator, not a customer HTTP route.
+     * Caller must own a new durable delivery claim and all execution gates.
+     */
+    public synchronized DeliverySubmission submitClaimedEtfDeliveryOnce(UUID owner,
+            String exchange, String symbol, int quantity, java.math.BigDecimal limitPrice,
+            String correlationTag) {
+        Objects.requireNonNull(owner);
+        requireReady();
+        expire();
+        if (connected == null || !connected.owner().equals(owner))
+            throw failure("FLATTRADE_NOT_CONNECTED");
+        var result = pi.submitEtfDelivery(connected.session(), exchange, symbol,
+            quantity, limitPrice, correlationTag);
+        return new DeliverySubmission(result.state().name(), result.brokerOrderId(),
+            "FLATTRADE_" + result.state().name());
+    }
+
     public synchronized JsonNode read(UUID owner, FlattradePiClient.AccountRead kind) {
         Objects.requireNonNull(owner);
         requireReady();
