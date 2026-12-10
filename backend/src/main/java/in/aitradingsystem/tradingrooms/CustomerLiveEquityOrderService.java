@@ -261,11 +261,11 @@ public class CustomerLiveEquityOrderService {
      * The marker is never reset on failure or restart.
      */
     @Transactional
-    public boolean beginFlattradeDeliveryDispatch(UUID owner, UUID roomId,
+    public Optional<Order> beginFlattradeDeliveryDispatch(UUID owner, UUID roomId,
             UUID orderId, String brokerTag) {
         if (owner == null || roomId == null || orderId == null
-                || !LiveEquityCorrelationTag.isValid(brokerTag)) return false;
-        return jdbc.sql("""
+                || !LiveEquityCorrelationTag.isValid(brokerTag)) return Optional.empty();
+        int changed = jdbc.sql("""
             UPDATE customer_live_equity_order
                SET outcome_code='FLATTRADE_DISPATCH_STARTED', updated_at=NOW()
              WHERE id=:id AND user_id=:owner AND room_id=:room
@@ -276,7 +276,8 @@ public class CustomerLiveEquityOrderService {
                AND created_at >= NOW() - INTERVAL '10 seconds'
                AND EXISTS (SELECT 1 FROM trading_control WHERE id=1 AND new_orders_halted=false)
             """).param("id", orderId).param("owner", owner).param("room", roomId)
-            .param("tag", brokerTag).update() == 1;
+            .param("tag", brokerTag).update();
+        return changed == 1 ? Optional.of(requireOrder(owner, roomId, orderId)) : Optional.empty();
     }
 
     /**
