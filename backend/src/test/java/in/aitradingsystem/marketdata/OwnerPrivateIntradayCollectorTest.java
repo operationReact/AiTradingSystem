@@ -169,7 +169,8 @@ class OwnerPrivateIntradayCollectorTest {
         var calendar=mock(MarketSessionCalendar.class);
         var day=LocalDate.of(2026,11,19);
         var interval=HistoricalCandleInterval.FIVE_MINUTE;
-        when(calendar.session(day)).thenReturn(cashCalendar().session(day));
+        var session=cashCalendar().session(day);
+        when(calendar.session(day)).thenReturn(session);
         when(calendar.expectedSlots(day,interval)).thenReturn(java.util.List.of(
             new ExpectedCandleSlot(Instant.parse("2026-11-19T03:45:00Z"),interval),
             new ExpectedCandleSlot(Instant.parse("2026-11-19T03:50:00Z"),interval)));
@@ -197,7 +198,8 @@ class OwnerPrivateIntradayCollectorTest {
         var calendar=mock(MarketSessionCalendar.class);
         var day=LocalDate.of(2026,11,19);
         var interval=HistoricalCandleInterval.FIVE_MINUTE;
-        when(calendar.session(day)).thenReturn(cashCalendar().session(day));
+        var session=cashCalendar().session(day);
+        when(calendar.session(day)).thenReturn(session);
         when(calendar.expectedSlots(day,interval)).thenReturn(java.util.List.of(
             new ExpectedCandleSlot(Instant.parse("2026-11-19T03:45:00Z"),interval)));
         when(feed.available()).thenReturn(true);
