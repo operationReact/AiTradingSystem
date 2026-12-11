@@ -66,16 +66,9 @@ public class OwnerPrivateIntradayCollector {
 
     OwnerPrivateIntradayCollector(InstrumentMasterService instruments,
         AppAngelOneMarketFeedService feed,HistoricalCandleParser parser,
-        OwnerPrivateIntradayRepository repository,String ownerSubject,Clock clock) {
-        this(instruments,feed,parser,repository,ownerSubject,clock,null,
-            new OwnerIntradayHistoryPlan(List.of(),List.of(),List.of()));
-    }
-
-    OwnerPrivateIntradayCollector(InstrumentMasterService instruments,
-        AppAngelOneMarketFeedService feed,HistoricalCandleParser parser,
         OwnerPrivateIntradayRepository repository,String ownerSubject,Clock clock,
         MarketSessionCalendar calendar,OwnerIntradayHistoryPlan historyPlan) {
-        this.calendar=calendar;
+        this.calendar=java.util.Objects.requireNonNull(calendar);
         this.historyPlan=historyPlan;
         this.instruments=instruments;
         this.feed=feed;
@@ -143,28 +136,8 @@ public class OwnerPrivateIntradayCollector {
                         : LocalDateTime.of(through,LocalTime.of(15,30)))
                             .format(FORMAT));
                 var bars=parser.parse(raw);
-                if (bars.size()>2000) throw new IllegalStateException("Oversize source");
-                Instant previous=null;
-                var completed=new ArrayList<HistoricalCandleParser.CandleValues>();
-                Duration duration="FIVE_MINUTE".equals(interval)
-                        ? Duration.ofMinutes(5) : Duration.ofHours(1);
-                for (var bar:bars) {
-                    var date=bar.candleTime().atZone(IST).toLocalDate();
-                    var time=bar.candleTime().atZone(IST).toLocalTime();
-                    if (date.isBefore(from)||date.isAfter(through)||
-                            time.isBefore(LocalTime.of(9,15))||
-                            time.isAfter(LocalTime.of(15,30))||
-                            previous!=null&&!bar.candleTime().isAfter(previous)) {
-                        throw new IllegalStateException("Invalid private intraday timestamps");
-                    }
-                    previous=bar.candleTime();
-                    // Historical source can contain a still-forming bar.
-                    // Do not store until the full requested interval ended
-                    // with a further two-minute source-settlement margin.
-                    if (!bar.candleTime().plus(duration).isAfter(completenessCutoff)) {
-                        completed.add(bar);
-                    }
-                }
+                if (bars.size()>2000) throw new MarketDataException("HISTORY_RESPONSE_OVERSIZE","Provider history exceeds bounded response");
+                var completed=completedCalendarBars(bars,from,through,interval,completenessCutoff);
                 repository.save(ownerSubject,token,symbol,interval,through,now,completed);
                 providerFailures=0;
                 return;
@@ -175,6 +148,45 @@ public class OwnerPrivateIntradayCollector {
                 return;
             }
         }
+    }
+
+    /**
+     * Only actual calendar slots may enter the rolling archive. A truncated final
+     * hourly bar ends at the exchange close, not an hour after its start.
+     * An exact session-close timestamp is not a cash-session candle start;
+     * ignore that boundary record without shifting or manufacturing any candle.
+     * Other unexpected slots fail closed with an observable reason.
+     */
+    private List<HistoricalCandleParser.CandleValues> completedCalendarBars(
+            List<HistoricalCandleParser.CandleValues> bars,LocalDate from,LocalDate through,
+            String interval,Instant cutoff) {
+        var step="FIVE_MINUTE".equals(interval)?Duration.ofMinutes(5):Duration.ofHours(1);
+        var expected=new java.util.HashMap<Instant,Instant>();
+        var closeBoundaries=new HashSet<Instant>();
+        for(LocalDate day=from;!day.isAfter(through);day=day.plusDays(1)) {
+            var session=calendar.session(day);
+            if(!session.tradingDay()) continue;
+            Instant close=session.close().toInstant();
+            closeBoundaries.add(close);
+            for(var slot:calendar.expectedSlots(day,HistoricalCandleInterval.valueOf(interval))) {
+                Instant nominal=slot.timestamp().plus(step);
+                expected.put(slot.timestamp(),nominal.isAfter(close)?close:nominal);
+            }
+        }
+        var completed=new ArrayList<HistoricalCandleParser.CandleValues>();
+        Instant previous=null;
+        for(var bar:bars) {
+            Instant at=bar.candleTime();
+            if(previous!=null&&!at.isAfter(previous))
+                throw new MarketDataException("HISTORY_TIMESTAMP_ORDER","Nonascending provider timestamps");
+            previous=at;
+            if(closeBoundaries.contains(at)) continue;
+            Instant ends=expected.get(at);
+            if(ends==null)
+                throw new MarketDataException("HISTORY_OFF_CALENDAR_SLOT","Unexpected provider candle timestamp");
+            if(!ends.isAfter(cutoff)) completed.add(bar);
+        }
+        return completed;
     }
 
     private boolean collectHistorical(Instant now) {
@@ -203,20 +215,12 @@ public class OwnerPrivateIntradayCollector {
                     LocalDateTime.of(window.from(),LocalTime.of(9,15)).format(FORMAT),
                     LocalDateTime.of(window.through(),LocalTime.of(15,30)).format(FORMAT));
                 var bars=parser.parse(raw);
-                if (bars.size()>2000) throw new IllegalStateException("Oversize source");
-                Set<Instant> seen=new HashSet<>();
-                int present=0;
-                Instant previous=null;
-                for (var bar:bars) {
-                    if (!expected.contains(bar.candleTime()) || !seen.add(bar.candleTime())
-                            || (previous!=null && !bar.candleTime().isAfter(previous))) {
-                        throw new IllegalStateException("Unexpected private history timestamp");
-                    }
-                    previous=bar.candleTime();
-                    if (bar.volume()>0) present++;
-                }
+                if (bars.size()>2000) throw new MarketDataException("HISTORY_RESPONSE_OVERSIZE","Provider history exceeds bounded response");
+                var completed=completedCalendarBars(bars,window.from(),window.through(),
+                    interval.name(),now.minus(Duration.ofMinutes(2)));
+                int present=(int)completed.stream().filter(bar->bar.volume()>0).count();
                 repository.saveHistory(ownerSubject,token,symbol,interval.name(),
-                    window.from(),window.through(),now,bars,expected.size(),present);
+                    window.from(),window.through(),now,completed,expected.size(),present);
                 providerFailures=0;
                 return true;
             } catch (RuntimeException providerError) {
