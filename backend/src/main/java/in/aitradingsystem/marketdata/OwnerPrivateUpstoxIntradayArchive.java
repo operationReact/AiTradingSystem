@@ -27,10 +27,13 @@ public class OwnerPrivateUpstoxIntradayArchive {
             VALUES (?,?,?,?,'RUNNING')
             ON CONFLICT(owner_subject,isin,session_date) DO UPDATE
             SET attempted_at=EXCLUDED.attempted_at,status='RUNNING'
-            WHERE owner_private_upstox_intraday_attempt.status<>'SUCCEEDED'
-              AND owner_private_upstox_intraday_attempt.attempted_at<?
+            WHERE (owner_private_upstox_intraday_attempt.status='FAILED'
+                   AND owner_private_upstox_intraday_attempt.attempted_at<?)
+               OR (owner_private_upstox_intraday_attempt.status='RUNNING'
+                   AND owner_private_upstox_intraday_attempt.attempted_at<?)
             RETURNING isin
             """,(rs,n)->rs.getString(1),owner,isin,day,now.atOffset(ZoneOffset.UTC),
+                now.minusSeconds(900).atOffset(ZoneOffset.UTC),
                 now.minusSeconds(43200).atOffset(ZoneOffset.UTC)).size()==1;
     }
 
