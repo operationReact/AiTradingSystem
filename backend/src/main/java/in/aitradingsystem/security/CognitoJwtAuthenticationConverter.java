@@ -18,16 +18,20 @@ import org.springframework.stereotype.Component;
 @ConditionalOnProperty(prefix = "app.security.cognito", name = "enabled", havingValue = "true")
 public class CognitoJwtAuthenticationConverter implements Converter<Jwt, AbstractAuthenticationToken> {
     private final CustomerIdentityStore identities;
+    private final VerifiedOwnerRolePolicy ownerRoles;
 
-    public CognitoJwtAuthenticationConverter(CustomerIdentityStore identities) {
+    public CognitoJwtAuthenticationConverter(CustomerIdentityStore identities, VerifiedOwnerRolePolicy ownerRoles) {
         this.identities = identities;
+        this.ownerRoles = ownerRoles;
     }
 
     @Override
     public AbstractAuthenticationToken convert(Jwt jwt) {
         var account = identities.find("cognito", jwt.getIssuer().toString(), jwt.getSubject());
         var roles = account.filter(a -> "ACTIVE".equals(a.status()))
-            .map(a -> List.of(new SimpleGrantedAuthority("ROLE_" + a.role())))
+            .map(a -> ownerRoles.grantsAdditionalAdmin(a, jwt.getIssuer().toString(), jwt.getSubject())
+                ? List.of(new SimpleGrantedAuthority("ROLE_CUSTOMER"), new SimpleGrantedAuthority("ROLE_ADMIN"))
+                : List.of(new SimpleGrantedAuthority("ROLE_" + a.role())))
             .orElseGet(List::of);
         // The token subject is never used as our user ID or source of permissions.
         return new JwtAuthenticationToken(jwt, roles, jwt.getSubject());
