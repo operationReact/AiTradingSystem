@@ -56,11 +56,33 @@ class IntradayDirectionalHistoricalReplayTest {
         assertEquals(COMPLETE,r.status());assertEquals(1,r.signals());assertEquals(1,r.skippedEntries());
         assertTrue(r.trades().isEmpty());
     }
-    @Test void positionsAreClosedBySessionEndAndNeverCarried(){
+    @Test void positionsAreClosedAtSquareOffOpenAndNeverCarried(){
         var b=longBars();var r=replay.replay(request(b,LONG,ZERO,ZERO));
         assertEquals(COMPLETE,r.status());assertEquals(1,r.trades().size());
-        var t=r.trades().getFirst();assertEquals(SESSION_CLOSE,t.exitReason());
-        assertEquals(OPEN.plusSeconds(74*300),t.exitBar());eq("0",r.netPnl());
+        var t=r.trades().getFirst();assertEquals(AUTO_SQUARE_OFF,t.exitReason());
+        assertEquals(OPEN.plusSeconds(72*300),t.exitBar());eq("0",r.netPnl());
+    }
+    @Test void squareOffUsesOpenBeforeAnyLaterIntrabarPrice(){
+        var b=longBars();b.set(72,candle(72,101,110,95,102,1000));
+        var t=replay.replay(request(b,LONG,ZERO,ZERO)).trades().getFirst();
+        assertEquals(AUTO_SQUARE_OFF,t.exitReason());
+        eq("101",t.exitPrice());eq("-1",t.netPnl());
+    }
+    @Test void signalImmediatelyBeforeCutoffCannotEnterAtCutoff(){
+        var b=flat(75);b.set(71,candle(71,100,103,100,102,1000));
+        var r=replay.replay(request(b,LONG,ZERO,ZERO));
+        assertEquals(COMPLETE,r.status());assertTrue(r.trades().isEmpty());assertEquals(0,r.signals());
+    }
+    @Test void earlierAlignedCutoffAcceptedButLaterOrUnalignedCutoffRejected(){
+        var b=longBars();
+        var earlier=new Request("STR-001",LONG,1,"RELIANCE-EQ","fixture",List.of(DATE),
+                List.of(new Session(DATE,b)),ZERO,ZERO,java.time.LocalTime.of(14,30));
+        var r=replay.replay(earlier);assertEquals(COMPLETE,r.status());
+        assertEquals(OPEN.plusSeconds(63*300),r.trades().getFirst().exitBar());
+        for(var cutoff:List.of(java.time.LocalTime.of(15,20),java.time.LocalTime.of(15,14),java.time.LocalTime.of(9,15))){
+            assertEquals(INVALID_REQUEST,replay.replay(new Request("STR-001",LONG,1,"RELIANCE-EQ","fixture",List.of(DATE),
+                List.of(new Session(DATE,b)),ZERO,ZERO,cutoff)).status());
+        }
     }
     @Test void signalOnFinalBarCannotFillOvernight(){
         var b=flat(75);b.set(74,candle(74,100,103,100,102,1000));
