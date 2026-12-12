@@ -1,6 +1,7 @@
 package in.aitradingsystem.marketdata;
 
 import static org.mockito.Mockito.*;
+import static org.assertj.core.api.Assertions.assertThat;
 import in.aitradingsystem.instrument.Instrument;
 import in.aitradingsystem.instrument.InstrumentMasterService;
 import in.aitradingsystem.provider.upstox.UpstoxAnalyticsSource;
@@ -42,6 +43,7 @@ class OwnerPrivateUpstoxIntradayCollectorTest {
                     IntStream.range(0,75).mapToObj(j->new UpstoxAnalyticsSource.Candle(
                             open.plusSeconds(j*300L),PRICE,PRICE,PRICE,PRICE,100,0)).toList());
         }
+        when(archive.attemptedDates(OWNER,ISIN,FIRST,SECOND,NOW)).thenReturn(List.of(),List.of(FIRST));
         when(archive.claim(OWNER,ISIN,FIRST,NOW)).thenReturn(true,false);
         when(archive.claim(OWNER,ISIN,SECOND,NOW)).thenReturn(true);
     }
@@ -51,6 +53,7 @@ class OwnerPrivateUpstoxIntradayCollectorTest {
         collector.collectOne();
         collector.collectOne();
         verify(archive).fail(OWNER,ISIN,FIRST,NOW);
+        verify(source,times(2)).historicalEquityCandles(KEY,"minutes",5,FIRST,FIRST);
         verify(archive,never()).save(eq(OWNER),eq(ISIN),eq(FIRST),eq(NOW),any());
         verify(archive).save(eq(OWNER),eq(ISIN),eq(SECOND),eq(NOW),any());
     }
@@ -62,6 +65,25 @@ class OwnerPrivateUpstoxIntradayCollectorTest {
         collector.collectOne();
         verify(archive).fail(OWNER,ISIN,FIRST,NOW);
         verify(archive).save(eq(OWNER),eq(ISIN),eq(SECOND),eq(NOW),any());
+    }
+
+    @Test void transientInvalidSessionRecoversImmediately(){
+        var open=FIRST.atTime(9,15).atZone(ZoneId.of("Asia/Kolkata")).toInstant();
+        var valid=IntStream.range(0,75).mapToObj(j->new UpstoxAnalyticsSource.Candle(
+                open.plusSeconds(j*300L),PRICE,PRICE,PRICE,PRICE,100,0)).toList();
+        when(source.historicalEquityCandles(KEY,"minutes",5,FIRST,FIRST))
+                .thenReturn(List.of(),valid);
+        collector.collectOne();
+        verify(source,times(2)).historicalEquityCandles(KEY,"minutes",5,FIRST,FIRST);
+        verify(archive).save(eq(OWNER),eq(ISIN),eq(FIRST),eq(NOW),any());
+        verify(archive,never()).fail(OWNER,ISIN,FIRST,NOW);
+    }
+
+    @Test void untouchedSessionsPrecedeFailuresAndOldAttemptsRotate(){
+        var third=SECOND.plusDays(1);
+        assertThat(OwnerPrivateUpstoxIntradayCollector.orderedDates(
+                List.of(FIRST,SECOND,third),List.of(SECOND,FIRST)))
+                .containsExactly(third,SECOND,FIRST);
     }
 
     @Test void rateLimitRetainsGlobalBackoff(){
