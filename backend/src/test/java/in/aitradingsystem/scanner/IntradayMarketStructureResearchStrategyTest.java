@@ -38,11 +38,17 @@ class IntradayMarketStructureResearchStrategyTest {
 
     @Test void signalBarCannotConfirmItsOwnPriorPivot() {
         var bars = setup();
-        bars.set(16, candle(16, 106, 1000));
-        bars.set(17, candle(17, 105, 1000));
+        // Keep the decline monotonic: otherwise bar 15 becomes a separate confirmed higher low.
+        bars.set(16, candle(16, 103, 1000));
+        bars.set(17, candle(17, 102, 1000));
         bars.set(18, candle(18, 100, 1000));
         bars.set(19, candle(19, 104, 1000));
         assertTrue(strategy.evaluate(context(bars, 21)).isEmpty());
+        // Once bar 20 confirms the low without breaking resistance, bar 21 may signal.
+        bars.set(20, candle(20, 106, 1000));
+        bars.add(candle(21, 118, 1000));
+        var signal = strategy.evaluate(context(bars, 22)).orElseThrow();
+        assertEquals(0, BigDecimal.valueOf(99).compareTo(signal.suggestedStop()));
     }
 
     @Test void equalHighAndIntrabarOnlyBreakoutAbstain() {
