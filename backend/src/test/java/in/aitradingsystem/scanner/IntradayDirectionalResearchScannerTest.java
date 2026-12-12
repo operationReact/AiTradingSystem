@@ -15,7 +15,7 @@ class IntradayDirectionalResearchScannerTest {
     @Test void registryContainsExactlyTheCandleOnlyEntryRules(){
         var expected=new TreeSet<String>();
         for(int i=1;i<=81;i++)expected.add("STR-%03d".formatted(i));
-        for(int i:new int[]{14,17,23,24,26,33,35,36,42,43,71,73,75,79})expected.remove("STR-%03d".formatted(i));
+        for(int i:new int[]{14,17,23,26,33,35,42,43,71,73,75,79})expected.remove("STR-%03d".formatted(i));
         for(int i:new int[]{213,214,215,216,217,219})expected.add("STR-%03d".formatted(i));
         var actual=new TreeSet<String>();
         for(var d:scanner.definitions()){
@@ -23,7 +23,7 @@ class IntradayDirectionalResearchScannerTest {
             assertTrue(d.minimumCandles()>0&&d.minimumCandles()<75);
             assertFalse(d.directions().isEmpty());
         }
-        assertEquals(73,actual.size());
+        assertEquals(75,actual.size());
         assertEquals(expected,actual);
         assertFalse(ScannerStrategy.class.isAssignableFrom(IntradayDirectionalResearchScanner.class));
     }
@@ -67,9 +67,9 @@ class IntradayDirectionalResearchScannerTest {
             else assertEquals(NO_OBSERVATION,r.status(),d.strategyId()+" "+direction);
         }
     }
-    @Test void externalDataControlsAndExistingMappingsAreNotSilentlyDispatched(){
+    @Test void externalDataAndControlsAreNotSilentlyDispatched(){
         var c=ctx(flat(74));
-        for(int i:new int[]{14,17,23,24,26,33,35,36,42,43,71,73,75,79,82,83,218,220,221,222,223,224,225,226,227,228,229,230,231,232})
+        for(int i:new int[]{14,17,23,26,33,35,42,43,71,73,75,79,82,83,218,220,221,222,223,224,225,226,227,228,229,230,231,232})
             assertEquals(UNSUPPORTED_RULE,scanner.evaluate("STR-%03d".formatted(i),LONG,c).status());
         assertEquals(UNSUPPORTED_RULE,scanner.evaluate("STR-999",LONG,c).status());
     }
@@ -80,6 +80,13 @@ class IntradayDirectionalResearchScannerTest {
         var b=flat(21);b.set(1,b.getFirst());
         assertEquals(INVALID_CONTEXT,scanner.evaluate("STR-001",LONG,ctx(b)).status());
         assertEquals(UNSUPPORTED_DIRECTION,scanner.evaluate("STR-001",null,ctx(flat(21))).status());
+    }
+    @Test void exactExistingMappingsAreLongOnlyAndReplayable(){
+        var b=flat(3);b.add(candle(3,100,104,100,103,1500));
+        assertEquals(OBSERVATION,scanner.evaluate("STR-024",LONG,ctx(b)).status());
+        assertEquals(UNSUPPORTED_DIRECTION,scanner.evaluate("STR-024",SHORT,ctx(b)).status());
+        assertEquals(NO_OBSERVATION,scanner.evaluate("STR-036",LONG,ctx(flat(16))).status());
+        assertEquals(UNSUPPORTED_DIRECTION,scanner.evaluate("STR-036",SHORT,ctx(flat(16))).status());
     }
     @Test void signalConstructorRejectsWrongSidePriceGeometry(){
         assertThrows(IllegalArgumentException.class,()->new IntradayDirectionalResearchScanner.Signal("STR-001",SHORT,
