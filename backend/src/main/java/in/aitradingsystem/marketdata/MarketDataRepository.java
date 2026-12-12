@@ -90,7 +90,7 @@ public class MarketDataRepository {
         transaction.executeWithoutResult(status -> {
             for (int start = 0; start < candles.size(); start += BATCH_SIZE) {
                 List<MarketCandle> batch = candles.subList(start, Math.min(candles.size(), start + BATCH_SIZE));
-                jdbc.batchUpdate("""
+                String upsert = """
                         INSERT INTO market_candle
                             (instrument_id, exchange, trading_symbol, symbol_token, catalogue_version, interval,
                              candle_time, open_price, high_price, low_price, close_price, volume, source, fetched_at)
@@ -108,7 +108,20 @@ public class MarketDataRepository {
                             volume = EXCLUDED.volume,
                             source = EXCLUDED.source,
                             fetched_at = EXCLUDED.fetched_at
-                        """, batch, batch.size(), (PreparedStatement ps, MarketCandle candle) -> bindCandle(ps, candle));
+                        WHERE market_candle.source <> 'UPSTOX_SHARED_INTRADAY'
+                        """;
+                // For five-minute chunks exact counts are required: a protected
+                // collision must roll back the chunk rather than advance its checkpoint.
+                if (batch.stream().anyMatch(c -> "FIVE_MINUTE".equals(c.interval()))) {
+                    for (MarketCandle candle : batch) {
+                        if (jdbc.update(upsert, ps -> bindCandle(ps, candle)) != 1) {
+                            throw new MarketDataException("SHARED_CANDLE_CONFLICT",
+                                    "Existing shared intraday candle cannot be overwritten");
+                        }
+                    }
+                } else {
+                    jdbc.batchUpdate(upsert, batch, batch.size(), (PreparedStatement ps, MarketCandle candle) -> bindCandle(ps, candle));
+                }
             }
             int count = candles.size();
             jdbc.update("""
