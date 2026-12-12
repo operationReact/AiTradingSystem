@@ -39,8 +39,27 @@ public final class IntradayResearchBatchBacktestService {
     public record Evaluation(String strategyId,Direction direction,Metrics development,Metrics holdout,
             int developmentSignals,int holdoutSignals){}
     public record Batch(Status status,String symbol,LocalDate from,LocalDate to,int sessions,
-            int developmentSessions,int holdoutSessions,List<Evaluation> evaluations,String reason){
+            int developmentSessions,int holdoutSessions,List<Evaluation> evaluations,String reason,
+            ShortlistReport shortlist){
         public Batch{evaluations=List.copyOf(evaluations);}
+        public Batch(Status status,String symbol,LocalDate from,LocalDate to,int sessions,
+                int developmentSessions,int holdoutSessions,List<Evaluation> evaluations,String reason){
+            this(status,symbol,from,to,sessions,developmentSessions,holdoutSessions,evaluations,reason,null);
+        }
+    }
+    /** Preliminary strategy-direction candidates, not approval or certification. */
+    public record ShortlistReport(int limit,int minimumDevelopmentTrades,int minimumHoldoutTrades,
+            String rankingBasis,String status,List<IntradayResearchShortlist.Candidate> candidates){
+        public ShortlistReport{candidates=List.copyOf(candidates);}
+    }
+    public static Batch attachPreliminaryShortlist(Batch batch){
+        if(batch.status()!=Status.COMPLETE_UNCERTIFIED)return batch;
+        int limit=10,developmentTrades=30,holdoutTrades=10;
+        var candidates=IntradayResearchShortlist.select(batch,limit,developmentTrades,holdoutTrades);
+        return new Batch(batch.status(),batch.symbol(),batch.from(),batch.to(),batch.sessions(),
+                batch.developmentSessions(),batch.holdoutSessions(),batch.evaluations(),batch.reason(),
+                new ShortlistReport(limit,developmentTrades,holdoutTrades,
+                    "DEVELOPMENT_NET_PER_SHARE_DESC_THEN_DRAWDOWN_ASC","PRELIMINARY_UNCERTIFIED",candidates));
     }
     private final InstrumentMasterService instruments;
     private final MarketDataRepository data;
