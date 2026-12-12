@@ -144,6 +144,40 @@ class GoldenListingIdentityIT extends AbstractPostgresIT {
                 .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
     }
 
+    @Test
+    void sharedBatchResolvesExactDualProviderListingAtAllSlots() {
+        UUID one=listing(security("Batch fixture"),"NSE","2020-01-01",null);
+        String token="TOKEN-"+UUID.randomUUID();
+        String key="NSE_EQ|"+UUID.randomUUID().toString().replace("-","").substring(0,12).toUpperCase();
+        alias(one,"ANGEL_ONE","NSE",token,"BATCH-EQ","2020-01-01T00:00:00Z",null,
+                "2020-01-01T00:00:00Z","2020-01-01T00:00:00Z");
+        alias(one,"UPSTOX","NSE",key,"BATCH","2020-01-01T00:00:00Z",null,
+                "2020-01-01T00:00:00Z","2020-01-01T00:00:00Z");
+        var date=java.time.LocalDate.of(2021,4,1);
+        assertThat(resolver.resolveSharedFiveMinuteSession(token,"BATCH-EQ",key,date)).contains(one);
+        assertThat(resolver.resolveSharedFiveMinuteSession(token,"WRONG-EQ",key,date)).isEmpty();
+        UUID other=listing(security("Conflict fixture"),"NSE","2020-01-01",null);
+        alias(other,"UPSTOX","NSE",key,"OTHER","2021-04-01T06:15:00Z","2021-04-01T06:20:00Z",
+                "2020-01-01T00:00:00Z","2020-01-01T00:00:00Z");
+        assertThat(resolver.resolveSharedFiveMinuteSession(token,"BATCH-EQ",key,date)).isEmpty();
+    }
+
+    @Test
+    void sharedBatchRejectsMissingLastSlotAndLateAvailability() {
+        UUID one=listing(security("Window fixture"),"NSE","2020-01-01",null);
+        String token="TOKEN-"+UUID.randomUUID();
+        String key="NSE_EQ|"+UUID.randomUUID().toString().replace("-","").substring(0,12).toUpperCase();
+        alias(one,"ANGEL_ONE","NSE",token,"WINDOW-EQ","2020-01-01T00:00:00Z",null,
+                "2020-01-01T00:00:00Z","2020-01-01T00:00:00Z");
+        alias(one,"UPSTOX","NSE",key,"WINDOW","2020-01-01T00:00:00Z","2021-04-01T09:55:00Z",
+                "2020-01-01T00:00:00Z","2020-01-01T00:00:00Z");
+        var date=java.time.LocalDate.of(2021,4,1);
+        assertThat(resolver.resolveSharedFiveMinuteSession(token,"WINDOW-EQ",key,date)).isEmpty();
+        alias(one,"UPSTOX","NSE",key,"WINDOW","2021-04-01T09:55:00Z",null,
+                "2021-04-01T09:56:00Z","2021-04-01T09:56:00Z");
+        assertThat(resolver.resolveSharedFiveMinuteSession(token,"WINDOW-EQ",key,date)).isEmpty();
+    }
+
     private UUID security(String name) {
         UUID id = UUID.randomUUID();
         jdbc.update("""
