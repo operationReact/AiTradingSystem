@@ -71,10 +71,25 @@ public class OwnerPrivateUpstoxIntradayCollector {
                 archive.save(owner,isin,day,attempt,session);
             }catch(RuntimeException failure){
                 archive.fail(owner,isin,day,attempt);
-                retryAfter=clock.instant().plusSeconds(900);
-                LoggerFactory.getLogger(getClass()).warn("Owner private Upstox intraday session rejected");
+                // A malformed individual session must not block later valid sessions.
+                // Keep provider-wide throttling for transport, authorization, rate
+                // limits and unexpected failures; never log raw provider messages.
+                boolean sessionRejected=isSessionDataRejection(failure);
+                if(!sessionRejected)retryAfter=clock.instant().plusSeconds(900);
+                LoggerFactory.getLogger(getClass()).warn(
+                        "Owner private Upstox intraday session rejected: date={}, category={}",
+                        day,sessionRejected?"SESSION_DATA":"SOURCE_OR_STORAGE");
             }
             return;
         }
+    }
+    private static boolean isSessionDataRejection(RuntimeException failure){
+        if(failure instanceof MarketDataException rejected){
+            return "SHARED_INTRADAY_SESSION_REJECTED".equals(rejected.code())
+                    && ("INCOMPLETE_OR_NONSTANDARD_SESSION".equals(rejected.getMessage())
+                    ||"INVALID_OR_MISALIGNED_CANDLE".equals(rejected.getMessage()));
+        }
+        return failure instanceof IllegalStateException
+                && "UPSTOX_INVALID_CANDLES".equals(failure.getMessage());
     }
 }
