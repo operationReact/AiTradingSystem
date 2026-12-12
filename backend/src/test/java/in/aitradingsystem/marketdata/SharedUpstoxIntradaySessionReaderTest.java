@@ -62,7 +62,7 @@ class SharedUpstoxIntradaySessionReaderTest {
         assertTrue(bars.stream().allMatch(b->b.instrumentId()==1
                 && b.catalogueVersion().equals(instrument.catalogueVersion())
                 && b.symbolToken().equals("123") && b.interval().equals("FIVE_MINUTE")
-                && b.source().equals("UPSTOX") && b.fetchedAt().equals(NOW)));
+                && b.source().equals(SharedFiveMinuteSessionValidator.SOURCE) && b.fetchedAt().equals(NOW)));
         verify(source).historicalEquityCandles(KEY,"minutes",5,DATE,DATE);
         verify(identities,times(75)).resolveAsOf(eq("UPSTOX"),eq("NSE"),eq(KEY),any());
     }
