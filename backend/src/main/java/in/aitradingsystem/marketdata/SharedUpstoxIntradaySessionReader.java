@@ -72,7 +72,7 @@ final class SharedUpstoxIntradaySessionReader {
         return SharedFiveMinuteSessionValidator.prepare(instrument,session,slots,rows,clock.instant());
     }
 
-    private void requireRights(){
+    void requireRights(){
         if(!source.enabled()) throw rejected("SOURCE_DISABLED");
         var at=clock.instant();
         for(var use:GoldenSourceRightsRepository.Use.values()){
