@@ -75,6 +75,8 @@ public class OwnerPrivateUpstoxIntradayCollector {
                 if(!instrument.equals(instruments.activeInstrumentBySymbol("NSE",SYMBOL).orElse(null)))
                     throw new IllegalStateException("Private catalogue changed");
                 archive.save(owner,isin,day,attempt,session);
+                if(session.sourceIntervalMinutes()==1)LoggerFactory.getLogger(getClass()).info(
+                        "Owner private Upstox intraday session recovered from one-minute bars: date={}",day);
             }catch(RuntimeException failure){
                 archive.fail(owner,isin,day,attempt);
                 // A malformed individual session must not block later valid sessions.
@@ -107,7 +109,11 @@ public class OwnerPrivateUpstoxIntradayCollector {
         }catch(RuntimeException failure){
             if(!isSessionDataRejection(failure))throw failure;
             // One bounded immediate retry only; subsequent failure is recorded.
-            return reader.read(instrument,day);
+            try{return reader.read(instrument,day);}
+            catch(RuntimeException second){
+                if(!isSessionDataRejection(second))throw second;
+                return reader.recoverFromMinuteBars(instrument,day);
+            }
         }
     }
 
