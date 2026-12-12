@@ -96,6 +96,7 @@ services:
       # Independent one-year read-only Analytics Token: fetched directly from SSM by
       # the backend instance role; no token is injected into Compose or Flutter.
       MINTTICK_UPSTOX_ANALYTICS_ENABLED: ${MINTTICK_UPSTOX_ANALYTICS_ENABLED:-false}
+      MINTTICK_SHARED_INTRADAY_IMPORT_ENABLED: ${MINTTICK_SHARED_INTRADAY_IMPORT_ENABLED:-false}
       MINTTICK_UPSTOX_ANALYTICS_PROBE_ENABLED: ${MINTTICK_UPSTOX_ANALYTICS_PROBE_ENABLED:-false}
       # Personal API data is retained only in the owner-scoped private archive.
       # This never populates shared market_candle or authorizes model sharing.
