@@ -59,6 +59,53 @@ public class GoldenListingIdentityRepository {
         return attested.isEmpty() ? Optional.empty() : candidate;
     }
 
+    /**
+     * One read-only query for the exact 75 standard NSE cash slots.
+     * Every slot must have exactly one listing per provider, with exact target
+     * trading symbol evidence and the same listing throughout the session.
+     * Ambiguous or missing evidence returns empty; no new rights are granted.
+     */
+    public Optional<UUID> resolveSharedFiveMinuteSession(
+            String angelToken, String tradingSymbol, String upstoxKey, java.time.LocalDate session) {
+        if (angelToken==null || angelToken.isBlank() || tradingSymbol==null
+                || !tradingSymbol.endsWith("-EQ") || upstoxKey==null
+                || !upstoxKey.matches("NSE_EQ\\|[A-Z0-9]{12}") || session==null)
+            throw new IllegalArgumentException("Invalid shared session identity request");
+        var open=OffsetDateTime.ofInstant(session.atTime(9,15).atZone(IST).toInstant(),ZoneOffset.UTC);
+        record Match(int slot,String provider,UUID listing,boolean symbolMatches) {}
+        List<Match> matches=jdbc.query("""
+            SELECT s.slot, a.provider, a.listing_id,
+                   bool_or(upper(a.trading_symbol)=upper(?)) AS symbol_matches
+              FROM generate_series(0,74) AS s(slot)
+              CROSS JOIN LATERAL (SELECT CAST(? AS timestamptz) + s.slot * interval '5 minutes' AS at) t
+              JOIN golden_provider_symbol_alias a
+                ON a.exchange='NSE'
+               AND ((a.provider='ANGEL_ONE' AND a.provider_token=?)
+                 OR (a.provider='UPSTOX' AND a.provider_token=?))
+               AND a.valid_from<=t.at AND (a.valid_to IS NULL OR a.valid_to>t.at)
+               AND a.first_available_at<=t.at
+              JOIN golden_listing_identity l ON l.listing_id=a.listing_id
+               AND l.exchange='NSE' AND l.listed_from<=?
+               AND (l.delisted_on IS NULL OR l.delisted_on>?)
+             GROUP BY s.slot,a.provider,a.listing_id
+             ORDER BY s.slot,a.provider,a.listing_id
+             LIMIT 151
+            """,(rs,n)->new Match(rs.getInt("slot"),rs.getString("provider"),
+                rs.getObject("listing_id",UUID.class),rs.getBoolean("symbol_matches")),
+            tradingSymbol,open,angelToken,upstoxKey,Date.valueOf(session),Date.valueOf(session));
+        if(matches.size()!=150)return Optional.empty();
+        UUID listing=matches.getFirst().listing();
+        for(int slot=0;slot<75;slot++){
+            var angel=matches.get(slot*2);
+            var upstox=matches.get(slot*2+1);
+            if(angel.slot()!=slot || upstox.slot()!=slot || !"ANGEL_ONE".equals(angel.provider())
+                    || !"UPSTOX".equals(upstox.provider()) || !angel.symbolMatches()
+                    || !listing.equals(angel.listing()) || !listing.equals(upstox.listing()))
+                return Optional.empty();
+        }
+        return Optional.of(listing);
+    }
+
     private final JdbcTemplate jdbc;
 
     public GoldenListingIdentityRepository(JdbcTemplate jdbc) {

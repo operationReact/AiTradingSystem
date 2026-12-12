@@ -9,7 +9,6 @@ import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Objects;
-import java.util.UUID;
 
 /**
  * Dormant, bounded preparation stage: no Spring registration, public route,
@@ -50,19 +49,15 @@ final class SharedUpstoxIntradaySessionReader {
         var slots=calendar.expectedSlots(session,HistoricalCandleInterval.FIVE_MINUTE);
         if(slots.size()!=75) throw rejected("NONSTANDARD_SESSION");
         var open=session.atTime(LocalTime.of(9,15)).atZone(INDIA).toInstant();
-        UUID listing=null;
         for(int j=0;j<75;j++){
             var at=open.plusSeconds(j*300L);
             var slot=slots.get(j);
             if(slot==null || slot.interval()!=HistoricalCandleInterval.FIVE_MINUTE
                     || !at.equals(slot.timestamp())) throw rejected("NONSTANDARD_SESSION");
-            var target=identities.resolveExactSymbolAsOf("ANGEL_ONE","NSE",
-                    instrument.symbolToken(),instrument.tradingSymbol(),at);
-            var upstream=identities.resolveAsOf("UPSTOX","NSE",upstoxKey,at);
-            if(target.isEmpty() || !target.equals(upstream)
-                    || (listing!=null && !listing.equals(target.get()))) throw rejected("LISTING_IDENTITY_NOT_VERIFIED");
-            listing=target.get();
         }
+        if(identities.resolveSharedFiveMinuteSession(instrument.symbolToken(),
+                instrument.tradingSymbol(),upstoxKey,session).isEmpty())
+            throw rejected("LISTING_IDENTITY_NOT_VERIFIED");
         // Re-check after identity lookups, before touching the provider.
         requireRights();
         var rows=source.historicalEquityCandles(upstoxKey,"minutes",5,session,session);
