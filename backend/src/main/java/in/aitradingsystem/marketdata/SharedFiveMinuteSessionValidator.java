@@ -18,6 +18,7 @@ import java.util.List;
 final class SharedFiveMinuteSessionValidator {
     private static final ZoneId INDIA = ZoneId.of("Asia/Kolkata");
     private static final HistoricalCandleInterval INTERVAL = HistoricalCandleInterval.FIVE_MINUTE;
+    static final String SOURCE = "UPSTOX_SHARED_INTRADAY";
     private SharedFiveMinuteSessionValidator() {}
 
     static List<MarketCandle> prepare(Instrument instrument, LocalDate date,
@@ -51,7 +52,7 @@ final class SharedFiveMinuteSessionValidator {
             result.add(new MarketCandle(0,instrument.id(),instrument.exchange(),
                     instrument.tradingSymbol(),instrument.symbolToken(),instrument.catalogueVersion(),
                     INTERVAL.name(),at,row.open(),row.high(),row.low(),row.close(),row.volume(),
-                    "UPSTOX",fetchedAt));
+                    SOURCE,fetchedAt));
         }
         return List.copyOf(result);
     }
