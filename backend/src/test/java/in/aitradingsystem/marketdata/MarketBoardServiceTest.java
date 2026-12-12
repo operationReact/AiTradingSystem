@@ -9,7 +9,6 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
-import static org.mockito.ArgumentMatchers.argThat;
 
 import in.aitradingsystem.provider.angelone.AppAngelOneMarketFeedService;
 import java.math.BigDecimal;
@@ -177,9 +176,9 @@ class MarketBoardServiceTest {
     }
 
     @Test
-    void demandedIntradayRefreshIncludesTheNanoUniverse() {
-        var target = new MarketBoardRepository.RefreshTarget(9, "NANOCO-EQ", "9999");
-        when(repository.refreshTargets(any())).thenReturn(List.of(target));
+    void demandedIntradayRefreshIncludesUnclassifiedCatalogueStocks() {
+        var target = new MarketBoardRepository.RefreshTarget(9, "UNCLASSIFIED-EQ", "9999");
+        when(repository.allRefreshTargets()).thenReturn(List.of(target));
         when(feed.available()).thenReturn(true);
         when(feed.details(anyList())).thenReturn(java.util.Map.of());
         var board = service(TODAY_TICK);
@@ -187,8 +186,26 @@ class MarketBoardServiceTest {
 
         board.refreshTick();
 
-        verify(repository).refreshTargets(argThat(codes -> codes.contains("NANOCAP")));
+        verify(repository).allRefreshTargets();
+        verify(repository, never()).refreshTargets(any());
         verify(feed).details(anyList());
+    }
+
+    @Test
+    void refreshWindowsCoverEveryCatalogueStockBeforeWrappingWithinExistingBudget() {
+        var targets = java.util.stream.IntStream.rangeClosed(1, 2773)
+            .mapToObj(i -> new MarketBoardRepository.RefreshTarget(i, "STOCK" + i + "-EQ", "" + i))
+            .toList();
+        var board = service(TODAY_TICK);
+        var first = board.nextRefreshWindow(targets);
+        var second = board.nextRefreshWindow(targets);
+        assertThat(first).hasSize(MarketBoardService.MAX_REFRESH_TARGETS);
+        assertThat(second).hasSize(1273);
+        assertThat(java.util.stream.Stream.concat(first.stream(), second.stream()).toList())
+            .containsExactlyElementsOf(targets);
+        assertThat(board.nextRefreshWindow(targets)).containsExactlyElementsOf(first);
+        assertThat(board.nextRefreshWindow(List.of())).isEmpty();
+        assertThat(board.nextRefreshWindow(targets)).containsExactlyElementsOf(first);
     }
 
     @Test

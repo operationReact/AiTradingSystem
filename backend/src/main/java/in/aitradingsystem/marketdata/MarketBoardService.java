@@ -35,18 +35,16 @@ import org.springframework.stereotype.Service;
  * official Nifty 100 / Midcap 150 / Smallcap 250 / Microcap 250 lists; an un-ingested list is reported
  * as unavailable, never inferred from price or volume. Nano is derived separately from NSE full market cap.
  *
- * While the cash session is open and a customer has recently looked at the board, index members
- * (at most {@link #MAX_REFRESH_TARGETS} stocks) are refreshed in 50-token FULL batches no more often
- * than the configured interval. The post-close warmer covers the rest of the catalogue.
+ * While the cash session is open and a customer has recently looked at the board, active NSE cash
+ * equities rotate through bounded refresh windows (at most {@link #MAX_REFRESH_TARGETS} stocks)
+ * in 50-token FULL batches. Classification membership does not restrict refresh eligibility.
  */
 @Service
 public class MarketBoardService {
     private static final Logger log = LoggerFactory.getLogger(MarketBoardService.class);
     static final ZoneId MARKET_ZONE = ZoneId.of("Asia/Kolkata");
     static final int PROVIDER_BATCH = 50;
-    // The five classified research segments contain up to 1,500 bounded
-    // listings. Keep the board quote refresh able to cover Nano as well as
-    // official index members instead of silently truncating the custom tier.
+    // Keep the existing per-cycle provider request budget; rotate rather than truncate the universe.
     static final int MAX_REFRESH_TARGETS = 1500;
     static final int MAX_LIMIT = 100;
     static final Duration READ_CACHE = Duration.ofSeconds(15);
@@ -119,6 +117,7 @@ public class MarketBoardService {
     private Loaded loaded;
     private volatile Instant lastDemand = Instant.EPOCH;
     private Instant lastRefresh = Instant.EPOCH;
+    private int refreshCursor;
 
     private record Loaded(Instant at, List<MarketBoardRepository.StoredQuote> quotes, long listed,
                           Map<String, MarketBoardRepository.UniverseState> universes) {}
@@ -379,7 +378,7 @@ public class MarketBoardService {
     }
 
     /**
-     * Demand-driven intraday refresh of official index members. Runs only inside the cash session,
+     * Demand-driven intraday refresh of active NSE cash equities. Runs only inside the cash session,
      * only when the application feed is configured and someone viewed the board recently.
      */
     @Scheduled(fixedDelayString = "${app.market-data.board.intraday-refresh.tick-ms:15000}",
@@ -402,12 +401,11 @@ public class MarketBoardService {
     int refreshMembers(Instant now) {
         List<MarketBoardRepository.RefreshTarget> targets;
         try {
-            targets = repository.refreshTargets(Set.of("NIFTY50", "NIFTY100", "NIFTY500", "MIDCAP150",
-                "SMALLCAP250", "MICROCAP250", "NANOCAP"));
+            targets = repository.allRefreshTargets();
         } catch (DataAccessException ex) {
             return 0;
         }
-        if (targets.size() > MAX_REFRESH_TARGETS) targets = targets.subList(0, MAX_REFRESH_TARGETS);
+        targets = nextRefreshWindow(targets);
         int saved = 0;
         for (int from = 0; from < targets.size(); from += PROVIDER_BATCH) {
             var batch = targets.subList(from, Math.min(from + PROVIDER_BATCH, targets.size()));
@@ -439,6 +437,20 @@ public class MarketBoardService {
             }
         }
         return saved;
+    }
+
+    /** Stable catalogue order; every target is attempted before wrapping. */
+    synchronized List<MarketBoardRepository.RefreshTarget> nextRefreshWindow(
+            List<MarketBoardRepository.RefreshTarget> targets) {
+        if (targets.isEmpty()) {
+            refreshCursor = 0;
+            return List.of();
+        }
+        if (refreshCursor >= targets.size()) refreshCursor = 0;
+        int end = Math.min(targets.size(), refreshCursor + MAX_REFRESH_TARGETS);
+        var window = List.copyOf(targets.subList(refreshCursor, end));
+        refreshCursor = end == targets.size() ? 0 : end;
+        return window;
     }
 
     static Segment parseSegment(String value) {

@@ -32,7 +32,7 @@ public class MarketBoardRepository {
                               BigDecimal low, BigDecimal previousClose, long volume, BigDecimal week52High,
                               BigDecimal week52Low, Instant exchangeAt) {}
 
-    /** An active NSE cash equity that belongs to at least one official index list. */
+    /** An active NSE cash equity eligible for provider quote refresh. */
     public record RefreshTarget(long instrumentId, String tradingSymbol, String symbolToken) {}
 
     public record UniverseState(String universeCode, int members, LocalDate asOf) {}
@@ -92,6 +92,19 @@ public class MarketBoardRepository {
                   FROM market_research_universe_member GROUP BY universe_code ORDER BY universe_code
                 """, (rs, row) -> new UniverseState(rs.getString("universe_code"),
                 rs.getInt("members"), rs.getObject("as_of", LocalDate.class)));
+    }
+
+    /** Entire active NSE cash equity board universe, independent of classification imports. */
+    public List<RefreshTarget> allRefreshTargets() {
+        return jdbc.query("""
+                WITH eligible AS (""" + ELIGIBLE + """
+                )
+                SELECT e.instrument_id, e.trading_symbol, e.symbol_token
+                  FROM eligible e
+                 WHERE e.symbol_token IS NOT NULL AND trim(e.symbol_token) <> ''
+                 ORDER BY e.instrument_id
+                """, (rs, row) -> new RefreshTarget(rs.getLong("instrument_id"),
+                rs.getString("trading_symbol"), rs.getString("symbol_token")));
     }
 
     /** Classified universe members that resolve to the active NSE catalogue; used for bounded intraday refresh. */
