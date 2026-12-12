@@ -66,6 +66,12 @@ public class CertificationJobService {
     public record JobView(UUID id, String status, String dataset, String interval, long instrumentId,
             LocalDate from, LocalDate through, String policyVersion, List<JobItemView> items) {}
 
+    /** Internal lookup for resuming a bounded, previously created research pilot. */
+    java.util.Optional<UUID> findJobByIdempotencyKey(String key) {
+        return jdbc.sql("SELECT id FROM intraday_certification_job WHERE idempotency_key=:k")
+            .param("k", key).query(UUID.class).optional();
+    }
+
     /** Idempotent create: a repeat idempotencyKey returns the existing job id without duplicating work. */
     @Transactional
     public UUID createJob(String idempotencyKey, String policyVersion, String dataset, String interval,
