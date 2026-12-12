@@ -84,6 +84,43 @@ class SharedUpstoxIntradaySessionStoreIT extends AbstractPostgresIT {
         assertThrows(MarketDataException.class,()->store(rows(BigDecimal.valueOf(100),FETCH)).importSession(1,KEY,DATE));
         assertEquals(0,count());
     }
+    @Autowired MarketDataRepository legacy;
+
+    @Test void legacyChunkCannotReplaceSharedCandleOrAdvanceCheckpoint() {
+        existing(74,BigDecimal.valueOf(100),SharedFiveMinuteSessionValidator.SOURCE);
+        UUID run=UUID.randomUUID();
+        legacy.createRun(run,1L,"NSE","FIXTURE-EQ",token,version,"FIVE_MINUTE",DATE,DATE);
+        var legacyRows=rows(BigDecimal.valueOf(101),FETCH.plusSeconds(60)).stream()
+                .map(c->new MarketCandle(0,c.instrumentId(),c.exchange(),c.tradingSymbol(),
+                        c.symbolToken(),c.catalogueVersion(),c.interval(),c.candleTime(),
+                        c.open(),c.high(),c.low(),c.close(),c.volume(),"ANGEL_ONE_SMARTAPI",c.fetchedAt()))
+                .toList();
+        var failure=assertThrows(MarketDataException.class,
+                ()->legacy.persistChunk(run,DATE,DATE,DATE.plusDays(1),legacyRows));
+        assertEquals("SHARED_CANDLE_CONFLICT",failure.code());
+        assertEquals(1,count());
+        assertEquals(SharedFiveMinuteSessionValidator.SOURCE,jdbc.queryForObject(
+                "SELECT source FROM market_candle WHERE symbol_token=?",String.class,token));
+        assertEquals(DATE,legacy.requireRun(run).nextFromDate());
+        assertEquals(0,legacy.requireRun(run).chunksCompleted());
+        assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM candle_backfill_checkpoint WHERE run_id=?",
+                Integer.class,run));
+    }
+    @Test void legacyFiveMinuteRowsStillSupportLegacyRefresh() {
+        existing(74,BigDecimal.valueOf(100),"ANGEL_ONE_SMARTAPI");
+        UUID run=UUID.randomUUID();
+        legacy.createRun(run,1L,"NSE","FIXTURE-EQ",token,version,"FIVE_MINUTE",DATE,DATE);
+        var c=rows(BigDecimal.valueOf(101),FETCH.plusSeconds(60)).getLast();
+        var update=new MarketCandle(0,c.instrumentId(),c.exchange(),c.tradingSymbol(),
+                c.symbolToken(),c.catalogueVersion(),c.interval(),c.candleTime(),
+                c.open(),c.high(),c.low(),c.close(),c.volume(),"ANGEL_ONE_SMARTAPI",c.fetchedAt());
+        legacy.persistChunk(run,DATE,DATE,DATE.plusDays(1),List.of(update));
+        assertEquals(1,count());
+        assertEquals(0,BigDecimal.valueOf(101).compareTo(jdbc.queryForObject(
+                "SELECT close_price FROM market_candle WHERE symbol_token=?",BigDecimal.class,token)));
+        assertEquals(1,legacy.requireRun(run).chunksCompleted());
+    }
+
     @Test void excessPricePrecisionCannotBeSilentlyRounded() {
         assertThrows(MarketDataException.class,()->store(rows(new BigDecimal("100.0000001"),FETCH)).importSession(1,KEY,DATE));
         assertEquals(0,count());
