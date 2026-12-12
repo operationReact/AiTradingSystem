@@ -94,6 +94,21 @@ public final class IntradayResearchBatchBacktestService {
                 ||q.missingCandles()!=0||q.duplicateCandles()!=0||q.zeroVolumeCandles()!=0)
             return reject(Status.INCOMPLETE_DATA,"QUALITY_OR_COVERAGE_GATE");
         var rows=data.backtestCandles(i.id(),INTERVAL.name(),from,to,expected+1);
+        return evaluateSnapshot(r,i,dates,rows,"MARKET_CANDLE");
+    }
+
+    /** Package-private reuse for a separately owner-bound, strictly validated private snapshot.
+     * No private data is exposed through the existing shared ADMIN controller.
+     */
+    Batch evaluateSnapshot(Request r,in.aitradingsystem.instrument.Instrument i,List<LocalDate> dates,
+            List<MarketCandle> rows,String sourceReference){
+        if(r==null||i==null||dates==null||rows==null||r.from()==null||r.to()==null
+                ||r.developmentSessions()<60||dates.size()-r.developmentSessions()<20
+                ||!validBps(r.feeBpsPerSide())||!validBps(r.slippageBpsPerSide())
+                ||!List.of("MARKET_CANDLE","UPSTOX_OWNER_PRIVATE").contains(sourceReference))
+            return reject(Status.INVALID_REQUEST,"INVALID_SNAPSHOT_REQUEST");
+        int expected=dates.size()*75;
+        var to=r.to().plusDays(1).atStartOfDay(INDIA).toInstant();
         if(rows.size()!=expected||!CandleSeriesValidator.validate(rows,to,null).valid())
             return reject(Status.INCOMPLETE_DATA,"SNAPSHOT_COUNT_OR_STRUCTURE");
         var sessions=new ArrayList<Session>();
@@ -109,6 +124,7 @@ public final class IntradayResearchBatchBacktestService {
                         ||!"NSE".equals(c.exchange())||!INTERVAL.name().equals(c.interval())
                         ||!Objects.equals(i.symbolToken(),c.symbolToken())||!Objects.equals(i.catalogueVersion(),c.catalogueVersion())
                         ||c.source()==null||c.source().isBlank()||c.volume()<=0
+                        ||("UPSTOX_OWNER_PRIVATE".equals(sourceReference)&&!sourceReference.equals(c.source()))
                         ||c.high().compareTo(c.low())<0||c.open().compareTo(c.low())<0||c.open().compareTo(c.high())>0
                         ||c.close().compareTo(c.low())<0||c.close().compareTo(c.high())>0)
                     return reject(Status.INCOMPLETE_DATA,"SESSION_OR_IDENTITY_MISMATCH");
@@ -120,15 +136,16 @@ public final class IntradayResearchBatchBacktestService {
         for(var d:scanner.definitions())for(var direction:Direction.values()){
             if(!d.directions().contains(direction))continue;
             var a=replay.replay(new IntradayDirectionalHistoricalReplay.Request(d.strategyId(),direction,i.id(),i.tradingSymbol(),
-                    "MARKET_CANDLE",dates.subList(0,split),sessions.subList(0,split),r.feeBpsPerSide(),r.slippageBpsPerSide()));
+                    sourceReference,dates.subList(0,split),sessions.subList(0,split),r.feeBpsPerSide(),r.slippageBpsPerSide()));
             var b=replay.replay(new IntradayDirectionalHistoricalReplay.Request(d.strategyId(),direction,i.id(),i.tradingSymbol(),
-                    "MARKET_CANDLE",dates.subList(split,dates.size()),sessions.subList(split,sessions.size()),r.feeBpsPerSide(),r.slippageBpsPerSide()));
+                    sourceReference,dates.subList(split,dates.size()),sessions.subList(split,sessions.size()),r.feeBpsPerSide(),r.slippageBpsPerSide()));
             if(a.status()!=IntradayDirectionalHistoricalReplay.Status.COMPLETE||b.status()!=IntradayDirectionalHistoricalReplay.Status.COMPLETE)
                 return reject(Status.EVALUATOR_ERROR,"REPLAY_REJECTED_"+d.strategyId()+"_"+direction);
             all.add(new Evaluation(d.strategyId(),direction,metrics(a),metrics(b),a.signals(),b.signals()));
         }
         return new Batch(Status.COMPLETE_UNCERTIFIED,i.tradingSymbol(),r.from(),r.to(),dates.size(),split,dates.size()-split,
-                all,"PER_SHARE_RESEARCH_ONLY; NO_WALK_FORWARD_OR_CORPORATE_ACTION_ATTESTATION");
+                all,("UPSTOX_OWNER_PRIVATE".equals(sourceReference)?"OWNER_PRIVATE_PRELIMINARY; ":"")
+                        +"PER_SHARE_RESEARCH_ONLY; NO_WALK_FORWARD_OR_CORPORATE_ACTION_ATTESTATION");
     }
     static Metrics metrics(Result result){
         if(result.status()!=IntradayDirectionalHistoricalReplay.Status.COMPLETE)throw new IllegalArgumentException("complete replay required");
