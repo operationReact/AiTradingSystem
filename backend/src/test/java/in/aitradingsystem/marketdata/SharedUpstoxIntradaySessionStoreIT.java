@@ -31,7 +31,7 @@ class SharedUpstoxIntradaySessionStoreIT extends AbstractPostgresIT {
     private List<MarketCandle> rows(BigDecimal price,Instant fetchedAt) {
         return IntStream.range(0,75).mapToObj(j->new MarketCandle(0,1L,"NSE",
                 "FIXTURE-EQ",token,version,"FIVE_MINUTE",OPEN.plusSeconds(j*300L),
-                price,price,price,price,100,"UPSTOX",fetchedAt)).toList();
+                price,price,price,price,100,SharedFiveMinuteSessionValidator.SOURCE,fetchedAt)).toList();
     }
     private SharedUpstoxIntradaySessionStore store(List<MarketCandle> rows) {
         when(reader.prepare(1L,KEY,DATE)).thenReturn(rows);
@@ -59,7 +59,7 @@ class SharedUpstoxIntradaySessionStoreIT extends AbstractPostgresIT {
                 OffsetDateTime.class,token).toInstant());
     }
     @Test void lateConflictingPriceRollsBackAllEarlierInserts() {
-        existing(74,BigDecimal.valueOf(101),"UPSTOX");
+        existing(74,BigDecimal.valueOf(101),SharedFiveMinuteSessionValidator.SOURCE);
         assertThrows(MarketDataException.class,()->store(rows(BigDecimal.valueOf(100),FETCH)).importSession(1,KEY,DATE));
         assertEquals(1,count());
         assertEquals(0,BigDecimal.valueOf(101).compareTo(jdbc.queryForObject(
@@ -73,7 +73,7 @@ class SharedUpstoxIntradaySessionStoreIT extends AbstractPostgresIT {
                 "SELECT source FROM market_candle WHERE symbol_token=?",String.class,token));
     }
     @Test void partialIdenticalSessionCanCompleteWithoutReplacement() {
-        existing(74,BigDecimal.valueOf(100),"UPSTOX");
+        existing(74,BigDecimal.valueOf(100),SharedFiveMinuteSessionValidator.SOURCE);
         var receipt=store(rows(BigDecimal.valueOf(100),FETCH.plusSeconds(60))).importSession(1,KEY,DATE);
         assertEquals(new SharedUpstoxIntradaySessionStore.Receipt(74,1),receipt);
         assertEquals(75,count());
