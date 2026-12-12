@@ -48,9 +48,8 @@ class SharedUpstoxIntradaySessionReaderTest {
         permit();
         when(instruments.requireActiveInstrument(1)).thenReturn(instrument);
         when(calendar.expectedSlots(DATE,HistoricalCandleInterval.FIVE_MINUTE)).thenReturn(slots);
-        when(identities.resolveExactSymbolAsOf(eq("ANGEL_ONE"),eq("NSE"),eq("123"),
-                eq("FIXTURE-EQ"),any())).thenReturn(Optional.of(listing));
-        when(identities.resolveAsOf(eq("UPSTOX"),eq("NSE"),eq(KEY),any())).thenReturn(Optional.of(listing));
+        when(identities.resolveSharedFiveMinuteSession("123","FIXTURE-EQ",KEY,DATE))
+                .thenReturn(Optional.of(listing));
         when(source.historicalEquityCandles(KEY,"minutes",5,DATE,DATE)).thenReturn(rows);
     }
     @Test void completeSessionMapsExactlyToCentralBacktestIdentity(){
@@ -64,7 +63,7 @@ class SharedUpstoxIntradaySessionReaderTest {
                 && b.symbolToken().equals("123") && b.interval().equals("FIVE_MINUTE")
                 && b.source().equals(SharedFiveMinuteSessionValidator.SOURCE) && b.fetchedAt().equals(NOW)));
         verify(source).historicalEquityCandles(KEY,"minutes",5,DATE,DATE);
-        verify(identities,times(75)).resolveAsOf(eq("UPSTOX"),eq("NSE"),eq(KEY),any());
+        verify(identities,times(1)).resolveSharedFiveMinuteSession("123","FIXTURE-EQ",KEY,DATE);
     }
     @Test void noRightsOrDisabledSourceNeverFetches(){
         assertThrows(MarketDataException.class,()->reader.prepare(1,KEY,DATE));
@@ -82,8 +81,8 @@ class SharedUpstoxIntradaySessionReaderTest {
     }
     @Test void differentListingInMidSessionBlocksProviderFetch(){
         fixture();
-        when(identities.resolveAsOf("UPSTOX","NSE",KEY,OPEN.plusSeconds(30*300L)))
-                .thenReturn(Optional.of(UUID.randomUUID()));
+        when(identities.resolveSharedFiveMinuteSession("123","FIXTURE-EQ",KEY,DATE))
+                .thenReturn(Optional.empty());
         assertThrows(MarketDataException.class,()->reader.prepare(1,KEY,DATE));
         verify(source,never()).historicalEquityCandles(anyString(),anyString(),anyInt(),any(),any());
     }
