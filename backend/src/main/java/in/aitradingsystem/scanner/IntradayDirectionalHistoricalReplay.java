@@ -20,16 +20,23 @@ import java.util.ArrayList;
 public final class IntradayDirectionalHistoricalReplay {
     private static final MathContext MC=MathContext.DECIMAL128;
     private static final BigDecimal BPS=new BigDecimal("10000");
+    public static final LocalTime DEFAULT_SQUARE_OFF=LocalTime.of(15,15);
     public record Session(LocalDate date,List<MarketCandle> candles) {
         public Session{candles=List.copyOf(candles);}
     }
     public record Request(String strategyId,Direction direction,long instrumentId,String tradingSymbol,
             String sourceReference,List<LocalDate> expectedSessions,List<Session> sessions,
-            BigDecimal feeBpsPerSide,BigDecimal slippageBpsPerSide) {
+            BigDecimal feeBpsPerSide,BigDecimal slippageBpsPerSide,LocalTime squareOffTime) {
+        public Request(String strategyId,Direction direction,long instrumentId,String tradingSymbol,
+                String sourceReference,List<LocalDate> expectedSessions,List<Session> sessions,
+                BigDecimal feeBpsPerSide,BigDecimal slippageBpsPerSide){
+            this(strategyId,direction,instrumentId,tradingSymbol,sourceReference,expectedSessions,sessions,
+                    feeBpsPerSide,slippageBpsPerSide,DEFAULT_SQUARE_OFF);
+        }
         public Request{expectedSessions=List.copyOf(expectedSessions);sessions=List.copyOf(sessions);}
     }
     public enum Status{COMPLETE,INVALID_REQUEST,INVALID_SESSION,UNSUPPORTED_RULE,EVALUATOR_ERROR}
-    public enum ExitReason{STOP_GAP,STOP,TARGET,SESSION_CLOSE}
+    public enum ExitReason{STOP_GAP,STOP,TARGET,SESSION_CLOSE,AUTO_SQUARE_OFF}
     public record Trade(LocalDate session,Instant signalAt,Instant entryBar,Instant exitBar,Direction direction,
             BigDecimal entryPrice,BigDecimal exitPrice,BigDecimal stop,BigDecimal target,
             ExitReason exitReason,BigDecimal grossPnl,BigDecimal fees,BigDecimal netPnl){}
@@ -44,7 +51,7 @@ public final class IntradayDirectionalHistoricalReplay {
         if(r==null||r.direction()==null||r.instrumentId()<1||r.tradingSymbol()==null||r.tradingSymbol().isBlank()
                 ||r.sourceReference()==null||r.sourceReference().isBlank()||r.expectedSessions().isEmpty()
                 ||r.expectedSessions().size()>5000||r.expectedSessions().size()!=r.sessions().size()
-                ||!validBps(r.feeBpsPerSide())||!validBps(r.slippageBpsPerSide()))return rejected(Status.INVALID_REQUEST);
+                ||!validSquareOff(r.squareOffTime())||!validBps(r.feeBpsPerSide())||!validBps(r.slippageBpsPerSide()))return rejected(Status.INVALID_REQUEST);
         boolean supported=scanner.definitions().stream().anyMatch(d->d.strategyId().equals(r.strategyId())&&d.directions().contains(r.direction()));
         if(!supported)return rejected(Status.UNSUPPORTED_RULE);
         LocalDate previous=null;
@@ -59,6 +66,12 @@ public final class IntradayDirectionalHistoricalReplay {
             var b=session.candles();Position held=null;
             for(int i=1;i<b.size();i++){
                 var bar=b.get(i);
+                // Match the legacy default square-off boundary: flatten at its observed open,
+                // before reading that bar\u2019s high/low/close or generating any further entry.
+                if(!bar.candleTime().atZone(IntradayFinalEntryResearch.INDIA).toLocalTime().isBefore(r.squareOffTime())){
+                    if(held!=null){trades.add(close(r,session.date(),held,bar.candleTime(),bar.open(),ExitReason.AUTO_SQUARE_OFF));held=null;}
+                    break;
+                }
                 // At bar open, only the preceding completed bars can contribute to the decision.
                 if(held==null){
                     var context=new ScanContext(r.instrumentId(),r.tradingSymbol(),"NSE","FIVE_MINUTE",bar.candleTime(),b.subList(0,i));
@@ -110,6 +123,10 @@ public final class IntradayDirectionalHistoricalReplay {
         return true;
     }
     private static boolean positive(BigDecimal n){return n!=null&&n.signum()>0&&Double.isFinite(n.doubleValue());}
+    private static boolean validSquareOff(LocalTime t){
+        return t!=null&&t.isAfter(LocalTime.of(9,15))&&!t.isAfter(DEFAULT_SQUARE_OFF)
+                &&t.getSecond()==0&&t.getNano()==0&&t.getMinute()%5==0;
+    }
     private static boolean validBps(BigDecimal n){return n!=null&&n.signum()>=0&&n.compareTo(new BigDecimal("1000"))<=0;}
     private static BigDecimal slip(BigDecimal price,boolean buy,BigDecimal bps){
         BigDecimal f=bps.divide(BPS,MC);
