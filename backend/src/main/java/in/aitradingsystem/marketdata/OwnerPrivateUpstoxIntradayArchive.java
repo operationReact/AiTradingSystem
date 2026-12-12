@@ -36,7 +36,7 @@ public class OwnerPrivateUpstoxIntradayArchive {
                 (owner_subject,isin,session_date,attempted_at,status)
             VALUES (?,?,?,?,'RUNNING')
             ON CONFLICT(owner_subject,isin,session_date) DO UPDATE
-            SET attempted_at=EXCLUDED.attempted_at,status='RUNNING'
+            SET attempted_at=EXCLUDED.attempted_at,status='RUNNING',source_interval_minutes=NULL
             WHERE (owner_private_upstox_intraday_attempt.status='FAILED'
                    AND owner_private_upstox_intraday_attempt.attempted_at<?)
                OR (owner_private_upstox_intraday_attempt.status='RUNNING'
@@ -56,9 +56,9 @@ public class OwnerPrivateUpstoxIntradayArchive {
             throw new IllegalArgumentException("Incomplete or mismatched private session");
         // Lock the exact claimed session and reject stale workers before writes.
         int changed=jdbc.update("""
-            UPDATE owner_private_upstox_intraday_attempt SET status='SUCCEEDED'
+            UPDATE owner_private_upstox_intraday_attempt SET status='SUCCEEDED',source_interval_minutes=?
             WHERE owner_subject=? AND isin=? AND session_date=? AND attempted_at=? AND status='RUNNING'
-            """,owner,isin,day,attempt.atOffset(ZoneOffset.UTC));
+            """,session.sourceIntervalMinutes(),owner,isin,day,attempt.atOffset(ZoneOffset.UTC));
         if(changed!=1)throw new IllegalStateException("Private session claim expired");
         var first=session.candles().getFirst();
         for(int j=0;j<75;j++){

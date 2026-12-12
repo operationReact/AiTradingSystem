@@ -55,6 +55,44 @@ class OwnerPrivateUpstoxIntradaySessionReaderTest {
         when(source.historicalEquityCandles("NSE_EQ|"+ISIN,"minutes",5,DAY,DAY)).thenReturn(bars);
         assertThatThrownBy(()->reader.read(instrument,DAY)).isInstanceOf(MarketDataException.class);
     }
+    private List<UpstoxAnalyticsSource.Candle> minuteRows(){
+        return IntStream.range(0,375).mapToObj(j->new UpstoxAnalyticsSource.Candle(
+                OPEN.plusSeconds(j*60L),PRICE.add(BigDecimal.valueOf(j)),
+                PRICE.add(BigDecimal.valueOf(j+2)),PRICE.add(BigDecimal.valueOf(j-1)),
+                PRICE.add(BigDecimal.valueOf(j+1)),j+1,0)).toList();
+    }
+    @Test void recoversExactlyFromAll375RealMinuteSlots(){
+        when(source.historicalEquityCandles("NSE_EQ|"+ISIN,"minutes",1,DAY,DAY)).thenReturn(minuteRows());
+        var session=reader.recoverFromMinuteBars(instrument,DAY);
+        assertThat(session.sourceIntervalMinutes()).isEqualTo(1);
+        assertThat(session.candles()).hasSize(75);
+        var bar=session.candles().getFirst();
+        assertThat(bar.open()).isEqualByComparingTo("100");
+        assertThat(bar.high()).isEqualByComparingTo("106");
+        assertThat(bar.low()).isEqualByComparingTo("99");
+        assertThat(bar.close()).isEqualByComparingTo("105");
+        assertThat(bar.volume()).isEqualTo(15);
+        assertThat(session.candles().getLast().candleTime()).isEqualTo(OPEN.plusSeconds(74*300L));
+    }
+    @Test void recoveryRejectsMissingMinute(){
+        when(source.historicalEquityCandles("NSE_EQ|"+ISIN,"minutes",1,DAY,DAY))
+                .thenReturn(minuteRows().subList(0,374));
+        assertThatThrownBy(()->reader.recoverFromMinuteBars(instrument,DAY)).isInstanceOf(MarketDataException.class);
+    }
+    @Test void recoveryRejectsDuplicateOrMisalignedMinute(){
+        var bars=new ArrayList<>(minuteRows());bars.set(4,bars.get(3));
+        when(source.historicalEquityCandles("NSE_EQ|"+ISIN,"minutes",1,DAY,DAY)).thenReturn(bars);
+        assertThatThrownBy(()->reader.recoverFromMinuteBars(instrument,DAY)).isInstanceOf(MarketDataException.class);
+    }
+    @Test void recoveryRejectsZeroVolumeFiveMinuteBucket(){
+        var bars=new ArrayList<>(minuteRows());
+        for(int i=0;i<5;i++){
+            var b=bars.get(i);
+            bars.set(i,new UpstoxAnalyticsSource.Candle(b.time(),b.open(),b.high(),b.low(),b.close(),0,0));
+        }
+        when(source.historicalEquityCandles("NSE_EQ|"+ISIN,"minutes",1,DAY,DAY)).thenReturn(bars);
+        assertThatThrownBy(()->reader.recoverFromMinuteBars(instrument,DAY)).isInstanceOf(MarketDataException.class);
+    }
     @Test void rejectsMissingIdentityBeforeFetching(){
         when(identities.resolve("NSE","RELIANCE-EQ")).thenReturn(Optional.empty());
         assertThatThrownBy(()->reader.read(instrument,DAY)).isInstanceOf(MarketDataException.class);

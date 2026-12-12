@@ -79,6 +79,19 @@ class OwnerPrivateUpstoxIntradayCollectorTest {
         verify(archive,never()).fail(OWNER,ISIN,FIRST,NOW);
     }
 
+    @Test void twiceRejectedNativeSessionRecoversFromCompleteMinuteBars(){
+        when(source.historicalEquityCandles(KEY,"minutes",5,FIRST,FIRST)).thenReturn(List.of());
+        var open=FIRST.atTime(9,15).atZone(ZoneId.of("Asia/Kolkata")).toInstant();
+        when(source.historicalEquityCandles(KEY,"minutes",1,FIRST,FIRST)).thenReturn(
+                IntStream.range(0,375).mapToObj(j->new UpstoxAnalyticsSource.Candle(
+                    open.plusSeconds(j*60L),PRICE,PRICE,PRICE,PRICE,100,0)).toList());
+        collector.collectOne();
+        verify(source,times(2)).historicalEquityCandles(KEY,"minutes",5,FIRST,FIRST);
+        verify(source).historicalEquityCandles(KEY,"minutes",1,FIRST,FIRST);
+        verify(archive).save(eq(OWNER),eq(ISIN),eq(FIRST),eq(NOW),
+                argThat(s->s.sourceIntervalMinutes()==1&&s.candles().size()==75));
+        verify(archive,never()).fail(OWNER,ISIN,FIRST,NOW);
+    }
     @Test void untouchedSessionsPrecedeFailuresAndOldAttemptsRotate(){
         var third=SECOND.plusDays(1);
         assertThat(OwnerPrivateUpstoxIntradayCollector.orderedDates(
@@ -94,6 +107,7 @@ class OwnerPrivateUpstoxIntradayCollectorTest {
         verify(archive).fail(OWNER,ISIN,FIRST,NOW);
         verify(archive,never()).claim(OWNER,ISIN,SECOND,NOW);
         verify(source,never()).historicalEquityCandles(KEY,"minutes",5,SECOND,SECOND);
+        verify(source,never()).historicalEquityCandles(KEY,"minutes",1,FIRST,FIRST);
     }
 
     @Test void providerUnavailableRetainsGlobalBackoff(){
