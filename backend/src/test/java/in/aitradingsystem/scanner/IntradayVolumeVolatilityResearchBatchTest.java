@@ -53,6 +53,12 @@ class IntradayVolumeVolatilityResearchBatchTest {
         for(int i=0;i<20;i++) b.set(i,normal(i,100,1000));
         b.set(20,candle(20,100,105,100,104,2000));absent(VWAP_BAND_BREAKOUT,b);
     }
+    @Test void vwapRejectsAlreadyOutsidePriorBand() {
+        var b=fixture(VWAP_BAND_BREAKOUT);
+        // Typical-price standard deviation is only 0.0333; last close 100.1 is already above the prior band.
+        for(int i=0;i<20;i++)b.set(i,candle(i,100,100.6,99.4,i%2==0?99.9:100.1,1000));
+        absent(VWAP_BAND_BREAKOUT,b);
+    }
     @Test void anchoredVwapRequiresConfirmedPivotAndUnbrokenAnchor() {
         var b=fixture(ANCHORED_VWAP_RECLAIM);b.set(5,candle(5,105,110,99,105,1000));absent(ANCHORED_VWAP_RECLAIM,b);
         b=fixture(ANCHORED_VWAP_RECLAIM);b.set(11,candle(11,100,103,94,102,1000));absent(ANCHORED_VWAP_RECLAIM,b);
@@ -196,7 +202,12 @@ class IntradayVolumeVolatilityResearchBatchTest {
                 b.add(normal(19,96,1000));b.add(candle(20,98,99,98,98.5,1000));
             }
             case VWAP_BAND_BREAKOUT,BOLLINGER_SQUEEZE,KELTNER_SQUEEZE -> {
-                for(int i=0;i<20;i++)b.add(candle(i,100,100.6,99.4,i%2==0?99.9:100.1,1000));
+                for(int i=0;i<20;i++) {
+                    double price=i%2==0?99.9:100.1;
+                    // Keep the previous close inside the preceding VWAP band in the positive fixture.
+                    if(p==VWAP_BAND_BREAKOUT)b.add(normal(i,price,1000));
+                    else b.add(candle(i,100,100.6,99.4,price,1000));
+                }
                 if(p==VWAP_BAND_BREAKOUT)b.add(candle(20,100,105,100,104,1250));
                 else if(p==BOLLINGER_SQUEEZE)b.add(candle(20,100,104,100,103,1000));
                 else b.add(candle(20,100,115,100,115,1000));
