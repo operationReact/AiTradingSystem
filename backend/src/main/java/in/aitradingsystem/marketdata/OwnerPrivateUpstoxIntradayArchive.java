@@ -3,6 +3,7 @@ package in.aitradingsystem.marketdata;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.List;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,6 +20,15 @@ public class OwnerPrivateUpstoxIntradayArchive {
             throw new IllegalArgumentException("Invalid private archive identity");
     }
 
+    List<LocalDate> attemptedDates(String owner,String isin,LocalDate from,LocalDate through,Instant now){
+        check(owner,isin,from,now);
+        return jdbc.query("""
+            SELECT session_date FROM owner_private_upstox_intraday_attempt
+            WHERE owner_subject=? AND isin=? AND session_date BETWEEN ? AND ?
+            ORDER BY attempted_at,session_date
+            """,(rs,n)->rs.getObject(1,LocalDate.class),owner,isin,from,through);
+    }
+
     boolean claim(String owner,String isin,LocalDate day,Instant now){
         check(owner,isin,day,now);
         return jdbc.query("""
@@ -27,10 +37,13 @@ public class OwnerPrivateUpstoxIntradayArchive {
             VALUES (?,?,?,?,'RUNNING')
             ON CONFLICT(owner_subject,isin,session_date) DO UPDATE
             SET attempted_at=EXCLUDED.attempted_at,status='RUNNING'
-            WHERE owner_private_upstox_intraday_attempt.status<>'SUCCEEDED'
-              AND owner_private_upstox_intraday_attempt.attempted_at<?
+            WHERE (owner_private_upstox_intraday_attempt.status='FAILED'
+                   AND owner_private_upstox_intraday_attempt.attempted_at<?)
+               OR (owner_private_upstox_intraday_attempt.status='RUNNING'
+                   AND owner_private_upstox_intraday_attempt.attempted_at<?)
             RETURNING isin
             """,(rs,n)->rs.getString(1),owner,isin,day,now.atOffset(ZoneOffset.UTC),
+                now.atOffset(ZoneOffset.UTC),
                 now.minusSeconds(43200).atOffset(ZoneOffset.UTC)).size()==1;
     }
 
