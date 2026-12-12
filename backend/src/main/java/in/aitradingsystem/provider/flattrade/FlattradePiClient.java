@@ -113,6 +113,40 @@ public final class FlattradePiClient {
         throw new ProviderFailure("FLATTRADE_READ_REJECTED");
     }
 
+    enum SubmissionState { ACKNOWLEDGED, REJECTED, UNKNOWN }
+    record Submission(SubmissionState state, String brokerOrderId) {}
+
+    /**
+     * Single-attempt provider transport. Not exposed through any controller.
+     * A future caller MUST first reserve a durable idempotent order, validate
+     * the instrument master, account permissions, limits, market session,
+     * risk policy and explicit customer order confirmation. Never retry UNKNOWN.
+     */
+    Submission submitEtfDelivery(Session session, String exchange, String symbol,
+            int quantity, java.math.BigDecimal limitPrice, String reference) {
+        Objects.requireNonNull(session);
+        require(session.token(), 16384);
+        if (!session.token().matches("[A-Za-z0-9._~+/-]+=*"))
+            throw new ProviderFailure("FLATTRADE_INVALID_SESSION");
+        var payload = FlattradeEtfDeliveryPayload.build(json, session.client(), exchange,
+            symbol, quantity, limitPrice, reference);
+        try {
+            var response = post(API + "PlaceOrder", "jData=" + payload + "&jKey=" + session.token());
+            if (response.isObject()) {
+                String status = response.path("stat").asText("");
+                String orderId = response.path("norenordno").asText("");
+                if ("Ok".equals(status) && orderId.matches("[0-9]{1,32}"))
+                    return new Submission(SubmissionState.ACKNOWLEDGED, orderId);
+                if ("Not_Ok".equals(status) && orderId.isBlank())
+                    return new Submission(SubmissionState.REJECTED, null);
+            }
+        } catch (ProviderFailure ex) {
+            // Network, HTTP and decoding failures cannot establish non-execution.
+            // The reserved order must remain UNKNOWN pending broker reconciliation.
+        }
+        return new Submission(SubmissionState.UNKNOWN, null);
+    }
+
     private JsonNode post(String url, String body) {
         try {
             JsonNode result = json.readTree(transport.post(url, body));

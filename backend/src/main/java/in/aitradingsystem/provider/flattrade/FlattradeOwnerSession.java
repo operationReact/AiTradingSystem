@@ -137,6 +137,12 @@ public final class FlattradeOwnerSession {
         return new BrowserLaunch(pi.authorizationUrl(key), cookie);
     }
 
+    /** Pi V2 documents request_code only; the exchanged token response must
+     * independently match the configured broker account. */
+    public synchronized void complete(String cookie, String code) {
+        complete(cookie, code, client);
+    }
+
     /** Callback must carry the same browser's HttpOnly, Secure, SameSite=Lax cookie. */
     public synchronized void complete(String cookie, String code, String returnedClient) {
         requireReady();
@@ -165,6 +171,27 @@ public final class FlattradeOwnerSession {
         Objects.requireNonNull(owner);
         if (pending != null && pending.owner().equals(owner)) pending = null;
         if (connected != null && connected.owner().equals(owner)) connected = null;
+    }
+
+    /** Sanitized result; provider token and raw response stay in this service. */
+    public record DeliverySubmission(String outcome, String orderId, String code) {}
+
+    /**
+     * Internal adapter for the delivery coordinator, not a customer HTTP route.
+     * Caller must own a new durable delivery claim and all execution gates.
+     */
+    public synchronized DeliverySubmission submitClaimedEtfDeliveryOnce(UUID owner,
+            String exchange, String symbol, int quantity, java.math.BigDecimal limitPrice,
+            String correlationTag) {
+        Objects.requireNonNull(owner);
+        requireReady();
+        expire();
+        if (connected == null || !connected.owner().equals(owner))
+            throw failure("FLATTRADE_NOT_CONNECTED");
+        var result = pi.submitEtfDelivery(connected.session(), exchange, symbol,
+            quantity, limitPrice, correlationTag);
+        return new DeliverySubmission(result.state().name(), result.brokerOrderId(),
+            "FLATTRADE_" + result.state().name());
     }
 
     public synchronized JsonNode read(UUID owner, FlattradePiClient.AccountRead kind) {
