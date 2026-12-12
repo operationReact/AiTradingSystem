@@ -28,3 +28,19 @@ CREATE TABLE owner_private_upstox_intraday_attempt (
     status VARCHAR(16) NOT NULL CHECK (status IN ('RUNNING','SUCCEEDED','FAILED')),
     PRIMARY KEY(owner_subject,isin,session_date)
 );
+
+-- Private aggregate preliminary research output, never certification or shared model training.
+CREATE TABLE owner_private_upstox_intraday_research (
+    owner_subject VARCHAR(200) NOT NULL,
+    isin VARCHAR(12) NOT NULL,
+    date_from DATE NOT NULL,
+    date_through DATE NOT NULL,
+    policy_version VARCHAR(40) NOT NULL,
+    attempted_at TIMESTAMPTZ NOT NULL,
+    completed_at TIMESTAMPTZ,
+    status VARCHAR(24) NOT NULL CHECK (status IN ('RUNNING','COMPLETE_UNCERTIFIED','FAILED')),
+    evaluation_count INTEGER NOT NULL DEFAULT 0 CHECK (evaluation_count >= 0),
+    strategy_count INTEGER NOT NULL DEFAULT 0 CHECK (strategy_count >= 0),
+    result_json JSONB,
+    PRIMARY KEY(owner_subject,isin,date_from,date_through,policy_version)
+);
