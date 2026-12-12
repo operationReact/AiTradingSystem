@@ -81,6 +81,9 @@ public final class IntradayDirectionalResearchScanner {
         addLong(m,"STR-044",new IntradayShortTermOversoldResearchStrategy());
         addLong(m,"STR-045",new IntradayDistanceMaReversionResearchStrategy());
         addLong(m,"STR-046",new IntradayPanicReversionResearchStrategy());
+        // Existing exact catalogue mappings, evaluated on the same validated session prefix.
+        addLong(m,"STR-024",new OpeningRangeBreakoutStrategy());
+        addLong(m,"STR-036",new RsiReversalStrategy());
         var fade=new IntradayRsiOverboughtFadeResearch();
         add(m,new Definition("STR-037",30,Set.of(Direction.SHORT)),(d,c)->fade.evaluate(c).map(o->
                 signal("STR-037",d,c,o.instrumentId(),o.tradingSymbol(),o.candleTime(),o.referencePrice(),
@@ -134,7 +137,8 @@ public final class IntradayDirectionalResearchScanner {
         if(b.isEmpty())return empty(Status.INVALID_CONTEXT);
         if(b.size()<entry.definition().minimumCandles())return empty(Status.NO_OBSERVATION);
         try{
-            var result=entry.evaluator().apply(direction,context);
+            var session=new ScanContext(context.instrumentId(),context.tradingSymbol(),context.exchange(),context.interval(),context.evaluatedAt(),b);
+            var result=entry.evaluator().apply(direction,session);
             if(result.isEmpty())return empty(Status.NO_OBSERVATION);
             var s=result.orElseThrow();
             if(!strategyId.equals(s.strategyId())||s.direction()!=direction
