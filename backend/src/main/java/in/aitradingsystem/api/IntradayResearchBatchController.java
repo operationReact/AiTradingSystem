@@ -37,7 +37,7 @@ public class IntradayResearchBatchController {
             throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,"An intraday research batch is already running");
         }
         try{
-            var result=batches.run(request);
+            var result=IntradayResearchBatchBacktestService.attachPreliminaryShortlist(batches.run(request));
             HttpStatus status=switch(result.status()){
                 case COMPLETE_UNCERTIFIED -> HttpStatus.OK;
                 case INVALID_REQUEST,INVALID_SPLIT -> HttpStatus.BAD_REQUEST;
