@@ -1,0 +1,91 @@
+package in.aitradingsystem.marketdata;
+
+import in.aitradingsystem.support.AbstractPostgresIT;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.UUID;
+import java.util.stream.IntStream;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.support.TransactionTemplate;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+/** Local PostgreSQL fixtures only; never calls the real provider. */
+class SharedUpstoxIntradaySessionStoreIT extends AbstractPostgresIT {
+    @Autowired JdbcTemplate jdbc;
+    @Autowired TransactionTemplate tx;
+    private static final LocalDate DATE=LocalDate.of(2026,11,10);
+    private static final Instant OPEN=Instant.parse("2026-11-10T03:45:00Z");
+    private static final Instant FETCH=Instant.parse("2026-11-11T08:00:00Z");
+    private static final String KEY="NSE_EQ|INE002A01018";
+    private final String token=UUID.randomUUID().toString().replace("-","");
+    private final UUID version=UUID.randomUUID();
+    private final SharedUpstoxIntradaySessionReader reader=mock(SharedUpstoxIntradaySessionReader.class);
+
+    private List<MarketCandle> rows(BigDecimal price,Instant fetchedAt) {
+        return IntStream.range(0,75).mapToObj(j->new MarketCandle(0,1L,"NSE",
+                "FIXTURE-EQ",token,version,"FIVE_MINUTE",OPEN.plusSeconds(j*300L),
+                price,price,price,price,100,"UPSTOX",fetchedAt)).toList();
+    }
+    private SharedUpstoxIntradaySessionStore store(List<MarketCandle> rows) {
+        when(reader.prepare(1L,KEY,DATE)).thenReturn(rows);
+        return new SharedUpstoxIntradaySessionStore(jdbc,tx,reader);
+    }
+    private int count() {
+        return jdbc.queryForObject("SELECT count(*) FROM market_candle WHERE symbol_token=?",Integer.class,token);
+    }
+    private void existing(int index,BigDecimal price,String source) {
+        jdbc.update("""
+            INSERT INTO market_candle(instrument_id,exchange,trading_symbol,symbol_token,catalogue_version,
+                interval,candle_time,open_price,high_price,low_price,close_price,volume,source,fetched_at)
+            VALUES (1,'NSE','FIXTURE-EQ',?,?,'FIVE_MINUTE',?,?,?,?,?,100,?,?)
+            """,token,version,OffsetDateTime.ofInstant(OPEN.plusSeconds(index*300L),ZoneOffset.UTC),
+            price,price,price,price,source,OffsetDateTime.ofInstant(FETCH,ZoneOffset.UTC));
+    }
+
+    @Test void exactRetryDoesNotOverwriteOriginalObservationTime() {
+        var first=store(rows(BigDecimal.valueOf(100),FETCH)).importSession(1,KEY,DATE);
+        assertEquals(new SharedUpstoxIntradaySessionStore.Receipt(75,0),first);
+        var retry=store(rows(BigDecimal.valueOf(100),FETCH.plusSeconds(3600))).importSession(1,KEY,DATE);
+        assertEquals(new SharedUpstoxIntradaySessionStore.Receipt(0,75),retry);
+        assertEquals(75,count());
+        assertEquals(FETCH,jdbc.queryForObject("SELECT max(fetched_at) FROM market_candle WHERE symbol_token=?",
+                OffsetDateTime.class,token).toInstant());
+    }
+    @Test void lateConflictingPriceRollsBackAllEarlierInserts() {
+        existing(74,BigDecimal.valueOf(101),"UPSTOX");
+        assertThrows(MarketDataException.class,()->store(rows(BigDecimal.valueOf(100),FETCH)).importSession(1,KEY,DATE));
+        assertEquals(1,count());
+        assertEquals(0,BigDecimal.valueOf(101).compareTo(jdbc.queryForObject(
+                "SELECT close_price FROM market_candle WHERE symbol_token=?",BigDecimal.class,token)));
+    }
+    @Test void existingOtherProviderIsNeverOverwritten() {
+        existing(74,BigDecimal.valueOf(100),"ANGEL_ONE_SMARTAPI");
+        assertThrows(MarketDataException.class,()->store(rows(BigDecimal.valueOf(100),FETCH)).importSession(1,KEY,DATE));
+        assertEquals(1,count());
+        assertEquals("ANGEL_ONE_SMARTAPI",jdbc.queryForObject(
+                "SELECT source FROM market_candle WHERE symbol_token=?",String.class,token));
+    }
+    @Test void partialIdenticalSessionCanCompleteWithoutReplacement() {
+        existing(74,BigDecimal.valueOf(100),"UPSTOX");
+        var receipt=store(rows(BigDecimal.valueOf(100),FETCH.plusSeconds(60))).importSession(1,KEY,DATE);
+        assertEquals(new SharedUpstoxIntradaySessionStore.Receipt(74,1),receipt);
+        assertEquals(75,count());
+    }
+    @Test void rightsFailureBeforeCommitRollsBackSession() {
+        doNothing().doThrow(new MarketDataException("TEST_RIGHTS_REVOKED","fixture"))
+                .when(reader).requireRights();
+        assertThrows(MarketDataException.class,()->store(rows(BigDecimal.valueOf(100),FETCH)).importSession(1,KEY,DATE));
+        assertEquals(0,count());
+    }
+    @Test void excessPricePrecisionCannotBeSilentlyRounded() {
+        assertThrows(MarketDataException.class,()->store(rows(new BigDecimal("100.0000001"),FETCH)).importSession(1,KEY,DATE));
+        assertEquals(0,count());
+    }
+}
