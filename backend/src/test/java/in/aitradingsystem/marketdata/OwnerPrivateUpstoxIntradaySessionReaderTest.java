@@ -1,0 +1,67 @@
+package in.aitradingsystem.marketdata;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.*;
+import in.aitradingsystem.instrument.Instrument;
+import in.aitradingsystem.provider.upstox.UpstoxAnalyticsSource;
+import in.aitradingsystem.provider.upstox.UpstoxNseEquityIsinSource;
+import java.math.BigDecimal;
+import java.time.*;
+import java.util.*;
+import java.util.stream.IntStream;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+class OwnerPrivateUpstoxIntradaySessionReaderTest {
+    private static final LocalDate DAY=LocalDate.of(2026,7,1);
+    private static final Instant OPEN=DAY.atTime(9,15).atZone(ZoneId.of("Asia/Kolkata")).toInstant();
+    private static final String ISIN="INE002A01018";
+    private static final HistoricalCandleInterval INTERVAL=HistoricalCandleInterval.FIVE_MINUTE;
+    private static final BigDecimal PRICE=BigDecimal.valueOf(100);
+    private final UpstoxAnalyticsSource source=mock(UpstoxAnalyticsSource.class);
+    private final UpstoxNseEquityIsinSource identities=mock(UpstoxNseEquityIsinSource.class);
+    private final MarketSessionCalendar calendar=mock(MarketSessionCalendar.class);
+    private final Instrument instrument=new Instrument(1,"NSE_CM","NSE","2885","RELIANCE-EQ",
+            "Reliance","EQ",null,null,1,BigDecimal.valueOf(.05),UUID.randomUUID());
+    private final OwnerPrivateUpstoxIntradaySessionReader reader=new OwnerPrivateUpstoxIntradaySessionReader(
+            source,identities,calendar,Clock.fixed(OPEN.plusSeconds(86400),ZoneOffset.UTC));
+
+    @BeforeEach void setup(){
+        when(source.enabled()).thenReturn(true);
+        when(identities.resolve("NSE","RELIANCE-EQ")).thenReturn(Optional.of(ISIN));
+        when(calendar.expectedSlots(DAY,INTERVAL)).thenReturn(IntStream.range(0,75)
+                .mapToObj(j->new ExpectedCandleSlot(OPEN.plusSeconds(j*300L),INTERVAL)).toList());
+        when(source.historicalEquityCandles("NSE_EQ|"+ISIN,"minutes",5,DAY,DAY)).thenReturn(rows());
+    }
+    private List<UpstoxAnalyticsSource.Candle> rows(){
+        return IntStream.range(0,75).mapToObj(j->new UpstoxAnalyticsSource.Candle(
+                OPEN.plusSeconds(j*300L),PRICE,PRICE,PRICE,PRICE,100,0)).toList();
+    }
+    @Test void acceptsCompleteSessionWithPrivateProvenance(){
+        var session=reader.read(instrument,DAY);
+        assertThat(session.isin()).isEqualTo(ISIN);
+        assertThat(session.candles()).hasSize(75).allMatch(c->"UPSTOX_OWNER_PRIVATE".equals(c.source()));
+        assertThat(session.candles().getLast().candleTime()).isEqualTo(OPEN.plusSeconds(74*300L));
+    }
+    @Test void rejectsMissingClosingSlot(){
+        when(source.historicalEquityCandles("NSE_EQ|"+ISIN,"minutes",5,DAY,DAY))
+                .thenReturn(rows().subList(0,74));
+        assertThatThrownBy(()->reader.read(instrument,DAY)).isInstanceOf(MarketDataException.class);
+    }
+    @Test void rejectsZeroVolume(){
+        var bars=new ArrayList<>(rows());
+        bars.set(74,new UpstoxAnalyticsSource.Candle(OPEN.plusSeconds(74*300L),PRICE,PRICE,PRICE,PRICE,0,0));
+        when(source.historicalEquityCandles("NSE_EQ|"+ISIN,"minutes",5,DAY,DAY)).thenReturn(bars);
+        assertThatThrownBy(()->reader.read(instrument,DAY)).isInstanceOf(MarketDataException.class);
+    }
+    @Test void rejectsMissingIdentityBeforeFetching(){
+        when(identities.resolve("NSE","RELIANCE-EQ")).thenReturn(Optional.empty());
+        assertThatThrownBy(()->reader.read(instrument,DAY)).isInstanceOf(MarketDataException.class);
+        verify(source,never()).historicalEquityCandles(anyString(),anyString(),anyInt(),any(),any());
+    }
+    @Test void rejectsChangedIdentityAfterFetching(){
+        when(identities.resolve("NSE","RELIANCE-EQ")).thenReturn(Optional.of(ISIN),Optional.empty());
+        assertThatThrownBy(()->reader.read(instrument,DAY)).isInstanceOf(MarketDataException.class);
+    }
+}
