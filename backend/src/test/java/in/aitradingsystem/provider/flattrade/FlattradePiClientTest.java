@@ -127,4 +127,68 @@ class FlattradePiClientTest {
             () -> client.read(new FlattradePiClient.Session("FZ123", "token&jKey=other"),
                 FlattradePiClient.AccountRead.ORDERS));
     }
+
+    @Test
+    void enrichesHoldingsUsingBoundQuoteAndDocumentedValuationQuantity() {
+        var client = new FlattradePiClient(mapper, (url, body) -> {
+            if (url.endsWith("/Holdings")) return """
+                [{"stat":"Ok","holdqty":"10","btstqty":"2","dpqty":"3","npoadqty":"4",
+                "usedqty":"1","upldprc":"90.50","exch_tsym":[
+                {"exch":"BSE","token":"99","tsym":"TEST"},
+                {"exch":"NSE","token":"123","tsym":"TEST-EQ"}]}]
+                """;
+            assertTrue(url.endsWith("/GetQuotes"));
+            assertEquals("jData={\"uid\":\"FZ123\",\"exch\":\"NSE\",\"token\":\"123\"}&jKey=token", body);
+            return "{\"stat\":\"Ok\",\"exch\":\"NSE\",\"token\":\"123\",\"lp\":\"100.25\"}";
+        });
+        var raw = client.read(new FlattradePiClient.Session("FZ123","token"), FlattradePiClient.AccountRead.HOLDINGS);
+        var row = FlattradeAccountView.project(FlattradePiClient.AccountRead.HOLDINGS, raw).get(0);
+        assertEquals(15, row.path("quantity").asInt());
+        assertEquals(100.25, row.path("lp").asDouble());
+        assertEquals(1503.75, row.path("holdingvalue").asDouble());
+        assertEquals(90.50, row.path("average_price").asDouble());
+    }
+
+    @Test
+    void missingOrMismatchedQuoteDoesNotInventHoldingValue() {
+        for (String response : java.util.List.of(
+                "{\"stat\":\"Ok\",\"exch\":\"NSE\",\"token\":\"999\",\"lp\":\"100\"}",
+                "{\"stat\":\"Ok\",\"exch\":\"NSE\",\"token\":\"123\",\"lp\":\"0\"}",
+                "{\"stat\":\"Not_Ok\",\"emsg\":\"Session Expired\"}")) {
+            var client = new FlattradePiClient(mapper, (url, body) -> url.endsWith("/Holdings")
+                ? "[{\"holdqty\":\"10\",\"exch_tsym\":[{\"exch\":\"NSE\",\"token\":\"123\",\"tsym\":\"TEST-EQ\"}]}]"
+                : response);
+            var row = client.read(new FlattradePiClient.Session("FZ123","token"),
+                FlattradePiClient.AccountRead.HOLDINGS).get(0);
+            assertFalse(row.has("holdingvalue"));
+            assertFalse(row.has("lp"));
+            assertEquals(10, row.path("quantity").asInt());
+        }
+    }
+
+    @Test
+    void normalizesOnlyDocumentedEmptyPositionResponseAfterValidFundsRead() {
+        var calls = new java.util.ArrayList<String>();
+        var client = new FlattradePiClient(mapper, (url, body) -> {
+            calls.add(url);
+            if (url.endsWith("/PositionBook")) return mapper.createObjectNode()
+                .put("stat","Not_Ok").put("emsg","Error Occurred : 5 \"no data\"").toString();
+            assertTrue(url.endsWith("/Limits"));
+            return "{\"stat\":\"Ok\",\"cash\":\"241.78\"}";
+        });
+        var result = client.read(new FlattradePiClient.Session("FZ123","token"), FlattradePiClient.AccountRead.POSITIONS);
+        assertTrue(result.isArray());
+        assertTrue(result.isEmpty());
+        assertEquals(2, calls.size());
+    }
+
+    @Test
+    void rejectsOtherPositionErrorsAndNoDataWithInvalidSession() {
+        for (String message : java.util.List.of("Session Expired", "Invalid Input", "Error Occurred : 5 \"no data\"")) {
+            var client = new FlattradePiClient(mapper, (url, body) -> mapper.createObjectNode()
+                .put("stat","Not_Ok").put("emsg",url.endsWith("/PositionBook") ? message : "Session Expired").toString());
+            assertThrows(FlattradePiClient.ProviderFailure.class,
+                () -> client.read(new FlattradePiClient.Session("FZ123","token"), FlattradePiClient.AccountRead.POSITIONS));
+        }
+    }
 }
