@@ -44,6 +44,8 @@ public final class MindLiveCandleBridge implements AutoCloseable {
     private final AtomicLong rounds=new AtomicLong(), received=new AtomicLong(), missing=new AtomicLong(),
             failures=new AtomicLong(), busyMinutes=new AtomicLong(), retryRounds=new AtomicLong(), recovered=new AtomicLong();
     private Instant lastTriggered,lastAttemptAt,lastBusyMinute;
+    private Instant calendarMinute;
+    private boolean calendarOpen;
     private List<String> remaining=List.of();
     private int attempts;
     private boolean busy;
@@ -72,13 +74,19 @@ public final class MindLiveCandleBridge implements AutoCloseable {
         if(closed||tick==null||!roster.containsKey(tick.instrumentKey())
                 ||roster.get(tick.instrumentKey())!=tick.instrumentId())return;
         Instant now=clock.instant();
-        if(!calendar.isInsideCashSession(now)||tick.feedAt()==null
-                ||tick.feedAt().isAfter(now)||tick.feedAt().isBefore(now.minusSeconds(15)))return;
+        if(tick.feedAt()==null||tick.feedAt().isAfter(now)||tick.feedAt().isBefore(now.minusSeconds(15)))return;
         Instant minute=now.truncatedTo(ChronoUnit.MINUTES).minusSeconds(60);
-        if(!calendar.isInsideCashSession(minute))return;
         // Allow the provider a few seconds to publish the previous candle.
         if(now.isBefore(minute.plusSeconds(63)))return;
         if(lastTriggered!=null&&minute.isBefore(lastTriggered))return;
+        // The shared calendar can query PostgreSQL. Memoize only this minute's
+        // admission decision rather than performing two DB reads for every tick.
+        // The collection worker independently rechecks calendar and source rights.
+        if(!minute.equals(calendarMinute)){
+            boolean open=calendar.isInsideCashSession(now)&&calendar.isInsideCashSession(minute);
+            calendarOpen=open;calendarMinute=minute;
+        }
+        if(!calendarOpen)return;
         if(busy){
             if(!minute.equals(lastTriggered)&&!minute.equals(lastBusyMinute)){
                 busyMinutes.incrementAndGet();lastBusyMinute=minute;

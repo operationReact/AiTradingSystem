@@ -1,0 +1,40 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:trading_client/src/features/mintick_mind/presentation/mind_live_command_center.dart';
+
+void main() {
+  test('missing counts are unknown and stale snapshots cannot be live', () {
+    final now = DateTime.utc(2026,12,14,4);
+    final s = MindLiveSnapshot.parse({'state':'STOPPED','asOf':now.toIso8601String()});
+    expect(s.count('fresh','feed'),isNull);
+    expect(s.streaming,isFalse);
+    expect(s.freshAt(now.add(const Duration(seconds:13))),isFalse);
+    expect(() => MindLiveSnapshot.parse({'state':'STREAMING'}),throwsFormatException);
+  });
+  test('activity must increase in the same runtime instance', () {
+    final now=DateTime.utc(2026,12,14,4);
+    MindLiveSnapshot s(int frames, DateTime at, String started) => MindLiveSnapshot.parse({
+      'state':'STREAMING','asOf':at.toIso8601String(),'startedAt':started,
+      'activeDataProvider':'UPSTOX','feed':{'frames':frames,'fresh':500}
+    });
+    final a=s(10,now,'session-a');
+    expect(s(11,now.add(const Duration(seconds:2)),'session-a').increased(a,'frames','feed'),isTrue);
+    expect(s(11,now.add(const Duration(seconds:2)),'session-b').increased(a,'frames','feed'),isFalse);
+    expect(s(10,now.add(const Duration(seconds:2)),'session-a').increased(a,'frames','feed'),isFalse);
+  });
+  testWidgets('stopped server displays evidence and no fabricated coverage',(tester) async {
+    await tester.pumpWidget(MaterialApp(home:Scaffold(body:MindLiveCommandCenter(
+      load:() async=>{'state':'STOPPED','asOf':DateTime.now().toUtc().toIso8601String(),'target':1500},
+      onNavigate:(_){},onDesignLab:(){},
+    ))));
+    await tester.pump();
+    expect(find.text('MintTick Mind Live'),findsOneWidget);
+    expect(find.text('STOPPED'),findsOneWidget);
+    expect(find.text('No recent flow demonstrated'),findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('mind-live-view-2')));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('mind-live-closed-bar')),findsOneWidget);
+    expect(find.text('— / —'),findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+}

@@ -61,6 +61,20 @@ class MindLiveCurrentRosterTest {
         assertEquals(3,roster.listings().values().iterator().next().instrumentId());
     }
 
+    @Test void exact500SelectionIsStableAndRejectsInsufficientCoverage(){
+        var rows=new java.util.HashMap<String,in.aitradingsystem.marketdata.MindEquityDataSource.Listing>();
+        for(int i=1;i<=501;i++){
+            var key=String.format(java.util.Locale.ROOT,"NSE_EQ|IN%010d",i);
+            rows.put(key,new in.aitradingsystem.marketdata.MindEquityDataSource.Listing(i,"S"+i+"-EQ",""+i,VERSION));
+        }
+        var selected=MindLiveRuntime.exactCohort(rows,500);
+        assertEquals(500,selected.size());
+        assertFalse(selected.containsKey("NSE_EQ|IN0000000501"));
+        assertEquals(selected,MindLiveRuntime.exactCohort(new java.util.TreeMap<>(rows),500));
+        assertThrows(IllegalArgumentException.class,()->MindLiveRuntime.exactCohort(rows,502));
+        assertThrows(IllegalArgumentException.class,()->MindLiveRuntime.exactCohort(rows,0));
+    }
+
     @Test void currentRosterCannotBypassSourceRightsGate(){
         var source=mock(UpstoxAnalyticsSource.class);
         when(source.enabled()).thenReturn(true);
