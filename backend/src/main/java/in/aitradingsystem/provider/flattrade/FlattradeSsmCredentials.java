@@ -14,15 +14,16 @@ import software.amazon.awssdk.services.ssm.model.ParameterType;
 final class FlattradeSsmCredentials {
     static final String KEY = "/minttick/prod/flattrade/api-key";
     static final String SECRET = "/minttick/prod/flattrade/api-secret";
-    private static final List<String> NAMES = List.of(KEY, SECRET);
-    record Credentials(String key, String secret) {
+    static final String CLIENT_ID = "/minttick/prod/flattrade/client-id";
+    private static final List<String> NAMES = List.of(KEY, SECRET, CLIENT_ID);
+    record Credentials(String key, String secret, String clientId) {
         @Override public String toString() { return "FlattradeCredentials[redacted]"; }
     }
-    private static final Credentials EMPTY = new Credentials("", "");
+    private static final Credentials EMPTY = new Credentials("", "", "");
 
-    static Credentials resolve(boolean enabled, boolean useSsm, String key, String secret) {
+    static Credentials resolve(boolean enabled, boolean useSsm, String key, String secret, String clientId) {
         if (!enabled) return EMPTY;
-        if (!useSsm) return new Credentials(key, secret);
+        if (!useSsm) return new Credentials(key, secret, clientId);
         try (SsmClient client = SsmClient.builder()
                 .region(Region.AP_SOUTH_1)
                 .overrideConfiguration(c -> c.apiCallTimeout(Duration.ofSeconds(12)))
@@ -43,7 +44,7 @@ final class FlattradeSsmCredentials {
     }
 
     static Credentials validate(GetParametersResponse response) {
-        if (response == null || response.parameters().size() != 2
+        if (response == null || response.parameters().size() != 3
                 || !response.invalidParameters().isEmpty()) return EMPTY;
         Map<String, String> values = new HashMap<>();
         for (var parameter : response.parameters()) {
@@ -53,9 +54,10 @@ final class FlattradeSsmCredentials {
                     || values.putIfAbsent(parameter.name(), parameter.value()) != null)
                 return EMPTY;
         }
-        String key = values.get(KEY), secret = values.get(SECRET);
-        if (key == null || secret == null || key.length() > 1024 || secret.length() > 4096)
+        String key = values.get(KEY), secret = values.get(SECRET), clientId = values.get(CLIENT_ID);
+        if (key == null || secret == null || key.length() > 1024 || secret.length() > 4096
+                || clientId == null || !clientId.matches("[A-Za-z0-9_-]{1,128}"))
             return EMPTY;
-        return new Credentials(key, secret);
+        return new Credentials(key, secret, clientId);
     }
 }
