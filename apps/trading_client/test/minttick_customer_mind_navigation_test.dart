@@ -33,7 +33,7 @@ void main() {
       }
       expect(find.byKey(const ValueKey('product-mobile-navigation')), findsOneWidget);
       expect(find.byType(MintickMindWorkspacePage), findsOneWidget);
-      expect(find.byKey(const ValueKey('mind-original-overview')), findsOneWidget);
+      expect(find.byKey(const ValueKey('mind-live-command-center')), findsOneWidget);
       expect(find.byTooltip('All MintTick Mind screens'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
