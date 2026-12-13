@@ -50,13 +50,15 @@ class _MindBrokerSettingsPanelState extends State<MindBrokerSettingsPanel> {
   Future<void> _verify() => _run(() async {
     if (mounted) setState(() => _context=null);
     final result=await widget.repository.context();
-    if (mounted) setState(() {
-      if (result.broker == _preference?.defaultBroker) {
-        _context=result;
-      } else {
-        _error='Account preference changed. Refresh settings.';
-      }
-    });
+    if (mounted) {
+      setState(() {
+        if (result.broker == _preference?.defaultBroker) {
+          _context=result;
+        } else {
+          _error='Account preference changed. Refresh settings.';
+        }
+      });
+    }
   });
 
   @override
