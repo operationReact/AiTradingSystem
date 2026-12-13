@@ -194,8 +194,7 @@ class _MindLiveStockScannerState extends State<MindLiveStockScanner>
   @override
   Widget build(BuildContext context) {
     final snapshot = _snapshot;
-    final fresh = snapshot != null && snapshot.freshAt(DateTime.now());
-    if (!fresh) {
+    if (snapshot == null || !snapshot.freshAt(DateTime.now())) {
       return _surface(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         const Text('Market scanner', style: TextStyle(color: _text, fontSize: 18)),
         const SizedBox(height: 8),
@@ -245,6 +244,25 @@ class _MindLiveStockScannerState extends State<MindLiveStockScanner>
         decoration: const InputDecoration(prefixIcon: Icon(Icons.search, color: _cyan),
           hintText: 'Search symbol or instrument ID', hintStyle: TextStyle(color: _muted))),
       const SizedBox(height: 8),
+      if (selected != null) ...[
+        const SizedBox(height: 12),
+        _surface(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Stock intelligence · ${selected.symbol}', key: const ValueKey('mind-stock-detail'),
+            style: const TextStyle(color: _text, fontWeight: FontWeight.w800, fontSize: 17)),
+          _line('Instrument ID', '${selected.id}'),
+          _line('Latest bar', selected.state.label),
+          _line('Last accepted (UTC)', _at(selected.accepted)),
+          _line('Last completed (UTC)', _at(selected.completed)),
+          _line('Last failed (UTC)', _at(selected.failed)),
+          const Text('Rule-level results and order qualification are not supplied by this receipt.',
+            style: TextStyle(color: _muted)),
+          TextButton(onPressed: () => widget.onNavigate('decisions'),
+            child: const Text('Open decision history')),
+          TextButton(onPressed: () => widget.onNavigate('charts'),
+            child: const Text('Open chart workspace')),
+        ])),
+      ],
+      const SizedBox(height: 8),
       if (stocks.isEmpty)
         _surface(const Text('No active verified roster reported.', style: TextStyle(color: _muted)))
       else if (visible.isEmpty)
@@ -276,24 +294,7 @@ class _MindLiveStockScannerState extends State<MindLiveStockScanner>
         TextButton(onPressed: page == maxPage ? null : () => setState(() => _page = page + 1),
           child: const Text('Next')),
       ]),
-      if (selected != null) ...[
-        const SizedBox(height: 12),
-        _surface(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('Stock intelligence · ${selected.symbol}', key: const ValueKey('mind-stock-detail'),
-            style: const TextStyle(color: _text, fontWeight: FontWeight.w800, fontSize: 17)),
-          _line('Instrument ID', '${selected.id}'),
-          _line('Latest bar', selected.state.label),
-          _line('Last accepted (UTC)', _at(selected.accepted)),
-          _line('Last completed (UTC)', _at(selected.completed)),
-          _line('Last failed (UTC)', _at(selected.failed)),
-          const Text('Rule-level results and order qualification are not supplied by this receipt.',
-            style: TextStyle(color: _muted)),
-          TextButton(onPressed: () => widget.onNavigate('decisions'),
-            child: const Text('Open decision history')),
-          TextButton(onPressed: () => widget.onNavigate('charts'),
-            child: const Text('Open chart workspace')),
-        ])),
-      ],
+
     ]);
   }
 }
