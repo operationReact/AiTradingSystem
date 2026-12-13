@@ -35,12 +35,14 @@ public class MindLiveRuntimeController {
         try{return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(runtime.currentPreflight());}
         catch(IllegalStateException ex){throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"Current roster evidence unavailable");}
     }
-    public record StartCurrent(Set<MindLiveResearchEvaluator.Rule> rules){}
+    public record StartCurrent(Set<MindLiveResearchEvaluator.Rule> rules,Integer target){
+        public StartCurrent(Set<MindLiveResearchEvaluator.Rule> rules){this(rules,null);}
+    }
     @PostMapping("/api/admin/mind/live-processing/start-current")
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<MindLiveRuntime.Status> startCurrent(@RequestBody StartCurrent request){
         if(request==null)throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
-        try{return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(runtime.startCurrent(request.rules()));}
+        try{return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(runtime.startCurrent(request.rules(),request.target()));}
         catch(IllegalArgumentException ex){throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid research configuration");}
         catch(IllegalStateException ex){throw new ResponseStatusException(HttpStatus.CONFLICT,"Current session activation rejected");}
     }
