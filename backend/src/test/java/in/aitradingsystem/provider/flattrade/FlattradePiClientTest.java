@@ -46,6 +46,27 @@ class FlattradePiClientTest {
     }
 
     @Test
+    void classifiesBrokerDenialsWithoutLeakingRawMessages() {
+        var examples = java.util.Map.of(
+            "Invalid static IP address: private-value", "FLATTRADE_AUTH_IP_REJECTED",
+            "eSign undertaking pending", "FLATTRADE_AUTH_UNDERTAKING_REQUIRED",
+            "Invalid request_code: private-value", "FLATTRADE_AUTH_REQUEST_CODE_REJECTED",
+            "Invalid api_secret: private-value", "FLATTRADE_AUTH_SECRET_REJECTED",
+            "API key invalid: private-value", "FLATTRADE_AUTH_KEY_REJECTED",
+            "API access suspended", "FLATTRADE_AUTH_ACCESS_RESTRICTED",
+            "Unrecognized private-value", "FLATTRADE_AUTH_REJECTED");
+        examples.forEach((message, expected) -> {
+            var rejected = new FlattradePiClient(mapper, (url, body) ->
+                mapper.createObjectNode().put("status", "Not_Ok").put("emsg", message).toString());
+            var failure = assertThrows(FlattradePiClient.ProviderFailure.class,
+                () -> rejected.exchange("a", "c", "b", "FZ123"));
+            assertEquals(expected, failure.getMessage());
+            assertFalse(failure.getMessage().contains("private-value"));
+            assertEquals(expected, FlattradeOwnerController.callbackFailureCode(expected));
+        });
+    }
+
+    @Test
     void readsDeliveryHoldingsUsingV2EndpointAndBody() {
         var client = new FlattradePiClient(mapper, (url, body) -> {
             assertEquals("https://piconnect.flattrade.in/PiConnectAPI/Holdings", url);
