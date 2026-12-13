@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:trading_client/src/features/trading_rooms/data/customer_angel_one_repository.dart';
 import 'package:trading_client/src/features/trading_rooms/data/customer_upstox_repository.dart';
 import 'package:trading_client/src/features/trading_rooms/data/customer_broker_auto_restore.dart';
+import 'package:trading_client/src/features/trading_rooms/data/customer_flattrade_repository.dart';
 
 class _Angel extends Fake implements HttpCustomerAngelOneRepository {
   bool connected = false;
@@ -75,7 +76,67 @@ class _Upstox extends Fake implements HttpCustomerUpstoxRepository {
   }
 }
 
+class _Flattrade extends Fake implements HttpCustomerFlattradeRepository {
+  bool connected = false;
+  bool configured = true;
+  bool unavailable = false;
+  int statusCalls = 0;
+  int starts = 0;
+  @override
+  Future<FlattradeStatus> status() async {
+    statusCalls++;
+    if (unavailable) throw StateError('unavailable');
+    return FlattradeStatus(configured, connected,
+        connected ? DateTime.now().add(const Duration(hours: 1)) : null);
+  }
+  @override
+  Future<Uri> start() async {
+    starts++;
+    throw StateError('Startup must never generate a broker authorization');
+  }
+}
+
 void main() {
+  test('Flattrade startup restores existing owner session without browser login', () async {
+    final broker = _Flattrade()..connected = true;
+    final result = await CustomerBrokerAutoRestore(
+      angelOne: _Angel()..connected = true,
+      upstox: _Upstox()..connected = true,
+      flattrade: broker,
+    ).restore();
+    expect(result.flattradeConnected, isTrue);
+    expect(result.angelOneConnected, isTrue);
+    expect(result.upstoxConnected, isTrue);
+    expect(broker.statusCalls, 1);
+    expect(broker.starts, 0);
+  });
+
+  test('Flattrade missing session does not launch OAuth or disrupt other brokers', () async {
+    final broker = _Flattrade();
+    final result = await CustomerBrokerAutoRestore(
+      angelOne: _Angel()..connected = true,
+      upstox: _Upstox()..connected = true,
+      flattrade: broker,
+    ).restore();
+    expect(result.flattradeState, BrokerRestoreState.reconnectRequired);
+    expect(result.angelOneConnected, isTrue);
+    expect(result.upstoxConnected, isTrue);
+    expect(broker.starts, 0);
+  });
+
+  test('Flattrade outage is independent of other startup restoration', () async {
+    final broker = _Flattrade()..unavailable = true;
+    final result = await CustomerBrokerAutoRestore(
+      angelOne: _Angel()..connected = true,
+      upstox: _Upstox()..connected = true,
+      flattrade: broker,
+    ).restore();
+    expect(result.flattradeState, BrokerRestoreState.failed);
+    expect(result.angelOneConnected, isTrue);
+    expect(result.upstoxConnected, isTrue);
+    expect(broker.starts, 0);
+  });
+
   test('verified owner restores Angel One without credentials in client', () async {
     final angel = _Angel()..owner = true;
     final upstox = _Upstox()..connected = true;
