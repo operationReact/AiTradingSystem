@@ -44,6 +44,56 @@ class AuthenticatedApiClient {
   final http.Client client;
   final Uri baseUri;
 
+  /// Authenticated, cancellable server-sent events; never polls.
+  Stream<Map<String, dynamic>> eventJson(String path) async* {
+    final customer = session.isCustomerAuthenticated;
+    final key = session.operatorKey;
+    String? token;
+    if (customer) {
+      if (baseUri.scheme != 'https') throw const ApiAuthenticationRequired();
+      token = await MintTickIdentity.current.accessToken();
+      if (token == null || token.isEmpty) throw const ApiAuthenticationRequired();
+    } else if (key == null || key.isEmpty) {
+      throw const ApiAuthenticationRequired();
+    }
+    final streamClient = http.Client();
+    try {
+      final request = http.Request('GET', baseUri.resolve(path));
+      request.headers.addAll({
+        'Accept': 'text/event-stream',
+        if (customer) 'Authorization': 'Bearer $token',
+        if (!customer) 'X-API-Key': key!,
+      });
+      final response = await streamClient.send(request)
+          .timeout(const Duration(seconds: 15));
+      if (response.statusCode != 200) {
+        throw ApiHttpFailure('STREAM_REJECTED', null, response.statusCode);
+      }
+      if (!(response.headers['content-type'] ?? '').startsWith('text/event-stream')) {
+        throw const ApiTransportFailure('INVALID_EVENT_STREAM', null);
+      }
+      final data = <String>[];
+      await for (final line in response.stream
+          .transform(utf8.decoder).transform(const LineSplitter())
+          .timeout(const Duration(seconds: 30))) {
+        if (line.isEmpty) {
+          if (data.isNotEmpty) {
+            final decoded = jsonDecode(data.join('\n'));
+            data.clear();
+            if (decoded is! Map<String, dynamic>) {
+              throw const ApiTransportFailure('INVALID_EVENT_PAYLOAD', null);
+            }
+            yield decoded;
+          }
+        } else if (line.startsWith('data:')) {
+          data.add(line.substring(5).trimLeft());
+        }
+      }
+    } finally {
+      streamClient.close();
+    }
+  }
+
   Future<Object?> getJson(
     String path, {
     Map<String, String?> query = const {},
