@@ -61,17 +61,21 @@ class _MindLiveExecutionViewsState extends State<MindLiveExecutionViews> {
   );
 
   Widget _loadSection<T>(String title, Future<T>? future, List<Widget> Function(T) rows) {
-    if (future == null) return _section(title, const [
-      Text('Data source not connected', style: TextStyle(color: _amber)),
-    ]);
+    if (future == null) {
+      return _section(title, const [
+        Text('Data source not connected', style: TextStyle(color: _amber)),
+      ]);
+    }
     return FutureBuilder<T>(future: future, builder: (context, snapshot) {
       if (snapshot.connectionState != ConnectionState.done) {
         return _section(title, const [Text('Loading server evidence', style: TextStyle(color: _muted))]);
       }
       final data = snapshot.data;
-      if (snapshot.hasError || data == null) return _section(title, const [
-        Text('Server evidence unavailable', style: TextStyle(color: _amber)),
-      ]);
+      if (snapshot.hasError || data == null) {
+        return _section(title, const [
+          Text('Server evidence unavailable', style: TextStyle(color: _amber)),
+        ]);
+      }
       return _section(title, rows(data));
     });
   }
