@@ -33,3 +33,21 @@ CREATE TABLE mind_history_ingestion_request (
     requested_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX mind_history_ingestion_rate ON mind_history_ingestion_request(run_id,requested_at);
+
+-- One fixed 80-session preliminary replay per verified symbol, never certification.
+CREATE TABLE mind_history_ingestion_replay (
+    run_id UUID NOT NULL REFERENCES mind_history_ingestion_run(id),
+    instrument_id BIGINT NOT NULL,
+    symbol VARCHAR(100) NOT NULL,
+    isin VARCHAR(12) NOT NULL,
+    catalogue_version UUID NOT NULL,
+    state VARCHAR(24) NOT NULL CHECK(state IN ('WAITING_DATA','RUNNING','COMPLETE_UNCERTIFIED','FAILED')),
+    date_from DATE,
+    date_through DATE,
+    evaluator_revision VARCHAR(40),
+    result_json JSONB,
+    evaluation_count INTEGER NOT NULL DEFAULT 0,
+    strategy_count INTEGER NOT NULL DEFAULT 0,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY(run_id,instrument_id)
+);

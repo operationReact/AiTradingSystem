@@ -61,11 +61,11 @@ public class MindHistoryIngestionService {
     public record StockFlow(String symbol,int windows,int completed,int incomplete,long candles,String stage,Instant updatedAt){}
     public record Snapshot(String state,Instant asOf,int target,int months,int workerLimit,int workersActive,
             long totalWindows,long completedWindows,long failedWindows,long requests,long requestsLastMinute,
-            long storedCandles,long expectedSessions,long storedSessions,List<StockFlow> stocks,String backtestState){}
+            long storedCandles,long expectedSessions,long storedSessions,List<StockFlow> stocks,String backtestState,long backtestWaiting,long backtestRunning,long backtestCompleted,long backtestFailed){}
 
     /** Starts only on explicit enabled configuration or authenticated owner command. */
     @Scheduled(initialDelay=15000,fixedDelay=15000)
-    public void resumeConfigured(){if(enabled&&"IDLE".equals(startup))start();}
+    public void resumeConfigured(){if(enabled&&"IDLE".equals(startup)&&authorizes(owner)&&source.enabled())start();}
     public synchronized void start(){
         if(!authorizes(owner)||!source.enabled())throw new IllegalStateException("OWNER_OR_SOURCE_UNAVAILABLE");
         if(run!=null||"INITIALIZING".equals(startup))return;
@@ -101,6 +101,10 @@ public class MindHistoryIngestionService {
                             INSERT INTO mind_history_ingestion_window(run_id,instrument_id,symbol,isin,catalogue_version,date_from,date_through,state)
                             VALUES (?,?,?,?,?,?,?,'QUEUED')
                             """,rows);
+                        jdbc.batchUpdate("""
+                            INSERT INTO mind_history_ingestion_replay(run_id,instrument_id,symbol,isin,catalogue_version,state)
+                            VALUES (?,?,?,?,?,'WAITING_DATA')
+                            """,selected.stream().map(stock->new Object[]{fresh,stock.id(),stock.symbol(),stock.isin(),stock.catalogue()}).toList());
                     });
                     id=fresh;
                 }
@@ -135,6 +139,15 @@ public class MindHistoryIngestionService {
         active.incrementAndGet();
         try{
             while(!Thread.currentThread().isInterrupted()){
+                if(!storageAvailable()){
+                    startup="PAUSED";
+                    jdbc.update("UPDATE mind_history_ingestion_run SET status='PAUSED' WHERE id=?",run);
+                    publish();Thread.sleep(30000);continue;
+                }
+                if("PAUSED".equals(startup)){
+                    startup="RUNNING";
+                    jdbc.update("UPDATE mind_history_ingestion_run SET status='RUNNING' WHERE id=?",run);
+                }
                 var w=claim();
                 if(w==null){
                     Long pending=jdbc.queryForObject("SELECT count(*) FROM mind_history_ingestion_window WHERE run_id=? AND state IN ('QUEUED','RETRY','DOWNLOADING','VALIDATING','STORING')",Long.class,run);
@@ -162,6 +175,11 @@ public class MindHistoryIngestionService {
                 jdbc.update("UPDATE mind_history_ingestion_run SET status=? WHERE id=?",startup,run);publish();
             }
         }
+    }
+    static boolean storageAvailable(){
+        try{
+            return java.nio.file.Files.getFileStore(java.nio.file.Path.of("/")).getUsableSpace()>=3L*1024*1024*1024;
+        }catch(java.io.IOException e){return false;}
     }
     private synchronized void pauseFor(int seconds){pauseUntilNanos=Math.max(pauseUntilNanos,System.nanoTime()+TimeUnit.SECONDS.toNanos(seconds));}
     // Every request reserves one durable slot before contacting the broker; a restart
@@ -238,6 +256,10 @@ public class MindHistoryIngestionService {
                         """,batch);
                 });
                 complete++;candles+=expected;
+                jdbc.update("""
+                    UPDATE mind_history_ingestion_window SET stored_sessions=?,stored_candles=?,expected_sessions=?,updated_at=now()
+                    WHERE run_id=? AND instrument_id=? AND date_from=?
+                    """,complete,candles,dates.size(),run,w.id(),w.from());publish();
             }catch(RuntimeException failure){archive.fail(owner,w.isin(),day,attempt);throw failure;}
         }
         // Recount committed sessions, including sessions a legacy worker finished concurrently.
@@ -262,7 +284,7 @@ public class MindHistoryIngestionService {
     }
     public Snapshot snapshot(){
         UUID id=run;
-        if(id==null)return new Snapshot(startup,clock.instant(),TARGET,MONTHS,WORKERS,0,0,0,0,0,0,0,0,0,List.of(),"NOT_STARTED");
+        if(id==null)return new Snapshot(startup,clock.instant(),TARGET,MONTHS,WORKERS,0,0,0,0,0,0,0,0,0,List.of(),"NOT_STARTED",0,0,0,0);
         var stocks=jdbc.query("""
             SELECT symbol,count(*)::integer,count(*) FILTER(WHERE state='STORED')::integer,
                 count(*) FILTER(WHERE state IN ('INCOMPLETE','FAILED'))::integer,coalesce(sum(stored_candles),0),
@@ -280,9 +302,16 @@ public class MindHistoryIngestionService {
             FROM mind_history_ingestion_window WHERE run_id=?
             """,id);
         var requests=jdbc.queryForMap("SELECT count(*) AS total,count(*) FILTER(WHERE requested_at>now()-interval '1 minute') AS recent FROM mind_history_ingestion_request WHERE run_id=?",id);
+        var replay=jdbc.queryForMap("""
+            SELECT count(*) FILTER(WHERE state='WAITING_DATA') AS waiting,
+                count(*) FILTER(WHERE state='RUNNING') AS running,
+                count(*) FILTER(WHERE state='COMPLETE_UNCERTIFIED') AS complete,
+                count(*) FILTER(WHERE state='FAILED') AS failed
+            FROM mind_history_ingestion_replay WHERE run_id=?
+            """,id);
         return new Snapshot(startup,clock.instant(),TARGET,MONTHS,WORKERS,active.get(),number(counts,"total"),number(counts,"completed"),
                 number(counts,"failed"),number(requests,"total"),number(requests,"recent"),number(counts,"candles"),number(counts,"expected"),
-                number(counts,"sessions"),stocks,"PRELIMINARY_REPLAY_NOT_CONNECTED");
+                number(counts,"sessions"),stocks,"OWNER_PRIVATE_PRELIMINARY",number(replay,"waiting"),number(replay,"running"),number(replay,"complete"),number(replay,"failed"));
     }
     private static long number(Map<String,Object> row,String key){return ((Number)row.get(key)).longValue();}
     public SseEmitter subscribe(){
@@ -291,6 +320,8 @@ public class MindHistoryIngestionService {
         clients.add(emitter);emitter.onCompletion(()->clients.remove(emitter));emitter.onTimeout(()->clients.remove(emitter));emitter.onError(e->clients.remove(emitter));
         publish();return emitter;
     }
+    /** Replay completion publishes the same live receipt stream. */
+    public void replayUpdated(){publish();}
     @Scheduled(fixedDelay=10000)
     public void heartbeat(){publish();}
     private void publish(){

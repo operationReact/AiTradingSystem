@@ -236,7 +236,8 @@ class _MindHistoryIngestionPanelState extends State<MindHistoryIngestionPanel>
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             _label('Complete monthly windows'),
             Text('${_v('completedWindows')} / ${_v('totalWindows')}', style: const TextStyle(color: MindLivePalette.cyan, fontWeight: FontWeight.w800)),
-            _label('Backtest: ${_snapshot?['backtestState'] ?? 'Not reported'}'),
+            _label('Backtests: ${_v('backtestCompleted')} complete · ${_v('backtestRunning')} running'),
+            _label('${_v('backtestWaiting')} waiting for data · ${_v('backtestFailed')} failed'),
           ])),
         ]),
       ])),
