@@ -91,8 +91,9 @@ class MindStockActivitySnapshot {
 /// Displays only the verified roster and latest-bar receipts, never a mock market.
 class MindLiveStockScanner extends StatefulWidget {
   const MindLiveStockScanner({required this.load, required this.onNavigate,
-    this.refreshInterval = const Duration(seconds: 4), super.key});
+    this.loadResearch, this.refreshInterval = const Duration(seconds: 4), super.key});
   final Future<Object?> Function() load;
+  final Future<Object?> Function(int)? loadResearch;
   final ValueChanged<String> onNavigate;
   final Duration refreshInterval;
   @override
@@ -254,7 +255,12 @@ class _MindLiveStockScannerState extends State<MindLiveStockScanner>
           _line('Last accepted (UTC)', _at(selected.accepted)),
           _line('Last completed (UTC)', _at(selected.completed)),
           _line('Last failed (UTC)', _at(selected.failed)),
-          const Text('Rule-level results and order qualification are not supplied by this receipt.',
+          if (widget.loadResearch != null)
+            _StockRuleReceipts(
+              key: ValueKey('research-${selected.id}-${snapshot.startedAt}-${snapshot.bar}-${selected.state.code}'),
+              load: widget.loadResearch!, id: selected.id, startedAt: snapshot.startedAt,
+              expectedBar: snapshot.bar),
+          const Text('Research observations do not establish order qualification or execution.',
             style: TextStyle(color: _muted)),
           TextButton(onPressed: () => widget.onNavigate('decisions'),
             child: const Text('Open decision history')),
@@ -297,4 +303,65 @@ class _MindLiveStockScannerState extends State<MindLiveStockScanner>
 
     ]);
   }
+}
+
+class _StockRuleReceipts extends StatefulWidget {
+  const _StockRuleReceipts({required this.load, required this.id, required this.startedAt,
+    required this.expectedBar, super.key});
+  final Future<Object?> Function(int) load;
+  final int id;
+  final DateTime? startedAt, expectedBar;
+  @override
+  State<_StockRuleReceipts> createState() => _StockRuleReceiptsState();
+}
+
+class _StockRuleReceiptsState extends State<_StockRuleReceipts> {
+  late Future<Object?> _receipt;
+  @override
+  void initState() { super.initState(); _refresh(); }
+  void _refresh() { _receipt = widget.load(widget.id).timeout(const Duration(seconds:8)); }
+
+  @override
+  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+    Row(children: [
+      const Expanded(child: Text('Strategy research receipts', style: TextStyle(color: Color(0xFFEAF4F8), fontWeight: FontWeight.w700))),
+      IconButton(onPressed: () => setState(_refresh), tooltip: 'Refresh strategy receipts',
+        icon: const Icon(Icons.refresh, color: Color(0xFF00CFFF))),
+    ]),
+    FutureBuilder<Object?>(future: _receipt, builder: (context, snapshot) {
+      const style = TextStyle(color: Color(0xFF8EA7B8));
+      if (snapshot.connectionState != ConnectionState.done) return const Text('Loading strategy evidence', style: style);
+      final raw = snapshot.data;
+      if (snapshot.hasError || raw is! Map || raw['instrumentId'] != widget.id) {
+        return const Text('Strategy evidence unavailable', style: style);
+      }
+      try {
+        if (_timestamp(raw['startedAt']) != widget.startedAt ||
+            _timestamp(raw['latestClosedBarAt']) != widget.expectedBar ||
+            _timestamp(raw['asOf']) == null) {
+          return const Text('Runtime changed; refresh strategy evidence', style: style);
+        }
+        final batch = raw['latestResearch'];
+        if (batch == null) return const Text('No research batch reported', style: style);
+        if (batch is! Map || batch['rules'] is! List) throw const FormatException('Invalid research receipt');
+        final at = _timestamp(batch['candleAt']);
+        final rules = batch['rules'] as List;
+        if (at == null || rules.any((r) => r is! Map || r['strategyId'] is! String ||
+            !const ['LONG','SHORT'].contains(r['direction']) ||
+            !const ['WARMING_UP','NO_OBSERVATION','OBSERVATION'].contains(r['outcome']))) {
+          throw const FormatException('Invalid research rules');
+        }
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(at == widget.expectedBar ? 'Latest closed-bar research' : 'Research for a different bar', style: style),
+          Text('Bar (UTC): ${at.toIso8601String()}', style: style),
+          for (final rule in rules)
+            ListTile(dense: true, contentPadding: EdgeInsets.zero,
+              title: Text('${rule['strategyId']} · ${rule['direction']}', style: const TextStyle(color: Color(0xFFEAF4F8))),
+              subtitle: Text('${rule['outcome']}', style: style)),
+        ]);
+      } catch (_) {
+        return const Text('Invalid strategy evidence', style: style);
+      }
+    }),
+  ]);
 }
