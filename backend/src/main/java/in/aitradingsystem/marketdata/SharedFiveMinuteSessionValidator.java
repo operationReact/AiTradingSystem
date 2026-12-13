@@ -23,6 +23,11 @@ final class SharedFiveMinuteSessionValidator {
 
     static List<MarketCandle> prepare(Instrument instrument, LocalDate date,
             List<ExpectedCandleSlot> expected, List<Candle> sourceRows, Instant fetchedAt) {
+        return prepareExactSession(instrument, date, expected, sourceRows, fetchedAt, 75);
+    }
+
+    static List<MarketCandle> prepareExactSession(Instrument instrument, LocalDate date,
+            List<ExpectedCandleSlot> expected, List<Candle> sourceRows, Instant fetchedAt, int barCount) {
         if (instrument == null || instrument.id() < 1 || !"NSE".equals(instrument.exchange())
                 || !"NSE_CM".equals(instrument.exchangeSegment())
                 || instrument.tradingSymbol() == null || !instrument.tradingSymbol().endsWith("-EQ")
@@ -31,12 +36,12 @@ final class SharedFiveMinuteSessionValidator {
                 || !date.isBefore(fetchedAt.atZone(INDIA).toLocalDate())) {
             throw rejected("INVALID_INSTRUMENT_OR_UNFINISHED_SESSION");
         }
-        if (expected == null || expected.size() != 75 || sourceRows == null || sourceRows.size() != 75) {
+        if (expected == null || expected.size() != barCount || sourceRows == null || sourceRows.size() != barCount) {
             throw rejected("INCOMPLETE_OR_NONSTANDARD_SESSION");
         }
         var open = date.atTime(LocalTime.of(9,15)).atZone(INDIA).toInstant();
-        var result = new ArrayList<MarketCandle>(75);
-        for (int j=0;j<75;j++) {
+        var result = new ArrayList<MarketCandle>(barCount);
+        for (int j=0;j<barCount;j++) {
             var slot=expected.get(j);
             var row=sourceRows.get(j);
             var at=open.plusSeconds(j*300L);
