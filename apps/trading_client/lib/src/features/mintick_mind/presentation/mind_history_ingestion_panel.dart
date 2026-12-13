@@ -16,6 +16,10 @@ class _MindHistoryIngestionPanelState extends State<MindHistoryIngestionPanel>
   Timer? _reconnect, _pulseExpiry;
   Map<String, dynamic>? _snapshot;
   final List<double> _rates = [];
+  String _stockQuery = '', _stockFilter = 'ALL';
+  int _stockLimit = 8;
+  bool _stockExpanded = false;
+  bool _downloadPulse = false, _replayPulse = false;
   bool _connected = false, _starting = false, _visible = true;
   int _generation = 0;
   String? _actionError;
@@ -43,21 +47,26 @@ class _MindHistoryIngestionPanelState extends State<MindHistoryIngestionPanel>
           (previous?['requests'] != event['requests'] ||
            previous?['storedCandles'] != event['storedCandles'] ||
            previous?['completedWindows'] != event['completedWindows']);
+      final replayActual = previous != null &&
+          previous['backtestCompleted'] != event['backtestCompleted'];
       setState(() {
         _connected = true;
         _snapshot = event;
         final rate = event['requestsLastMinute'];
         if (rate is num) {
-          _rates.add(rate.toDouble());
+          if (_rates.isEmpty || _rates.last != rate.toDouble() || rate > 0) _rates.add(rate.toDouble());
           if (_rates.length > 30) _rates.removeAt(0);
         }
       });
-      if (actual && previous != null && !MediaQuery.disableAnimationsOf(context)) {
+      if ((actual || replayActual) && previous != null && !MediaQuery.disableAnimationsOf(context)) {
+        _downloadPulse = actual;
+        _replayPulse = replayActual;
         if (!_motion.isAnimating) _motion.repeat();
         _pulseExpiry?.cancel();
-        _pulseExpiry = Timer(const Duration(seconds: 3), _motion.stop);
-      } else if (event['state'] != 'RUNNING') {
-        _motion.stop();
+        _pulseExpiry = Timer(const Duration(seconds: 3), () {
+          _motion.stop();
+          if (mounted) setState(() { _downloadPulse = false; _replayPulse = false; });
+        });
       }
     }, onError: (Object _) => _lost(generation),
       onDone: () => _lost(generation), cancelOnError: true);
@@ -144,6 +153,18 @@ class _MindHistoryIngestionPanelState extends State<MindHistoryIngestionPanel>
     final rate = _n('requestsLastMinute') ?? 0;
     final remaining = rate > 0 && total > 0 ? '${((total-completed)/rate).ceil()} min*' : '—';
     final activeStocks = stocks.where((s) => ['DOWNLOADING','VALIDATING','STORING'].contains(s['stage'])).length;
+    final coveredStocks = stocks.where((s) => (s['candles'] as num? ?? 0) > 0).length;
+    final replayRunning = _n('backtestRunning') ?? 0;
+    final replayTotal = (_n('backtestCompleted') ?? 0) + replayRunning + (_n('backtestWaiting') ?? 0) + (_n('backtestFailed') ?? 0);
+    final filteredStocks = stocks.where((s) {
+      final stage = s['stage'];
+      return '${s['symbol']}'.toUpperCase().contains(_stockQuery.toUpperCase()) &&
+          (_stockFilter == 'ALL' || (_stockFilter == 'STORED' ? stage == 'STORED' : stage != 'STORED'));
+    }).toList();
+    final activity = !_connected ? 'Connection unavailable' : activeStocks > 0
+        ? 'Historical download / validation active' : replayRunning > 0
+        ? 'Backtesting active · ingestion idle' : _state == 'PARTIAL'
+        ? 'Ingestion idle · incomplete history' : 'No ingestion workers active';
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Row(children: [
         const Icon(Icons.hub_outlined, color: MindLivePalette.cyan, size: 28),
@@ -156,23 +177,25 @@ class _MindHistoryIngestionPanelState extends State<MindHistoryIngestionPanel>
           color: _connected ? MindLivePalette.mint : MindLivePalette.amber, fontSize: 10, fontWeight: FontWeight.w700)),
       ]),
       _label('100-stock historical download and validation pipeline'),
+      _label(activity),
+      if (_connected) _label('LIVE STREAM indicates connection, not continuous downloading.'),
       if (!_connected) _label('Reconnecting to server events. Displayed values may be stale.'),
       if (_snapshot != null) _label('Run: $_state · ${_snapshot!['asOf']}'),
       const SizedBox(height: 12),
       _panel(Column(children: [
         SizedBox(height: 135, width: double.infinity,
           child: AnimatedBuilder(animation: _motion, builder: (_, _) => CustomPaint(
-              painter: _NeuralFlow(_motion.value, _connected && _motion.isAnimating)))),
+              painter: _NeuralFlow(_motion.value, _connected && _motion.isAnimating && _downloadPulse, _connected && _motion.isAnimating && _replayPulse)))),
         LayoutBuilder(builder: (_, constraints) {
           final cols = constraints.maxWidth >= 660 ? 6 : 3;
           final width = (constraints.maxWidth - (cols-1)*6)/cols;
           final nodes = <(String, IconData, Color)>[
             ('Upstox API', Icons.cloud_download_outlined, MindLivePalette.cyan),
             ('Rate limiter', Icons.filter_alt_outlined, MindLivePalette.cyan),
-            ('8 workers', Icons.layers_outlined, MindLivePalette.mint),
+            ('${_v('workersActive')}/${_v('workerLimit')} workers', Icons.layers_outlined, MindLivePalette.mint),
             ('Data quality', Icons.verified_user_outlined, MindLivePalette.cyan),
             ('PostgreSQL', Icons.storage_outlined, MindLivePalette.cyan),
-            ('Backtest queue', Icons.bar_chart, MindLivePalette.violet),
+            ('Backtests: ${_v('backtestRunning')} running', Icons.bar_chart, MindLivePalette.violet),
           ];
           return Wrap(spacing: 6, runSpacing: 6, children: [
             for (final (i,node) in nodes.indexed) SizedBox(width: width,
@@ -194,13 +217,15 @@ class _MindHistoryIngestionPanelState extends State<MindHistoryIngestionPanel>
           icon: const Icon(Icons.play_arrow), label: Text(_starting ? 'Starting…' : 'Start 100-stock ingestion')),
       if (_actionError != null) Text(_actionError!, style: const TextStyle(color: MindLivePalette.amber)),
       _metrics([
-        _metric('Active stocks', '$activeStocks / ${_v('target')}', Icons.layers, MindLivePalette.mint),
+        _metric('Stocks with stored data', _snapshot == null ? '—' : '$coveredStocks / ${_v('target')}', Icons.layers, MindLivePalette.mint),
+        _metric('Processing now', _snapshot == null ? '—' : '$activeStocks stocks', Icons.memory, MindLivePalette.cyan),
         _metric('Coverage target', '${_v('months')} months · 5m', Icons.calendar_today, MindLivePalette.text),
         _metric('API requests', _v('requests'), Icons.swap_horiz, MindLivePalette.cyan),
         _metric('Validated stored candles', _v('storedCandles'), Icons.candlestick_chart, MindLivePalette.mint),
         _metric('Current throughput', '${_v('requestsLastMinute')} req/min', Icons.speed, MindLivePalette.cyan),
         _metric('Worker threads', '${_v('workersActive')} / ${_v('workerLimit')}', Icons.memory, MindLivePalette.mint),
         _metric('Checked session coverage', quality, Icons.verified_outlined, MindLivePalette.mint),
+        _metric('Backtests completed', replayTotal > 0 ? '${_v('backtestCompleted')} / $replayTotal' : '—', Icons.bar_chart, MindLivePalette.violet),
         _metric('Estimated remaining', remaining, Icons.schedule, MindLivePalette.violet),
         _metric('Completed windows', '${_v('completedWindows')} / ${_v('totalWindows')}', Icons.check_circle_outline, MindLivePalette.cyan),
         _metric('Incomplete / failed', _v('failedWindows'), Icons.warning_amber, MindLivePalette.amber),
@@ -208,24 +233,56 @@ class _MindHistoryIngestionPanelState extends State<MindHistoryIngestionPanel>
       _label('*Indicative only; excludes retries, validation, existing data and source interruptions.'),
       const SizedBox(height: 12),
       _panel(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Text('Stock Flow', style: TextStyle(color: MindLivePalette.text, fontSize: 18, fontWeight: FontWeight.w800)),
+        Row(children: [
+          const Expanded(child: Text('Stock Flow', style: TextStyle(color: MindLivePalette.text, fontSize: 18, fontWeight: FontWeight.w800))),
+          TextButton(onPressed: () => setState(() => _stockExpanded = !_stockExpanded),
+            child: Text(_stockExpanded ? 'Collapse' : 'Expand')),
+        ]),
         _label('${stocks.length} verified roster entries · monthly windows'),
+        if (_stockExpanded) ...[
+          const SizedBox(height: 8),
+          TextField(onChanged: (value) => setState(() { _stockQuery = value; _stockLimit = 8; }),
+            style: const TextStyle(color: MindLivePalette.text),
+            decoration: const InputDecoration(hintText: 'Search stock', prefixIcon: Icon(Icons.search), isDense: true)),
+          Wrap(spacing: 6, children: [
+            for (final filter in ['ALL', 'STORED', 'INCOMPLETE'])
+              ChoiceChip(label: Text(filter == 'ALL' ? 'All' : filter == 'STORED' ? 'Stored' : 'Not complete'),
+                selected: _stockFilter == filter, onSelected: (_) => setState(() { _stockFilter = filter; _stockLimit = 8; })),
+          ]),
+        ],
         if (stocks.isEmpty) _label('No stock checkpoints reported.'),
-        for (final stock in stocks) Padding(padding: const EdgeInsets.symmetric(vertical: 7),
-          child: Row(children: [
-            Expanded(flex: 3, child: Text('${stock['symbol']}', style: const TextStyle(color: MindLivePalette.text, fontWeight: FontWeight.w700, fontSize: 12))),
-            Expanded(flex: 3, child: Text('${stock['stage']}', style: TextStyle(color: _stageColor('${stock['stage']}'), fontSize: 11))),
-            Expanded(flex: 3, child: LinearProgressIndicator(
-              value: ((stock['completed'] as num? ?? 0) / math.max(1, stock['windows'] as num? ?? 1)).clamp(0.0, 1.0).toDouble(),
-              color: _stageColor('${stock['stage']}'), backgroundColor: MindLivePalette.border, borderRadius: BorderRadius.circular(8))),
-            const SizedBox(width: 8),
-            Text('${stock['completed']}/${stock['windows']}', style: const TextStyle(color: MindLivePalette.muted, fontSize: 11)),
+        if (stocks.isNotEmpty && filteredStocks.isEmpty) _label('No matching stocks.'),
+        for (final stock in filteredStocks.take(_stockExpanded ? _stockLimit : 5)) Padding(padding: const EdgeInsets.symmetric(vertical: 7),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Expanded(child: Text('${stock['symbol']}', maxLines: 2, overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: MindLivePalette.text, fontWeight: FontWeight.w700, fontSize: 12))),
+              const SizedBox(width: 10),
+              Text('${stock['stage']}', style: TextStyle(color: _stageColor('${stock['stage']}'), fontSize: 11)),
+            ]),
+            const SizedBox(height: 5),
+            Row(children: [
+              Expanded(child: LinearProgressIndicator(
+                value: ((stock['completed'] as num? ?? 0) / math.max(1, stock['windows'] as num? ?? 1)).clamp(0.0, 1.0).toDouble(),
+                color: _stageColor('${stock['stage']}'), backgroundColor: MindLivePalette.border, borderRadius: BorderRadius.circular(8))),
+              const SizedBox(width: 10),
+              Text('${stock['completed']}/${stock['windows']}', style: const TextStyle(color: MindLivePalette.muted, fontSize: 11)),
+            ]),
+            if (stock['stage'] == 'INCOMPLETE')
+              _label(stock['reason'] is String ? '${stock['reason']}' : 'Incomplete history · detailed reason not reported'),
           ])),
+        if (_stockExpanded && filteredStocks.length > _stockLimit)
+          TextButton(onPressed: () => setState(() => _stockLimit += 12), child: const Text('Show more stocks')),
+        if (!_stockExpanded && filteredStocks.length > 5)
+          TextButton(onPressed: () => setState(() => _stockExpanded = true), child: Text('View all ${stocks.length} stocks')),
       ])),
       const SizedBox(height: 12),
       _panel(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         const Text('Ingestion Throughput', style: TextStyle(color: MindLivePalette.text, fontWeight: FontWeight.w800)),
-        SizedBox(height: 95, width: double.infinity, child: CustomPaint(painter: _RatePainter(List.of(_rates)))),
+        _label('Observed request rate since opening this view · current: ${_v('requestsLastMinute')} req/min'),
+        if (_rates.length >= 2)
+          SizedBox(height: 95, width: double.infinity, child: CustomPaint(painter: _RatePainter(List.of(_rates))))
+        else _label('No rate history observed in this view yet.'),
         Row(children: [
           SizedBox(width: 80, height: 80, child: Stack(alignment: Alignment.center, children: [
             SizedBox.expand(child: CircularProgressIndicator(value: fraction, strokeWidth: 7,
@@ -248,9 +305,9 @@ class _MindHistoryIngestionPanelState extends State<MindHistoryIngestionPanel>
 }
 
 class _NeuralFlow extends CustomPainter {
-  const _NeuralFlow(this.phase,this.active);
+  const _NeuralFlow(this.phase,this.active,this.replayActive);
   final double phase;
-  final bool active;
+  final bool active, replayActive;
   @override
   void paint(Canvas canvas, Size size) {
     final center = Offset(size.width*.72,size.height*.37);
@@ -273,7 +330,7 @@ class _NeuralFlow extends CustomPainter {
       final path=Path()..moveTo(from.dx,from.dy)..cubicTo(from.dx,size.height*.72,to.dx,size.height*.85,to.dx,to.dy);
       final color=i==5?MindLivePalette.violet:MindLivePalette.cyan;
       canvas.drawPath(path,Paint()..style=PaintingStyle.stroke..strokeWidth=1.5..color=color.withValues(alpha:.55));
-      if(active&&i!=5){
+      if((active&&i!=5)||(replayActive&&i==5)){
         for(final metric in path.computeMetrics()) {
           for(var p=0;p<3;p++){
             final point=metric.getTangentForOffset(((phase+p/3)%1)*metric.length)?.position;
@@ -287,7 +344,7 @@ class _NeuralFlow extends CustomPainter {
     }
   }
   @override
-  bool shouldRepaint(covariant _NeuralFlow oldDelegate) => oldDelegate.phase!=phase||oldDelegate.active!=active;
+  bool shouldRepaint(covariant _NeuralFlow oldDelegate) => oldDelegate.phase!=phase||oldDelegate.active!=active||oldDelegate.replayActive!=replayActive;
 }
 class _RatePainter extends CustomPainter {
   const _RatePainter(this.rates);
