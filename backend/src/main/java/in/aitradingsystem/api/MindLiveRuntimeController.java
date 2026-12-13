@@ -20,6 +20,16 @@ public class MindLiveRuntimeController {
     public ResponseEntity<MindLiveRuntime.Status> status(){
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(runtime.status());
     }
+    @GetMapping("/api/customer/mind/v1/live-processing/stocks")
+    public ResponseEntity<MindLiveRuntime.ActivitySnapshot> stocks(){
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(runtime.stockActivity());
+    }
+    @GetMapping("/api/customer/mind/v1/live-processing/stocks/{instrumentId}")
+    public ResponseEntity<MindLiveRuntime.StockResearch> stockResearch(@PathVariable("instrumentId") long instrumentId){
+        if(instrumentId<=0)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid instrument ID");
+        try{return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(runtime.stockResearch(instrumentId));}
+        catch(IllegalArgumentException ex){throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Instrument not in active roster");}
+    }
     @PostMapping("/api/admin/mind/live-processing/start")
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<MindLiveRuntime.Status> start(@RequestBody Start request){

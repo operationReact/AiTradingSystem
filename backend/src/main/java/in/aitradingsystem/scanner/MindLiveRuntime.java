@@ -34,6 +34,8 @@ public final class MindLiveRuntime {
     private MindLiveIntradayPipeline pipeline;
     private Instant startedAt,sessionOpen,sessionClose;
     private int activeTarget=1500;
+    private Map<Long,String> activeSymbols=Map.of();
+    private Map<Long,RuleBatch> activeResearch=Map.of();
     private final AtomicLong evaluations=new AtomicLong(), observations=new AtomicLong();
     public record Status(String state, Instant asOf, Instant startedAt, int target,
         MindEquityDataSource.FeedProgress feed, MindLiveCandleBridge.Progress candles,
@@ -106,7 +108,10 @@ public final class MindLiveRuntime {
                 throw new IllegalArgumentException("invalid or duplicate roster");
             keys.put(key,i.instrumentId());
         });
+        // Capture a per-run map so a draining old worker cannot contaminate a new run.
+        var research=new java.util.concurrent.ConcurrentHashMap<Long,RuleBatch>();
         var evaluator=MindLiveResearchEvaluator.withContext(rules,(context,batch)->{
+            research.put(batch.instrumentId(),RuleBatch.from(batch));
             evaluations.addAndGet(batch.results().stream().filter(x->x.outcome()!=MindLiveResearchEvaluator.Outcome.WARMING_UP).count());
             observations.addAndGet(batch.results().stream().filter(x->x.outcome()==MindLiveResearchEvaluator.Outcome.OBSERVATION).count());
             try{var stored=canonical.record(selected.broker(),context);canonicalInserted.addAndGet(stored.inserted());
@@ -119,6 +124,10 @@ public final class MindLiveRuntime {
         evaluations.set(0);observations.set(0);canonicalInserted.set(0);canonicalWithheld.set(0);canonicalErrors.set(0);persisted.set(0);withheld.set(0);persistenceFailures.set(0);
         pipeline=new MindLiveIntradayPipeline(target,listings.keySet(),8,512,evaluator);
         activeTarget=target;
+        var symbols=new HashMap<Long,String>();
+        verified.values().forEach(i->symbols.put(i.instrumentId(),i.symbol()));
+        activeSymbols=Map.copyOf(symbols);
+        activeResearch=research;
         var session=calendar.session(clock.instant().atZone(INDIA).toLocalDate());
         sessionOpen=session.open().toInstant();sessionClose=session.close().toInstant();
         try{
@@ -142,6 +151,37 @@ public final class MindLiveRuntime {
                 evaluations.get(),observations.get(),canonicalInserted.get(),canonicalWithheld.get(),canonicalErrors.get(),persisted.get(),withheld.get(),persistenceFailures.get(),source==null?null:source.broker().name(),
                 gateway.policy(),gateway.installedLiveAdapters(),coverage);
     }
+    public record RuleReceipt(String strategyId,String direction,String outcome) {}
+    public record RuleBatch(Instant candleAt,List<RuleReceipt> rules) {
+        static RuleBatch from(MindLiveResearchEvaluator.Batch batch){
+            return new RuleBatch(batch.candleTime(),batch.results().stream()
+                    .map(r->new RuleReceipt(r.rule().strategyId(),r.rule().direction().name(),r.outcome().name()))
+                    .toList());
+        }
+    }
+    public record StockResearch(Instant asOf,Instant startedAt,Instant latestClosedBarAt,
+            long instrumentId,String symbol,RuleBatch latestResearch) {}
+    public synchronized StockResearch stockResearch(long id){
+        String symbol=activeSymbols.get(id);
+        if(symbol==null)throw new IllegalArgumentException("instrument not in active roster");
+        Instant now=clock.instant();
+        var coverage=latestCoverage(now);
+        return new StockResearch(now,startedAt,coverage==null?null:coverage.candleAt(),
+                id,symbol,activeResearch.get(id));
+    }
+    public record StockActivity(long instrumentId,String symbol,Instant lastAcceptedAt,
+            Instant lastCompletedAt,Instant lastFailedAt,String latestBarState) {}
+    public record ActivitySnapshot(Instant asOf,Instant startedAt,Instant latestClosedBarAt,
+            List<StockActivity> stocks) {}
+    public synchronized ActivitySnapshot stockActivity(){
+        Instant now=clock.instant();
+        var coverage=latestCoverage(now);
+        Instant bar=coverage==null?null:coverage.candleAt();
+        var stocks=pipeline==null?List.<StockActivity>of():pipeline.instrumentActivity(bar).stream()
+                .map(a->new StockActivity(a.instrumentId(),activeSymbols.get(a.instrumentId()),
+                        a.lastAcceptedAt(),a.lastCompletedAt(),a.lastFailedAt(),a.latestBarState())).toList();
+        return new ActivitySnapshot(now,startedAt,bar,stocks);
+    }
     private MindLiveIntradayPipeline.BarCoverage latestCoverage(Instant now){
         if(pipeline==null||sessionOpen==null||sessionClose==null||now.isBefore(sessionOpen.plusSeconds(300))
                 ||!now.isBefore(sessionClose))return null;
@@ -152,6 +192,6 @@ public final class MindLiveRuntime {
         if(feed!=null){feed.close();feed=null;}
         if(bridge!=null){bridge.close();bridge=null;}
         if(pipeline!=null){pipeline.close();pipeline=null;}
-        source=null;startedAt=null;sessionOpen=null;sessionClose=null;activeTarget=1500;
+        source=null;startedAt=null;sessionOpen=null;sessionClose=null;activeTarget=1500;activeSymbols=Map.of();activeResearch=Map.of();
     }
 }
