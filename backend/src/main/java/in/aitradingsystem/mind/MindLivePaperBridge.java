@@ -151,6 +151,11 @@ public class MindLivePaperBridge {
             SELECT EXISTS(SELECT 1 FROM mind_live_paper_trade WHERE room_id=? AND instrument_id=?
                 AND exit_order_id IS NULL)
             """,Boolean.class,room,s.instrument())))return result("POSITION_ALREADY_OPEN",signalId);
+        Integer open=jdbc.queryForObject("""
+            SELECT count(*)::integer FROM mind_live_paper_trade
+            WHERE user_id=? AND room_id=? AND exit_order_id IS NULL
+            """,Integer.class,owner,room);
+        if(open==null||open>=20)return result("OPEN_TRADE_LIMIT",signalId);
         BigDecimal quote=quote(s.instrument(),now);
         if(!entryPriceValid(quote,s.reference(),s.stop(),s.target()))return result("QUOTE_OR_PROTECTION_INVALID",signalId);
         // Use a marketable tick-aligned limit no higher than the observed quote.
@@ -160,8 +165,12 @@ public class MindLivePaperBridge {
         var fill=orders.submit(owner,room,"mind-entry-"+signalId,s.instrument(),"BUY",qty,limit);
         // A concurrently updated quote can improve the limit but cannot cross the protective stop.
         // Throw to roll back BOTH the fill and bridge state atomically.
+        Instant filledAt=clock.instant();
         if(!entryPriceValid(fill.fillPrice(),s.reference(),s.stop(),s.target())||fill.quantity()!=qty
-                ||!now.isBefore(s.expires())||!clock.instant().isBefore(s.expires()))
+                ||!filledAt.isBefore(s.expires())||!calendar.isInsideCashSession(filledAt)
+                ||!eligibility.executableForPaper("strategy."+s.strategy())||!contractValid(s,filledAt)
+                ||!rights.isPermitted(s.provider(),"live_equity",GoldenSourceRightsRepository.Use.MODEL_INFERENCE,filledAt)
+                ||!rights.isPermitted(s.provider(),"live_equity",GoldenSourceRightsRepository.Use.RAW_RETENTION,filledAt))
             throw new IllegalStateException("Entry fill no longer qualified");
         jdbc.update("""
             INSERT INTO mind_live_paper_trade(user_id,room_id,signal_id,instrument_id,quantity,
@@ -206,11 +215,16 @@ public class MindLivePaperBridge {
     }
 
     private boolean contractValid(Signal s,Instant now){
-        return Boolean.TRUE.equals(jdbc.queryForObject("""
-            SELECT EXISTS(SELECT 1 FROM mind_live_paper_contract WHERE strategy_id=? AND evaluator_revision=?
-                AND provider=? AND execution_contract=? AND approved_at<=? AND expires_at>? AND revoked_at IS NULL)
-            """,Boolean.class,"strategy."+s.strategy(),s.revision(),s.provider(),CONTRACT,
-            Timestamp.from(now),Timestamp.from(now)));
+        return jdbc.query("""
+            SELECT c.strategy_id FROM mind_live_paper_contract c
+            JOIN intraday_strategy_eligibility e ON e.strategy_id=c.strategy_id
+            WHERE c.strategy_id=? AND c.evaluator_revision=? AND c.provider=? AND c.execution_contract=?
+                AND c.approved_at<=? AND c.expires_at>? AND c.revoked_at IS NULL
+                AND e.certification_status='CERTIFIED' AND e.paper_ready=TRUE AND e.data_readiness='READY'
+                AND e.certification_expires_at>?
+            FOR SHARE OF c,e
+            """,(rs,n)->rs.getString(1),"strategy."+s.strategy(),s.revision(),s.provider(),CONTRACT,
+            Timestamp.from(now),Timestamp.from(now),Timestamp.from(now)).size()==1;
     }
     private int position(long instrument){
         return jdbc.query("""
@@ -235,7 +249,7 @@ public class MindLivePaperBridge {
         return price.divide(tick,0,mode).multiply(tick).stripTrailingZeros();
     }
     static int quantity(Wallet wallet,BigDecimal price,BigDecimal stop){
-        if(wallet.initial()<=0||wallet.cash()<=0||wallet.realized()<=-(wallet.initial()*0.03)
+        if(wallet.initial()<=0||wallet.cash()<=0||BigDecimal.valueOf(wallet.realized()).compareTo(BigDecimal.valueOf(wallet.initial()).multiply(new BigDecimal("-0.03")))<=0
                 ||price.compareTo(stop)<=0)return 0;
         var initial=BigDecimal.valueOf(wallet.initial(),2);
         var cash=BigDecimal.valueOf(wallet.cash(),2);
