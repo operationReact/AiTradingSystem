@@ -76,9 +76,16 @@ public final class FlattradePiClient {
         JsonNode response = post(AUTH, payload.toString());
         String client = response.path("client").asText("");
         String token = response.path("token").asText("");
-        if (!"Ok".equals(response.path("status").asText())
-                || !expectedClient.equals(client) || token.isBlank() || token.length() > 16384) {
+        // Only fixed internal categories leave this method; provider text,
+        // returned account identifiers and token material never enter logs.
+        if (!"Ok".equals(response.path("status").asText())) {
             throw new ProviderFailure("FLATTRADE_AUTH_REJECTED");
+        }
+        if (!expectedClient.equals(client)) {
+            throw new ProviderFailure("FLATTRADE_AUTH_ACCOUNT_MISMATCH");
+        }
+        if (token.isBlank() || token.length() > 16384) {
+            throw new ProviderFailure("FLATTRADE_AUTH_TOKEN_INVALID");
         }
         return new Session(client, token);
     }
