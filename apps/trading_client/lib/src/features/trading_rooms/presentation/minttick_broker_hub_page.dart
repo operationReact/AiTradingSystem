@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../data/customer_angel_one_repository.dart';
 import '../data/customer_upstox_repository.dart';
+import '../data/customer_flattrade_repository.dart';
 import 'minttick_customer_widgets.dart';
 import 'minttick_angel_one_dashboard.dart';
 import 'minttick_upstox_symbol.dart';
@@ -14,6 +15,8 @@ class MintTickBrokerHubPage extends StatefulWidget {
     required this.upstox,
     required this.onAngelOne,
     required this.onUpstox,
+    this.flattrade,
+    this.onFlattrade,
     super.key,
   });
 
@@ -21,6 +24,8 @@ class MintTickBrokerHubPage extends StatefulWidget {
   final HttpCustomerUpstoxRepository upstox;
   final VoidCallback onAngelOne;
   final VoidCallback onUpstox;
+  final HttpCustomerFlattradeRepository? flattrade;
+  final VoidCallback? onFlattrade;
 
   @override
   State<MintTickBrokerHubPage> createState() => _MintTickBrokerHubPageState();
@@ -30,6 +35,7 @@ class _MintTickBrokerHubPageState extends State<MintTickBrokerHubPage> {
   bool _busy = false;
   CustomerAngelOneConnection? _angelOne;
   CustomerUpstoxStatus? _upstox;
+  FlattradeStatus? _flattrade;
 
   @override
   void initState() {
@@ -45,11 +51,15 @@ class _MintTickBrokerHubPageState extends State<MintTickBrokerHubPage> {
     try { return await widget.upstox.status(); } catch (_) { return null; }
   }
 
+  Future<Object?> _flattradeStatus() async {
+    try { return await widget.flattrade?.status(); } catch (_) { return null; }
+  }
+
   Future<void> _refresh() async {
     if (_busy) return;
     setState(() => _busy = true);
     final results = await Future.wait<Object?>([
-      _angelStatus(), _upstoxStatus(),
+      _angelStatus(), _upstoxStatus(), _flattradeStatus(),
     ]);
     if (mounted) {
       setState(() {
@@ -57,6 +67,7 @@ class _MintTickBrokerHubPageState extends State<MintTickBrokerHubPage> {
             ? results[0] as CustomerAngelOneConnection : null;
         _upstox = results[1] is CustomerUpstoxStatus
             ? results[1] as CustomerUpstoxStatus : null;
+        _flattrade = results[2] is FlattradeStatus ? results[2] as FlattradeStatus : null;
         _busy = false;
       });
     }
@@ -99,6 +110,19 @@ class _MintTickBrokerHubPageState extends State<MintTickBrokerHubPage> {
         onTap: widget.onUpstox,
         key: const ValueKey('broker-hub-upstox'),
       ),
+      if (widget.onFlattrade != null) ...[
+        const SizedBox(height: 11),
+        _BrokerOption(
+          name: 'Flattrade',
+          description: 'Secure broker-hosted account sign-in',
+          connected: _flattrade?.connected == true,
+          detail: _flattrade == null ? 'Status unverified'
+              : _flattrade!.connected ? 'Authorized account session active'
+              : _flattrade!.configured ? 'Broker reauthorization required' : 'Broker setup required',
+          onTap: widget.onFlattrade!,
+          key: const ValueKey('broker-hub-flattrade'),
+        ),
+      ],
       AnimatedSwitcher(
         duration: kMintTickMotion,
         child: _busy
@@ -161,8 +185,10 @@ class _BrokerOption extends StatelessWidget {
           child: Row(children: [
             if (name == 'Angel One')
               const AngelOneSymbol(size: 44)
+            else if (name == 'Upstox')
+              const UpstoxSymbol()
             else
-              const UpstoxSymbol(),
+              const Icon(Icons.account_balance_outlined, size: 44),
             const SizedBox(width: 13),
             Expanded(child: Column(
               crossAxisAlignment: CrossAxisAlignment.start, children: [

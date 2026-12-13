@@ -55,6 +55,26 @@ class FlattradeOwnerSessionTest {
         assertFalse(s.status(owner).connected());
     }
 
+    @Test void documentedCodeOnlyCallbackBindsProviderAccount() {
+        var s = service(true);
+        var browser = s.openBrowser(s.start(owner).ticket());
+        s.complete(browser.cookie(), "code");
+        assertTrue(s.status(owner).connected());
+        assertEquals(1, exchanges.get());
+        assertThrows(FlattradePiClient.ProviderFailure.class,
+            () -> s.complete(browser.cookie(), "code"));
+    }
+
+    @Test void codeOnlyCallbackRejectsProviderAccountMismatch() {
+        var wrong = new FlattradePiClient(mapper, (url, body) ->
+            "{\"status\":\"Ok\",\"client\":\"OTHER\",\"token\":\"private-token\"}");
+        var s = new FlattradeOwnerSession(wrong, clock, true, "key", "secret", "FZ123");
+        var browser = s.openBrowser(s.start(owner).ticket());
+        assertThrows(FlattradePiClient.ProviderFailure.class,
+            () -> s.complete(browser.cookie(), "code"));
+        assertFalse(s.status(owner).connected());
+    }
+
     @Test void wrongBrokerAccountConsumesAttemptWithoutExchange() {
         var s = service(true);
         var browser = s.openBrowser(s.start(owner).ticket());
