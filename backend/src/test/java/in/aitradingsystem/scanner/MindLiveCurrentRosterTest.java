@@ -66,9 +66,13 @@ class MindLiveCurrentRosterTest {
         when(source.enabled()).thenReturn(true);
         var rights=mock(GoldenSourceRightsRepository.class);
         var roster=mock(MindLiveCurrentRoster.class);
-        var runtime=new MindLiveRuntime(source,rights,mock(GoldenListingIdentityRepository.class),
-            mock(InstrumentMasterService.class),mock(MarketSessionCalendar.class),
-            Clock.fixed(NOW,ZoneOffset.UTC),roster,true);
+        var clock=Clock.fixed(NOW,ZoneOffset.UTC);
+        var adapter=new in.aitradingsystem.provider.upstox.UpstoxMindDataAdapter(source,roster,
+            mock(GoldenListingIdentityRepository.class),mock(InstrumentMasterService.class),clock);
+        var gateway=new in.aitradingsystem.marketdata.MindMarketDataGateway(
+            new in.aitradingsystem.marketdata.BrokerCapabilityRegistry(new org.springframework.mock.env.MockEnvironment()),
+            rights,clock,List.of(adapter));
+        var runtime=new MindLiveRuntime(gateway,mock(MarketSessionCalendar.class),clock,true);
         assertThrows(IllegalStateException.class,()->runtime.startCurrent(Set.of()));
         verifyNoInteractions(roster);
         verify(rights).isPermitted("UPSTOX","live_equity",GoldenSourceRightsRepository.Use.MODEL_INFERENCE,NOW);

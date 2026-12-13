@@ -41,8 +41,8 @@ public final class MindLiveRuntime {
         this.gateway=gateway;this.calendar=calendar;this.clock=clock;this.enabled=enabled;
     }
     public synchronized Status start(Map<String,Long> verifiedKeys,Set<MindLiveResearchEvaluator.Rule> rules){
-        requireStartWindow();
         var selected=gateway.select();
+        requireStartWindow();
         return startVerified(selected,selected.verifyRoster(verifiedKeys,clock.instant()),rules);
     }
     public record CurrentPreflight(boolean enabled,boolean sourceEnabled,boolean inferencePermitted,
@@ -56,8 +56,8 @@ public final class MindLiveRuntime {
                 selected.broker().name());
     }
     public synchronized Status startCurrent(Set<MindLiveResearchEvaluator.Rule> rules){
-        requireStartWindow();
         var selected=gateway.select();
+        requireStartWindow();
         return startVerified(selected,selected.currentRoster().listings(),rules);
     }
     private void requireStartWindow(){
@@ -83,7 +83,6 @@ public final class MindLiveRuntime {
             keys.put(key,i.instrumentId());
         });
         var evaluator=new MindLiveResearchEvaluator(rules,batch->{
-            if(!gateway.permitted(selected))return;
             evaluations.addAndGet(batch.results().stream().filter(x->x.outcome()!=MindLiveResearchEvaluator.Outcome.WARMING_UP).count());
             observations.addAndGet(batch.results().stream().filter(x->x.outcome()==MindLiveResearchEvaluator.Outcome.OBSERVATION).count());
         });

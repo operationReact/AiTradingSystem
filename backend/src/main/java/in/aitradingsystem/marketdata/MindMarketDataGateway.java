@@ -39,7 +39,7 @@ public final class MindMarketDataGateway {
                 &&registry.route(SESSION_RECOVERY).candidates().contains(broker);
     }
     public boolean permitted(MindEquityDataSource adapter){
-        return adapter!=null&&compatible(adapter.broker())&&adapter.enabled()
+        return adapter!=null&&adapters.get(adapter.broker())==adapter&&compatible(adapter.broker())&&adapter.enabled()
                 &&rights.isPermitted(adapter.broker().name(),"live_equity",
                     GoldenSourceRightsRepository.Use.MODEL_INFERENCE,clock.instant());
     }
