@@ -685,6 +685,7 @@ class _TradingAppState extends State<TradingApp> {
       await CustomerBrokerAutoRestore(
         angelOne: HttpCustomerAngelOneRepository(_api),
         upstox: HttpCustomerUpstoxRepository(_api),
+        flattrade: HttpCustomerFlattradeRepository(_api),
         useRestoreEndpoint: true,
       ).restore();
     } catch (_) {
