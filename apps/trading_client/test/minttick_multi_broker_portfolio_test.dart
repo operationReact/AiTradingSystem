@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:trading_client/src/data/authenticated_api_client.dart';
 import 'package:trading_client/src/features/trading_rooms/data/customer_angel_one_repository.dart';
+import 'package:trading_client/src/features/trading_rooms/data/customer_flattrade_repository.dart';
+import 'package:trading_client/src/features/trading_rooms/data/customer_portfolio_models.dart';
 import 'package:trading_client/src/features/trading_rooms/data/customer_upstox_repository.dart';
 import 'package:trading_client/src/features/trading_rooms/data/customer_room_repository.dart';
 import 'package:trading_client/src/features/trading_rooms/domain/trading_room_draft.dart';
@@ -64,7 +66,62 @@ class _Upstox extends Fake implements HttpCustomerUpstoxRepository {
   Future<Object?> positions() async => [];
 }
 
+class _Flattrade extends Fake implements HttpCustomerFlattradeRepository {
+  @override
+  Future<FlattradeStatus> status() async =>
+      FlattradeStatus(true, true, DateTime.utc(2027));
+
+  @override
+  Future<Object?> read(String section) async => switch (section) {
+    'funds' => {'cash': '500'},
+    'holdings' => [
+      {'holdqty': '3', 'exch_tsym': [{'exch': 'NSE', 'tsym': 'RELIANCE-EQ'}]},
+    ],
+    'positions' => <Object?>[],
+    _ => throw StateError('Unexpected section'),
+  };
+}
+
 void main() {
+  test('Flattrade nested symbols retain quantity without invented valuation', () {
+    final rows = PortfolioInstrument.decode([
+      {'holdqty': '3', 'exch_tsym': [
+        {'exch': 'BSE', 'tsym': 'RELIANCE'},
+        {'exch': 'NSE', 'tsym': 'RELIANCE-EQ'},
+      ]},
+    ], broker: 'FLATTRADE');
+    expect(rows!.single.symbol, 'RELIANCE-EQ');
+    expect(rows.single.quantity, 3);
+    expect(rows.single.marketValue, isNull);
+    expect(portfolioHoldingValue(rows), isNull);
+  });
+
+  testWidgets('Live Portfolio exposes Flattrade with real repository reads',
+      (tester) async {
+    final mode = TradingWorkspaceMode()..select('LIVE');
+    final store = TradingRoomDraftStore();
+    addTearDown(mode.dispose);
+    addTearDown(store.dispose);
+    await tester.pumpWidget(MaterialApp(
+      theme: buildTheme(Brightness.dark),
+      home: MintTickCustomerPortfolioPage(
+        mode: mode, rooms: store, paperRepository: _Rooms(),
+        brokerRepository: _Angel(), upstoxRepository: _Upstox(),
+        flattradeRepository: _Flattrade(),
+        onRooms: () {}, onBroker: () {},
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Broker accounts').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Flattrade').last);
+    await tester.pumpAndSettle();
+    expect(find.text('LIVE · FLATTRADE'), findsOneWidget);
+    expect(find.text('Broker cash'), findsOneWidget);
+    expect(find.text('1 assets'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('portfolio tabs are all visible and estimated P&L uses verified cost',
       (tester) async {
     tester.view.devicePixelRatio = 1;
