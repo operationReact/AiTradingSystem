@@ -26,7 +26,7 @@ void main() {
     expect(snapshot.stocks.first.state, MindStockBarState.completed);
     expect(snapshot.freshAt(snapshot.asOf.add(const Duration(seconds:13))), isFalse);
     final rows = raw['stocks'] as List;
-    rows[0]['lastCompletedAt'] = null;
+    rows[0].remove('lastCompletedAt');
     expect(() => MindStockActivitySnapshot.parse(raw), throwsFormatException);
     final duplicate = fixture();
     final duplicateRows = duplicate['stocks'] as List;
