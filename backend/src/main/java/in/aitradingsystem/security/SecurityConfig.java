@@ -67,6 +67,9 @@ public class SecurityConfig {
                 // Upstox browser callback carries only a one-time OAuth state,
                 // not a MintTick bearer JWT. All other broker APIs need CUSTOMER.
                 .requestMatchers(HttpMethod.GET, "/api/customer/brokers/upstox/callback").permitAll()
+                // Exact browser endpoints use one-use launch tickets and callback cookies.
+                .requestMatchers(HttpMethod.GET, "/api/customer/brokers/flattrade/launch",
+                    "/api/customer/brokers/flattrade/callback").permitAll()
                 .requestMatchers("/api/customer/**").hasRole("CUSTOMER")
                 .requestMatchers("/api/paper/**", "/api/research/**", "/api/approvals/**", "/api/backtests/**")
                     .hasAnyRole("TRADER", "ADMIN", "OPERATOR")
