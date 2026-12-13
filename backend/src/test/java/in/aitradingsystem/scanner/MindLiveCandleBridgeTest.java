@@ -58,4 +58,63 @@ class MindLiveCandleBridgeTest {
             }
         }
     }
+
+    private static void await(java.util.function.BooleanSupplier condition) throws Exception {
+        long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
+        while(!condition.getAsBoolean()&&System.nanoTime()<deadline)Thread.sleep(2);
+        assertTrue(condition.getAsBoolean(),"condition not met");
+    }
+
+    @Test void retriesOnlyMissingKeysWithinMinuteWithoutDuplicatingAcceptedBars() throws Exception {
+        String second="NSE_EQ|INE000A00001";
+        var clock=new MutableClock();
+        var calendar=mock(MarketSessionCalendar.class);
+        when(calendar.isInsideCashSession(any(Instant.class))).thenReturn(true);
+        var calls=new java.util.concurrent.CopyOnWriteArrayList<java.util.List<String>>();
+        try(var pipeline=new MindLiveIntradayPipeline(1500,Set.of(1L,2L),1,16,c->{})){
+            var agg=new MindLiveBarAggregator(Map.of(
+                    1L,new MindLiveBarAggregator.Listing(1,"RELIANCE-EQ","T1",UUID.randomUUID()),
+                    2L,new MindLiveBarAggregator.Listing(2,"SECOND-EQ","T2",UUID.randomUUID())),pipeline);
+            try(var bridge=new MindLiveCandleBridge(Map.of(KEY,1L,second,2L),(keys,minute)->{
+                calls.add(java.util.List.copyOf(keys));
+                String returned=calls.size()==1?KEY:second;
+                return java.util.List.of(new UpstoxAnalyticsSource.EquityMinute(returned,minute,PRICE,PRICE,PRICE,PRICE,100));
+            },agg,clock,calendar,()->true)){
+                Instant now=OPEN.plusSeconds(64);clock.now.set(now);
+                bridge.onTick(new UpstoxMindEquityLiveFeed.Tick(1,KEY,now,now,now,PRICE,100L));
+                await(()->bridge.progress().missing()==1);
+                bridge.onTick(new UpstoxMindEquityLiveFeed.Tick(1,KEY,now,now,now,PRICE,100L));
+                assertEquals(1,calls.size());
+                Instant retry=now.plusSeconds(6);clock.now.set(retry);
+                await(()->{
+                    bridge.onTick(new UpstoxMindEquityLiveFeed.Tick(1,KEY,retry,retry,retry,PRICE,100L));
+                    return bridge.progress().recovered()==1;
+                });
+                assertEquals(java.util.List.of(second),calls.get(1));
+                assertEquals(2,bridge.progress().received());
+                assertEquals(0,bridge.progress().missing());
+                assertEquals(1,bridge.progress().retryRounds());
+                assertEquals(0,pipeline.progress().duplicates());
+            }
+        }
+    }
+
+    @Test void doesNotAcceptProviderResponseAfterMinuteRollsOver() throws Exception {
+        var clock=new MutableClock();
+        var calendar=mock(MarketSessionCalendar.class);
+        when(calendar.isInsideCashSession(any(Instant.class))).thenReturn(true);
+        try(var pipeline=new MindLiveIntradayPipeline(1500,Set.of(1L),1,16,c->{})){
+            var agg=new MindLiveBarAggregator(Map.of(1L,new MindLiveBarAggregator.Listing(1,"RELIANCE-EQ","T1",UUID.randomUUID())),pipeline);
+            try(var bridge=new MindLiveCandleBridge(Map.of(KEY,1L),(keys,minute)->{
+                clock.now.set(OPEN.plusSeconds(124));
+                return java.util.List.of(new UpstoxAnalyticsSource.EquityMinute(KEY,minute,PRICE,PRICE,PRICE,PRICE,100));
+            },agg,clock,calendar,()->true)){
+                Instant now=OPEN.plusSeconds(64);clock.now.set(now);
+                bridge.onTick(new UpstoxMindEquityLiveFeed.Tick(1,KEY,now,now,now,PRICE,100L));
+                await(()->bridge.progress().missing()==1);
+                assertEquals(0,bridge.progress().received());
+                assertEquals(0,pipeline.progress().accepted());
+            }
+        }
+    }
 }
