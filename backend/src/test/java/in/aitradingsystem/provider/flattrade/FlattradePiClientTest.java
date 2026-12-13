@@ -32,6 +32,40 @@ class FlattradePiClientTest {
     }
 
     @Test
+    void acceptsOfficialPythonStatSuccessOnlyWithBoundOwnerAndToken() {
+        var response = mapper.createObjectNode().put("stat", "Ok")
+            .put("client", "FZ123").put("token", "private-token").put("emsg", "");
+        var client = new FlattradePiClient(mapper, (url, body) -> response.toString());
+        assertEquals("FZ123", client.exchange("a", "c", "b", "FZ123").client());
+        assertEquals("FLATTRADE_AUTH_ACCOUNT_MISMATCH",
+            assertThrows(FlattradePiClient.ProviderFailure.class,
+                () -> client.exchange("a", "c", "b", "FZ999")).getMessage());
+        response.put("token", "");
+        assertEquals("FLATTRADE_AUTH_TOKEN_INVALID",
+            assertThrows(FlattradePiClient.ProviderFailure.class,
+                () -> client.exchange("a", "c", "b", "FZ123")).getMessage());
+    }
+
+    @Test
+    void rejectsConflictingMissingOrErrorStatusEvenWithToken() {
+        var cases = java.util.List.of(
+            mapper.createObjectNode(),
+            mapper.createObjectNode().put("status", "Not_Ok").put("stat", "Ok"),
+            mapper.createObjectNode().put("status", "Ok").put("stat", "Not_Ok"),
+            mapper.createObjectNode().putNull("status").put("stat", "Ok"),
+            mapper.createObjectNode().put("stat", "Not_Ok"),
+            mapper.createObjectNode().put("stat", "Ok").put("emsg", "private-error"),
+            mapper.createObjectNode().put("stat", "Ok").put("error", "private-error"));
+        for (var response : cases) {
+            response.put("client", "FZ123").put("token", "private-token");
+            var client = new FlattradePiClient(mapper, (url, body) -> response.toString());
+            var failure = assertThrows(FlattradePiClient.ProviderFailure.class,
+                () -> client.exchange("a", "c", "b", "FZ123"));
+            assertEquals("FLATTRADE_AUTH_REJECTED", failure.getMessage());
+        }
+    }
+
+    @Test
     void separatesProviderDenialAndMissingTokenWithoutReflectingProviderData() {
         var denied = new FlattradePiClient(mapper, (url, body) ->
             "{\"status\":\"Not_Ok\",\"emsg\":\"private-provider-message\"}");
