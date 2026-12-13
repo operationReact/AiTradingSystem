@@ -107,17 +107,25 @@ public final class IntradayResearchBatchBacktestService {
                 ||!validBps(r.feeBpsPerSide())||!validBps(r.slippageBpsPerSide())
                 ||!List.of("MARKET_CANDLE","UPSTOX_OWNER_PRIVATE").contains(sourceReference))
             return reject(Status.INVALID_REQUEST,"INVALID_SNAPSHOT_REQUEST");
-        int expected=dates.size()*75;
+        boolean privateReliance="UPSTOX_OWNER_PRIVATE".equals(sourceReference)
+                &&"RELIANCE-EQ".equals(i.tradingSymbol());
+        int expected=privateReliance
+                ? dates.stream().mapToInt(RelianceContinuousSession::fiveMinuteBars).sum()
+                : dates.size()*75;
         var to=r.to().plusDays(1).atStartOfDay(INDIA).toInstant();
         if(rows.size()!=expected||!CandleSeriesValidator.validate(rows,to,null).valid())
             return reject(Status.INCOMPLETE_DATA,"SNAPSHOT_COUNT_OR_STRUCTURE");
         var sessions=new ArrayList<Session>();
-        for(int k=0;k<dates.size();k++){
-            var date=dates.get(k);var slots=calendar.expectedSlots(date,INTERVAL);
+        int offset=0;
+        for(var date:dates){
+            var slots=privateReliance ? RelianceContinuousSession.expectedSlots(calendar,date)
+                    : calendar.expectedSlots(date,INTERVAL);
+            int barCount=privateReliance ? RelianceContinuousSession.fiveMinuteBars(date) : 75;
             var open=date.atTime(LocalTime.of(9,15)).atZone(INDIA).toInstant();
-            if(slots.size()!=75)return reject(Status.INCOMPLETE_DATA,"NON_STANDARD_SESSION");
-            var bars=rows.subList(k*75,(k+1)*75);
-            for(int j=0;j<75;j++){
+            if(slots.size()!=barCount)return reject(Status.INCOMPLETE_DATA,"NON_STANDARD_SESSION");
+            var bars=rows.subList(offset,offset+barCount);
+            offset+=barCount;
+            for(int j=0;j<barCount;j++){
                 var c=bars.get(j);var expectedTime=open.plusSeconds(j*300L);
                 if(!expectedTime.equals(slots.get(j).timestamp())||!expectedTime.equals(c.candleTime())
                         ||c.instrumentId()!=i.id()||!i.tradingSymbol().equals(c.tradingSymbol())
