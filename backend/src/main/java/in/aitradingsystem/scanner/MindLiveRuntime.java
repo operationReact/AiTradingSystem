@@ -24,6 +24,8 @@ public final class MindLiveRuntime {
     private final MarketSessionCalendar calendar;
     private final Clock clock;
     private final boolean enabled;
+    private final in.aitradingsystem.mind.MindLiveResearchSignalStore signals;
+    private final AtomicLong persisted=new AtomicLong(),withheld=new AtomicLong(),persistenceFailures=new AtomicLong();
     private MindEquityDataSource source;
     private MindEquityDataSource.Feed feed;
     private MindLiveCandleBridge bridge;
@@ -33,12 +35,13 @@ public final class MindLiveRuntime {
     public record Status(String state, Instant asOf, Instant startedAt, int target,
         MindEquityDataSource.FeedProgress feed, MindLiveCandleBridge.Progress candles,
         MindLiveIntradayPipeline.Progress processing, MindLiveIntradayPipeline.Performance performance,
-        long evaluatedRules,long researchObservations,String activeDataProvider,
+        long evaluatedRules,long researchObservations,long persistedSignals,long withheldSignals,long signalPersistenceFailures,String activeDataProvider,
         List<BrokerCapabilityRegistry.Route> capabilityPolicy,List<BrokerCapabilityRegistry.Broker> installedLiveAdapters) {}
 
     public MindLiveRuntime(MindMarketDataGateway gateway,MarketSessionCalendar calendar,Clock clock,
+            in.aitradingsystem.mind.MindLiveResearchSignalStore signals,
             @Value("${MINTTICK_MIND_LIVE_RESEARCH_ENABLED:false}") boolean enabled){
-        this.gateway=gateway;this.calendar=calendar;this.clock=clock;this.enabled=enabled;
+        this.gateway=gateway;this.calendar=calendar;this.clock=clock;this.enabled=enabled;this.signals=signals;
     }
     public synchronized Status start(Map<String,Long> verifiedKeys,Set<MindLiveResearchEvaluator.Rule> rules){
         var selected=gateway.select();
@@ -82,11 +85,14 @@ public final class MindLiveRuntime {
                 throw new IllegalArgumentException("invalid or duplicate roster");
             keys.put(key,i.instrumentId());
         });
-        var evaluator=new MindLiveResearchEvaluator(rules,batch->{
+        var evaluator=new MindLiveResearchEvaluator(rules,(context,batch)->{
             evaluations.addAndGet(batch.results().stream().filter(x->x.outcome()!=MindLiveResearchEvaluator.Outcome.WARMING_UP).count());
             observations.addAndGet(batch.results().stream().filter(x->x.outcome()==MindLiveResearchEvaluator.Outcome.OBSERVATION).count());
+            try{var receipt=signals.record(selected.broker(),selected.candleSource(),context,batch);
+                persisted.addAndGet(receipt.inserted());withheld.addAndGet(receipt.withheld());}
+            catch(RuntimeException failure){persistenceFailures.incrementAndGet();}
         });
-        evaluations.set(0);observations.set(0);
+        evaluations.set(0);observations.set(0);persisted.set(0);withheld.set(0);persistenceFailures.set(0);
         pipeline=new MindLiveIntradayPipeline(1500,listings.keySet(),8,512,evaluator);
         try{
             var aggregator=new MindLiveBarAggregator(listings,pipeline,selected.candleSource());
@@ -103,7 +109,7 @@ public final class MindLiveRuntime {
         return new Status(feed==null?(enabled?"STOPPED":"DISABLED"):feed.progress().state(),
                 clock.instant(),startedAt,1500,feed==null?null:feed.progress(),bridge==null?null:bridge.progress(),
                 pipeline==null?null:pipeline.progress(),pipeline==null?null:pipeline.performance(),
-                evaluations.get(),observations.get(),source==null?null:source.broker().name(),
+                evaluations.get(),observations.get(),persisted.get(),withheld.get(),persistenceFailures.get(),source==null?null:source.broker().name(),
                 gateway.policy(),gateway.installedLiveAdapters());
     }
     @PreDestroy public synchronized void stop(){

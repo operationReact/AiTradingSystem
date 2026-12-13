@@ -23,9 +23,12 @@ public final class MindLiveResearchEvaluator implements Consumer<ScanContext> {
     private final IntradayDirectionalResearchScanner scanner = new IntradayDirectionalResearchScanner();
     private final List<Rule> rules;
     private final Map<String, IntradayDirectionalResearchScanner.Definition> definitions;
-    private final Consumer<Batch> sink;
+    private final java.util.function.BiConsumer<ScanContext,Batch> sink;
 
     public MindLiveResearchEvaluator(Set<Rule> allowed, Consumer<Batch> sink) {
+        this(allowed,sink==null?null:(context,batch)->sink.accept(batch));
+    }
+    public MindLiveResearchEvaluator(Set<Rule> allowed,java.util.function.BiConsumer<ScanContext,Batch> sink) {
         if (allowed == null || allowed.isEmpty() || sink == null)
             throw new IllegalArgumentException("explicit research allowlist and sink required");
         definitions = scanner.definitions().stream().collect(Collectors.toUnmodifiableMap(
@@ -57,6 +60,6 @@ public final class MindLiveResearchEvaluator implements Consumer<ScanContext> {
             }
         }
         // No partial batch is published when a rule fails. The sink must be thread-safe.
-        sink.accept(new Batch(context.instrumentId(), bars.getLast().candleTime(), results));
+        sink.accept(context,new Batch(context.instrumentId(), bars.getLast().candleTime(), results));
     }
 }
