@@ -87,6 +87,7 @@ EXACT = {
     ("GET", "/api/customer/mind/v1/broker-preference"),
     ("POST", "/api/customer/mind/v1/broker-preference"),
     ("GET", "/api/customer/mind/v1/broker-context"),
+    ("GET", "/api/customer/mind/v1/execution-routing"),
     ("GET", "/api/customer/mind/v1/live-processing"),
     ("GET", "/api/customer/mind/v1/fno-evaluation"),
     ("GET", "/api/customer/mind/v1/evidence"),
