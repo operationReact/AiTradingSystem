@@ -138,6 +138,12 @@ public final class FlattradeOwnerSession {
     }
 
     /** Callback must carry the same browser's HttpOnly, Secure, SameSite=Lax cookie. */
+    public synchronized void complete(String cookie, String code) {
+        // Pi V2 returns only request_code in the browser. exchange() verifies the
+        // provider-returned account against the configured broker client ID.
+        complete(cookie, code, client);
+    }
+
     public synchronized void complete(String cookie, String code, String returnedClient) {
         requireReady();
         expire();
