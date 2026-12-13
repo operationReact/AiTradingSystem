@@ -12,7 +12,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
 @RestController
-public final class MindLiveRuntimeController {
+public class MindLiveRuntimeController {
     private final MindLiveRuntime runtime;
     public MindLiveRuntimeController(MindLiveRuntime runtime){this.runtime=runtime;}
     public record Start(Map<String,Long> roster, Set<MindLiveResearchEvaluator.Rule> rules){}
