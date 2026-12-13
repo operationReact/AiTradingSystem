@@ -192,6 +192,18 @@ class _MindLiveProcessingPanelState extends State<MindLiveProcessingPanel> {
     String display(Object? raw, {String unit = '', int decimals = 0}) =>
         raw is num ? '${raw.toStringAsFixed(decimals)}$unit' : '—';
     final state = data?['state'] as String?;
+    final rawPolicy = data?['capabilityPolicy'];
+    final policy = rawPolicy is List
+        ? rawPolicy.whereType<Map<String, dynamic>>().toList()
+        : <Map<String, dynamic>>[];
+    final rawAdapters = data?['installedLiveAdapters'];
+    final adapters = rawAdapters is List ? rawAdapters.whereType<String>().toList() : <String>[];
+    String brokerName(Object? broker) => switch (broker) {
+      'ANGEL_ONE' => 'Angel One', 'UPSTOX' => 'Upstox',
+      'FLATTRADE' => 'Flattrade', _ => 'None',
+    };
+    final activeProvider = data?['activeDataProvider'];
+
     final fresh = value('feed', 'fresh');
     final target = data?['target'];
     final heap = value('performance', 'heapUsedBytes');
@@ -203,6 +215,34 @@ class _MindLiveProcessingPanelState extends State<MindLiveProcessingPanel> {
         const SizedBox(height: 4),
         Text(_unavailable ? 'Runtime unavailable' : state ?? 'Loading runtime…',
             style: const TextStyle(color: MindPalette.muted, fontSize: 11)),
+        if (policy.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text('Active data source: ${activeProvider is String ? brokerName(activeProvider) : 'Not running'}',
+              key: const ValueKey('mind-active-data-provider'),
+              style: const TextStyle(color: MindPalette.text, fontSize: 12)),
+          Text('Installed live adapters: ${adapters.isEmpty ? 'None' : adapters.map(brokerName).join(', ')}',
+              style: const TextStyle(color: MindPalette.muted, fontSize: 11)),
+          ExpansionTile(
+            key: const ValueKey('mind-capability-policy'),
+            tilePadding: EdgeInsets.zero,
+            title: const Text('Broker capability policy', style: TextStyle(color: MindPalette.text, fontSize: 12)),
+            subtitle: const Text('Configured routes, not execution or failover certification',
+                style: TextStyle(color: MindPalette.muted, fontSize: 10)),
+            children: [
+              for (final route in policy)
+                if (route['capability'] is String && route['primary'] is String)
+                  ListTile(
+                    dense: true, contentPadding: EdgeInsets.zero,
+                    title: Text((route['capability'] as String).replaceAll('_', ' '),
+                        style: const TextStyle(color: MindPalette.text, fontSize: 11)),
+                    subtitle: Text(route['capability'] == 'ORDER_EXECUTION'
+                        ? 'Default preference: ${brokerName(route['primary'])} · account selection is explicit'
+                        : 'Primary: ${brokerName(route['primary'])} · fallback: ${brokerName(route['fallback'])}',
+                        style: const TextStyle(color: MindPalette.muted, fontSize: 10)),
+                  ),
+            ],
+          ),
+        ],
         const SizedBox(height: 5),
         Wrap(spacing: 14, runSpacing: 5, children: [
           for (final metric in <(String,String)>[
@@ -210,7 +250,14 @@ class _MindLiveProcessingPanelState extends State<MindLiveProcessingPanel> {
             ('Evaluated', display(value('processing', 'instrumentsEvaluated'))),
             ('Rule evaluations', display(data?['evaluatedRules'])),
             ('Observations', display(data?['researchObservations'])),
+            ('Canonical candles saved', display(data?['canonicalCandlesInserted'])),
+            ('Canonical prefixes withheld', display(data?['canonicalCandlesWithheld'])),
+            ('Canonical storage errors', display(data?['canonicalStorageErrors'])),
+            ('Persisted research signals', display(data?['persistedSignals'])),
+            ('Signals withheld', display(data?['withheldSignals'])),
+            ('Signal storage errors', display(data?['signalPersistenceFailures'])),
             ('Missing minutes', display(value('candles', 'missing'))),
+            ('Recovered sessions', display(value('candles', 'sessionRecoveries'))),
             ('Queue', display(value('processing', 'pending'))),
             ('Failed', display(value('processing', 'failed'))),
             ('Bars/sec (lifetime)', display(value('performance', 'completedPerSecond'), decimals: 2)),

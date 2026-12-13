@@ -1,7 +1,6 @@
 package in.aitradingsystem.scanner;
 
-import in.aitradingsystem.provider.upstox.UpstoxAnalyticsSource;
-import in.aitradingsystem.provider.upstox.UpstoxMindEquityLiveFeed;
+import in.aitradingsystem.marketdata.MindEquityDataSource;
 import in.aitradingsystem.marketdata.MarketSessionCalendar;
 import java.time.Clock;
 import java.time.Instant;
@@ -19,16 +18,17 @@ import java.util.function.BooleanSupplier;
  */
 public final class MindLiveCandleBridge implements AutoCloseable {
     @FunctionalInterface public interface MinuteSource {
-        List<UpstoxAnalyticsSource.EquityMinute> read(List<String> keys, Instant minute);
+        List<MindEquityDataSource.Minute> read(List<String> keys, Instant minute);
     }
     @FunctionalInterface public interface RecoverySource {
-        List<UpstoxAnalyticsSource.EquityMinute> read(String key,Instant through,Instant observedAt);
+        List<MindEquityDataSource.Minute> read(String key,Instant through,Instant observedAt);
     }
     public record Progress(long rounds, long received, long missing, long failures, long busyMinutes,
                            long retryRounds, long recovered,long sessionRecoveryRequests,long sessionRecoveries) {}
     private final Map<String,Long> roster;
     private final List<String> keys;
     private final MinuteSource source;
+    private final int batchLimit;
     private final RecoverySource recoverySource;
     private final java.util.Map<String,Instant> lastRecovery=new java.util.HashMap<>();
     private Instant recoveryMinute,recoveryCooldownUntil;
@@ -52,18 +52,23 @@ public final class MindLiveCandleBridge implements AutoCloseable {
     public MindLiveCandleBridge(Map<String,Long> roster, MinuteSource source,
             MindLiveBarAggregator aggregator, Clock clock, MarketSessionCalendar calendar,
             BooleanSupplier permitted) {
-        this(roster,source,null,aggregator,clock,calendar,permitted);
+        this(roster,source,null,aggregator,clock,calendar,permitted,500);
     }
     public MindLiveCandleBridge(Map<String,Long> roster, MinuteSource source,RecoverySource recoverySource,
             MindLiveBarAggregator aggregator, Clock clock, MarketSessionCalendar calendar,
             BooleanSupplier permitted) {
-        if(roster==null||roster.isEmpty()||roster.size()>1500||source==null||aggregator==null
+        this(roster,source,recoverySource,aggregator,clock,calendar,permitted,500);
+    }
+    public MindLiveCandleBridge(Map<String,Long> roster,MinuteSource source,RecoverySource recoverySource,
+            MindLiveBarAggregator aggregator,Clock clock,MarketSessionCalendar calendar,
+            BooleanSupplier permitted,int batchLimit){
+        if(batchLimit<1||batchLimit>500||roster==null||roster.isEmpty()||roster.size()>1500||source==null||aggregator==null
                 ||clock==null||calendar==null||permitted==null)throw new IllegalArgumentException("invalid bridge");
         this.roster=Map.copyOf(roster);this.keys=roster.keySet().stream().sorted().toList();
-        this.source=source;this.recoverySource=recoverySource;this.aggregator=aggregator;this.clock=clock;this.calendar=calendar;this.permitted=permitted;
+        this.batchLimit=batchLimit;this.source=source;this.recoverySource=recoverySource;this.aggregator=aggregator;this.clock=clock;this.calendar=calendar;this.permitted=permitted;
     }
 
-    public synchronized void onTick(UpstoxMindEquityLiveFeed.Tick tick){
+    public synchronized void onTick(MindEquityDataSource.Tick tick){
         if(closed||tick==null||!roster.containsKey(tick.instrumentKey())
                 ||roster.get(tick.instrumentKey())!=tick.instrumentId())return;
         Instant now=clock.instant();
@@ -106,8 +111,8 @@ public final class MindLiveCandleBridge implements AutoCloseable {
                 failures.incrementAndGet();return;
             }
             rounds.incrementAndGet();
-            for(int i=0;i<requested.size();i+=500){
-                var batch=requested.subList(i,Math.min(i+500,requested.size()));
+            for(int i=0;i<requested.size();i+=batchLimit){
+                var batch=requested.subList(i,Math.min(i+batchLimit,requested.size()));
                 try{
                     if(!stillCurrent(minute)||!permitted.getAsBoolean()){
                         failures.incrementAndGet();return;
@@ -117,7 +122,7 @@ public final class MindLiveCandleBridge implements AutoCloseable {
                         failures.incrementAndGet();return;
                     }
                     Instant now=clock.instant();
-                    var unique=new java.util.HashMap<String,UpstoxAnalyticsSource.EquityMinute>();
+                    var unique=new java.util.HashMap<String,MindEquityDataSource.Minute>();
                     var ambiguous=new java.util.HashSet<String>();
                     for(var bar:data){
                         if(bar==null||!batch.contains(bar.key())||!minute.equals(bar.start()))continue;
@@ -166,7 +171,7 @@ public final class MindLiveCandleBridge implements AutoCloseable {
                             }else failures.incrementAndGet();
                         }catch(RuntimeException ex){
                             failures.incrementAndGet();
-                            if("UPSTOX_RATE_LIMITED".equals(ex.getMessage())){
+                            if(ex instanceof MindEquityDataSource.RateLimited){
                                 recoveryCooldownUntil=clock.instant().plusSeconds(1800);break;
                             }
                         }
