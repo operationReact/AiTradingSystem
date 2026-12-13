@@ -130,6 +130,15 @@ public final class MindLiveIntradayPipeline implements AutoCloseable {
                 maxProcessingNanos, closed);
     }
 
+    /** Distinct successful pipeline completions for the exact requested closed bar,
+     * including warm-up. Prior-bar completion cannot count toward current coverage. */
+    public record BarCoverage(Instant candleAt,int rosterSize,int completed) {}
+    public synchronized BarCoverage coverageAt(Instant candleAt){
+        if(candleAt==null)throw new IllegalArgumentException("candle time required");
+        int count=(int)lastCompleted.values().stream().filter(candleAt::equals).count();
+        return new BarCoverage(candleAt,roster.size(),count);
+    }
+
     /** Process-wide JVM resource readings and lifetime completion rate; null means unavailable. */
     public synchronized Performance performance() {
         long n=completed+failed;

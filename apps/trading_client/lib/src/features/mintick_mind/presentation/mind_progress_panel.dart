@@ -247,7 +247,10 @@ class _MindLiveProcessingPanelState extends State<MindLiveProcessingPanel> {
         Wrap(spacing: 14, runSpacing: 5, children: [
           for (final metric in <(String,String)>[
             ('Fresh stocks', '${display(fresh)} / ${display(target)}'),
-            ('Evaluated', display(value('processing', 'instrumentsEvaluated'))),
+            ('Requested subscriptions', display(value('feed', 'subscriptions'))),
+            ('Observed stocks', display(value('feed', 'observed'))),
+            ('Latest closed bar processed', '${display(value('latestClosedBarCoverage', 'completed'))} / ${display(value('latestClosedBarCoverage', 'rosterSize'))}'),
+            ('Evaluated (session total)', display(value('processing', 'instrumentsEvaluated'))),
             ('Rule evaluations', display(data?['evaluatedRules'])),
             ('Observations', display(data?['researchObservations'])),
             ('Canonical candles saved', display(data?['canonicalCandlesInserted'])),
