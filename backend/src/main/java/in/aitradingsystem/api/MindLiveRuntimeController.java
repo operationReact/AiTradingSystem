@@ -26,6 +26,7 @@ public class MindLiveRuntimeController {
     }
     @GetMapping("/api/customer/mind/v1/live-processing/stocks/{instrumentId}")
     public ResponseEntity<MindLiveRuntime.StockResearch> stockResearch(@PathVariable("instrumentId") long instrumentId){
+        if(instrumentId<=0)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid instrument ID");
         try{return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(runtime.stockResearch(instrumentId));}
         catch(IllegalArgumentException ex){throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Instrument not in active roster");}
     }
