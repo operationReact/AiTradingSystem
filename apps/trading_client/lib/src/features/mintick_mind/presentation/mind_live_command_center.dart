@@ -77,13 +77,14 @@ class MindLiveSnapshot {
 
 class MindLiveCommandCenter extends StatefulWidget {
   const MindLiveCommandCenter({required this.load, required this.onNavigate,
-    required this.onDesignLab, this.loadStocks, this.broker, this.portfolio, this.journal,
+    required this.onDesignLab, this.loadStocks, this.loadStockResearch, this.broker, this.portfolio, this.journal,
     this.refreshInterval = const Duration(seconds: 2),
     super.key});
   final Future<Object?> Function() load;
   final ValueChanged<String> onNavigate;
   final VoidCallback onDesignLab;
   final Future<Object?> Function()? loadStocks;
+  final Future<Object?> Function(int)? loadStockResearch;
   final HttpMindBrokerPreferenceRepository? broker;
   final MindPaperPortfolioRepository? portfolio;
   final MindPaperJournalRepository? journal;
@@ -418,7 +419,7 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
           1 => _processing(), 2 => _coverage(), 3 => _health(),
           4 => widget.loadStocks == null
               ? _panel(_label('Stock telemetry source not connected'))
-              : MindLiveStockScanner(load: widget.loadStocks!, onNavigate: widget.onNavigate),
+              : MindLiveStockScanner(load: widget.loadStocks!, loadResearch: widget.loadStockResearch, onNavigate: widget.onNavigate),
           5 || 6 || 7 => MindLiveExecutionViews(
             key: ValueKey('mind-operational-view-$_view'),
             view: switch(_view) {
