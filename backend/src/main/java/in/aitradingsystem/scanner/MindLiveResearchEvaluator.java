@@ -1,0 +1,62 @@
+package in.aitradingsystem.scanner;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Consumer;
+import java.util.stream.Collectors;
+
+/**
+ * Connects the live event core to existing directional research evaluators.
+ * Callers must supply the independently approved rule/direction allowlist.
+ * The sink receives research outcomes only; no trading or persistence authority.
+ */
+public final class MindLiveResearchEvaluator implements Consumer<ScanContext> {
+    public record Rule(String strategyId, IntradayDirectionalResearchScanner.Direction direction) {}
+    public enum Outcome { WARMING_UP, NO_OBSERVATION, OBSERVATION }
+    public record Result(Rule rule, Outcome outcome, IntradayDirectionalResearchScanner.Signal signal) {}
+    public record Batch(long instrumentId, Instant candleTime, List<Result> results) {
+        public Batch { results = List.copyOf(results); }
+    }
+    private final IntradayDirectionalResearchScanner scanner = new IntradayDirectionalResearchScanner();
+    private final List<Rule> rules;
+    private final Map<String, IntradayDirectionalResearchScanner.Definition> definitions;
+    private final Consumer<Batch> sink;
+
+    public MindLiveResearchEvaluator(Set<Rule> allowed, Consumer<Batch> sink) {
+        if (allowed == null || allowed.isEmpty() || sink == null)
+            throw new IllegalArgumentException("explicit research allowlist and sink required");
+        definitions = scanner.definitions().stream().collect(Collectors.toUnmodifiableMap(
+                IntradayDirectionalResearchScanner.Definition::strategyId, d -> d));
+        for (Rule rule : allowed) {
+            var def = rule == null ? null : definitions.get(rule.strategyId());
+            if (def == null || rule.direction() == null || !def.directions().contains(rule.direction()))
+                throw new IllegalArgumentException("unsupported research rule or direction");
+        }
+        this.rules = allowed.stream().sorted(java.util.Comparator.comparing(Rule::strategyId)
+                .thenComparing(Rule::direction)).toList();
+        this.sink = sink;
+    }
+
+    @Override public void accept(ScanContext context) {
+        var bars = IntradayFinalEntryResearch.validated(context, 1);
+        if (bars.isEmpty()) throw new IllegalArgumentException("invalid research context");
+        var results = new ArrayList<Result>(rules.size());
+        for (Rule rule : rules) {
+            if (bars.size() < definitions.get(rule.strategyId()).minimumCandles()) {
+                results.add(new Result(rule, Outcome.WARMING_UP, null));
+                continue;
+            }
+            var reading = scanner.evaluate(rule.strategyId(), rule.direction(), context);
+            switch (reading.status()) {
+                case OBSERVATION -> results.add(new Result(rule, Outcome.OBSERVATION, reading.signal().orElseThrow()));
+                case NO_OBSERVATION -> results.add(new Result(rule, Outcome.NO_OBSERVATION, null));
+                default -> throw new IllegalStateException("research evaluator rejected context or failed");
+            }
+        }
+        // No partial batch is published when a rule fails. The sink must be thread-safe.
+        sink.accept(new Batch(context.instrumentId(), bars.getLast().candleTime(), results));
+    }
+}
