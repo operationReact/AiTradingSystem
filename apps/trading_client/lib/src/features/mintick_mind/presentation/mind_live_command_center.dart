@@ -1,6 +1,11 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'mind_live_stock_scanner.dart';
+import 'mind_live_execution_views.dart';
+import '../data/mind_broker_preference_repository.dart';
+import '../data/mind_paper_portfolio_repository.dart';
+import '../data/mind_paper_journal_repository.dart';
 
 /// Operational palette, scoped to the new live workspace only.
 abstract final class MindLivePalette {
@@ -72,11 +77,17 @@ class MindLiveSnapshot {
 
 class MindLiveCommandCenter extends StatefulWidget {
   const MindLiveCommandCenter({required this.load, required this.onNavigate,
-    required this.onDesignLab, this.refreshInterval = const Duration(seconds: 2),
+    required this.onDesignLab, this.loadStocks, this.loadStockResearch, this.broker, this.portfolio, this.journal,
+    this.refreshInterval = const Duration(seconds: 2),
     super.key});
   final Future<Object?> Function() load;
   final ValueChanged<String> onNavigate;
   final VoidCallback onDesignLab;
+  final Future<Object?> Function()? loadStocks;
+  final Future<Object?> Function(int)? loadStockResearch;
+  final HttpMindBrokerPreferenceRepository? broker;
+  final MindPaperPortfolioRepository? portfolio;
+  final MindPaperJournalRepository? journal;
   final Duration refreshInterval;
 
   @override
@@ -276,7 +287,7 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
         if (fraction != null) LinearProgressIndicator(value: fraction, color: MindLivePalette.mint,
             backgroundColor: MindLivePalette.border),
         const SizedBox(height: 8),
-        _label('Per-bar totals from the server. Per-symbol activity is not yet exposed; no fictional heatmap.'),
+        _label('Per-bar totals from the server. Open Scanner for individual stock receipts.'),
       ])),
       const SizedBox(height: 10),
       _panel(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -284,6 +295,8 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
         _label('Capacity targets are not proof of live coverage.'),
       ])),
       const SizedBox(height: 10),
+      if (widget.loadStocks != null) TextButton.icon(onPressed: () => setState(() => _view=4),
+        icon: const Icon(Icons.grid_view), label: const Text('Open market scanner')),
       _link('Chart Intelligence', 'Existing research view', 'charts', Icons.show_chart),
     ]);
   }
@@ -394,7 +407,7 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
         ])),
         const SizedBox(height:12),
         SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
-          for (final (i,label) in ['Live','Processing','Coverage','Health'].indexed)
+          for (final (i,label) in ['Live','Processing','Coverage','Health','Scanner','Execution','Risk','Audit'].indexed)
             Padding(padding:const EdgeInsets.only(right:8),child: ChoiceChip(
               key:ValueKey('mind-live-view-$i'),label:Text(label),selected:_view==i,
               labelStyle:TextStyle(color:_view==i?MindLivePalette.background:MindLivePalette.text),
@@ -402,7 +415,22 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
               onSelected: (_) => setState(() => _view=i))),
         ])),
         const SizedBox(height:14),
-        switch(_view) { 1 => _processing(), 2 => _coverage(), 3 => _health(), _ => _overview() },
+        switch(_view) {
+          1 => _processing(), 2 => _coverage(), 3 => _health(),
+          4 => widget.loadStocks == null
+              ? _panel(_label('Stock telemetry source not connected'))
+              : MindLiveStockScanner(load: widget.loadStocks!, loadResearch: widget.loadStockResearch, onNavigate: widget.onNavigate),
+          5 || 6 || 7 => MindLiveExecutionViews(
+            key: ValueKey('mind-operational-view-$_view'),
+            view: switch(_view) {
+              5 => MindLiveOperationalView.execution,
+              6 => MindLiveOperationalView.risk,
+              _ => MindLiveOperationalView.audit,
+            },
+            broker: widget.broker, portfolio: widget.portfolio, journal: widget.journal,
+            onNavigate: widget.onNavigate),
+          _ => _overview(),
+        },
         const SizedBox(height:12),
         TextButton.icon(onPressed:widget.onDesignLab,icon:const Icon(Icons.science_outlined),
             label:const Text('Open legacy research preview (mock-labelled)')),
