@@ -40,6 +40,7 @@ public final class AngelOneMindDataAdapter implements MindEquityDataSource {
     private final Clock clock;
     private final Set<String> approvedKeys;
     private Roster cachedRoster;
+    private volatile Instant historyCooldownUntil = Instant.MIN;
 
     public AngelOneMindDataAdapter(AppAngelOneMarketFeedService feed, HistoricalCandleParser parser,
             MindLiveCurrentRoster catalogue, InstrumentMasterService instruments,
@@ -145,6 +146,7 @@ public final class AngelOneMindDataAdapter implements MindEquityDataSource {
                 || through.plusSeconds(60).isAfter(session.close().toInstant())) {
             throw new IllegalArgumentException("Angel One candle is outside the cash session");
         }
+        if (now.isBefore(historyCooldownUntil)) throw new RateLimited();
         Instant from = prefix ? session.open().toInstant() : through;
         try {
             var rows = parser.parse(feed.historicalCandles("NSE", listing.exchangeToken(), "ONE_MINUTE",
@@ -160,7 +162,10 @@ public final class AngelOneMindDataAdapter implements MindEquityDataSource {
             return rows.stream().map(row -> new Minute(key, row.candleTime(), row.open(), row.high(), row.low(),
                     row.close(), row.volume())).toList();
         } catch (AngelOneException error) {
-            if (error.kind() == AngelOneException.Kind.RATE_LIMITED) throw new RateLimited();
+            if (error.kind() == AngelOneException.Kind.RATE_LIMITED) {
+                historyCooldownUntil = clock.instant().plusSeconds(60);
+                throw new RateLimited();
+            }
             throw new MarketDataException(AppAngelOneMarketFeedService.reasonCode(error),
                     "Angel One candle request failed");
         }
