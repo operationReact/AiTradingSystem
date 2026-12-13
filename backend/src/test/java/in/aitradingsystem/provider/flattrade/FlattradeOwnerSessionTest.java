@@ -107,6 +107,41 @@ class FlattradeOwnerSessionTest {
         assertEquals(0, exchanges.get());
     }
 
+    @Test void persistedSessionRestoresAfterRestartOnlyForSameOwner() {
+        var store = new MemoryStore();
+        var first = new FlattradeOwnerSession(pi, clock, true, "key", "secret", "FZ123", store);
+        var browser = first.openBrowser(first.start(owner).ticket());
+        first.complete(browser.cookie(), "code");
+        var restarted = new FlattradeOwnerSession(pi, clock, true, "key", "secret", "FZ123", store);
+        assertFalse(restarted.status(other).connected());
+        assertTrue(restarted.status(owner).connected());
+        assertEquals(1, exchanges.get());
+        restarted.disconnect(owner);
+        assertFalse(new FlattradeOwnerSession(pi, clock, true, "key", "secret", "FZ123", store)
+            .status(owner).connected());
+    }
+
+    @Test void expiredOrRejectedPersistedSessionNeverReportsConnected() {
+        var store = new MemoryStore();
+        store.saved = new FlattradeSessionStore.Stored(owner,
+            new FlattradePiClient.Session("FZ123", "private-token"), clock.instant());
+        var expired = new FlattradeOwnerSession(pi, clock, true, "key", "secret", "FZ123", store);
+        assertFalse(expired.status(owner).connected());
+        store.saved = new FlattradeSessionStore.Stored(owner,
+            new FlattradePiClient.Session("FZ123", "private-token"),
+            FlattradeOwnerSession.nextReset(clock.instant()));
+        var rejected = new FlattradePiClient(mapper, (url, body) -> "{\"stat\":\"Not_Ok\"}");
+        assertFalse(new FlattradeOwnerSession(rejected, clock, true, "key", "secret", "FZ123", store)
+            .status(owner).connected());
+    }
+
+    private static final class MemoryStore implements FlattradeSessionStore {
+        Stored saved;
+        public java.util.Optional<Stored> load() { return java.util.Optional.ofNullable(saved); }
+        public void save(Stored stored) { saved = stored; }
+        public void clear(UUID owner) { if (saved != null && owner.equals(saved.owner())) saved = null; }
+    }
+
     private static final class MutableClock extends Clock {
         Instant now = Instant.parse("2026-12-09T10:00:00Z");
         @Override public Instant instant() { return now; }
