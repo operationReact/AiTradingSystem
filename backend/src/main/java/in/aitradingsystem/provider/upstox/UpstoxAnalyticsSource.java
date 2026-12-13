@@ -102,6 +102,19 @@ public final class UpstoxAnalyticsSource {
         return batch.candles();
     }
 
+    /** Explicit monthly five-minute path for the bounded bulk owner-private coordinator.
+     * Does not relax the existing single-session callers' contract. */
+    public HistoricalCandleBatch historicalEquityMonthlyBatch(String instrumentKey,
+            LocalDate from,LocalDate through) {
+        if (!enabled || instrumentKey == null || !instrumentKey.matches(EQUITY_KEY)
+                || from == null || through == null || from.isAfter(through)
+                || ChronoUnit.DAYS.between(from,through)>30
+                || !java.time.YearMonth.from(from).equals(java.time.YearMonth.from(through))
+                || !through.isBefore(LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"))))
+            throw new IllegalArgumentException("Invalid completed monthly equity history window");
+        return readHistoricalCandleBatch(instrumentKey,"minutes",5,from,through);
+    }
+
     /** Owner-private history path that preserves good rows and reports rejected provider rows. */
     public HistoricalCandleBatch historicalEquityCandleBatch(String instrumentKey, String unit,
             int interval, LocalDate from, LocalDate through) {
