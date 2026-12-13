@@ -1,0 +1,361 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Dedicated authenticated response-streaming edge for MintTick history ingestion. Does not modify existing account API, broker routes, EC2 listeners or DNS.",
+  "Resources": {
+    "StreamRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "ManagedPolicyArns": [
+          "arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+        ]
+      }
+    },
+    "StreamLogs": {
+      "Type": "AWS::Logs::LogGroup",
+      "Properties": {
+        "LogGroupName": "/aws/lambda/minttick-mind-ingestion-stream",
+        "RetentionInDays": 14
+      }
+    },
+    "StreamFunction": {
+      "Type": "AWS::Lambda::Function",
+      "DependsOn": [
+        "StreamLogs"
+      ],
+      "Properties": {
+        "FunctionName": "minttick-mind-ingestion-stream",
+        "Description": "Owner-only history ingestion events over private PAPER proxy",
+        "Runtime": "nodejs22.x",
+        "Handler": "index.handler",
+        "Role": {
+          "Fn::GetAtt": [
+            "StreamRole",
+            "Arn"
+          ]
+        },
+        "MemorySize": 128,
+        "Timeout": 135,
+        "VpcConfig": {
+          "SecurityGroupIds": [
+            "sg-0e08ec51d95345fe9"
+          ],
+          "SubnetIds": [
+            "subnet-071ee24263e10fe7c"
+          ]
+        },
+        "Code": {
+          "ZipFile": "'use strict';\nconst http = require('node:http');\nconst { pipeline } = require('node:stream/promises');\nconst BASE = '/api/customer/mind/v1/history-ingestion';\nconst ORIGINS = new Set(['https://www.minttick.com','https://minttick.com','http://localhost:5173']);\nconst ROUTES = new Map([\n  ['GET /events', BASE + '/events'],\n  ['GET /snapshot', BASE],\n  ['POST /start', BASE + '/start']\n]);\nfunction header(event, name) {\n  const matches = Object.entries(event.headers || {}).filter(([k]) => k.toLowerCase() === name);\n  return matches.length === 1 && typeof matches[0][1] === 'string' ? matches[0][1] : '';\n}\nfunction responseHeaders(event, contentType) {\n  const origin = header(event, 'origin');\n  return {\n    'Content-Type': contentType, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',\n    'Vary': 'Origin',\n    ...(ORIGINS.has(origin) ? {'Access-Control-Allow-Origin':origin,\n      'Access-Control-Allow-Headers':'Authorization, Content-Type',\n      'Access-Control-Allow-Methods':'GET, POST, OPTIONS'} : {})\n  };\n}\nfunction send(stream, event, status, body) {\n  const response = awslambda.HttpResponseStream.from(stream, {\n    statusCode:status, headers:responseHeaders(event,'application/json')\n  });\n  response.end(body ? JSON.stringify(body) : '');\n}\nfunction upstream(method,path,token) {\n  return new Promise((resolve,reject)=>{\n    const request = http.request({hostname:'10.87.0.10',port:8081,path,method,\n      headers:{Authorization:token,Accept:path.endsWith('/events')?'text/event-stream':'application/json',\n        ...(method==='POST'?{'Content-Length':'0'}:{})}}, resolve);\n    request.setTimeout(22000,()=>request.destroy(new Error('timeout')));\n    request.on('error',reject);\n    request.end();\n  });\n}\nexports.handler = awslambda.streamifyResponse(async (event,stream) => {\n  const method=event.httpMethod, route=event.resource;\n  if (event.queryStringParameters && Object.keys(event.queryStringParameters).length ||\n      event.body || event.isBase64Encoded) {\n    send(stream,event,400,{error:'INVALID_REQUEST'});return;\n  }\n  if (method==='OPTIONS' && ['/events','/snapshot','/start'].includes(route)) {\n    const origin=header(event,'origin');\n    send(stream,event,ORIGINS.has(origin)?200:403,{preflight:ORIGINS.has(origin)});return;\n  }\n  const path=ROUTES.get(method+' '+route);\n  if (!path) {send(stream,event,404,{error:'UNKNOWN_ROUTE'});return;}\n  const auth=header(event,'authorization');\n  if (!/^Bearer [A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$/.test(auth) || auth.length>8192) {\n    send(stream,event,401,{error:'AUTHENTICATION_REQUIRED'});return;\n  }\n  // API Gateway's Cognito authorizer checks the token before invoking this function.\n  // Spring verifies the same token's issuer/client/owner/active customer identity.\n  let res;\n  try {res=await upstream(method,path,auth);}\n  catch (_) {send(stream,event,503,{error:'PRIVATE_BACKEND_UNAVAILABLE'});return;}\n  const allowed=new Set([200,202,400,401,403,404,409,429,503]);\n  if (!allowed.has(res.statusCode)) {res.destroy();send(stream,event,502,{error:'INVALID_UPSTREAM_STATUS'});return;}\n  const sse=route==='/events' && res.statusCode===200;\n  const type=String(res.headers['content-type']||'');\n  if (sse && !type.startsWith('text/event-stream')) {\n    res.destroy();send(stream,event,502,{error:'INVALID_EVENT_STREAM'});return;\n  }\n  if (!sse) {\n    try {\n      const chunks=[]; let size=0;\n      for await (const chunk of res) {\n        size+=chunk.length;\n        if(size>262144) throw new Error('limit');\n        chunks.push(chunk);\n      }\n      const body=JSON.parse(Buffer.concat(chunks).toString('utf8')||'{}');\n      send(stream,event,res.statusCode,body);\n    } catch (_) {res.destroy();send(stream,event,502,{error:'INVALID_UPSTREAM_RESPONSE'});}\n    return;\n  }\n  const output=awslambda.HttpResponseStream.from(stream,{\n    statusCode:200,headers:responseHeaders(event,'text/event-stream; charset=utf-8')\n  });\n  try {await pipeline(res,output);} catch (_) {res.destroy();}\n});\n"
+        }
+      }
+    },
+    "StreamApi": {
+      "Type": "AWS::ApiGateway::RestApi",
+      "Properties": {
+        "Name": "minttick-mind-ingestion-stream",
+        "EndpointConfiguration": {
+          "Types": [
+            "REGIONAL"
+          ]
+        },
+        "DisableExecuteApiEndpoint": true
+      }
+    },
+    "StreamAuthorizer": {
+      "Type": "AWS::ApiGateway::Authorizer",
+      "Properties": {
+        "Name": "MintTickCognitoAccess",
+        "RestApiId": {
+          "Ref": "StreamApi"
+        },
+        "Type": "COGNITO_USER_POOLS",
+        "IdentitySource": "method.request.header.Authorization",
+        "ProviderARNs": [
+          {
+            "Fn::Sub": "arn:aws:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/ap-south-1_jz2T8qbiY"
+          }
+        ]
+      }
+    },
+    "EventsResource": {
+      "Type": "AWS::ApiGateway::Resource",
+      "Properties": {
+        "RestApiId": {
+          "Ref": "StreamApi"
+        },
+        "ParentId": {
+          "Fn::GetAtt": [
+            "StreamApi",
+            "RootResourceId"
+          ]
+        },
+        "PathPart": "events"
+      }
+    },
+    "EventsMethod": {
+      "Type": "AWS::ApiGateway::Method",
+      "Properties": {
+        "RestApiId": {
+          "Ref": "StreamApi"
+        },
+        "ResourceId": {
+          "Ref": "EventsResource"
+        },
+        "HttpMethod": "GET",
+        "AuthorizationType": "COGNITO_USER_POOLS",
+        "AuthorizerId": {
+          "Ref": "StreamAuthorizer"
+        },
+        "AuthorizationScopes": [
+          "aws.cognito.signin.user.admin"
+        ],
+        "Integration": {
+          "Type": "AWS_PROXY",
+          "IntegrationHttpMethod": "POST",
+          "Uri": {
+            "Fn::Sub": "arn:aws:apigateway:${AWS::Region}:lambda:path/2021-11-15/functions/${StreamFunction.Arn}/response-streaming-invocations"
+          },
+          "ResponseTransferMode": "STREAM",
+          "TimeoutInMillis": 130000
+        }
+      }
+    },
+    "EventsOptions": {
+      "Type": "AWS::ApiGateway::Method",
+      "Properties": {
+        "RestApiId": {
+          "Ref": "StreamApi"
+        },
+        "ResourceId": {
+          "Ref": "EventsResource"
+        },
+        "HttpMethod": "OPTIONS",
+        "AuthorizationType": "NONE",
+        "Integration": {
+          "Type": "AWS_PROXY",
+          "IntegrationHttpMethod": "POST",
+          "Uri": {
+            "Fn::Sub": "arn:aws:apigateway:${AWS::Region}:lambda:path/2021-11-15/functions/${StreamFunction.Arn}/response-streaming-invocations"
+          },
+          "ResponseTransferMode": "STREAM",
+          "TimeoutInMillis": 130000
+        }
+      }
+    },
+    "SnapshotResource": {
+      "Type": "AWS::ApiGateway::Resource",
+      "Properties": {
+        "RestApiId": {
+          "Ref": "StreamApi"
+        },
+        "ParentId": {
+          "Fn::GetAtt": [
+            "StreamApi",
+            "RootResourceId"
+          ]
+        },
+        "PathPart": "snapshot"
+      }
+    },
+    "SnapshotMethod": {
+      "Type": "AWS::ApiGateway::Method",
+      "Properties": {
+        "RestApiId": {
+          "Ref": "StreamApi"
+        },
+        "ResourceId": {
+          "Ref": "SnapshotResource"
+        },
+        "HttpMethod": "GET",
+        "AuthorizationType": "COGNITO_USER_POOLS",
+        "AuthorizerId": {
+          "Ref": "StreamAuthorizer"
+        },
+        "AuthorizationScopes": [
+          "aws.cognito.signin.user.admin"
+        ],
+        "Integration": {
+          "Type": "AWS_PROXY",
+          "IntegrationHttpMethod": "POST",
+          "Uri": {
+            "Fn::Sub": "arn:aws:apigateway:${AWS::Region}:lambda:path/2021-11-15/functions/${StreamFunction.Arn}/response-streaming-invocations"
+          },
+          "ResponseTransferMode": "STREAM",
+          "TimeoutInMillis": 130000
+        }
+      }
+    },
+    "SnapshotOptions": {
+      "Type": "AWS::ApiGateway::Method",
+      "Properties": {
+        "RestApiId": {
+          "Ref": "StreamApi"
+        },
+        "ResourceId": {
+          "Ref": "SnapshotResource"
+        },
+        "HttpMethod": "OPTIONS",
+        "AuthorizationType": "NONE",
+        "Integration": {
+          "Type": "AWS_PROXY",
+          "IntegrationHttpMethod": "POST",
+          "Uri": {
+            "Fn::Sub": "arn:aws:apigateway:${AWS::Region}:lambda:path/2021-11-15/functions/${StreamFunction.Arn}/response-streaming-invocations"
+          },
+          "ResponseTransferMode": "STREAM",
+          "TimeoutInMillis": 130000
+        }
+      }
+    },
+    "StartResource": {
+      "Type": "AWS::ApiGateway::Resource",
+      "Properties": {
+        "RestApiId": {
+          "Ref": "StreamApi"
+        },
+        "ParentId": {
+          "Fn::GetAtt": [
+            "StreamApi",
+            "RootResourceId"
+          ]
+        },
+        "PathPart": "start"
+      }
+    },
+    "StartMethod": {
+      "Type": "AWS::ApiGateway::Method",
+      "Properties": {
+        "RestApiId": {
+          "Ref": "StreamApi"
+        },
+        "ResourceId": {
+          "Ref": "StartResource"
+        },
+        "HttpMethod": "POST",
+        "AuthorizationType": "COGNITO_USER_POOLS",
+        "AuthorizerId": {
+          "Ref": "StreamAuthorizer"
+        },
+        "AuthorizationScopes": [
+          "aws.cognito.signin.user.admin"
+        ],
+        "Integration": {
+          "Type": "AWS_PROXY",
+          "IntegrationHttpMethod": "POST",
+          "Uri": {
+            "Fn::Sub": "arn:aws:apigateway:${AWS::Region}:lambda:path/2021-11-15/functions/${StreamFunction.Arn}/response-streaming-invocations"
+          },
+          "ResponseTransferMode": "STREAM",
+          "TimeoutInMillis": 130000
+        }
+      }
+    },
+    "StartOptions": {
+      "Type": "AWS::ApiGateway::Method",
+      "Properties": {
+        "RestApiId": {
+          "Ref": "StreamApi"
+        },
+        "ResourceId": {
+          "Ref": "StartResource"
+        },
+        "HttpMethod": "OPTIONS",
+        "AuthorizationType": "NONE",
+        "Integration": {
+          "Type": "AWS_PROXY",
+          "IntegrationHttpMethod": "POST",
+          "Uri": {
+            "Fn::Sub": "arn:aws:apigateway:${AWS::Region}:lambda:path/2021-11-15/functions/${StreamFunction.Arn}/response-streaming-invocations"
+          },
+          "ResponseTransferMode": "STREAM",
+          "TimeoutInMillis": 130000
+        }
+      }
+    },
+    "InvokePermission": {
+      "Type": "AWS::Lambda::Permission",
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Ref": "StreamFunction"
+        },
+        "Principal": "apigateway.amazonaws.com",
+        "SourceArn": {
+          "Fn::Sub": "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${StreamApi}/*/*/*"
+        }
+      }
+    },
+    "StreamDeploymentV1": {
+      "Type": "AWS::ApiGateway::Deployment",
+      "DependsOn": [
+        "EventsMethod",
+        "EventsOptions",
+        "SnapshotMethod",
+        "SnapshotOptions",
+        "StartMethod",
+        "StartOptions",
+        "InvokePermission"
+      ],
+      "Properties": {
+        "RestApiId": {
+          "Ref": "StreamApi"
+        },
+        "Description": "Owner-private history ingestion SSE v1"
+      }
+    },
+    "StreamStage": {
+      "Type": "AWS::ApiGateway::Stage",
+      "Properties": {
+        "RestApiId": {
+          "Ref": "StreamApi"
+        },
+        "DeploymentId": {
+          "Ref": "StreamDeploymentV1"
+        },
+        "StageName": "prod",
+        "MethodSettings": [
+          {
+            "ResourcePath": "/*",
+            "HttpMethod": "*",
+            "ThrottlingRateLimit": 2,
+            "ThrottlingBurstLimit": 4,
+            "MetricsEnabled": true
+          }
+        ]
+      }
+    },
+    "StreamMapping": {
+      "Type": "AWS::ApiGatewayV2::ApiMapping",
+      "DependsOn": "StreamStage",
+      "Properties": {
+        "DomainName": "api.minttick.com",
+        "ApiId": {
+          "Ref": "StreamApi"
+        },
+        "Stage": "prod",
+        "ApiMappingKey": "mind-stream"
+      }
+    }
+  },
+  "Outputs": {
+    "ApiId": {
+      "Value": {
+        "Ref": "StreamApi"
+      }
+    },
+    "StreamUrl": {
+      "Value": "https://api.minttick.com/mind-stream/events"
+    }
+  }
+}
