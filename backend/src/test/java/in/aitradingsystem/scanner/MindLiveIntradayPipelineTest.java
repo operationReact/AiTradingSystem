@@ -53,6 +53,22 @@ class MindLiveIntradayPipelineTest {
         }
     }
 
+    @Test void exact500CohortCoverageDoesNotCarryPriorBarCompletionsForward() throws Exception {
+        var roster=LongStream.rangeClosed(1,500).boxed().collect(Collectors.toSet());
+        try(var pipeline=new MindLiveIntradayPipeline(500,roster,8,512,ctx->{})){
+            for(long id:roster)assertEquals(MindLiveIntradayPipeline.Submission.ACCEPTED,pipeline.submit(context(id,1)));
+            for(long id=1;id<=499;id++)assertEquals(MindLiveIntradayPipeline.Submission.ACCEPTED,pipeline.submit(context(id,2)));
+            pipeline.close();
+            assertTrue(pipeline.awaitTermination(Duration.ofSeconds(20)));
+            assertEquals(500,pipeline.progress().instrumentsEvaluated());
+            assertEquals(499,pipeline.coverageAt(OPEN.plusSeconds(300)).completed());
+            assertEquals(500,pipeline.coverageAt(OPEN.plusSeconds(300)).rosterSize());
+            assertEquals(0,pipeline.coverageAt(OPEN.plusSeconds(600)).completed());
+            assertEquals(0,pipeline.progress().failed());
+            assertEquals(0,pipeline.progress().overloaded());
+        }
+    }
+
     @Test void rejectsUnknownDuplicateGapAndClosedWithoutInflatingProgress() throws Exception {
         try (var pipeline = new MindLiveIntradayPipeline(1500, java.util.Set.of(1L), 1, 4, ctx -> {})) {
             assertEquals(MindLiveIntradayPipeline.Submission.INVALID, pipeline.submit(context(2, 1)));

@@ -32,13 +32,15 @@ public final class MindLiveRuntime {
     private MindEquityDataSource.Feed feed;
     private MindLiveCandleBridge bridge;
     private MindLiveIntradayPipeline pipeline;
-    private Instant startedAt;
+    private Instant startedAt,sessionOpen,sessionClose;
+    private int activeTarget=1500;
     private final AtomicLong evaluations=new AtomicLong(), observations=new AtomicLong();
     public record Status(String state, Instant asOf, Instant startedAt, int target,
         MindEquityDataSource.FeedProgress feed, MindLiveCandleBridge.Progress candles,
         MindLiveIntradayPipeline.Progress processing, MindLiveIntradayPipeline.Performance performance,
         long evaluatedRules,long researchObservations,long canonicalCandlesInserted,long canonicalCandlesWithheld,long canonicalStorageErrors,long persistedSignals,long withheldSignals,long signalPersistenceFailures,String activeDataProvider,
-        List<BrokerCapabilityRegistry.Route> capabilityPolicy,List<BrokerCapabilityRegistry.Broker> installedLiveAdapters) {}
+        List<BrokerCapabilityRegistry.Route> capabilityPolicy,List<BrokerCapabilityRegistry.Broker> installedLiveAdapters,
+        MindLiveIntradayPipeline.BarCoverage latestClosedBarCoverage) {}
 
     public MindLiveRuntime(MindMarketDataGateway gateway,MarketSessionCalendar calendar,Clock clock,
             in.aitradingsystem.mind.MindLiveResearchSignalStore signals,
@@ -49,7 +51,7 @@ public final class MindLiveRuntime {
     public synchronized Status start(Map<String,Long> verifiedKeys,Set<MindLiveResearchEvaluator.Rule> rules){
         var selected=gateway.select();
         requireStartWindow();
-        return startVerified(selected,selected.verifyRoster(verifiedKeys,clock.instant()),rules);
+        return startVerified(selected,selected.verifyRoster(verifiedKeys,clock.instant()),rules,1500);
     }
     public record CurrentPreflight(boolean enabled,boolean sourceEnabled,boolean inferencePermitted,
             int eligible,int matched,int unmatched,Instant publishedAt,Instant checkedAt,String sourceSha256,
@@ -62,9 +64,25 @@ public final class MindLiveRuntime {
                 selected.broker().name());
     }
     public synchronized Status startCurrent(Set<MindLiveResearchEvaluator.Rule> rules){
+        return startCurrent(rules,null);
+    }
+    /** Optional exact cohort target. The legacy full-roster activation remains unchanged. */
+    public synchronized Status startCurrent(Set<MindLiveResearchEvaluator.Rule> rules,Integer target){
+        if(target!=null&&(target<1||target>1500))throw new IllegalArgumentException("invalid cohort target");
         var selected=gateway.select();
         requireStartWindow();
-        return startVerified(selected,selected.currentRoster().listings(),rules);
+        var roster=selected.currentRoster().listings();
+        return startVerified(selected,target==null?roster:exactCohort(roster,target),rules,target==null?1500:target);
+    }
+    static Map<String,MindEquityDataSource.Listing> exactCohort(
+            Map<String,MindEquityDataSource.Listing> roster,int target){
+        if(roster==null||target<1||target>1500||roster.size()<target)
+            throw new IllegalArgumentException("insufficient verified equities for requested cohort");
+        // Stable selection by verified provider key, not an unverified liquidity ranking.
+        var chosen=new java.util.LinkedHashMap<String,MindEquityDataSource.Listing>();
+        roster.entrySet().stream().sorted(Map.Entry.comparingByKey()).limit(target)
+                .forEach(e->chosen.put(e.getKey(),e.getValue()));
+        return Map.copyOf(chosen);
     }
     private void requireStartWindow(){
         if(!enabled)throw new IllegalStateException("live research disabled");
@@ -76,7 +94,7 @@ public final class MindLiveRuntime {
             throw new IllegalStateException("start near market open; historical prefix recovery required for late start");
     }
     private Status startVerified(MindEquityDataSource selected,Map<String,MindEquityDataSource.Listing> verified,
-            Set<MindLiveResearchEvaluator.Rule> rules){
+            Set<MindLiveResearchEvaluator.Rule> rules,int target){
         requireStartWindow();
         if(!gateway.permitted(selected)||verified==null||verified.isEmpty()||verified.size()>1500)
             throw new IllegalArgumentException("invalid or unauthorized live roster");
@@ -99,7 +117,10 @@ public final class MindLiveRuntime {
             catch(RuntimeException failure){persistenceFailures.incrementAndGet();}
         });
         evaluations.set(0);observations.set(0);canonicalInserted.set(0);canonicalWithheld.set(0);canonicalErrors.set(0);persisted.set(0);withheld.set(0);persistenceFailures.set(0);
-        pipeline=new MindLiveIntradayPipeline(1500,listings.keySet(),8,512,evaluator);
+        pipeline=new MindLiveIntradayPipeline(target,listings.keySet(),8,512,evaluator);
+        activeTarget=target;
+        var session=calendar.session(clock.instant().atZone(INDIA).toLocalDate());
+        sessionOpen=session.open().toInstant();sessionClose=session.close().toInstant();
         try{
             var aggregator=new MindLiveBarAggregator(listings,pipeline,selected.candleSource());
             bridge=new MindLiveCandleBridge(keys,(batch,minute)->gateway.previous(selected,batch,minute),
@@ -112,16 +133,25 @@ public final class MindLiveRuntime {
         }catch(RuntimeException ex){stop();throw ex;}
     }
     public synchronized Status status(){
-        return new Status(feed==null?(enabled?"STOPPED":"DISABLED"):feed.progress().state(),
-                clock.instant(),startedAt,1500,feed==null?null:feed.progress(),bridge==null?null:bridge.progress(),
+        Instant now=clock.instant();
+        var feedProgress=feed==null?null:feed.progress();
+        var coverage=latestCoverage(now);
+        return new Status(feedProgress==null?(enabled?"STOPPED":"DISABLED"):feedProgress.state(),
+                now,startedAt,activeTarget,feedProgress,bridge==null?null:bridge.progress(),
                 pipeline==null?null:pipeline.progress(),pipeline==null?null:pipeline.performance(),
                 evaluations.get(),observations.get(),canonicalInserted.get(),canonicalWithheld.get(),canonicalErrors.get(),persisted.get(),withheld.get(),persistenceFailures.get(),source==null?null:source.broker().name(),
-                gateway.policy(),gateway.installedLiveAdapters());
+                gateway.policy(),gateway.installedLiveAdapters(),coverage);
+    }
+    private MindLiveIntradayPipeline.BarCoverage latestCoverage(Instant now){
+        if(pipeline==null||sessionOpen==null||sessionClose==null||now.isBefore(sessionOpen.plusSeconds(300))
+                ||!now.isBefore(sessionClose))return null;
+        long bars=java.time.Duration.between(sessionOpen,now).getSeconds()/300;
+        return pipeline.coverageAt(sessionOpen.plusSeconds((bars-1)*300));
     }
     @PreDestroy public synchronized void stop(){
         if(feed!=null){feed.close();feed=null;}
         if(bridge!=null){bridge.close();bridge=null;}
         if(pipeline!=null){pipeline.close();pipeline=null;}
-        source=null;startedAt=null;
+        source=null;startedAt=null;sessionOpen=null;sessionClose=null;activeTarget=1500;
     }
 }
