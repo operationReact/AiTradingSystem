@@ -28,7 +28,12 @@ public final class MindLiveResearchEvaluator implements Consumer<ScanContext> {
     public MindLiveResearchEvaluator(Set<Rule> allowed, Consumer<Batch> sink) {
         this(allowed,sink==null?null:(context,batch)->sink.accept(batch));
     }
-    public MindLiveResearchEvaluator(Set<Rule> allowed,java.util.function.BiConsumer<ScanContext,Batch> sink) {
+    public static MindLiveResearchEvaluator withContext(Set<Rule> allowed,
+            java.util.function.BiConsumer<ScanContext,Batch> sink) {
+        return new MindLiveResearchEvaluator(allowed,sink);
+    }
+
+    private MindLiveResearchEvaluator(Set<Rule> allowed,java.util.function.BiConsumer<ScanContext,Batch> sink) {
         if (allowed == null || allowed.isEmpty() || sink == null)
             throw new IllegalArgumentException("explicit research allowlist and sink required");
         definitions = scanner.definitions().stream().collect(Collectors.toUnmodifiableMap(

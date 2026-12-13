@@ -88,7 +88,7 @@ public final class MindLiveRuntime {
                 throw new IllegalArgumentException("invalid or duplicate roster");
             keys.put(key,i.instrumentId());
         });
-        var evaluator=new MindLiveResearchEvaluator(rules,(context,batch)->{
+        var evaluator=MindLiveResearchEvaluator.withContext(rules,(context,batch)->{
             evaluations.addAndGet(batch.results().stream().filter(x->x.outcome()!=MindLiveResearchEvaluator.Outcome.WARMING_UP).count());
             observations.addAndGet(batch.results().stream().filter(x->x.outcome()==MindLiveResearchEvaluator.Outcome.OBSERVATION).count());
             try{var stored=canonical.record(selected.broker(),context);canonicalInserted.addAndGet(stored.inserted());
