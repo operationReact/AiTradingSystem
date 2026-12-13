@@ -79,7 +79,7 @@ public final class FlattradePiClient {
         // Only fixed internal categories leave this method; provider text,
         // returned account identifiers and token material never enter logs.
         if (!"Ok".equals(response.path("status").asText())) {
-            throw new ProviderFailure("FLATTRADE_AUTH_REJECTED");
+            throw new ProviderFailure(classifyAuthRejection(response));
         }
         if (!expectedClient.equals(client)) {
             throw new ProviderFailure("FLATTRADE_AUTH_ACCOUNT_MISMATCH");
@@ -88,6 +88,29 @@ public final class FlattradePiClient {
             throw new ProviderFailure("FLATTRADE_AUTH_TOKEN_INVALID");
         }
         return new Session(client, token);
+    }
+
+    /** Classify only fixed categories; never persist, log or reflect broker text. */
+    static String classifyAuthRejection(JsonNode response) {
+        String message = response.path("emsg").asText("").toLowerCase(java.util.Locale.ROOT);
+        if (message.length() > 2048) return "FLATTRADE_AUTH_REJECTED";
+        if (message.contains("ip address") || message.contains("static ip")
+                || message.contains("ip not") || message.contains("ip mismatch")
+                || message.contains("invalid ip") || message.contains("unauthorized ip"))
+            return "FLATTRADE_AUTH_IP_REJECTED";
+        if (message.contains("undertaking") || message.contains("esign") || message.contains("e-sign"))
+            return "FLATTRADE_AUTH_UNDERTAKING_REQUIRED";
+        if (message.contains("request code") || message.contains("request_code")
+                || message.contains("request token") || message.contains("request_token"))
+            return "FLATTRADE_AUTH_REQUEST_CODE_REJECTED";
+        if (message.contains("api secret") || message.contains("api_secret")
+                || message.contains("hash mismatch") || message.contains("invalid hash"))
+            return "FLATTRADE_AUTH_SECRET_REJECTED";
+        if (message.contains("api key") || message.contains("api_key") || message.contains("apikey"))
+            return "FLATTRADE_AUTH_KEY_REJECTED";
+        if (message.contains("inactive") || message.contains("suspended") || message.contains("disabled"))
+            return "FLATTRADE_AUTH_ACCESS_RESTRICTED";
+        return "FLATTRADE_AUTH_REJECTED";
     }
 
     public JsonNode read(Session session, AccountRead read) {
