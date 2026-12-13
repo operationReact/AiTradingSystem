@@ -80,7 +80,7 @@ Resources:
       Code:
         ZipFile: |
           """Minimal API Gateway to private MintTick PAPER Spring Boot reverse proxy.
-          
+
           Private TCP 10.87.0.10:8081 is reachable only from the dedicated Lambda
           security group; the API Gateway JWT authorizer gates customer paths.
           No management, research, admin, LIVE trading, or broker credentials exposed.
@@ -94,7 +94,7 @@ Resources:
           import urllib.parse
           import urllib.error
           import urllib.request
-          
+
           BACKEND = "http://10.87.0.10:8081"
           ISSUER = "https://cognito-idp.ap-south-1.amazonaws.com/ap-south-1_jz2T8qbiY"
           CLIENT_ID = "6jm18v2mdpcfraip92hrjhqjnd"
@@ -221,28 +221,28 @@ Resources:
           # Keep the larger budget exact-route scoped and bounded.
           INTRADAY_COVERAGE = "/api/customer/owner-history/v1/intraday-coverage"
           MAX_COVERAGE_RESPONSE = 1024 * 1024
-          
+
           def reply(status, obj):
               return {"statusCode": status, "headers": {
                   "content-type": "application/json",
                   "cache-control": "no-store",
                   "x-content-type-options": "nosniff",
               }, "body": json.dumps(obj, separators=(",", ":"))}
-          
+
           def paper_allowed(method, path):
               if not PAPER.fullmatch(path):
                   return False
               action = path.rsplit("/", 1)[-1]
               return ((method == "GET" and action in {"account", "ledger", "orders", "positions"})
                       or (method == "POST" and action in {"activate", "resume", "pause", "orders"}))
-          
+
           def paper_fno_allowed(method, path):
               if not PAPER_FNO.fullmatch(path):
                   return False
               action = path.rsplit("/", 1)[-1]
               return ((method == "GET" and action in {"capability", "orders", "positions", "market", "expiries", "reconciliation", "wallet-reconciliation"})
                       or (method == "POST" and action == "orders"))
-          
+
           def live_fno_allowed(method, path):
               if LIVE_FNO_RECONCILE.fullmatch(path):
                   return method == "POST"
@@ -250,7 +250,7 @@ Resources:
                   return False
               action = path.rsplit("/", 1)[-1]
               return (method == "GET" and action in {"orders", "capability", "market", "expiries"}) or (method == "POST" and action == "orders")
-          
+
           def allowed(method, path):
               return ((method, path) in EXACT
                       or (method == "DELETE" and WATCHLIST_ITEM.fullmatch(path))
@@ -275,7 +275,7 @@ Resources:
                       or ((method == "GET" and path.endswith("/state")) or
                           (method == "POST" and path.endswith("/orders"))) and bool(FNO_SANDBOX.fullmatch(path))
                       or paper_allowed(method, path))
-          
+
           def callback_query_safe(query):
               # The public redirect's one-time state is independently consumed by Spring.
               # Reject repeated/unknown query names and oversized OAuth credentials.
@@ -298,8 +298,8 @@ Resources:
               return (bool(code) != bool(error)
                       and len(code) <= 2048
                       and len(error) <= 200)
-          
-          
+
+
           # These statuses are hard-coded constants from MintTick's own backend only.
           # Never render arbitrary provider query parameters or upstream response bodies.
           CALLBACK_OUTCOMES = {
@@ -325,7 +325,7 @@ Resources:
               "BACKEND_UNAVAILABLE": "MintTick could not reach its private broker backend. Retry later.",
               "UNVERIFIED": "Return to MintTick and tap Refresh connection to inspect the result.",
           }
-          
+
           def callback_html(ok, reason="UNVERIFIED"):
               # Fixed HTML prevents any broker-supplied state, code, or error reflecting
               # into rendered content, cache, redirects or referrer headers.
@@ -344,8 +344,8 @@ Resources:
                   "content-security-policy": "default-src 'none'; base-uri 'none'; frame-ancestors 'none'",
                   "x-content-type-options": "nosniff",
               }, "body": html}
-          
-          
+
+
           def authorized(event):
               jwt = event.get("requestContext", {}).get("authorizer", {}).get("jwt", {})
               claims = jwt.get("claims", {})
@@ -355,7 +355,7 @@ Resources:
                       and claims.get("client_id") == CLIENT_ID
                       and isinstance(claims.get("sub"), str)
                       and len(claims["sub"]) > 0)
-          
+
           def flattrade_registration_response(method, path, event):
               # Registration landing pages only. Never accept codes or order updates
               # until owner-bound sessions and verified reconciliation are implemented.
@@ -380,13 +380,13 @@ Resources:
               # Record only method and endpoint category, never query, body or headers.
               print("flattrade_registration_request result=503")
               return reply(503, {"error": "FLATTRADE_INTEGRATION_NOT_ACTIVE"})
-          
-          
+
+
           class FlattradeNoRedirect(urllib.request.HTTPRedirectHandler):
               def redirect_request(self, req, fp, code, msg, headers, newurl):
                   return None
-          
-          
+
+
           def flattrade_browser_response(status, message, cookie=None, location=None):
               result = {"statusCode": status, "headers": {
                   "content-type": "text/plain; charset=utf-8", "cache-control": "no-store",
@@ -401,8 +401,8 @@ Resources:
               if location is not None:
                   result["headers"]["location"] = location
               return result
-          
-          
+
+
           def flattrade_browser(event, path):
               # Exact browser paths only. Never follow provider redirects inside Lambda,
               # forward unrelated cookies, or reflect callback credentials.
@@ -412,25 +412,31 @@ Resources:
               if (not isinstance(query, str) or len(query) > 4096
                       or event.get("body") or event.get("isBase64Encoded")):
                   return failure()
+              launch = path == FLATTRADE_LAUNCH
               try:
                   fields = urllib.parse.parse_qs(query, keep_blank_values=True,
-                      strict_parsing=True, max_num_fields=1)
+                      strict_parsing=True, max_num_fields=1 if launch else 12)
               except (ValueError, UnicodeError):
                   print("flattrade_browser_rejected reason=query_parse")
                   return failure()
-              launch = path == FLATTRADE_LAUNCH
               name = "ticket" if launch else "request_code"
-              # The provider describes the browser code as request_token in Pi V2,
-              # while its URL example uses request_code. Normalize one exact field;
-              # never forward extra fields or accept multiple aliases.
-              keys = {"ticket"} if launch else {"request_code", "request_token"}
-              if len(fields) != 1 or not set(fields) <= keys:
+              # Pi V2 docs use request_code; the official pythonAPI token generator
+              # uses code. Other callback fields are untrusted metadata: never forward
+              # or interpret them as identity. Backend cookie and account checks remain.
+              keys = {"ticket"} if launch else {"request_code", "request_token", "code"}
+              matched_keys = set(fields) & keys
+              invalid_metadata = any(
+                  not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", k)
+                  or len(v) != 1 or len(v[0]) > 2048
+                  or any(ord(ch) < 32 or ord(ch) == 127 for ch in v[0])
+                  for k, v in fields.items())
+              if (len(matched_keys) != 1 or invalid_metadata
+                      or (launch and len(fields) != 1)
+                      or (not launch and any(k.lower() in {"error", "error_description", "error_uri"}
+                                            for k in fields))):
                   print("flattrade_browser_rejected reason=parameters")
                   return failure()
-              values = next(iter(fields.values()))
-              if len(values) != 1:
-                  print("flattrade_browser_rejected reason=parameters")
-                  return failure()
+              values = fields[next(iter(matched_keys))]
               value = values[0]
               if launch:
                   if not re.fullmatch(r"[A-Za-z0-9_-]{43}", value):
@@ -483,8 +489,8 @@ Resources:
               # Reconstruct a canonical provider location and cookie, not arbitrary upstream headers.
               location = "https://auth.flattrade.in/?" + urllib.parse.urlencode({"app_key": params["app_key"][0]})
               return flattrade_browser_response(303, "", matched.group(1), location)
-          
-          
+
+
           def handler(event, context):
               method = event.get("requestContext", {}).get("http", {}).get("method", "")
               path = event.get("rawPath", "")
@@ -689,7 +695,7 @@ Resources:
                       return reply(400, {"error": "INVALID_FNO_LIVE_ORDER_INPUT"})
               if method == "POST" and LIVE_FNO_RECONCILE.fullmatch(path) and body:
                   return reply(400, {"error": "INVALID_LIVE_RECONCILE_BODY"})
-          
+
               # Mind PAPER strategy cycle: owner-initiated, virtual money only; exact payload.
               if method == "POST" and MIND_PAPER_CYCLES.fullmatch(path):
                   paper_order_key = headers.get("idempotency-key") or headers.get("Idempotency-Key")
