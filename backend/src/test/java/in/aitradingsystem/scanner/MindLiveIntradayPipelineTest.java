@@ -1,0 +1,155 @@
+package in.aitradingsystem.scanner;
+
+import in.aitradingsystem.marketdata.MarketCandle;
+import java.math.BigDecimal;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
+import java.util.stream.LongStream;
+import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.*;
+
+class MindLiveIntradayPipelineTest {
+    private static final Instant OPEN = Instant.parse("2026-12-14T03:45:00Z");
+
+    private ScanContext context(long id, int bars) {
+        var candles = new ArrayList<MarketCandle>();
+        var price = BigDecimal.valueOf(100);
+        for (int i = 0; i < bars; i++) {
+            Instant at = OPEN.plusSeconds(i * 300L);
+            candles.add(new MarketCandle(i+1, id, "NSE", "STOCK"+id, "T"+id, null,
+                    "FIVE_MINUTE", at, price, price, price, price, 100, "SYNTHETIC",
+                    at.plusSeconds(300)));
+        }
+        return new ScanContext(id, "STOCK"+id, "NSE", "FIVE_MINUTE",
+                OPEN.plusSeconds(bars * 300L + 1), candles);
+    }
+
+    @Test void twoFull1500InstrumentBurstsPreserveOrderingAndReportActualCompletion() throws Exception {
+        var roster = LongStream.rangeClosed(1, 1500).boxed().collect(Collectors.toSet());
+        var seen = new ConcurrentHashMap<Long, List<Instant>>();
+        try (var pipeline = new MindLiveIntradayPipeline(1500, roster, 8, 512, ctx ->
+                seen.computeIfAbsent(ctx.instrumentId(), k -> new ArrayList<>())
+                        .add(ctx.candles().getLast().candleTime()))) {
+            for (int bars=1; bars<=2; bars++) {
+                for (long id : roster) assertEquals(MindLiveIntradayPipeline.Submission.ACCEPTED,
+                        pipeline.submit(context(id, bars)));
+            }
+            pipeline.close();
+            assertTrue(pipeline.awaitTermination(Duration.ofSeconds(20)));
+            var p = pipeline.progress();
+            assertEquals(1500, p.instrumentsEvaluated());
+            assertEquals(3000, p.completed());
+            assertEquals(0, p.failed());
+            assertEquals(0, p.pending());
+            assertEquals(0, p.overloaded());
+            assertEquals(1500, seen.size());
+            for (var times : seen.values()) assertEquals(List.of(OPEN, OPEN.plusSeconds(300)), times);
+        }
+    }
+
+    @Test void rejectsUnknownDuplicateGapAndClosedWithoutInflatingProgress() throws Exception {
+        try (var pipeline = new MindLiveIntradayPipeline(1500, java.util.Set.of(1L), 1, 4, ctx -> {})) {
+            assertEquals(MindLiveIntradayPipeline.Submission.INVALID, pipeline.submit(context(2, 1)));
+            assertEquals(MindLiveIntradayPipeline.Submission.ACCEPTED, pipeline.submit(context(1, 1)));
+            assertEquals(MindLiveIntradayPipeline.Submission.DUPLICATE_OR_OLD, pipeline.submit(context(1, 1)));
+            assertEquals(MindLiveIntradayPipeline.Submission.GAP, pipeline.submit(context(1, 3)));
+            assertEquals(MindLiveIntradayPipeline.Submission.ACCEPTED, pipeline.submit(context(1, 2)));
+            assertEquals(MindLiveIntradayPipeline.Submission.ACCEPTED, pipeline.submit(context(1, 3)));
+            pipeline.close();
+            assertEquals(MindLiveIntradayPipeline.Submission.CLOSED, pipeline.submit(context(1, 4)));
+            assertTrue(pipeline.awaitTermination(Duration.ofSeconds(5)));
+            var p = pipeline.progress();
+            assertEquals(3, p.completed());
+            assertEquals(1, p.instrumentsEvaluated());
+            assertEquals(1, p.invalid());
+            assertEquals(1, p.duplicates());
+            assertEquals(1, p.gaps());
+        }
+    }
+
+    @Test void overloadDoesNotAdvanceWatermarkAndCanBeRetried() throws Exception {
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var secondDone = new CountDownLatch(1);
+        try (var pipeline = new MindLiveIntradayPipeline(1500, java.util.Set.of(1L), 1, 1, ctx -> {
+            if (ctx.candles().size()==1) {
+                entered.countDown();
+                try { if (!release.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("test timeout"); }
+                catch (InterruptedException ex) { Thread.currentThread().interrupt(); throw new IllegalStateException(ex); }
+            }
+            if (ctx.candles().size()==2) secondDone.countDown();
+        })) {
+            try {
+                assertEquals(MindLiveIntradayPipeline.Submission.ACCEPTED, pipeline.submit(context(1, 1)));
+                assertTrue(entered.await(5, TimeUnit.SECONDS));
+                assertEquals(MindLiveIntradayPipeline.Submission.ACCEPTED, pipeline.submit(context(1, 2)));
+                assertEquals(MindLiveIntradayPipeline.Submission.OVERLOADED, pipeline.submit(context(1, 3)));
+                assertEquals(2, pipeline.progress().pending());
+                assertEquals(1, pipeline.progress().overloaded());
+            } finally { release.countDown(); }
+            assertTrue(secondDone.await(5, TimeUnit.SECONDS));
+            assertEquals(MindLiveIntradayPipeline.Submission.ACCEPTED, pipeline.submit(context(1, 3)));
+            pipeline.close();
+            assertTrue(pipeline.awaitTermination(Duration.ofSeconds(5)));
+            assertEquals(3, pipeline.progress().completed());
+        }
+    }
+
+    @Test void evaluatorFailureIsNotReportedAsCompletion() throws Exception {
+        try (var pipeline = new MindLiveIntradayPipeline(1500, java.util.Set.of(1L), 1, 2,
+                ctx -> { throw new IllegalStateException("fixture"); })) {
+            assertEquals(MindLiveIntradayPipeline.Submission.ACCEPTED, pipeline.submit(context(1, 1)));
+            pipeline.close();
+            assertTrue(pipeline.awaitTermination(Duration.ofSeconds(5)));
+            var p = pipeline.progress();
+            assertEquals(1, p.failed());
+            assertEquals(0, p.completed());
+            assertEquals(0, p.instrumentsEvaluated());
+            assertEquals(0, p.pending());
+        }
+    }
+
+    @Test void realResearchRuleProcesses1500StockSyntheticBurst() throws Exception {
+        var roster = LongStream.rangeClosed(1, 1500).boxed().collect(Collectors.toSet());
+        var seen = new ConcurrentHashMap<Long, MindLiveResearchEvaluator.Batch>();
+        var rule = new MindLiveResearchEvaluator.Rule("STR-002", IntradayDirectionalResearchScanner.Direction.LONG);
+        var evaluator = new MindLiveResearchEvaluator(java.util.Set.of(rule), batch -> seen.put(batch.instrumentId(), batch));
+        try (var pipeline = new MindLiveIntradayPipeline(1500, roster, 8, 512, evaluator)) {
+            for (long id : roster) assertEquals(MindLiveIntradayPipeline.Submission.ACCEPTED, pipeline.submit(context(id, 35)));
+            pipeline.close();
+            assertTrue(pipeline.awaitTermination(Duration.ofSeconds(30)));
+            assertEquals(1500, pipeline.progress().completed());
+            assertEquals(0, pipeline.progress().failed());
+            var performance = pipeline.performance();
+            assertEquals(1500, performance.sampleCount());
+            assertTrue(performance.completedPerSecond() > 0);
+            assertNotNull(performance.p99UpperBoundMs());
+            System.out.printf(java.util.Locale.ROOT,
+                    "MIND_SYNTHETIC_BENCHMARK samples=%d barsPerSecond=%.2f p99ComputeUpperMs=%d heapUsedBytes=%d heapMaxBytes=%d processCpuPercent=%s%n",
+                    performance.sampleCount(),performance.completedPerSecond(),performance.p99UpperBoundMs(),
+                    performance.heapUsedBytes(),performance.heapMaxBytes(),performance.processCpuPercent());
+            assertEquals(1500, seen.size());
+            for (var batch : seen.values()) {
+                assertEquals(1, batch.results().size());
+                assertEquals(rule, batch.results().getFirst().rule());
+                assertEquals(MindLiveResearchEvaluator.Outcome.NO_OBSERVATION, batch.results().getFirst().outcome());
+            }
+        }
+    }
+
+    @Test void explicitAllowlistAndWarmupAreDistinguishedFromNoSignal() {
+        var rule = new MindLiveResearchEvaluator.Rule("STR-002", IntradayDirectionalResearchScanner.Direction.LONG);
+        var results = new ArrayList<MindLiveResearchEvaluator.Batch>();
+        var evaluator = new MindLiveResearchEvaluator(java.util.Set.of(rule), results::add);
+        evaluator.accept(context(1, 1));
+        assertEquals(MindLiveResearchEvaluator.Outcome.WARMING_UP, results.getFirst().results().getFirst().outcome());
+        assertThrows(IllegalArgumentException.class, () -> new MindLiveResearchEvaluator(java.util.Set.of(
+                new MindLiveResearchEvaluator.Rule("STR-002", IntradayDirectionalResearchScanner.Direction.SHORT)), results::add));
+    }
+}
