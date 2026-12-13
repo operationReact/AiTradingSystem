@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../data/authenticated_api_client.dart';
 import '../data/customer_angel_one_repository.dart';
+import '../data/customer_flattrade_repository.dart';
 import '../data/customer_execution_repository.dart';
 import '../data/customer_market_repository.dart';
 import '../data/customer_paper_fno_repository.dart';
@@ -63,6 +64,7 @@ class MintTickCustomerPortfolioPage extends StatefulWidget {
     required this.paperRepository,
     required this.brokerRepository,
     required this.upstoxRepository,
+    this.flattradeRepository,
     this.portfolioRepository,
     this.paperTradingRepository,
     this.marketRepository,
@@ -79,6 +81,7 @@ class MintTickCustomerPortfolioPage extends StatefulWidget {
   final HttpCustomerRoomRepository paperRepository;
   final HttpCustomerAngelOneRepository brokerRepository;
   final HttpCustomerUpstoxRepository upstoxRepository;
+  final HttpCustomerFlattradeRepository? flattradeRepository;
   final HttpCustomerPortfolioRepository? portfolioRepository;
   final HttpCustomerPaperTradingRepository? paperTradingRepository;
   final HttpCustomerMarketRepository? marketRepository;
@@ -198,6 +201,41 @@ class _MintTickCustomerPortfolioPageState
     );
   }
 
+  Future<_BrokerPortfolio> _flattrade() async {
+    final repository = widget.flattradeRepository!;
+    final FlattradeStatus status;
+    try {
+      status = await repository.status();
+    } catch (_) {
+      return const _BrokerPortfolio(
+        name: 'FLATTRADE', connected: false, statusKnown: false,
+      );
+    }
+    if (!status.connected) {
+      return const _BrokerPortfolio(
+        name: 'FLATTRADE', connected: false, statusKnown: true,
+      );
+    }
+    final values = await Future.wait<Object?>([
+      _fundsRead('FLATTRADE', () => repository.read('funds')),
+      _read(() => repository.read('holdings')),
+      _read(() => repository.read('positions')),
+    ]);
+    return _BrokerPortfolio(
+      name: 'FLATTRADE', connected: true, statusKnown: true,
+      cash: (values[0] as _FundsSnapshot).amount,
+      fundsIssue: (values[0] as _FundsSnapshot).issue,
+      holdings: PortfolioInstrument.decode(values[1], broker: 'FLATTRADE'),
+      positions: PortfolioInstrument.decode(values[2],
+        broker: 'FLATTRADE', position: true),
+    );
+  }
+
+  Future<List<_BrokerPortfolio>> _readBrokers() => Future.wait([
+    _angel(), _upstox(),
+    if (widget.flattradeRepository != null) _flattrade(),
+  ]);
+
   Future<_BrokerPortfolio> _upstox() async {
     final CustomerUpstoxStatus status;
     try {
@@ -299,7 +337,7 @@ class _MintTickCustomerPortfolioPageState
         setState(() { _paperAccounts = wallets; _paperMarks = marks; });
         await _loadHistory('PAPER', observe: true);
       } else {
-        final sources = await Future.wait([_angel(), _upstox()]);
+        final sources = await _readBrokers();
         Map<String, List<LiveEquityOrder>?>? managed;
         Map<String, List<UpstoxFnoLiveReceipt>?>? managedFno;
         final execution = widget.executionRepository;
@@ -329,11 +367,13 @@ class _MintTickCustomerPortfolioPageState
           _brokers = sources;
           _managedOrders = managed;
           _managedFnoOrders = managedFno;
-          if (sources.first.connected == false && sources.last.connected) {
-            _selectedBroker = 'UPSTOX';
+          if (_tab != 'Broker accounts' && !sources.any((b) => b.name == _selectedBroker && b.connected)) {
+            for (final source in sources) {
+              if (source.connected) { _selectedBroker = source.name; break; }
+            }
           }
         });
-        await Future.wait(sources.where((source) => source.connected)
+        await Future.wait(sources.where((source) => source.connected && source.name != 'FLATTRADE')
           .map((source) => _loadHistory(source.name, observe: true)));
       }
     } catch (_) {
@@ -356,7 +396,9 @@ class _MintTickCustomerPortfolioPageState
     ),
   );
 
-  String _name(String code) => code == 'UPSTOX' ? 'Upstox' : 'Angel One';
+  String _name(String code) => switch (code) {
+    'UPSTOX' => 'Upstox', 'FLATTRADE' => 'Flattrade', _ => 'Angel One',
+  };
   List<PortfolioInstrument> _records(bool positions) {
     return _brokers.expand((broker) =>
       (positions ? broker.positions : broker.holdings) ??
@@ -830,7 +872,7 @@ class _MintTickCustomerPortfolioPageState
           actionText: 'Manage'),
       const SizedBox(height: 10),
       if (widget.portfolioRepository != null) ...[
-        for (final broker in _brokers.where((b) => b.connected)) ...[
+        for (final broker in _brokers.where((b) => b.connected && b.name != 'FLATTRADE')) ...[
           _historyPanel(broker.name, '${_name(broker.name)} holdings history'),
           const SizedBox(height: 10),
         ],
@@ -902,9 +944,11 @@ class _MintTickCustomerPortfolioPageState
         SizedBox(width: double.infinity, child: SegmentedButton<String>(
           key: const ValueKey('live-broker-selector'),
           showSelectedIcon: false,
-          segments: const [
-            ButtonSegment(value: 'ANGEL_ONE', label: Text('Angel One')),
-            ButtonSegment(value: 'UPSTOX', label: Text('Upstox')),
+          segments: [
+            const ButtonSegment(value: 'ANGEL_ONE', label: Text('Angel One')),
+            const ButtonSegment(value: 'UPSTOX', label: Text('Upstox')),
+            if (widget.flattradeRepository != null)
+              const ButtonSegment(value: 'FLATTRADE', label: Text('Flattrade')),
           ],
           selected: {_selectedBroker},
           onSelectionChanged: (value) => setState(() => _selectedBroker = value.first),
@@ -923,7 +967,7 @@ class _MintTickCustomerPortfolioPageState
         if (broker.connected) ...[
           const Divider(height: 18),
           Row(children: [
-            _metric('Available funds', portfolioRupees(broker.cash),
+            _metric(broker.name == 'FLATTRADE' ? 'Broker cash' : 'Available funds', portfolioRupees(broker.cash),
               color: broker.cash != null && broker.cash! < 0 ? scheme.error : null),
             const SizedBox(width: 9),
             _metric('Holdings value',
@@ -1128,7 +1172,7 @@ class _MintTickCustomerPortfolioPageState
       builder: (_) => _PortfolioInstrumentsPage(
         positions: positions, initial: List.unmodifiable(_brokers),
         brokerName: brokerName, openInstrument: _openInstrument,
-        reload: () => Future.wait([_angel(), _upstox()]),
+        reload: _readBrokers,
       ),
     ));
   }
@@ -1193,7 +1237,7 @@ class _MintTickCustomerPortfolioPageState
 
   void _openCash() {
     _open('Cash & margin', [
-      const MintTickInfoText('Available funds are reported per broker account. '
+      const MintTickInfoText('Funds are reported per broker account. Flattrade cash is not buying power. '
         'Do not add collateral or margin to holdings market value.'),
       const SizedBox(height: 10),
       for (final broker in _brokers) ...[
@@ -1342,7 +1386,9 @@ class _PortfolioInstrumentsPageState extends State<_PortfolioInstrumentsPage> {
   String _search = '', _sort = 'Value';
   bool _loading = false, _failed = false;
   DateTime? _retrieved;
-  String _name(String code) => code == 'ANGEL_ONE' ? 'Angel One' : 'Upstox';
+  String _name(String code) => switch (code) {
+    'ANGEL_ONE' => 'Angel One', 'FLATTRADE' => 'Flattrade', _ => 'Upstox',
+  };
 
   List<_BrokerPortfolio> get _scope => _sources.where((b) =>
       _filter == 'ALL' || b.name == _filter).toList();
@@ -1542,7 +1588,7 @@ class _PortfolioInstrumentsPageState extends State<_PortfolioInstrumentsPage> {
       const SizedBox(height: 8),
       if (widget.brokerName == null)
         Row(children: [
-          for (final broker in ['ALL','ANGEL_ONE','UPSTOX'])
+          for (final broker in ['ALL', ..._sources.map((b) => b.name)])
             Expanded(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 2),
               child: ChoiceChip(label: Text('${broker == 'ALL' ? 'All' : _name(broker)} (${count(broker)})',
                 style: theme.textTheme.labelSmall, maxLines: 1, overflow: TextOverflow.ellipsis),
