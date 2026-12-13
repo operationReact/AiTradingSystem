@@ -4,6 +4,9 @@ import in.aitradingsystem.user.CustomerIdentityStore;
 import java.time.Duration;
 import java.util.Map;
 import java.util.UUID;
+import java.util.Set;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
 import org.springframework.security.core.Authentication;
@@ -15,6 +18,14 @@ import org.springframework.web.server.ResponseStatusException;
 @RestController
 @RequestMapping("/api/customer/brokers/flattrade")
 public class FlattradeOwnerController {
+    private static final Logger LOG = LoggerFactory.getLogger(FlattradeOwnerController.class);
+    private static final Set<String> CALLBACK_FAILURES = Set.of(
+        "FLATTRADE_NOT_CONFIGURED", "FLATTRADE_DAILY_RESET_WINDOW",
+        "FLATTRADE_LOGIN_STATE_INVALID", "FLATTRADE_LOGIN_CALLBACK_INVALID",
+        "FLATTRADE_INVALID_INPUT", "FLATTRADE_INVALID_RESPONSE",
+        "FLATTRADE_AUTH_REJECTED", "FLATTRADE_AUTH_ACCOUNT_MISMATCH",
+        "FLATTRADE_AUTH_TOKEN_INVALID", "FLATTRADE_HTTP_REJECTED",
+        "FLATTRADE_TRANSPORT_UNAVAILABLE", "FLATTRADE_TRANSPORT_INTERRUPTED");
     private static final String PATH = "/api/customer/brokers/flattrade";
     private static final String COOKIE = "__Secure-minttick-flattrade";
     private final FlattradeOwnerSession session;
@@ -92,10 +103,18 @@ public class FlattradeOwnerController {
             @RequestParam(name="request_code", required=false) String code) {
         try {
             session.complete(cookie, code);
+            LOG.info("flattrade_callback result=CONNECTED");
             return callbackResponse(HttpStatus.OK, "Flattrade connected. Return to MintTick.");
         } catch (FlattradePiClient.ProviderFailure ex) {
+            String reason = callbackFailureCode(ex.getMessage());
+            LOG.warn("flattrade_callback result={}", reason);
             return callbackResponse(HttpStatus.BAD_REQUEST, "Flattrade connection failed. Return to MintTick and reconnect.");
         }
+    }
+
+    static String callbackFailureCode(String reason) {
+        return reason != null && CALLBACK_FAILURES.contains(reason)
+            ? reason : "FLATTRADE_CALLBACK_UNCLASSIFIED";
     }
 
     private static ResponseEntity<String> callbackResponse(HttpStatus status, String message) {

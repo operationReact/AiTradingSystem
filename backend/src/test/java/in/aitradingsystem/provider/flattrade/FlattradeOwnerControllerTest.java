@@ -43,6 +43,17 @@ class FlattradeOwnerControllerTest {
         assertTrue(result.getHeaders().getFirst(HttpHeaders.SET_COOKIE).contains("Max-Age=0"));
     }
 
+    @Test void diagnosticCategoriesAreStrictlyAllowlisted() {
+        assertEquals("FLATTRADE_AUTH_ACCOUNT_MISMATCH",
+            FlattradeOwnerController.callbackFailureCode("FLATTRADE_AUTH_ACCOUNT_MISMATCH"));
+        assertEquals("FLATTRADE_LOGIN_STATE_INVALID",
+            FlattradeOwnerController.callbackFailureCode("FLATTRADE_LOGIN_STATE_INVALID"));
+        assertEquals("FLATTRADE_CALLBACK_UNCLASSIFIED",
+            FlattradeOwnerController.callbackFailureCode("provider-secret"));
+        assertEquals("FLATTRADE_CALLBACK_UNCLASSIFIED",
+            FlattradeOwnerController.callbackFailureCode(null));
+    }
+
     @Test void callbackFailureIsSanitized() {
         doThrow(new FlattradePiClient.ProviderFailure("synthetic-error")).when(session).complete("cookie","code");
         var result = controller.callback("cookie","code");
