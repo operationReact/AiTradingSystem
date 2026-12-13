@@ -14,6 +14,7 @@ class MindDecisionReceipt {
     }
     final rows = raw['decisions'] as List;
     if (rows.length > 100) throw const FormatException('Too many decisions');
+    final seen = <String>{};
     return List.unmodifiable(rows.map((row) {
       if (row is! Map || row['posture'] != 'RESEARCH_ONLY' ||
           row['orderDispatchAuthorized'] != false || row['observation'] is! Map ||
@@ -26,6 +27,9 @@ class MindDecisionReceipt {
           o['symbol'] is! String || o['strategyId'] is! String ||
           !const ['LONG','SHORT'].contains(o['direction']) || o['provider'] is! String || expiry == null) {
         throw const FormatException('Invalid research observation');
+      }
+      if (!seen.add(o['signalId'] as String)) {
+        throw const FormatException('Duplicate research observation');
       }
       return MindDecisionReceipt(o['signalId'] as String, o['symbol'] as String,
           o['strategyId'] as String, o['direction'] as String, o['provider'] as String,
