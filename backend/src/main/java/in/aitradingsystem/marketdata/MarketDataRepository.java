@@ -108,7 +108,9 @@ public class MarketDataRepository {
                             volume = EXCLUDED.volume,
                             source = EXCLUDED.source,
                             fetched_at = EXCLUDED.fetched_at
-                        WHERE market_candle.source <> 'UPSTOX_SHARED_INTRADAY'
+                        WHERE market_candle.source NOT IN ('UPSTOX_SHARED_INTRADAY',
+                            'UPSTOX_FINALIZED_MINUTE_AGGREGATE','ANGEL_ONE_FINALIZED_MINUTE_AGGREGATE',
+                            'FLATTRADE_FINALIZED_MINUTE_AGGREGATE')
                         """;
                 // For five-minute chunks exact counts are required: a protected
                 // collision must roll back the chunk rather than advance its checkpoint.
@@ -139,6 +141,57 @@ public class MarketDataRepository {
             if (advanced != 1) throw new MarketDataException("BACKFILL_CHECKPOINT_CONFLICT",
                     "Backfill checkpoint changed while a chunk was being saved");
         });
+    }
+
+    /** Reuse the existing market_candle table; immutable live inserts only.
+     * Caller owns current source permission and complete-prefix validation.
+     * Existing rows keep their first source and fetch time, even across providers.
+     */
+    int persistCanonicalLivePrefix(List<MarketCandle> candles) {
+        if(candles.isEmpty()||candles.size()>75)throw new IllegalArgumentException("Invalid live prefix");
+        var first=candles.getFirst();var last=candles.getLast();
+        return java.util.Objects.requireNonNull(transaction.execute(status->{
+            var existing=new java.util.HashMap<Instant,MarketCandle>();
+            for(var row:jdbc.query("""
+                    SELECT * FROM market_candle
+                    WHERE exchange=? AND symbol_token=? AND interval=?
+                    AND candle_time BETWEEN ? AND ? FOR UPDATE
+                    """,candleMapper,first.exchange(),first.symbolToken(),first.interval(),
+                    OffsetDateTime.ofInstant(first.candleTime(),ZoneOffset.UTC),
+                    OffsetDateTime.ofInstant(last.candleTime(),ZoneOffset.UTC)))
+                existing.put(row.candleTime(),row);
+            int inserted=0;
+            for(var c:candles){
+                var prior=existing.get(c.candleTime());
+                if(prior!=null){requireSameCanonicalCandle(prior,c);continue;}
+                int n=jdbc.update("""
+                    INSERT INTO market_candle
+                    (instrument_id,exchange,trading_symbol,symbol_token,catalogue_version,interval,
+                     candle_time,open_price,high_price,low_price,close_price,volume,source,fetched_at)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    ON CONFLICT (exchange,symbol_token,interval,candle_time) DO NOTHING
+                    """,ps->bindCandle(ps,c));
+                if(n==1){inserted++;continue;}
+                if(n!=0)throw new IllegalStateException("Unexpected canonical candle insert count");
+                var concurrent=jdbc.query("""
+                    SELECT * FROM market_candle WHERE exchange=? AND symbol_token=?
+                    AND interval=? AND candle_time=? FOR UPDATE
+                    """,candleMapper,c.exchange(),c.symbolToken(),c.interval(),
+                    OffsetDateTime.ofInstant(c.candleTime(),ZoneOffset.UTC));
+                if(concurrent.size()!=1)throw new IllegalStateException("Canonical candle conflict");
+                requireSameCanonicalCandle(concurrent.getFirst(),c);
+            }
+            return inserted;
+        }));
+    }
+    static void requireSameCanonicalCandle(MarketCandle a,MarketCandle b){
+        if(a.instrumentId()!=b.instrumentId()||!a.exchange().equals(b.exchange())
+                ||!a.tradingSymbol().equals(b.tradingSymbol())||!a.symbolToken().equals(b.symbolToken())
+                ||!java.util.Objects.equals(a.catalogueVersion(),b.catalogueVersion())
+                ||!a.interval().equals(b.interval())||!a.candleTime().equals(b.candleTime())
+                ||a.open().compareTo(b.open())!=0||a.high().compareTo(b.high())!=0
+                ||a.low().compareTo(b.low())!=0||a.close().compareTo(b.close())!=0||a.volume()!=b.volume())
+            throw new MarketDataException("CANONICAL_CANDLE_CONFLICT","Existing candle differs; no overwrite permitted");
     }
 
     private void bindCandle(PreparedStatement ps, MarketCandle candle) throws SQLException {
