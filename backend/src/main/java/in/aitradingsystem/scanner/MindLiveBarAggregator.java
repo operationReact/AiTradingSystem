@@ -33,6 +33,7 @@ public final class MindLiveBarAggregator {
     private static final int MAX_MINUTES = 375;
     private final Map<Long, Listing> roster;
     private final MindLiveIntradayPipeline pipeline;
+    private final String candleSource;
     private final Map<Long, State> states = new HashMap<>();
     private long missing, rejected;
     private static final class State {
@@ -43,12 +44,18 @@ public final class MindLiveBarAggregator {
     }
 
     public MindLiveBarAggregator(Map<Long, Listing> roster, MindLiveIntradayPipeline pipeline) {
+        this(roster,pipeline,"UPSTOX_FINALIZED_MINUTE_AGGREGATE");
+    }
+
+    public MindLiveBarAggregator(Map<Long, Listing> roster,MindLiveIntradayPipeline pipeline,String candleSource) {
+        if(candleSource==null||!candleSource.matches("[A-Z0-9_]{3,80}"))throw new IllegalArgumentException("invalid candle source");
         if (roster == null || roster.isEmpty() || roster.size() > 1500 || pipeline == null
                 || roster.entrySet().stream().anyMatch(e -> e.getKey() == null
                     || e.getValue() == null || e.getKey() != e.getValue().instrumentId()))
             throw new IllegalArgumentException("invalid aggregator roster");
         this.roster = Map.copyOf(roster);
         this.pipeline = pipeline;
+        this.candleSource=candleSource;
     }
 
     public synchronized Result accept(Minute m) {
@@ -90,7 +97,7 @@ public final class MindLiveBarAggregator {
         s.bars.add(new MarketCandle(0,listing.instrumentId(),"NSE",listing.symbol(),
                 listing.token(),listing.catalogueVersion(),"FIVE_MINUTE",
                 five.getFirst().start(),five.getFirst().open(),high,low,
-                five.getLast().close(),volume,"UPSTOX_FINALIZED_MINUTE_AGGREGATE",m.receivedAt()));
+                five.getLast().close(),volume,candleSource,m.receivedAt()));
         s.pending = true;
         return submit(s,listing,m.receivedAt());
     }
@@ -148,7 +155,7 @@ public final class MindLiveBarAggregator {
             if(volume<=0)return Result.INVALID;
             next.bars.add(new MarketCandle(0,id,"NSE",listing.symbol(),listing.token(),listing.catalogueVersion(),
                 "FIVE_MINUTE",five.getFirst().start(),five.getFirst().open(),high,low,
-                five.getLast().close(),volume,"UPSTOX_FINALIZED_MINUTE_AGGREGATE",now));
+                five.getLast().close(),volume,candleSource,now));
         }
         states.put(id,next);
         if(next.bars.isEmpty())return Result.BUFFERED;

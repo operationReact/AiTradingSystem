@@ -1,8 +1,7 @@
 package in.aitradingsystem.scanner;
 
 import in.aitradingsystem.marketdata.MarketSessionCalendar;
-import in.aitradingsystem.provider.upstox.UpstoxAnalyticsSource;
-import in.aitradingsystem.provider.upstox.UpstoxMindEquityLiveFeed;
+import in.aitradingsystem.marketdata.MindEquityDataSource;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Duration;
@@ -38,11 +37,11 @@ class MindLiveCandleBridgeTest {
         try(var pipeline=new MindLiveIntradayPipeline(1500,Set.of(1L),1,16,c->{context.set(c);seen.countDown();})){
             var agg=new MindLiveBarAggregator(Map.of(1L,new MindLiveBarAggregator.Listing(1,"RELIANCE-EQ","T1",UUID.randomUUID())),pipeline);
             try(var bridge=new MindLiveCandleBridge(Map.of(KEY,1L),(keys,minute)->java.util.List.of(
-                    new UpstoxAnalyticsSource.EquityMinute(KEY,minute,PRICE,PRICE,PRICE,PRICE,100)),agg,clock,calendar,()->true)){
+                    new MindEquityDataSource.Minute(KEY,minute,PRICE,PRICE,PRICE,PRICE,100)),agg,clock,calendar,()->true)){
                 for(int i=0;i<5;i++){
                     Instant now=OPEN.plusSeconds((i+1)*60+4);
                     clock.now.set(now);
-                    var tick=new UpstoxMindEquityLiveFeed.Tick(1,KEY,now,now,now,PRICE,100L);
+                    var tick=new MindEquityDataSource.Tick(1,KEY,now,now,now,PRICE,100L);
                     long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
                     while(bridge.progress().received()<i+1&&System.nanoTime()<deadline){
                         bridge.onTick(tick);
@@ -78,16 +77,16 @@ class MindLiveCandleBridgeTest {
             try(var bridge=new MindLiveCandleBridge(Map.of(KEY,1L,second,2L),(keys,minute)->{
                 calls.add(java.util.List.copyOf(keys));
                 String returned=calls.size()==1?KEY:second;
-                return java.util.List.of(new UpstoxAnalyticsSource.EquityMinute(returned,minute,PRICE,PRICE,PRICE,PRICE,100));
+                return java.util.List.of(new MindEquityDataSource.Minute(returned,minute,PRICE,PRICE,PRICE,PRICE,100));
             },agg,clock,calendar,()->true)){
                 Instant now=OPEN.plusSeconds(64);clock.now.set(now);
-                bridge.onTick(new UpstoxMindEquityLiveFeed.Tick(1,KEY,now,now,now,PRICE,100L));
+                bridge.onTick(new MindEquityDataSource.Tick(1,KEY,now,now,now,PRICE,100L));
                 await(()->bridge.progress().missing()==1);
-                bridge.onTick(new UpstoxMindEquityLiveFeed.Tick(1,KEY,now,now,now,PRICE,100L));
+                bridge.onTick(new MindEquityDataSource.Tick(1,KEY,now,now,now,PRICE,100L));
                 assertEquals(1,calls.size());
                 Instant retry=now.plusSeconds(6);clock.now.set(retry);
                 await(()->{
-                    bridge.onTick(new UpstoxMindEquityLiveFeed.Tick(1,KEY,retry,retry,retry,PRICE,100L));
+                    bridge.onTick(new MindEquityDataSource.Tick(1,KEY,retry,retry,retry,PRICE,100L));
                     return bridge.progress().recovered()==1;
                 });
                 assertEquals(java.util.List.of(second),calls.get(1));
@@ -107,10 +106,10 @@ class MindLiveCandleBridgeTest {
             var agg=new MindLiveBarAggregator(Map.of(1L,new MindLiveBarAggregator.Listing(1,"RELIANCE-EQ","T1",UUID.randomUUID())),pipeline);
             try(var bridge=new MindLiveCandleBridge(Map.of(KEY,1L),(keys,minute)->{
                 clock.now.set(OPEN.plusSeconds(124));
-                return java.util.List.of(new UpstoxAnalyticsSource.EquityMinute(KEY,minute,PRICE,PRICE,PRICE,PRICE,100));
+                return java.util.List.of(new MindEquityDataSource.Minute(KEY,minute,PRICE,PRICE,PRICE,PRICE,100));
             },agg,clock,calendar,()->true)){
                 Instant now=OPEN.plusSeconds(64);clock.now.set(now);
-                bridge.onTick(new UpstoxMindEquityLiveFeed.Tick(1,KEY,now,now,now,PRICE,100L));
+                bridge.onTick(new MindEquityDataSource.Tick(1,KEY,now,now,now,PRICE,100L));
                 await(()->bridge.progress().missing()==1);
                 assertEquals(0,bridge.progress().received());
                 assertEquals(0,pipeline.progress().accepted());
@@ -125,13 +124,13 @@ class MindLiveCandleBridgeTest {
         try(var pipeline=new MindLiveIntradayPipeline(1500,Set.of(1L),1,16,contexts::add)){
             var agg=new MindLiveBarAggregator(Map.of(1L,new MindLiveBarAggregator.Listing(1,"RELIANCE-EQ","T1",UUID.randomUUID())),pipeline);
             try(var bridge=new MindLiveCandleBridge(Map.of(KEY,1L),
-                (keys,minute)->java.util.List.of(new UpstoxAnalyticsSource.EquityMinute(KEY,minute,PRICE,PRICE,PRICE,PRICE,100)),
+                (keys,minute)->java.util.List.of(new MindEquityDataSource.Minute(KEY,minute,PRICE,PRICE,PRICE,PRICE,100)),
                 (key,through,observed)->java.util.stream.LongStream.rangeClosed(0,java.time.Duration.between(OPEN,through).toMinutes())
-                    .mapToObj(n->new UpstoxAnalyticsSource.EquityMinute(key,OPEN.plusSeconds(n*60),PRICE,PRICE,PRICE,PRICE,100)).toList(),
+                    .mapToObj(n->new MindEquityDataSource.Minute(key,OPEN.plusSeconds(n*60),PRICE,PRICE,PRICE,PRICE,100)).toList(),
                 agg,clock,calendar,()->true)){
                 // First event arrives at the close of the third five-minute bar.
                 Instant now=OPEN.plusSeconds(15*60+4);clock.now.set(now);
-                bridge.onTick(new UpstoxMindEquityLiveFeed.Tick(1,KEY,now,now,now,PRICE,100L));
+                bridge.onTick(new MindEquityDataSource.Tick(1,KEY,now,now,now,PRICE,100L));
                 await(()->bridge.progress().sessionRecoveries()==1);
                 await(()->contexts.size()==1);
                 assertEquals(3,contexts.getFirst().candles().size());
@@ -149,11 +148,11 @@ class MindLiveCandleBridgeTest {
         try(var pipeline=new MindLiveIntradayPipeline(1500,Set.of(1L),1,16,c->fail("incomplete prefix evaluated"))){
             var agg=new MindLiveBarAggregator(Map.of(1L,new MindLiveBarAggregator.Listing(1,"RELIANCE-EQ","T1",UUID.randomUUID())),pipeline);
             try(var bridge=new MindLiveCandleBridge(Map.of(KEY,1L),
-                (keys,minute)->java.util.List.of(new UpstoxAnalyticsSource.EquityMinute(KEY,minute,PRICE,PRICE,PRICE,PRICE,100)),
-                (key,through,observed)->java.util.List.of(new UpstoxAnalyticsSource.EquityMinute(key,through,PRICE,PRICE,PRICE,PRICE,100)),
+                (keys,minute)->java.util.List.of(new MindEquityDataSource.Minute(KEY,minute,PRICE,PRICE,PRICE,PRICE,100)),
+                (key,through,observed)->java.util.List.of(new MindEquityDataSource.Minute(key,through,PRICE,PRICE,PRICE,PRICE,100)),
                 agg,clock,calendar,()->true)){
                 Instant now=OPEN.plusSeconds(15*60+4);clock.now.set(now);
-                bridge.onTick(new UpstoxMindEquityLiveFeed.Tick(1,KEY,now,now,now,PRICE,100L));
+                bridge.onTick(new MindEquityDataSource.Tick(1,KEY,now,now,now,PRICE,100L));
                 await(()->bridge.progress().missing()==1);
                 assertEquals(1,bridge.progress().sessionRecoveryRequests());
                 assertEquals(0,bridge.progress().sessionRecoveries());

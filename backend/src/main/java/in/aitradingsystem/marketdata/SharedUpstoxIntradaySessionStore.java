@@ -65,7 +65,7 @@ final class SharedUpstoxIntradaySessionStore {
                     SELECT instrument_id=? AND trading_symbol=?
                         AND catalogue_version IS NOT DISTINCT FROM ?
                         AND open_price=? AND high_price=? AND low_price=? AND close_price=?
-                        AND volume=? AND source=? AS matches
+                        AND volume=? AND (source=? OR source='UPSTOX_FINALIZED_MINUTE_AGGREGATE') AS matches
                       FROM market_candle
                      WHERE exchange=? AND symbol_token=? AND interval=? AND candle_time=?
                      FOR UPDATE
