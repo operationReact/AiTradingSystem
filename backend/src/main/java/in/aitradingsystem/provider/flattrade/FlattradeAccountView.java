@@ -11,7 +11,8 @@ final class FlattradeAccountView {
     private static final Set<String> FUNDS = Set.of("cash","payin","payout","marginused","brkcollamt",
         "unclearedcash","daycash","turnover","pendordval","urmtom","grexpo","rpnl");
     private static final Set<String> HOLDINGS = Set.of("holdqty","dpqty","npoadqty","colqty","benqty",
-        "unplgdqty","brkcolqty","btstqty","btstcolqty","usedqty","upldprc");
+        "unplgdqty","brkcolqty","btstqty","btstcolqty","usedqty","upldprc",
+        "quantity","lp","holdingvalue","average_price");
     private static final Set<String> SYMBOL = Set.of("exch","tsym","token","pp","ti","ls");
     private static final Set<String> POSITIONS = Set.of("exch","tsym","token","prd","netqty","netavgprc",
         "daybuyqty","daysellqty","daybuyavgprc","daysellavgprc","lp","rpnl","urmtom","bep","instname");
