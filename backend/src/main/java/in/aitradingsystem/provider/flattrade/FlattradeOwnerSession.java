@@ -15,8 +15,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 /**
  * Single-owner, single-instance Pi session lifecycle. The browser launch ticket
  * and callback cookie are independent, single-use, short-lived capabilities.
- * No session is persisted or restored after restart. Never expose these records
- * to a public controller without the owner gate and secure cookie binding.
+ * Optional backend-only SecureString persistence restores an unexpired session
+ * after a read-only broker check. Owner gate and secure cookie binding remain.
  */
 @Service
 public final class FlattradeOwnerSession {
@@ -31,6 +31,9 @@ public final class FlattradeOwnerSession {
     private final String key;
     private final String secret;
     private final String client;
+    private final FlattradeSessionStore store;
+    private UUID lastRestoreOwner;
+    private Instant nextRestoreAt = Instant.EPOCH;
     private Pending pending;
     private Connected connected;
 
@@ -40,24 +43,32 @@ public final class FlattradeOwnerSession {
             @Value("${MINTTICK_FLATTRADE_API_KEY:}") String key,
             @Value("${MINTTICK_FLATTRADE_API_SECRET:}") String secret,
             @Value("${MINTTICK_FLATTRADE_CLIENT_ID:}") String client,
-            @Value("${MINTTICK_FLATTRADE_SSM_ENABLED:false}") boolean useSsm) {
+            @Value("${MINTTICK_FLATTRADE_SSM_ENABLED:false}") boolean useSsm,
+            @Value("${MINTTICK_FLATTRADE_SESSION_PERSISTENCE_ENABLED:false}") boolean persist) {
         this(new FlattradePiClient(mapper), Clock.systemUTC(), enabled,
-             FlattradeSsmCredentials.resolve(enabled, useSsm, key, secret, client));
+             FlattradeSsmCredentials.resolve(enabled, useSsm, key, secret, client),
+             enabled && useSsm && persist ? new FlattradeSsmSessionStore(mapper) : FlattradeSessionStore.NONE);
     }
 
     private FlattradeOwnerSession(FlattradePiClient pi, Clock clock, boolean enabled,
-            FlattradeSsmCredentials.Credentials credentials) {
-        this(pi, clock, enabled, credentials.key(), credentials.secret(), credentials.clientId());
+            FlattradeSsmCredentials.Credentials credentials, FlattradeSessionStore store) {
+        this(pi, clock, enabled, credentials.key(), credentials.secret(), credentials.clientId(), store);
     }
 
     FlattradeOwnerSession(FlattradePiClient pi, Clock clock, boolean enabled,
                           String key, String secret, String client) {
+        this(pi, clock, enabled, key, secret, client, FlattradeSessionStore.NONE);
+    }
+
+    FlattradeOwnerSession(FlattradePiClient pi, Clock clock, boolean enabled,
+                          String key, String secret, String client, FlattradeSessionStore store) {
         this.pi = Objects.requireNonNull(pi);
         this.clock = Objects.requireNonNull(clock);
         this.enabled = enabled;
         this.key = Objects.requireNonNull(key);
         this.secret = Objects.requireNonNull(secret);
         this.client = Objects.requireNonNull(client);
+        this.store = Objects.requireNonNull(store);
     }
 
     public record Status(boolean configured, boolean connected, Instant expiresAt,
@@ -94,6 +105,29 @@ public final class FlattradeOwnerSession {
         Instant now = clock.instant();
         if (pending != null && !now.isBefore(pending.expiry())) pending = null;
         if (connected != null && !now.isBefore(connected.expiry())) connected = null;
+    }
+
+    private void restore(UUID owner) {
+        if (!configured() || connected != null || store == FlattradeSessionStore.NONE) return;
+        Instant now = clock.instant();
+        LocalTime local = now.atZone(IST).toLocalTime();
+        if (!local.isBefore(RESET_START) && local.isBefore(RESET_END)) return;
+        if (owner.equals(lastRestoreOwner) && now.isBefore(nextRestoreAt)) return;
+        lastRestoreOwner = owner;
+        nextRestoreAt = now.plusSeconds(60);
+        try {
+            var saved = store.load().orElse(null);
+            if (saved == null || !owner.equals(saved.owner())
+                    || !client.equals(saved.session().client())
+                    || !now.isBefore(saved.expiresAt())
+                    || saved.expiresAt().isAfter(nextReset(now))) return;
+            // An unexpired stored token is not evidence of a working session.
+            pi.read(saved.session(), FlattradePiClient.AccountRead.FUNDS);
+            if (clock.instant().isBefore(saved.expiresAt()))
+                connected = new Connected(owner, saved.session(), saved.expiresAt());
+        } catch (FlattradePiClient.ProviderFailure rejected) {
+            // Never log a token/provider response; retry at bounded cadence.
+        }
     }
 
     private String randomToken() {
@@ -157,26 +191,33 @@ public final class FlattradeOwnerSession {
         var session = pi.exchange(key, secret, code, client);
         if (!clock.instant().isBefore(expiry))
             throw failure("FLATTRADE_DAILY_RESET_WINDOW");
+        store.save(new FlattradeSessionStore.Stored(owner, session, expiry));
         connected = new Connected(owner, session, expiry);
     }
 
     public synchronized Status status(UUID owner) {
         Objects.requireNonNull(owner);
         expire();
+        restore(owner);
         boolean active = configured() && connected != null && connected.owner().equals(owner);
         return new Status(configured(), active, active ? connected.expiry() : null, false);
     }
 
     public synchronized void disconnect(UUID owner) {
         Objects.requireNonNull(owner);
+        // Delete persisted owner session before acknowledging disconnect.
+        store.clear(owner);
         if (pending != null && pending.owner().equals(owner)) pending = null;
         if (connected != null && connected.owner().equals(owner)) connected = null;
+        lastRestoreOwner = owner;
+        nextRestoreAt = clock.instant().plusSeconds(60);
     }
 
     public synchronized JsonNode read(UUID owner, FlattradePiClient.AccountRead kind) {
         Objects.requireNonNull(owner);
         requireReady();
         expire();
+        restore(owner);
         if (connected == null || !connected.owner().equals(owner))
             throw failure("FLATTRADE_NOT_CONNECTED");
         return pi.read(connected.session(), kind);
