@@ -152,7 +152,14 @@ public final class FlattradePiClient {
                     throw new ProviderFailure("FLATTRADE_READ_REJECTED");
                 }
             }
-            return response;
+            return read == AccountRead.HOLDINGS ? enrichHoldings(session, response) : response;
+        }
+        // PositionBook documents this exact no-data response. Only normalize it
+        // after a separate successful Limits read confirms the same session.
+        // Never normalize other errors (including expired sessions).
+        if (read == AccountRead.POSITIONS && isEmptyPositionBook(response)) {
+            read(session, AccountRead.FUNDS);
+            return json.createArrayNode();
         }
         if (read == AccountRead.FUNDS && response.isObject()
                 && "Ok".equals(response.path("stat").asText())) {
@@ -160,6 +167,104 @@ public final class FlattradePiClient {
         }
         // Do not turn a provider error or unknown shape into a zero balance.
         throw new ProviderFailure("FLATTRADE_READ_REJECTED");
+    }
+
+    private static boolean isEmptyPositionBook(JsonNode response) {
+        return response.isObject()
+            && "Not_Ok".equals(response.path("stat").asText())
+            && !response.hasNonNull("error")
+            && "Error Occurred : 5 \"no data\"".equalsIgnoreCase(response.path("emsg").asText().trim());
+    }
+
+    // Holdings do not include a documented LTP. Fetch only the owner's own
+    // held instruments using the read-only GetQuotes endpoint. Limit latency
+    // and request count; a missing quote must remain unavailable, not zero.
+    private JsonNode enrichHoldings(Session session, JsonNode holdings) {
+        var result = json.createArrayNode();
+        long start = System.nanoTime();
+        int requests = 0;
+        var quotes = new java.util.HashMap<String, java.util.Optional<java.math.BigDecimal>>();
+        for (JsonNode row : holdings) {
+            var item = ((com.fasterxml.jackson.databind.node.ObjectNode) row).deepCopy();
+            item.remove(java.util.List.of("lp", "quantity", "holdingvalue", "average_price"));
+            java.math.BigDecimal quantity = valuationQuantity(row);
+            if (quantity != null) item.put("quantity", quantity);
+            var average = decimal(row.get("upldprc"));
+            if (average != null && average.signum() >= 0) item.put("average_price", average);
+            JsonNode symbols = row.path("exch_tsym");
+            JsonNode selected = null;
+            if (symbols.isArray() && !symbols.isEmpty()) {
+                selected = symbols.get(0);
+                for (JsonNode symbol : symbols) {
+                    if ("NSE".equals(symbol.path("exch").asText())) {
+                        selected = symbol;
+                        break;
+                    }
+                }
+            }
+            if (quantity != null && selected != null && selected.isObject()) {
+                String exch = selected.path("exch").asText("");
+                String token = selected.path("token").asText("");
+                if (("NSE".equals(exch) || "BSE".equals(exch)) && token.matches("[0-9]{1,16}")) {
+                    String key = exch + ":" + token;
+                    if (!quotes.containsKey(key) && requests < 10
+                            && System.nanoTime() - start < Duration.ofSeconds(2).toNanos()) {
+                        requests++;
+                        quotes.put(key, quote(session, exch, token));
+                    }
+                    var price = quotes.getOrDefault(key, java.util.Optional.empty());
+                    price.ifPresent(p -> {
+                        item.put("lp", p);
+                        item.put("holdingvalue", quantity.multiply(p));
+                    });
+                }
+            }
+            result.add(item);
+        }
+        return result;
+    }
+
+    private java.util.Optional<java.math.BigDecimal> quote(Session session, String exch, String token) {
+        try {
+            var data = json.createObjectNode().put("uid", session.client())
+                .put("exch", exch).put("token", token);
+            JsonNode response = post(API + "GetQuotes", "jData=" + data + "&jKey=" + session.token());
+            if (!response.isObject() || !"Ok".equals(response.path("stat").asText())
+                    || !exch.equals(response.path("exch").asText())
+                    || !token.equals(response.path("token").asText())) return java.util.Optional.empty();
+            var price = decimal(response.get("lp"));
+            return price != null && price.signum() > 0
+                ? java.util.Optional.of(price) : java.util.Optional.empty();
+        } catch (ProviderFailure unavailable) {
+            return java.util.Optional.empty();
+        }
+    }
+
+    // Pi's documented valuation quantity differs from the sellable quantity:
+    // btst + hold + broker collateral + unpledged + beneficiary +
+    // max(non-POA, DP) - used. Omitted optional components are absent;
+    // explicitly malformed or negative components must not yield a value.
+    private static java.math.BigDecimal valuationQuantity(JsonNode row) {
+        var hold = decimal(row.get("holdqty"));
+        if (hold == null || hold.signum() < 0) return null;
+        var values = new java.util.HashMap<String, java.math.BigDecimal>();
+        for (String field : java.util.List.of("btstqty", "brkcolqty", "unplgdqty", "benqty",
+                "npoadqty", "dpqty", "usedqty")) {
+            var value = row.has(field) ? decimal(row.get(field)) : java.math.BigDecimal.ZERO;
+            if (value == null || value.signum() < 0) return null;
+            values.put(field, value);
+        }
+        var total = hold.add(values.get("btstqty")).add(values.get("brkcolqty"))
+            .add(values.get("unplgdqty")).add(values.get("benqty"))
+            .add(values.get("npoadqty").max(values.get("dpqty"))).subtract(values.get("usedqty"));
+        return total.signum() >= 0 ? total : null;
+    }
+
+    private static java.math.BigDecimal decimal(JsonNode value) {
+        if (value == null || !(value.isNumber() || value.isTextual())) return null;
+        String raw = value.asText().trim();
+        if (!raw.matches("-?[0-9]{1,18}(\\.[0-9]{1,12})?")) return null;
+        return new java.math.BigDecimal(raw);
     }
 
     private JsonNode post(String url, String body) {
