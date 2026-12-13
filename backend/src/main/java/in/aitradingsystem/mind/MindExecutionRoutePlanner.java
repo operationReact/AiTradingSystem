@@ -34,7 +34,7 @@ public final class MindExecutionRoutePlanner {
         public Configuration { enabledBrokers=List.copyOf(enabledBrokers); }
     }
     public record Signal(UUID id, String strategyId, String dataProvider,
-            String direction, Instant evaluatedAt, Instant expiresAt) {}
+            String direction, Instant evaluatedAt, Instant expiresAt,String evaluatorRevision) {}
     public record Plan(UUID roomId, UUID signalId, String selectedBroker,
             String destination, String dataProvider, String strategyId,
             boolean paperCertificationPresent, List<String> blockers,
@@ -90,6 +90,7 @@ public final class MindExecutionRoutePlanner {
         var blockers=new ArrayList<String>();
         if("NONE".equals(config.selectedBroker()))blockers.add("EXECUTION_ACCOUNT_DISABLED");
         if(!"PAPER".equals(config.tradingMode()))blockers.add("LIVE_DISPATCH_NOT_AVAILABLE");
+        if(!"AUTOMATED".equals(config.executionMode()))blockers.add("AUTOMATED_PAPER_MODE_REQUIRED");
         Boolean room=jdbc.queryForObject("""
             SELECT EXISTS(SELECT 1 FROM customer_trading_room r
             JOIN customer_paper_account w ON w.room_id=r.id AND w.user_id=r.user_id
@@ -104,11 +105,11 @@ public final class MindExecutionRoutePlanner {
                     null,null,false,blockers,false,now);
         }
         var found=jdbc.query("""
-            SELECT signal_id,strategy_id,data_provider,direction,evaluated_at,expires_at
+            SELECT signal_id,strategy_id,data_provider,direction,evaluated_at,expires_at,evaluator_revision
             FROM mind_live_research_signal WHERE signal_id=? AND decision_posture='RESEARCH_ONLY'
             """,(rs,n)->new Signal(rs.getObject("signal_id",UUID.class),rs.getString("strategy_id"),
                 rs.getString("data_provider"),rs.getString("direction"),rs.getTimestamp("evaluated_at").toInstant(),
-                rs.getTimestamp("expires_at").toInstant()),signalId);
+                rs.getTimestamp("expires_at").toInstant(),rs.getString("evaluator_revision")),signalId);
         if(found.size()!=1){
             blockers.add("SIGNAL_UNAVAILABLE");
             return new Plan(roomId,signalId,config.selectedBroker(),config.destination(),
@@ -126,9 +127,15 @@ public final class MindExecutionRoutePlanner {
         boolean certified=signal.strategyId().matches("STR-[0-9]{3}")
                 &&eligibility.executableForPaper("strategy."+signal.strategyId());
         if(!certified)blockers.add("STRATEGY_PAPER_CERTIFICATION_UNAVAILABLE");
-        // A registry-level certificate alone does not attest the exact live evaluator,
-        // its position management, or an account-specific execution contract.
-        blockers.add("SIGNAL_TO_ORDER_CONTRACT_NOT_CERTIFIED");
+        // Registry certification is necessary but not sufficient. An independent
+        // exact-revision receipt is required; this read-only plan never grants dispatch.
+        boolean exact=certified&&Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS(SELECT 1 FROM mind_live_paper_contract
+              WHERE strategy_id=? AND evaluator_revision=? AND provider=?
+                AND execution_contract=? AND approved_at<=? AND expires_at>? AND revoked_at IS NULL)
+            """,Boolean.class,"strategy."+signal.strategyId(),signal.evaluatorRevision(),
+            signal.dataProvider(),MindLivePaperBridge.CONTRACT,java.sql.Timestamp.from(now),java.sql.Timestamp.from(now)));
+        if(!exact)blockers.add("SIGNAL_TO_ORDER_CONTRACT_NOT_CERTIFIED");
         return new Plan(roomId,signalId,config.selectedBroker(),config.destination(),
                 signal.dataProvider(),signal.strategyId(),certified,blockers,false,now);
     }
