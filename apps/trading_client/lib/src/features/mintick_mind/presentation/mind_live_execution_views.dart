@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../data/mind_broker_preference_repository.dart';
 import '../data/mind_paper_portfolio_repository.dart';
 import '../data/mind_paper_journal_repository.dart';
+import 'mind_live_qualification_panel.dart';
 
 enum MindLiveOperationalView { execution, risk, audit }
 
@@ -117,6 +118,14 @@ class _MindLiveExecutionViewsState extends State<MindLiveExecutionViews> {
             _line('Open positions', '${room.openPositions}'),
           ],
         ]),
+        if (widget.broker != null)
+          _loadSection<MindPaperPortfolio>('Decision qualification', _portfolio, (p) => [
+            MindLiveQualificationPanel(
+              rooms: p.rooms,
+              loadDecisions: () => widget.broker!.api.getJson('/api/customer/mind/v1/live-decisions', query: {'limit':'50'}),
+              qualify: (signal,room) => widget.broker!.api.getJson('/api/customer/mind/v1/live-decisions/$signal/qualification', query: {'roomId':room}),
+            ),
+          ]),
       ] else if (widget.view == MindLiveOperationalView.risk) ...[
         _loadSection<MindPaperPortfolio>('Enforced PAPER risk policy', _portfolio, (p) => [
           _line('As of (UTC)', p.generatedAt.toUtc().toIso8601String()),
