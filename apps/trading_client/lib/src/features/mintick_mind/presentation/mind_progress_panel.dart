@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../data/mind_progress_repository.dart';
@@ -118,10 +120,112 @@ class _MindProgressStripState extends State<MindProgressStrip> {
                 maxLines: 2, overflow: TextOverflow.ellipsis,
                 style: TextStyle(color: failed ? MindPalette.red : MindPalette.muted, fontSize: 10),
               ),
+              if (widget.repository is HttpMindProgressRepository)
+                MindLiveProcessingPanel(repository: widget.repository as HttpMindProgressRepository),
             ]);
           },
         ),
       );
+}
+
+
+/// Independently refreshes the small live runtime endpoint, not the inventory.
+class MindLiveProcessingPanel extends StatefulWidget {
+  const MindLiveProcessingPanel({required this.repository, super.key});
+  final HttpMindProgressRepository repository;
+  @override
+  State<MindLiveProcessingPanel> createState() => _MindLiveProcessingPanelState();
+}
+
+class _MindLiveProcessingPanelState extends State<MindLiveProcessingPanel> {
+  Timer? _timer;
+  Map<String, dynamic>? _snapshot;
+  bool _unavailable = false;
+  bool _loading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_refresh());
+    _timer = Timer.periodic(const Duration(seconds: 2), (_) => unawaited(_refresh()));
+  }
+
+  @override
+  void didUpdateWidget(covariant MindLiveProcessingPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.repository, widget.repository)) {
+      _snapshot = null;
+      _unavailable = false;
+      unawaited(_refresh());
+    }
+  }
+
+  Future<void> _refresh() async {
+    if (_loading || !mounted) return;
+    _loading = true;
+    final repository = widget.repository;
+    try {
+      final raw = await repository.api.getJson('/api/customer/mind/v1/live-processing');
+      if (raw is! Map<String, dynamic> || raw['state'] is! String || raw['asOf'] is! String) {
+        throw const FormatException('Invalid live processing status');
+      }
+      if (mounted && identical(repository, widget.repository)) {
+        setState(() { _snapshot = raw; _unavailable = false; });
+      }
+    } catch (_) {
+      if (mounted && identical(repository, widget.repository)) {
+        setState(() { _snapshot = null; _unavailable = true; });
+      }
+    } finally { _loading = false; }
+  }
+
+  @override
+  void dispose() { _timer?.cancel(); super.dispose(); }
+
+  @override
+  Widget build(BuildContext context) {
+    final data = _snapshot;
+    Object? value(String group, String field) {
+      final part = data?[group];
+      return part is Map<String, dynamic> ? part[field] : null;
+    }
+    String display(Object? raw, {String unit = '', int decimals = 0}) =>
+        raw is num ? '${raw.toStringAsFixed(decimals)}$unit' : '—';
+    final state = data?['state'] as String?;
+    final fresh = value('feed', 'fresh');
+    final target = data?['target'];
+    final heap = value('performance', 'heapUsedBytes');
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('Live processing', style: TextStyle(color: MindPalette.text,
+            fontSize: 13, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 4),
+        Text(_unavailable ? 'Runtime unavailable' : state ?? 'Loading runtime…',
+            style: const TextStyle(color: MindPalette.muted, fontSize: 11)),
+        const SizedBox(height: 5),
+        Wrap(spacing: 14, runSpacing: 5, children: [
+          for (final metric in <(String,String)>[
+            ('Fresh stocks', '${display(fresh)} / ${display(target)}'),
+            ('Evaluated', display(value('processing', 'instrumentsEvaluated'))),
+            ('Rule evaluations', display(data?['evaluatedRules'])),
+            ('Observations', display(data?['researchObservations'])),
+            ('Missing minutes', display(value('candles', 'missing'))),
+            ('Queue', display(value('processing', 'pending'))),
+            ('Failed', display(value('processing', 'failed'))),
+            ('Bars/sec (lifetime)', display(value('performance', 'completedPerSecond'), decimals: 2)),
+            ('P99 compute bound', display(value('performance', 'p99UpperBoundMs'), unit: ' ms')),
+            ('JVM CPU', display(value('performance', 'processCpuPercent'), unit: '%', decimals: 1)),
+            ('Heap', display(heap is num ? heap / 1048576 : null, unit: ' MiB')),
+          ])
+            Text('${metric.$1}: ${metric.$2}', style: const TextStyle(color: MindPalette.text, fontSize: 11)),
+        ]),
+        const SizedBox(height: 5),
+        Text(data == null ? 'No measured runtime data' : 'Server snapshot: ${data['asOf']}',
+            style: const TextStyle(color: MindPalette.muted, fontSize: 10)),
+      ]),
+    );
+  }
 }
 
 /// Drill-down tracker rendered inside the existing `coverage` route.

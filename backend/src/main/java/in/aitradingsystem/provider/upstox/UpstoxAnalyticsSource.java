@@ -401,6 +401,52 @@ public final class UpstoxAnalyticsSource {
         return java.util.Map.copyOf(mapped);
     }
 
+    /** Previous-minute provider OHLC; callers must enforce source-use rights and exact minute identity. */
+    public record EquityMinute(String key, Instant start, BigDecimal open, BigDecimal high,
+            BigDecimal low, BigDecimal close, long volume) {}
+
+    public List<EquityMinute> previousEquityMinutes(List<String> keys, Instant expectedStart) {
+        if (!enabled || keys == null || keys.isEmpty() || keys.size() > 500
+                || keys.stream().anyMatch(k -> !UpstoxFnoV3FeedCodec.validSpotKey(k))
+                || keys.stream().distinct().count() != keys.size() || expectedStart == null
+                || expectedStart.getNano() != 0 || expectedStart.getEpochSecond() % 60 != 0)
+            throw new IllegalArgumentException("invalid previous-minute request");
+        var rows = get("/v3/market-quote/ohlc?instrument_key={keys}&interval=I1",
+                String.join(",",keys)).path("data");
+        return parsePreviousEquityMinutes(rows, Set.copyOf(keys), expectedStart);
+    }
+
+    static List<EquityMinute> parsePreviousEquityMinutes(JsonNode rows, Set<String> keys, Instant expectedStart) {
+        if (!rows.isObject() || rows.size() > keys.size())
+            throw new IllegalArgumentException("invalid previous-minute response");
+        var result = new java.util.LinkedHashMap<String,EquityMinute>();
+        var duplicates = new HashSet<String>();
+        for (var it = rows.elements(); it.hasNext();) {
+            var row = it.next();
+            String key = row.path("instrument_token").asText();
+            if (!keys.contains(key) || duplicates.contains(key)) continue;
+            if (result.containsKey(key)) { result.remove(key); duplicates.add(key); continue; }
+            try {
+                var p = row.path("prev_ohlc");
+                var live = row.path("live_ohlc");
+                if (!p.path("ts").isIntegralNumber() || !live.path("ts").isIntegralNumber()
+                        || !p.path("ts").canConvertToLong() || !live.path("ts").canConvertToLong()
+                        || !expectedStart.equals(Instant.ofEpochMilli(p.path("ts").longValue()))
+                        || !expectedStart.plusSeconds(60).equals(Instant.ofEpochMilli(live.path("ts").longValue()))
+                        || !p.path("volume").isIntegralNumber() || !p.path("volume").canConvertToLong()
+                        || !p.path("open").isNumber() || !p.path("high").isNumber()
+                        || !p.path("low").isNumber() || !p.path("close").isNumber()) continue;
+                var o = p.path("open").decimalValue(); var h = p.path("high").decimalValue();
+                var l = p.path("low").decimalValue(); var c = p.path("close").decimalValue();
+                long v = p.path("volume").longValue();
+                if (v < 0 || l.signum() <= 0 || h.compareTo(l)<0 || o.compareTo(l)<0
+                        || o.compareTo(h)>0 || c.compareTo(l)<0 || c.compareTo(h)>0) continue;
+                result.put(key,new EquityMinute(key,expectedStart,o,h,l,c,v));
+            } catch (RuntimeException malformed) { /* explicit absence, never substitute live OHLC */ }
+        }
+        return List.copyOf(result.values());
+    }
+
     /** Bound current contract metadata; expiry and lot size come from Upstox. */
     public List<FnoOptionContract> currentFnoOptionContracts(String underlyingKey,
                                                               LocalDate expiry) {
