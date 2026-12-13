@@ -111,6 +111,13 @@ public class MindHistoryIngestionService {
                 run=id;
                 // One production service instance owns this run. Restart only abandoned in-flight windows.
                 jdbc.update("UPDATE mind_history_ingestion_window SET state='RETRY',available_at=now(),updated_at=now() WHERE run_id=? AND state IN ('DOWNLOADING','VALIDATING','STORING')",id);
+                jdbc.update("""
+                    UPDATE mind_history_ingestion_window w SET state='RETRY',available_at=now(),attempts=0,updated_at=now()
+                    WHERE w.run_id=? AND w.state IN ('INCOMPLETE','FAILED') AND EXISTS (
+                      SELECT 1 FROM mind_history_cas_attestation a WHERE a.isin=w.isin
+                      AND a.session_date BETWEEN w.date_from AND w.date_through AND a.verified_at>w.updated_at)
+                    """,id);
+                jdbc.update("UPDATE mind_history_ingestion_run SET status='RUNNING' WHERE id=? AND EXISTS (SELECT 1 FROM mind_history_ingestion_window WHERE run_id=? AND state IN ('QUEUED','RETRY'))",id,id);
                 startup="RUNNING";
                 for(int i=0;i<WORKERS;i++)workers.submit(this::work);
                 publish();
@@ -122,6 +129,15 @@ public class MindHistoryIngestionService {
         var first=today.withDayOfMonth(1);
         for(int i=1;i<=MONTHS;i++)result.add(first.minusMonths(i));
         return List.copyOf(result);
+    }
+    /** Full regular continuous sessions only; special Muhurat sessions are not missing 75-bar days. */
+    public static List<LocalDate> regularSessionDates(MarketSessionCalendar calendar,LocalDate from,LocalDate through){
+        return calendar.expectedSessionDates(from,through,INTERVAL).stream()
+            .filter(day->!day.equals(LocalDate.of(2025,10,21)))
+            .filter(day->{
+                var slots=calendar.expectedSlots(day,INTERVAL);
+                return slots.size()==75 && slots.getFirst().timestamp().equals(day.atTime(9,15).atZone(INDIA).toInstant());
+            }).toList();
     }
     private Window claim(){
         return jdbc.query("""
@@ -203,8 +219,9 @@ public class MindHistoryIngestionService {
         var instrument=instruments.requireActiveInstrument(w.id());
         if(!w.catalogue().equals(instrument.catalogueVersion())||!w.symbol().equals(instrument.tradingSymbol())
                 ||!identities.resolve("NSE",w.symbol()).filter(w.isin()::equals).isPresent())throw new IllegalStateException("IDENTITY_CHANGED");
-        var dates=calendar.expectedSessionDates(w.from(),w.through(),INTERVAL);
+        var dates=regularSessionDates(calendar,w.from(),w.through());
         var existing=existingSessions(w);
+        var auctionDates=new HashSet<>(jdbc.query("SELECT session_date FROM mind_history_cas_attestation WHERE isin=? AND session_date BETWEEN ? AND ?",(rs,n)->rs.getObject(1,LocalDate.class),w.isin(),w.from(),w.through()));
         boolean needs=dates.stream().anyMatch(d->!existing.containsKey(d));
         Map<LocalDate,List<UpstoxAnalyticsSource.Candle>> grouped=new HashMap<>();
         if(needs){
@@ -224,17 +241,27 @@ public class MindHistoryIngestionService {
         for(var day:dates){
             // Reliance has separately attested shorter continuous sessions.
             // Do not extrapolate that exchange rule to other equities.
-            boolean reliance="RELIANCE-EQ".equals(w.symbol());
-            var slots=reliance?RelianceContinuousSession.expectedSlots(calendar,day):calendar.expectedSlots(day,INTERVAL);
-            int expected=reliance?RelianceContinuousSession.fiveMinuteBars(day):75;
+            boolean auction="RELIANCE-EQ".equals(w.symbol())||auctionDates.contains(day);
+            var slots=auction?RelianceContinuousSession.expectedSlots(calendar,day):calendar.expectedSlots(day,INTERVAL);
+            int expected=auction?RelianceContinuousSession.fiveMinuteBars(day):75;
             if(slots.size()!=expected)continue;
             if(existing.getOrDefault(day,0)==expected){complete++;candles+=expected;continue;}
             var rows=grouped.getOrDefault(day,List.of()).stream()
-                    .filter(c->!reliance||!RelianceContinuousSession.isAuctionTime(day,c.time().atZone(INDIA).toLocalTime()))
+                    .filter(c->!auction||!RelianceContinuousSession.isAuctionTime(day,c.time().atZone(INDIA).toLocalTime()))
                     .sorted(Comparator.comparing(UpstoxAnalyticsSource.Candle::time)).toList();
             List<MarketCandle> valid;
             try{valid=SharedFiveMinuteSessionValidator.prepareExactSession(instrument,day,slots,rows,fetched,expected);}
-            catch(MarketDataException invalid){continue;}
+            catch(MarketDataException invalid){
+                String reason=rows.isEmpty()?"NO_PROVIDER_ROWS":rows.size()!=expected?"ROW_COUNT_MISMATCH":"INVALID_OR_MISALIGNED_CANDLE";
+                if(!auction&&RelianceContinuousSession.fiveMinuteBars(day)==72&&rows.size()!=75)
+                    reason="CAS_ELIGIBILITY_UNVERIFIED";
+                jdbc.update("""
+                    INSERT INTO mind_history_ingestion_gap(run_id,instrument_id,session_date,expected_bars,observed_bars,reason)
+                    VALUES (?,?,?,?,?,?) ON CONFLICT(run_id,instrument_id,session_date) DO UPDATE SET
+                    expected_bars=excluded.expected_bars,observed_bars=excluded.observed_bars,reason=excluded.reason,updated_at=now()
+                    """,run,w.id(),day,expected,rows.size(),reason);
+                continue;
+            }
             if(!instrument.equals(instruments.requireActiveInstrument(w.id()))
                     ||!identities.resolve("NSE",w.symbol()).filter(w.isin()::equals).isPresent())throw new IllegalStateException("IDENTITY_CHANGED");
             stage(w,"STORING");
@@ -264,8 +291,8 @@ public class MindHistoryIngestionService {
         }
         // Recount committed sessions, including sessions a legacy worker finished concurrently.
         var stored=existingSessions(w);complete=0;candles=0;
-        for(var day:dates){int count=stored.getOrDefault(day,0);int expected="RELIANCE-EQ".equals(w.symbol())?RelianceContinuousSession.fiveMinuteBars(day):75;
-            if(count==expected){complete++;candles+=count;}}
+        for(var day:dates){int count=stored.getOrDefault(day,0);int expected=("RELIANCE-EQ".equals(w.symbol())||auctionDates.contains(day))?RelianceContinuousSession.fiveMinuteBars(day):75;
+            if(count==expected){complete++;candles+=count;jdbc.update("DELETE FROM mind_history_ingestion_gap WHERE run_id=? AND instrument_id=? AND session_date=?",run,w.id(),day);}}
         jdbc.update("""
             UPDATE mind_history_ingestion_window SET state=?,expected_sessions=?,stored_sessions=?,stored_candles=?,reason=?,updated_at=now()
             WHERE run_id=? AND instrument_id=? AND date_from=?
