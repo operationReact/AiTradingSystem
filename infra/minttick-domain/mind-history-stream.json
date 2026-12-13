@@ -47,7 +47,6 @@
         },
         "MemorySize": 128,
         "Timeout": 135,
-        "ReservedConcurrentExecutions": 4,
         "VpcConfig": {
           "SecurityGroupIds": [
             "sg-0e08ec51d95345fe9"

@@ -314,8 +314,8 @@ public class MindHistoryIngestionService {
                 number(counts,"sessions"),stocks,"OWNER_PRIVATE_PRELIMINARY",number(replay,"waiting"),number(replay,"running"),number(replay,"complete"),number(replay,"failed"));
     }
     private static long number(Map<String,Object> row,String key){return ((Number)row.get(key)).longValue();}
-    public SseEmitter subscribe(){
-        if(clients.size()>=5)throw new IllegalStateException("STREAM_LIMIT");
+    public synchronized SseEmitter subscribe(){
+        if(clients.size()>=2)throw new IllegalStateException("STREAM_LIMIT");
         var emitter=new SseEmitter(120000L);
         clients.add(emitter);emitter.onCompletion(()->clients.remove(emitter));emitter.onTimeout(()->clients.remove(emitter));emitter.onError(e->clients.remove(emitter));
         publish();return emitter;
