@@ -440,7 +440,7 @@ Resources:
                   headers=headers, method="GET")
               try:
                   opener = urllib.request.build_opener(FlattradeNoRedirect())
-                  with opener.open(request, timeout=25) as upstream:
+                  with opener.open(request, timeout=9) as upstream:
                       status, response_headers = upstream.status, upstream.headers
               except urllib.error.HTTPError as exc:
                   status, response_headers = exc.code, exc.headers
