@@ -53,6 +53,42 @@ class MindLiveIntradayPipelineTest {
         }
     }
 
+    @Test void exact500CohortCoverageDoesNotCarryPriorBarCompletionsForward() throws Exception {
+        var roster=LongStream.rangeClosed(1,500).boxed().collect(Collectors.toSet());
+        try(var pipeline=new MindLiveIntradayPipeline(500,roster,8,512,ctx->{})){
+            for(long id:roster)assertEquals(MindLiveIntradayPipeline.Submission.ACCEPTED,pipeline.submit(context(id,1)));
+            for(long id=1;id<=499;id++)assertEquals(MindLiveIntradayPipeline.Submission.ACCEPTED,pipeline.submit(context(id,2)));
+            pipeline.close();
+            assertTrue(pipeline.awaitTermination(Duration.ofSeconds(20)));
+            assertEquals(500,pipeline.progress().instrumentsEvaluated());
+            assertEquals(499,pipeline.coverageAt(OPEN.plusSeconds(300)).completed());
+            assertEquals(500,pipeline.coverageAt(OPEN.plusSeconds(300)).rosterSize());
+            assertEquals(0,pipeline.coverageAt(OPEN.plusSeconds(600)).completed());
+            assertEquals(0,pipeline.progress().failed());
+            assertEquals(0,pipeline.progress().overloaded());
+        }
+    }
+
+    @Test void symbolActivityReportsOnlyActualReceiptsForExactBar() throws Exception {
+        try(var pipeline=new MindLiveIntradayPipeline(3,java.util.Set.of(1L,2L,3L),1,8,ctx->{
+            if(ctx.instrumentId()==2L)throw new IllegalStateException("fixture");
+        })){
+            assertEquals("NO_CLOSED_BAR",pipeline.instrumentActivity(null).getFirst().latestBarState());
+            assertEquals(MindLiveIntradayPipeline.Submission.ACCEPTED,pipeline.submit(context(1,1)));
+            assertEquals(MindLiveIntradayPipeline.Submission.ACCEPTED,pipeline.submit(context(2,1)));
+            pipeline.close();
+            assertTrue(pipeline.awaitTermination(Duration.ofSeconds(5)));
+            var rows=pipeline.instrumentActivity(OPEN);
+            assertEquals(List.of(1L,2L,3L),rows.stream().map(MindLiveIntradayPipeline.InstrumentActivity::instrumentId).toList());
+            assertEquals(List.of("COMPLETED","FAILED","NOT_OBSERVED"),rows.stream().map(MindLiveIntradayPipeline.InstrumentActivity::latestBarState).toList());
+            assertEquals(OPEN,rows.getFirst().lastCompletedAt());
+            assertEquals(OPEN,rows.get(1).lastFailedAt());
+            assertNull(rows.get(1).lastCompletedAt());
+            assertNull(rows.getLast().lastAcceptedAt());
+            assertTrue(pipeline.instrumentActivity(OPEN.plusSeconds(300)).stream().allMatch(x->x.latestBarState().equals("NOT_OBSERVED")));
+        }
+    }
+
     @Test void rejectsUnknownDuplicateGapAndClosedWithoutInflatingProgress() throws Exception {
         try (var pipeline = new MindLiveIntradayPipeline(1500, java.util.Set.of(1L), 1, 4, ctx -> {})) {
             assertEquals(MindLiveIntradayPipeline.Submission.INVALID, pipeline.submit(context(2, 1)));
@@ -141,6 +177,20 @@ class MindLiveIntradayPipelineTest {
                 assertEquals(MindLiveResearchEvaluator.Outcome.NO_OBSERVATION, batch.results().getFirst().outcome());
             }
         }
+    }
+
+    @Test void stockRuleReceiptsPreserveActualStrategyOutcomeAndCandleTime(){
+        var rule=new MindLiveResearchEvaluator.Rule("STR-002",IntradayDirectionalResearchScanner.Direction.LONG);
+        var batches=new ArrayList<MindLiveResearchEvaluator.Batch>();
+        var evaluator=new MindLiveResearchEvaluator(java.util.Set.of(rule),batches::add);
+        evaluator.accept(context(1,1));
+        var receipt=MindLiveRuntime.RuleBatch.from(batches.getFirst());
+        assertEquals(OPEN,receipt.candleAt());
+        assertEquals(List.of(new MindLiveRuntime.RuleReceipt("STR-002","LONG","WARMING_UP")),receipt.rules());
+        evaluator.accept(context(1,35));
+        var next=MindLiveRuntime.RuleBatch.from(batches.getLast());
+        assertEquals(OPEN.plusSeconds(34*300L),next.candleAt());
+        assertEquals("NO_OBSERVATION",next.rules().getFirst().outcome());
     }
 
     @Test void explicitAllowlistAndWarmupAreDistinguishedFromNoSignal() {

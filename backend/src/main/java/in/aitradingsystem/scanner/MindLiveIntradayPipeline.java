@@ -30,6 +30,7 @@ public final class MindLiveIntradayPipeline implements AutoCloseable {
     private final Consumer<ScanContext> evaluator;
     private final Map<Long, Instant> lastAccepted = new HashMap<>();
     private final Map<Long, Instant> lastCompleted = new HashMap<>();
+    private final Map<Long, Instant> lastFailed = new HashMap<>();
     private long accepted, completed, failed, duplicates, invalid, gaps, overloaded, maxProcessingNanos;
     private final long startedNanos = System.nanoTime();
     private final long[] latencyBuckets = new long[9];
@@ -118,6 +119,7 @@ public final class MindLiveIntradayPipeline implements AutoCloseable {
                     lastCompleted.put(context.instrumentId(), time);
                 } else {
                     failed++;
+                    lastFailed.put(context.instrumentId(), time);
                 }
             }
         }
@@ -128,6 +130,27 @@ public final class MindLiveIntradayPipeline implements AutoCloseable {
         return new Progress(capacity, roster.size(), lastCompleted.size(), accepted, completed,
                 failed, duplicates, invalid, gaps, overloaded, accepted - completed - failed,
                 maxProcessingNanos, closed);
+    }
+
+    /** Distinct successful pipeline completions for the exact requested closed bar,
+     * including warm-up. Prior-bar completion cannot count toward current coverage. */
+    public record BarCoverage(Instant candleAt,int rosterSize,int completed) {}
+    public synchronized BarCoverage coverageAt(Instant candleAt){
+        if(candleAt==null)throw new IllegalArgumentException("candle time required");
+        int count=(int)lastCompleted.values().stream().filter(candleAt::equals).count();
+        return new BarCoverage(candleAt,roster.size(),count);
+    }
+
+    /** Read-only roster evidence. A completion is a pipeline receipt, not a trade signal. */
+    public record InstrumentActivity(long instrumentId, Instant lastAcceptedAt,
+            Instant lastCompletedAt, Instant lastFailedAt, String latestBarState) {}
+    public synchronized List<InstrumentActivity> instrumentActivity(Instant candleAt) {
+        return roster.stream().sorted().map(id -> {
+            Instant a=lastAccepted.get(id), c=lastCompleted.get(id), f=lastFailed.get(id);
+            String state=candleAt==null?"NO_CLOSED_BAR":candleAt.equals(c)?"COMPLETED":
+                    candleAt.equals(f)?"FAILED":candleAt.equals(a)?"PENDING":"NOT_OBSERVED";
+            return new InstrumentActivity(id,a,c,f,state);
+        }).toList();
     }
 
     /** Process-wide JVM resource readings and lifetime completion rate; null means unavailable. */

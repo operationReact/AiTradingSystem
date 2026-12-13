@@ -1,0 +1,489 @@
+import 'dart:async';
+import 'dart:math' as math;
+import 'package:flutter/material.dart';
+import 'mind_live_stock_scanner.dart';
+import 'mind_live_execution_views.dart';
+import '../data/mind_broker_preference_repository.dart';
+import '../data/mind_paper_portfolio_repository.dart';
+import '../data/mind_paper_journal_repository.dart';
+
+/// Operational palette, scoped to the new live workspace only.
+abstract final class MindLivePalette {
+  static const background = Color(0xFF08121C);
+  static const panel = Color(0xFF102330);
+  static const border = Color(0xFF284553);
+  static const mint = Color(0xFF00E5A0);
+  static const cyan = Color(0xFF00CFFF);
+  static const violet = Color(0xFF8B7CFF);
+  static const text = Color(0xFFEAF4F8);
+  static const muted = Color(0xFF8EA7B8);
+  static const amber = Color(0xFFFFB547);
+  static const red = Color(0xFFFF5268);
+}
+
+/// Server evidence only. Missing fields remain null, not zero.
+class MindLiveSnapshot {
+  MindLiveSnapshot._(this.raw, this.asOf);
+  final Map<String, dynamic> raw;
+  final DateTime asOf;
+
+  factory MindLiveSnapshot.parse(Object? input) {
+    if (input is! Map<String, dynamic> || input['state'] is! String ||
+        input['asOf'] is! String) {
+      throw const FormatException('Invalid Mind runtime status');
+    }
+    final at = DateTime.tryParse(input['asOf'] as String);
+    if (at == null) throw const FormatException('Invalid runtime timestamp');
+    return MindLiveSnapshot._(Map.unmodifiable(input), at.toUtc());
+  }
+
+  String get state => raw['state'] as String;
+  String? get provider => raw['activeDataProvider'] is String
+      ? raw['activeDataProvider'] as String : null;
+  Object? field(String group, String name) {
+    final part = raw[group];
+    return part is Map<String, dynamic> ? part[name] : null;
+  }
+  num? count(String name, [String? group]) {
+    final v = group == null ? raw[name] : field(group, name);
+    return v is num && v.isFinite && v >= 0 ? v : null;
+  }
+  bool freshAt(DateTime now) {
+    final age = now.toUtc().difference(asOf);
+    return age >= const Duration(seconds: -5) && age <= const Duration(seconds: 12);
+  }
+
+  bool get streaming => state == 'STREAMING' && provider != null;
+  bool sameRun(MindLiveSnapshot previous) => provider == previous.provider &&
+      raw['startedAt'] is String && raw['startedAt'] == previous.raw['startedAt'] &&
+      asOf.isAfter(previous.asOf);
+  bool increased(MindLiveSnapshot? previous, String name, [String? group]) {
+    if (previous == null || !sameRun(previous)) return false;
+    final a = count(name, group), b = previous.count(name, group);
+    return a != null && b != null && a > b;
+  }
+
+  String? configured(String capability, String role) {
+    final routes = raw['capabilityPolicy'];
+    if (routes is! List) return null;
+    for (final route in routes) {
+      if (route is Map && route['capability'] == capability && route[role] is String) {
+        return route[role] as String;
+      }
+    }
+    return null;
+  }
+}
+
+class MindLiveCommandCenter extends StatefulWidget {
+  const MindLiveCommandCenter({required this.load, required this.onNavigate,
+    required this.onDesignLab, this.loadStocks, this.loadStockResearch, this.broker, this.portfolio, this.journal,
+    this.refreshInterval = const Duration(seconds: 2),
+    super.key});
+  final Future<Object?> Function() load;
+  final ValueChanged<String> onNavigate;
+  final VoidCallback onDesignLab;
+  final Future<Object?> Function()? loadStocks;
+  final Future<Object?> Function(int)? loadStockResearch;
+  final HttpMindBrokerPreferenceRepository? broker;
+  final MindPaperPortfolioRepository? portfolio;
+  final MindPaperJournalRepository? journal;
+  final Duration refreshInterval;
+
+  @override
+  State<MindLiveCommandCenter> createState() => _MindLiveCommandCenterState();
+}
+
+class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  MindLiveSnapshot? _current, _previous;
+  Timer? _timer;
+  bool _loading = false, _error = false, _visible = true;
+  int _view = 0;
+  late final AnimationController _motion = AnimationController(vsync: this,
+      duration: const Duration(milliseconds: 1450));
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _start();
+  }
+
+  void _start() {
+    _timer?.cancel();
+    unawaited(_refresh());
+    _timer = Timer.periodic(widget.refreshInterval, (_) {
+      // A hanging network request must not leave the last pulse running.
+      if (mounted && _current != null && !_fresh) {
+        _motion.stop();
+        setState(() { _previous = null; });
+      }
+      unawaited(_refresh());
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _visible = state == AppLifecycleState.resumed;
+    if (_visible) {
+      _start();
+    } else {
+      _timer?.cancel();
+      _motion.stop();
+      if (mounted) setState(() { _previous = null; _current = null; });
+    }
+  }
+
+  bool get _fresh => !_error && _current?.freshAt(DateTime.now()) == true;
+  bool get _flowing => _visible && _fresh && _current?.streaming == true &&
+      _current?.increased(_previous, 'frames', 'feed') == true &&
+      (_current?.count('fresh', 'feed') ?? 0) > 0;
+
+  Future<void> _refresh() async {
+    if (!mounted || !_visible || _loading) return;
+    _loading = true;
+    try {
+      final next = MindLiveSnapshot.parse(await widget.load().timeout(const Duration(seconds: 8)));
+      if (!mounted || !_visible) return;
+      setState(() {
+        _previous = _current;
+        _current = next;
+        _error = false;
+      });
+    } catch (_) {
+      if (!mounted || !_visible) return;
+      setState(() { _current = null; _previous = null; _error = true; });
+    } finally {
+      _loading = false;
+      if (mounted) {
+        if (_flowing && !MediaQuery.disableAnimationsOf(context)) {
+          if (!_motion.isAnimating) _motion.repeat();
+        } else {
+          _motion.stop();
+        }
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _timer?.cancel();
+    _motion.dispose();
+    super.dispose();
+  }
+
+  String _number(num? value, {int decimals = 0}) =>
+      value == null ? '—' : value.toStringAsFixed(decimals);
+  num? _count(String name, [String? group]) => _fresh ? _current?.count(name, group) : null;
+  String _n(String name, [String? group]) => _number(_count(name, group));
+  String _broker(String? name) => switch (name) {
+    'UPSTOX' => 'Upstox', 'ANGEL_ONE' => 'Angel One', 'FLATTRADE' => 'Flattrade', _ => 'Not reported',
+  };
+  bool _changed(String name, [String? group]) => _fresh &&
+      _current?.streaming == true && _current?.increased(_previous, name, group) == true;
+
+  Widget _panel(Widget child, {Color? accent, VoidCallback? onTap}) => Material(
+    color: MindLivePalette.panel,
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: accent?.withValues(alpha: .65) ?? MindLivePalette.border)),
+    clipBehavior: Clip.antiAlias,
+    child: InkWell(onTap: onTap, child: Padding(padding: const EdgeInsets.all(14), child: child)),
+  );
+
+  Widget _label(String s) => Text(s, style: const TextStyle(color: MindLivePalette.muted, fontSize: 12));
+  Widget _heading(String s) => Text(s, style: const TextStyle(color: MindLivePalette.text,
+      fontSize: 16, fontWeight: FontWeight.w800));
+  Widget _metric(String label, String value, {Color color = MindLivePalette.text}) => _panel(
+      Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        _label(label), const SizedBox(height: 6),
+        Text(value, style: TextStyle(color: color, fontSize: 23, fontWeight: FontWeight.w800,
+            fontFeatures: const [FontFeature.tabularFigures()])),
+      ]));
+  Widget _metrics(List<Widget> items) => LayoutBuilder(builder: (context, c) {
+    final cols = c.maxWidth >= 760 ? 4 : 2;
+    final w = (c.maxWidth - (cols - 1) * 8) / cols;
+    return Wrap(spacing: 8, runSpacing: 8, children: [
+      for (final item in items) SizedBox(width: w, child: item),
+    ]);
+  });
+
+  Widget _node(String title, String detail, IconData icon, bool active, {Color? color}) {
+    final c = active ? (color ?? MindLivePalette.mint) : MindLivePalette.muted;
+    return _panel(Row(children: [
+      Icon(icon, color: c, size: 25), const SizedBox(width: 12),
+      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        _heading(title), const SizedBox(height: 4), _label(detail),
+      ])),
+      Icon(active ? Icons.radio_button_checked : Icons.radio_button_unchecked, color: c, size: 15),
+    ]), accent: active ? c : null);
+  }
+
+  Widget _connector(bool active) => SizedBox(height: 25, width: double.infinity,
+    child: AnimatedBuilder(animation: _motion, builder: (context, _) => CustomPaint(
+      painter: _FlowPainter(active && _motion.isAnimating, _motion.value,
+          active ? MindLivePalette.cyan : MindLivePalette.border),
+    )));
+
+  Widget _pipeline() {
+    final s = _current;
+    final primary = _broker(s?.configured('LIVE_EQUITY', 'primary'));
+    final fallback = _broker(s?.configured('LIVE_EQUITY', 'fallback'));
+    final candles = _changed('received', 'candles');
+    final evaluation = _changed('completed', 'processing');
+    final signals = _changed('persistedSignals');
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      _heading('Live processing pipeline'), const SizedBox(height: 10),
+      Row(children: [
+        Expanded(child: _node(primary, 'Configured primary', Icons.sensors, _flowing && s?.provider == s?.configured('LIVE_EQUITY','primary'), color: MindLivePalette.cyan)),
+        const SizedBox(width: 8),
+        Expanded(child: _node(fallback, 'Configured fallback', Icons.swap_horiz, _flowing && s?.provider == s?.configured('LIVE_EQUITY','fallback'), color: MindLivePalette.cyan)),
+      ]),
+      _connector(_flowing),
+      _node('Market data gateway', 'Observed stocks ${_n('observed', 'feed')} · frames ${_n('frames', 'feed')}', Icons.hub_outlined, _flowing, color: MindLivePalette.cyan),
+      _connector(candles),
+      _node('Candle engine', 'Received minutes ${_n('received', 'candles')} · missing ${_n('missing', 'candles')}', Icons.candlestick_chart_outlined, candles),
+      _connector(evaluation),
+      _panel(Column(children: [
+        SizedBox(height: 126, width: double.infinity, child: AnimatedBuilder(
+          animation: _motion, builder: (context, _) => CustomPaint(
+            painter: _CorePainter(_motion.value, evaluation && _motion.isAnimating)))),
+        const Text('MintTick Mind', style: TextStyle(color: MindLivePalette.text,
+            fontSize: 24, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 5),
+        _label('Rule evaluations ${_n('evaluatedRules')} · observations ${_n('researchObservations')}'),
+      ]), accent: evaluation ? MindLivePalette.violet : null),
+      _connector(signals),
+      _node('Research signal ledger', 'Persisted ${_n('persistedSignals')} · withheld ${_n('withheldSignals')}', Icons.storage_outlined, signals),
+      _connector(false),
+      _node('Risk & execution qualification', 'Automated research-to-order integration not verified', Icons.shield_outlined, false),
+      _connector(false),
+      _node('PAPER execution', 'Virtual trading · real-money dispatch not enabled by this view', Icons.account_balance_wallet_outlined, false),
+    ]);
+  }
+
+  Widget _coverage() {
+    final target = _count('target');
+    final fresh = _count('fresh', 'feed');
+    final latest = _count('completed','latestClosedBarCoverage');
+    final roster = _count('rosterSize','latestClosedBarCoverage');
+    final fraction = latest != null && roster != null && roster > 0
+        ? (latest / roster).clamp(0.0, 1.0).toDouble() : null;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      _heading('Stock coverage'), const SizedBox(height: 10),
+      _metrics([
+        _metric('Requested', _n('subscriptions','feed')),
+        _metric('Fresh stocks', '${_number(fresh)} / ${_number(target)}'),
+        _metric('Observed', _n('observed','feed')),
+        _metric('Evaluated this run', _n('instrumentsEvaluated','processing')),
+      ]),
+      const SizedBox(height: 10),
+      _panel(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        _heading('Latest closed-bar coverage'), const SizedBox(height: 12),
+        Text('${_number(latest)} / ${_number(roster)}', key: const ValueKey('mind-live-closed-bar'),
+            style: const TextStyle(color: MindLivePalette.text,fontSize: 28,fontWeight: FontWeight.w800)),
+        const SizedBox(height: 10),
+        if (fraction != null) LinearProgressIndicator(value: fraction, color: MindLivePalette.mint,
+            backgroundColor: MindLivePalette.border),
+        const SizedBox(height: 8),
+        _label('Per-bar totals from the server. Open Scanner for individual stock receipts.'),
+      ])),
+      const SizedBox(height: 10),
+      _panel(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        _heading('500-stock milestone · 1,500 roadmap'),
+        _label('Capacity targets are not proof of live coverage.'),
+      ])),
+      const SizedBox(height: 10),
+      if (widget.loadStocks != null) TextButton.icon(onPressed: () => setState(() => _view=4),
+        icon: const Icon(Icons.grid_view), label: const Text('Open market scanner')),
+      _link('Chart Intelligence', 'Existing research view', 'charts', Icons.show_chart),
+    ]);
+  }
+
+  Widget _processing() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    _heading('Processing monitor'), const SizedBox(height: 10),
+    _metrics([
+      _metric('Frames received', _n('frames','feed')),
+      _metric('Completed bars', _n('completed','processing')),
+      _metric('Queue pending', _n('pending','processing')),
+      _metric('P99 compute bound', '${_n('p99UpperBoundMs','performance')} ms'),
+      _metric('Bars/sec · lifetime', _number(_count('completedPerSecond','performance'),decimals:2)),
+      _metric('Rule evaluations', _n('evaluatedRules')),
+      _metric('Failed evaluations', _n('failed','processing'),color: MindLivePalette.amber),
+      _metric('Overloaded', _n('overloaded','processing')),
+    ]),
+    const SizedBox(height: 12),
+    _heading('Storage & research'), const SizedBox(height: 10),
+    _metrics([
+      _metric('Candles inserted', _n('canonicalCandlesInserted')),
+      _metric('Storage errors', _n('canonicalStorageErrors')),
+      _metric('Signals persisted', _n('persistedSignals')),
+      _metric('Signal errors', _n('signalPersistenceFailures')),
+    ]),
+    const SizedBox(height: 12),
+    _link('Decision Explorer', 'Existing evidence and decision history', 'decisions', Icons.track_changes),
+  ]);
+
+  Widget _health() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    _heading('Provider & system health'), const SizedBox(height: 10),
+    _panel(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      _heading('Active source: ${_broker(_fresh ? _current?.provider : null)}'),
+      _label('Configured routes are not failover certification.'),
+      const SizedBox(height: 10),
+      _label('Runtime state: ${_fresh ? _current!.state : 'Not verified'}'),
+      _label('Installed adapters: ${_fresh && _current!.raw['installedLiveAdapters'] is List ? (_current!.raw['installedLiveAdapters'] as List).whereType<String>().map(_broker).join(', ') : 'Not reported'}'),
+    ])),
+    const SizedBox(height: 10),
+    _metrics([
+      _metric('Reconnects', _n('reconnects','feed')),
+      _metric('Rejected ticks', _n('rejected','feed')),
+      _metric('Missing minutes', _n('missing','candles')),
+      _metric('Session recoveries', _n('sessionRecoveries','candles')),
+      _metric('JVM CPU %', _number(_count('processCpuPercent','performance'),decimals:1)),
+      _metric('Heap MiB', _number(_count('heapUsedBytes','performance') == null ? null : _count('heapUsedBytes','performance')! / 1048576,decimals:1)),
+    ]),
+    const SizedBox(height: 10),
+    _link('Data & implementation coverage','Audited feature readiness','coverage',Icons.fact_check_outlined),
+  ]);
+
+  Widget _link(String title, String subtitle, String route, IconData icon) => Padding(
+    padding: const EdgeInsets.only(bottom: 8), child: _panel(
+      Row(children: [Icon(icon,color:MindLivePalette.cyan), const SizedBox(width: 10),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          _heading(title), _label(subtitle),
+        ])), const Icon(Icons.chevron_right,color:MindLivePalette.muted)]),
+      onTap: () => widget.onNavigate(route)));
+
+  Widget _overview() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    _metrics([
+      _metric('Fresh stocks', '${_n('fresh','feed')} / ${_n('target')}',color: MindLivePalette.cyan),
+      _metric('Latest closed bar', '${_n('completed','latestClosedBarCoverage')} / ${_n('rosterSize','latestClosedBarCoverage')}'),
+      _metric('Rule evaluations', _n('evaluatedRules'),color: MindLivePalette.violet),
+      _metric('Persisted signals', _n('persistedSignals')),
+    ]),
+    const SizedBox(height: 16), _pipeline(),
+    const SizedBox(height: 16), _heading('Intelligence & execution'), const SizedBox(height: 10),
+    _link('Strategies & models','Audited strategy inventory','strategies',Icons.layers_outlined),
+    _link('News intelligence','Existing news analysis','news-analyzer',Icons.newspaper),
+    _link('Decisions','Evidence and decision history','decisions',Icons.track_changes),
+    _link('Execution account','Existing broker preferences','settings',Icons.settings_outlined),
+    _link('Trading rooms','Existing virtual trading rooms','trading-rooms',Icons.meeting_room_outlined),
+    _link('Risk center','Existing risk controls','risk',Icons.shield_outlined),
+    _link('Portfolio','Existing account portfolio','portfolio',Icons.account_balance_wallet_outlined),
+    _link('Performance','Existing outcome views','performance',Icons.insights_outlined),
+    _link('Decision journal','Existing journal and audit','journal',Icons.history),
+  ]);
+
+  @override
+  Widget build(BuildContext context) {
+    final state = _error ? 'Runtime unavailable' : !_fresh
+        ? (_current == null ? 'Waiting for server evidence' : 'Stale server snapshot')
+        : _current!.state.replaceAll('_', ' ');
+    return ColoredBox(color: MindLivePalette.background, child: Center(child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 1200),
+      child: ListView(key: const ValueKey('mind-live-command-center'),
+        padding: const EdgeInsets.fromLTRB(14,16,14,28), children: [
+        Row(children: [
+          const Icon(Icons.psychology_outlined,color:MindLivePalette.mint,size:31),
+          const SizedBox(width:9),
+          const Expanded(child: Text('MintTick Mind Live', style: TextStyle(
+              color:MindLivePalette.text,fontSize:25,fontWeight:FontWeight.w800,letterSpacing:-.7))),
+          IconButton(onPressed: () => unawaited(_refresh()), tooltip:'Refresh runtime',
+              icon:const Icon(Icons.refresh,color:MindLivePalette.cyan)),
+        ]),
+        _label('Central market intelligence · read-only live observability'),
+        const SizedBox(height:12),
+        _panel(Row(children: [
+          Icon(_flowing ? Icons.sensors : Icons.pause_circle_outline,
+              color: _flowing ? MindLivePalette.mint : MindLivePalette.amber),
+          const SizedBox(width:10),
+          Expanded(child: Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+            Text(state,key:const ValueKey('mind-live-state'),style:TextStyle(
+                color:_flowing?MindLivePalette.mint:MindLivePalette.amber,fontWeight:FontWeight.w800)),
+            _label(_flowing ? 'Measured incoming activity' : 'No recent flow demonstrated'),
+            if(_current != null) _label('Server: ${_current!.asOf.toIso8601String()}'),
+          ])),
+        ])),
+        const SizedBox(height:12),
+        SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
+          for (final (i,label) in ['Live','Processing','Coverage','Health','Scanner','Execution','Risk','Audit'].indexed)
+            Padding(padding:const EdgeInsets.only(right:8),child: ChoiceChip(
+              key:ValueKey('mind-live-view-$i'),label:Text(label),selected:_view==i,
+              labelStyle:TextStyle(color:_view==i?MindLivePalette.background:MindLivePalette.text),
+              selectedColor:MindLivePalette.mint,backgroundColor:MindLivePalette.panel,
+              onSelected: (_) => setState(() => _view=i))),
+        ])),
+        const SizedBox(height:14),
+        switch(_view) {
+          1 => _processing(), 2 => _coverage(), 3 => _health(),
+          4 => widget.loadStocks == null
+              ? _panel(_label('Stock telemetry source not connected'))
+              : MindLiveStockScanner(load: widget.loadStocks!, loadResearch: widget.loadStockResearch, onNavigate: widget.onNavigate),
+          5 || 6 || 7 => MindLiveExecutionViews(
+            key: ValueKey('mind-operational-view-$_view'),
+            view: switch(_view) {
+              5 => MindLiveOperationalView.execution,
+              6 => MindLiveOperationalView.risk,
+              _ => MindLiveOperationalView.audit,
+            },
+            broker: widget.broker, portfolio: widget.portfolio, journal: widget.journal,
+            onNavigate: widget.onNavigate),
+          _ => _overview(),
+        },
+        const SizedBox(height:12),
+        TextButton.icon(onPressed:widget.onDesignLab,icon:const Icon(Icons.science_outlined),
+            label:const Text('Open legacy research preview (mock-labelled)')),
+      ]),
+    )));
+  }
+}
+
+class _FlowPainter extends CustomPainter {
+  const _FlowPainter(this.active,this.phase,this.color);
+  final bool active;
+  final double phase;
+  final Color color;
+  @override
+  void paint(Canvas canvas,Size size) {
+    final x=size.width/2;
+    canvas.drawLine(Offset(x,0),Offset(x,size.height),Paint()..color=color..strokeWidth=1.5);
+    if (active) {
+      for(var i=0;i<3;i++){
+        final y=((phase+i/3)%1)*size.height;
+        canvas.drawCircle(Offset(x,y),2.6,Paint()..color=MindLivePalette.cyan);
+      }
+    }
+  }
+  @override
+  bool shouldRepaint(covariant _FlowPainter old) => old.active!=active||old.phase!=phase||old.color!=color;
+}
+
+class _CorePainter extends CustomPainter {
+  const _CorePainter(this.phase,this.active);
+  final double phase;
+  final bool active;
+  @override
+  void paint(Canvas canvas,Size size){
+    final center=Offset(size.width/2,size.height/2);
+    final color=active?MindLivePalette.violet:MindLivePalette.border;
+    for(var i=0;i<3;i++){
+      canvas.drawCircle(center,32+i*10,Paint()..color=color.withValues(alpha:.8-i*.18)
+          ..style=PaintingStyle.stroke..strokeWidth=1.5);
+    }
+    for(var i=0;i<16;i++){
+      final a=i*math.pi/8+(active?phase*math.pi*2:0);
+      final p=center+Offset(math.cos(a)*59,math.sin(a)*59);
+      canvas.drawCircle(p,1.8,Paint()..color=color);
+    }
+    final p=Paint()..color=color..strokeWidth=1.2;
+    for(var i=0;i<7;i++){
+      final y=15+i*16.0;
+      canvas.drawLine(Offset(0,y),center+Offset(-52,0),p);
+      canvas.drawLine(center+Offset(52,0),Offset(size.width,y),p);
+    }
+    canvas.drawCircle(center,17,Paint()..color=color);
+  }
+  @override
+  bool shouldRepaint(covariant _CorePainter old)=>old.phase!=phase||old.active!=active;
+}

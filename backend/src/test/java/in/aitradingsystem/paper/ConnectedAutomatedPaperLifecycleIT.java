@@ -3,7 +3,9 @@ package in.aitradingsystem.paper;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import in.aitradingsystem.audit.AuditService;
-import in.aitradingsystem.execution.OrderExecutionMode;
+import in.aitradingsystem.certification.ExecutionContext;
+import in.aitradingsystem.certification.ExecutionEligibilityGuard;
+import in.aitradingsystem.certification.IntradayStrategyEligibilityService;
 import in.aitradingsystem.execution.TradingExecutionAuthority;
 import in.aitradingsystem.risk.RiskPolicyConfigRepository;
 import in.aitradingsystem.strategy.StrategySignal;
@@ -16,7 +18,8 @@ import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 
@@ -38,6 +41,9 @@ class ConnectedAutomatedPaperLifecycleIT extends AbstractApprovalPaperIT {
     @Autowired AutomatedPaperPositionRepository monitoredPositions;
     @Autowired RiskPolicyConfigRepository riskPolicies;
     @Autowired AuditService audit;
+    @Autowired IntradayStrategyEligibilityService eligibility;
+    @Autowired ExecutionEligibilityGuard guard;
+    private java.util.Map<String,Object> previousEligibility;
 
     @BeforeEach
     void enableAutomatedPaper() {
@@ -50,10 +56,24 @@ class ConnectedAutomatedPaperLifecycleIT extends AbstractApprovalPaperIT {
                  WHERE id = 1
                 """).update();
         approvalJdbc.sql("UPDATE trading_control SET new_orders_halted = FALSE, reason = NULL WHERE id = 1").update();
+        eligibility.seedFromClassification();
+        previousEligibility = jdbcTemplate.queryForMap("""
+                SELECT certification_status, data_readiness, paper_ready, live_ready, certification_expires_at
+                FROM intraday_strategy_eligibility WHERE strategy_id='strategy.STR-001'
+                """);
     }
 
     @AfterEach
     void restoreManualPaperAndSignal() {
+        if (previousEligibility != null) {
+            jdbcTemplate.update("""
+                UPDATE intraday_strategy_eligibility SET certification_status=?, data_readiness=?,
+                    paper_ready=?, live_ready=?, certification_expires_at=?
+                WHERE strategy_id='strategy.STR-001'
+                """, previousEligibility.get("certification_status"), previousEligibility.get("data_readiness"),
+                previousEligibility.get("paper_ready"), previousEligibility.get("live_ready"),
+                previousEligibility.get("certification_expires_at"));
+        }
         approvalJdbc.sql("DELETE FROM strategy_signal WHERE trading_symbol = :symbol")
             .param("symbol", SYMBOL).update();
         approvalJdbc.sql("""
@@ -66,8 +86,11 @@ class ConnectedAutomatedPaperLifecycleIT extends AbstractApprovalPaperIT {
                 """).update();
     }
 
-    @Test
-    void strategySignalTraversesRiskFillPositionProtectiveExitAndRealizedHistory() {
+    @ParameterizedTest
+    @ValueSource(strings = {"94.00", "111.00"})
+    void strategySignalTraversesRiskFillPositionProtectiveExitAndRealizedHistory(String exitPrice) {
+        boolean stop = new BigDecimal(exitPrice).compareTo(new BigDecimal("95.00")) <= 0;
+        String exitReason = stop ? "STOP_LOSS" : "TARGET";
         market(SYMBOL, new BigDecimal("100.00"));
         Long instrumentId = approvalJdbc.sql("""
                 SELECT instrument_id
@@ -101,18 +124,34 @@ class ConnectedAutomatedPaperLifecycleIT extends AbstractApprovalPaperIT {
             "CANDIDATE_EXECUTABLE");
         signals.save(signal, token);
 
-        // This test exercises PAPER lifecycle mechanics (order, risk, position, stop-loss exit), NOT
-        // certification. The execution-boundary gate is covered by ExecutionEligibilityRulesTest and the
-        // registry IT. The guard here is an explicit fixture so the lifecycle can run without inserting
-        // any certification evidence into the database.
-        var lifecycleFixtureGuard = org.mockito.Mockito.mock(
-            in.aitradingsystem.certification.ExecutionEligibilityGuard.class);
-        org.mockito.Mockito.when(lifecycleFixtureGuard.check(org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.any())).thenReturn(
-            new in.aitradingsystem.certification.ExecutionEligibilityRules.Decision(true,
-                "PAPER_LIFECYCLE_FIXTURE_NOT_CERTIFICATION", false));
+        // TEST DATABASE ONLY: model an uncertified, expired, then currently valid
+        // registry row. The real guard, dispatcher, risk engine and accounting
+        // remain active. This fixture is not evidence of actual strategy certification.
         AutomatedPaperOrderService entry = new AutomatedPaperOrderService(
-            authority, signals, orders, audit, lifecycleFixtureGuard, 2, 1);
+            authority, signals, orders, audit, guard, 2, 1);
+        jdbcTemplate.update("""
+                UPDATE intraday_strategy_eligibility SET certification_status='NOT_CERTIFIED',
+                    data_readiness='READY', paper_ready=FALSE, live_ready=FALSE, certification_expires_at=NULL
+                WHERE strategy_id='strategy.STR-001'
+                """);
+        assertThat(guard.check(ExecutionContext.AUTOMATED_PAPER, signal.strategy()).allowed()).isFalse();
+        assertThat(entry.runOnce().submitted()).isZero();
+        jdbcTemplate.update("""
+                UPDATE intraday_strategy_eligibility SET certification_status='CERTIFIED',
+                    paper_ready=TRUE, certification_expires_at=?
+                WHERE strategy_id='strategy.STR-001'
+                """, java.sql.Timestamp.from(NOW.minusSeconds(1)));
+        assertThat(guard.check(ExecutionContext.AUTOMATED_PAPER, signal.strategy()).allowed()).isFalse();
+        assertThat(entry.runOnce().submitted()).isZero();
+        assertThat(approvalJdbc.sql("SELECT COUNT(*) FROM paper_order WHERE symbol=:symbol")
+            .param("symbol", SYMBOL).query(Integer.class).single()).isZero();
+        jdbcTemplate.update("""
+                UPDATE intraday_strategy_eligibility SET certification_expires_at=?
+                WHERE strategy_id='strategy.STR-001'
+                """, java.sql.Timestamp.from(NOW.plusSeconds(86400)));
+        var decision = guard.check(ExecutionContext.AUTOMATED_PAPER, signal.strategy());
+        assertThat(decision.allowed()).isTrue();
+        assertThat(decision.brokerDispatchPermitted()).isFalse();
         AutomatedPaperOrderService.RunResult entryRun = entry.runOnce();
 
         assertThat(entryRun.automationEnabled()).isTrue();
@@ -138,7 +177,10 @@ class ConnectedAutomatedPaperLifecycleIT extends AbstractApprovalPaperIT {
                 """).param("symbol", SYMBOL).query(Integer.class).single()).isEqualTo(2);
 
         // A fresh mark below the persisted stop must use the same Risk Engine/order/accounting path.
-        market(SYMBOL, new BigDecimal("94.00"));
+        entry.runOnce();
+        assertThat(approvalJdbc.sql("SELECT COUNT(*) FROM paper_order WHERE symbol=:symbol AND side='BUY'")
+            .param("symbol", SYMBOL).query(Integer.class).single()).isEqualTo(1);
+        market(SYMBOL, new BigDecimal(exitPrice));
         AutomatedPaperPositionMonitorService monitor = new AutomatedPaperPositionMonitorService(
             authority,
             monitoredPositions,
@@ -152,7 +194,7 @@ class ConnectedAutomatedPaperLifecycleIT extends AbstractApprovalPaperIT {
         assertThat(exitRun.triggered()).isEqualTo(1);
         assertThat(exitRun.submitted()).isEqualTo(1);
         assertThat(exitRun.attempts()).singleElement().satisfies(attempt -> {
-            assertThat(attempt.reason()).isEqualTo("STOP_LOSS");
+            assertThat(attempt.reason()).isEqualTo(exitReason);
             assertThat(attempt.status()).isEqualTo("FILLED");
         });
 
@@ -163,8 +205,8 @@ class ConnectedAutomatedPaperLifecycleIT extends AbstractApprovalPaperIT {
                    AND side = 'SELL'
                    AND status = 'FILLED'
                    AND execution_origin = 'AUTOMATED'
-                   AND lifecycle_reason = 'STOP_LOSS'
-                """).param("symbol", SYMBOL).query(Integer.class).single()).isEqualTo(1);
+                   AND lifecycle_reason = :exitReason
+                """).param("exitReason", exitReason).param("symbol", SYMBOL).query(Integer.class).single()).isEqualTo(1);
         assertThat(approvalJdbc.sql("""
                 SELECT COUNT(*) FROM risk_decision d
                 JOIN paper_order o ON o.id = d.order_id
@@ -172,12 +214,14 @@ class ConnectedAutomatedPaperLifecycleIT extends AbstractApprovalPaperIT {
                 """).param("symbol", SYMBOL).query(Integer.class).single()).isEqualTo(2);
         assertThat(approvalJdbc.sql("SELECT COUNT(*) FROM paper_position WHERE symbol = :symbol")
             .param("symbol", SYMBOL).query(Integer.class).single()).isZero();
-        assertThat(approvalJdbc.sql("""
+        BigDecimal realized = approvalJdbc.sql("""
                 SELECT COALESCE(SUM(f.realized_pnl), 0)
                   FROM paper_fill f
                   JOIN paper_order o ON o.id = f.order_id
                  WHERE o.symbol = :symbol
-                """).param("symbol", SYMBOL).query(BigDecimal.class).single()).isNegative();
+                """).param("symbol", SYMBOL).query(BigDecimal.class).single();
+        if (stop) assertThat(realized).isNegative();
+        else assertThat(realized).isPositive();
 
         List<String> lifecycle = approvalJdbc.sql("""
                 SELECT side || ':' || execution_origin || ':' || lifecycle_reason || ':' || status
@@ -192,6 +236,6 @@ class ConnectedAutomatedPaperLifecycleIT extends AbstractApprovalPaperIT {
                 """).param("symbol", SYMBOL).query(String.class).list();
         assertThat(lifecycle).containsExactly(
             "BUY:AUTOMATED:STRATEGY_SIGNAL:FILLED",
-            "SELL:AUTOMATED:STOP_LOSS:FILLED");
+            "SELL:AUTOMATED:" + exitReason + ":FILLED");
     }
 }
