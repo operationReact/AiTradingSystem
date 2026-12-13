@@ -43,6 +43,14 @@ EXACT = {
     ("GET", "/api/customer/brokers/upstox/positions"),
     ("GET", "/api/customer/brokers/upstox/orders"),
     ("GET", "/api/customer/brokers/upstox/registered-ips"),
+    ("GET", "/api/customer/brokers/flattrade/status"),
+    ("GET", "/api/customer/brokers/flattrade/funds"),
+    ("GET", "/api/customer/brokers/flattrade/holdings"),
+    ("GET", "/api/customer/brokers/flattrade/positions"),
+    ("GET", "/api/customer/brokers/flattrade/orders"),
+    ("GET", "/api/customer/brokers/flattrade/trades"),
+    ("POST", "/api/customer/brokers/flattrade/start"),
+    ("POST", "/api/customer/brokers/flattrade/disconnect"),
     ("GET", "/api/customer/portfolio/records"),
     ("GET", "/api/customer/portfolio/history"),
     ("POST", "/api/customer/portfolio/history"),
@@ -97,6 +105,10 @@ EXACT = {
 MIND_ASSISTANT_QUERY = "/api/customer/mind/v1/assistant/query"
 WATCHLIST_ITEM = re.compile(r"^/api/customer/watchlist/items/[1-9][0-9]*$")
 UPSTOX_CALLBACK = "/api/customer/brokers/upstox/callback"
+FLATTRADE_CALLBACK = "/api/customer/brokers/flattrade/callback"
+FLATTRADE_LAUNCH = "/api/customer/brokers/flattrade/launch"
+FLATTRADE_COOKIE = "__Secure-minttick-flattrade"
+FLATTRADE_POSTBACK = "/api/customer/brokers/flattrade/postback"
 ROOM = re.compile(r"^/api/customer/trading-rooms/[0-9a-fA-F-]{36}$")
 ROOM_RENAME = re.compile(r"^/api/customer/trading-rooms/[0-9a-fA-F-]{36}/name$")
 ROOM_THESIS = re.compile(r"^/api/customer/trading-rooms/[0-9a-fA-F-]{36}/thesis$")
@@ -258,9 +270,133 @@ def authorized(event):
             and isinstance(claims.get("sub"), str)
             and len(claims["sub"]) > 0)
 
+def flattrade_registration_response(method, path, event):
+    # Registration landing pages only. Never accept codes or order updates
+    # until owner-bound sessions and verified reconciliation are implemented.
+    if method in {"GET", "HEAD"} and not event.get("rawQueryString") and not event.get("body"):
+        title = ("Flattrade redirect endpoint" if path == FLATTRADE_CALLBACK
+                 else "Flattrade postback endpoint")
+        return {"statusCode": 200, "headers": {
+            "content-type": "text/plain; charset=utf-8",
+            "cache-control": "no-store",
+            "referrer-policy": "no-referrer",
+            "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
+            "x-content-type-options": "nosniff",
+        }, "body": "" if method == "HEAD" else title + " - registration only; broker integration not active."}
+    # Empty POST is a connectivity probe only. Never acknowledge or consume
+    # an order payload, credentials, a query parameter or malformed input.
+    if (method == "POST" and path == FLATTRADE_POSTBACK
+            and not event.get("rawQueryString") and not event.get("isBase64Encoded")
+            and event.get("body") in (None, "", '""', "{}")):
+        print("flattrade_registration_probe method=POST result=200")
+        return reply(200, {"status": "registration_probe_only",
+                           "integrationActive": False, "orderAccepted": False})
+    # Record only method and endpoint category, never query, body or headers.
+    print("flattrade_registration_request result=503")
+    return reply(503, {"error": "FLATTRADE_INTEGRATION_NOT_ACTIVE"})
+
+
+class FlattradeNoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def flattrade_browser_response(status, message, cookie=None, location=None):
+    result = {"statusCode": status, "headers": {
+        "content-type": "text/plain; charset=utf-8", "cache-control": "no-store",
+        "referrer-policy": "no-referrer", "x-content-type-options": "nosniff",
+        "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
+    }, "body": message}
+    if cookie is not None:
+        result["cookies"] = [FLATTRADE_COOKIE + "=" + cookie
+            + "; Path=" + FLATTRADE_CALLBACK
+            + "; Max-Age=" + ("300" if cookie else "0")
+            + "; Secure; HttpOnly; SameSite=Lax"]
+    if location is not None:
+        result["headers"]["location"] = location
+    return result
+
+
+def flattrade_browser(event, path):
+    # Exact browser paths only. Never follow provider redirects inside Lambda,
+    # forward unrelated cookies, or reflect callback credentials.
+    failure = lambda: flattrade_browser_response(400,
+        "Flattrade connection was not completed. Return to MintTick.", "")
+    query = event.get("rawQueryString", "")
+    if (not isinstance(query, str) or len(query) > 4096
+            or event.get("body") or event.get("isBase64Encoded")):
+        return failure()
+    try:
+        fields = urllib.parse.parse_qs(query, keep_blank_values=True,
+            strict_parsing=True, max_num_fields=1)
+    except (ValueError, UnicodeError):
+        return failure()
+    launch = path == FLATTRADE_LAUNCH
+    name = "ticket" if launch else "request_code"
+    values = fields.get(name, [])
+    if set(fields) != {name} or len(values) != 1:
+        return failure()
+    value = values[0]
+    if launch:
+        if not re.fullmatch(r"[A-Za-z0-9_-]{43}", value):
+            return failure()
+    elif not value or len(value) > 2048 or any(ord(ch) < 33 or ord(ch) == 127 for ch in value):
+        return failure()
+    headers = {"Accept": "text/plain"}
+    if not launch:
+        # API Gateway HTTP API payload v2 exposes browser cookies in this array.
+        cookies = event.get("cookies", [])
+        if not isinstance(cookies, list) or any(not isinstance(c, str) for c in cookies):
+            return failure()
+        candidates = [part.strip().split("=", 1)[1]
+            for c in cookies for part in c.split(";")
+            if part.strip().startswith(FLATTRADE_COOKIE + "=")]
+        if len(candidates) != 1 or not re.fullmatch(r"[A-Za-z0-9_-]{43}", candidates[0]):
+            return failure()
+        headers["Cookie"] = FLATTRADE_COOKIE + "=" + candidates[0]
+    request = urllib.request.Request(BACKEND + path + "?" + urllib.parse.urlencode({name: value}),
+        headers=headers, method="GET")
+    try:
+        opener = urllib.request.build_opener(FlattradeNoRedirect())
+        with opener.open(request, timeout=25) as upstream:
+            status, response_headers = upstream.status, upstream.headers
+    except urllib.error.HTTPError as exc:
+        status, response_headers = exc.code, exc.headers
+        exc.close()
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return failure()
+    if not launch:
+        return flattrade_browser_response(200, "Flattrade connected. Return to MintTick.", "") if status == 200 else failure()
+    if status != 303:
+        return failure()
+    location = response_headers.get("Location", "")
+    cookie = response_headers.get("Set-Cookie", "")
+    try:
+        url = urllib.parse.urlsplit(location)
+        params = urllib.parse.parse_qs(url.query, strict_parsing=True, max_num_fields=1)
+    except (ValueError, UnicodeError):
+        return failure()
+    if (url.scheme != "https" or url.netloc != "auth.flattrade.in" or url.path != "/"
+            or url.fragment or set(params) != {"app_key"} or len(params["app_key"]) != 1
+            or not params["app_key"][0] or len(params["app_key"][0]) > 1024):
+        return failure()
+    matched = re.match(r"^" + re.escape(FLATTRADE_COOKIE) + r"=([A-Za-z0-9_-]{43})(?:;|$)", cookie)
+    if not matched:
+        return failure()
+    # Reconstruct a canonical provider location and cookie, not arbitrary upstream headers.
+    location = "https://auth.flattrade.in/?" + urllib.parse.urlencode({"app_key": params["app_key"][0]})
+    return flattrade_browser_response(303, "", matched.group(1), location)
+
+
 def handler(event, context):
     method = event.get("requestContext", {}).get("http", {}).get("method", "")
     path = event.get("rawPath", "")
+    if method == "GET" and (path == FLATTRADE_LAUNCH or
+            (path == FLATTRADE_CALLBACK and event.get("rawQueryString", "").startswith("request_code="))):
+        return flattrade_browser(event, path)
+    if ((path == FLATTRADE_CALLBACK and method in {"GET", "HEAD"})
+            or (path == FLATTRADE_POSTBACK and method in {"GET", "HEAD", "POST"})):
+        return flattrade_registration_response(method, path, event)
     is_health = method == "GET" and path == "/actuator/health/readiness"
     is_callback = method == "GET" and path == UPSTOX_CALLBACK
     if method == "OPTIONS" and ROOM.fullmatch(path):
@@ -274,6 +410,8 @@ def handler(event, context):
         return reply(400, {"error": "INVALID_QUERY"})
     if is_callback and not callback_query_safe(query):
         return callback_html(False, "CALLBACK_PARAMETERS")
+    if path.startswith("/api/customer/brokers/flattrade/") and query:
+        return reply(400, {"error": "INVALID_QUERY"})
     if query and is_health:
         return reply(400, {"error": "INVALID_QUERY"})
     headers = event.get("headers", {})
@@ -334,6 +472,8 @@ def handler(event, context):
         "/api/customer/brokers/upstox/start",
         "/api/customer/brokers/upstox/connect-configured",
         "/api/customer/brokers/upstox/disconnect",
+        "/api/customer/brokers/flattrade/start",
+        "/api/customer/brokers/flattrade/disconnect",
     } and body:
         return reply(400, {"error": "INVALID_BODY"})
     if method == "POST" and LIVE_BROKER_SELECTION.fullmatch(path):
