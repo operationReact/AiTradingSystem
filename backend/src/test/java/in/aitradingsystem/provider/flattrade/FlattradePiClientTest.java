@@ -26,8 +26,23 @@ class FlattradePiClientTest {
         var session = client.exchange("a", "c", "b", "FZ123");
         assertEquals("FZ123", session.client());
         assertFalse(session.toString().contains("private-token"));
-        assertThrows(FlattradePiClient.ProviderFailure.class,
+        var mismatch = assertThrows(FlattradePiClient.ProviderFailure.class,
             () -> client.exchange("a", "c", "b", "FZ999"));
+        assertEquals("FLATTRADE_AUTH_ACCOUNT_MISMATCH", mismatch.getMessage());
+    }
+
+    @Test
+    void separatesProviderDenialAndMissingTokenWithoutReflectingProviderData() {
+        var denied = new FlattradePiClient(mapper, (url, body) ->
+            "{\"status\":\"Not_Ok\",\"emsg\":\"private-provider-message\"}");
+        var missing = new FlattradePiClient(mapper, (url, body) ->
+            "{\"status\":\"Ok\",\"client\":\"FZ123\",\"token\":\"\"}");
+        assertEquals("FLATTRADE_AUTH_REJECTED",
+            assertThrows(FlattradePiClient.ProviderFailure.class,
+                () -> denied.exchange("a", "c", "b", "FZ123")).getMessage());
+        assertEquals("FLATTRADE_AUTH_TOKEN_INVALID",
+            assertThrows(FlattradePiClient.ProviderFailure.class,
+                () -> missing.exchange("a", "c", "b", "FZ123")).getMessage());
     }
 
     @Test
