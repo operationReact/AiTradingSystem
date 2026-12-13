@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'mind_live_stock_scanner.dart';
+import 'mind_history_ingestion_panel.dart';
 import 'mind_live_execution_views.dart';
 import '../data/mind_broker_preference_repository.dart';
 import '../data/mind_paper_portfolio_repository.dart';
@@ -77,7 +78,7 @@ class MindLiveSnapshot {
 
 class MindLiveCommandCenter extends StatefulWidget {
   const MindLiveCommandCenter({required this.load, required this.onNavigate,
-    required this.onDesignLab, this.loadStocks, this.loadStockResearch, this.broker, this.portfolio, this.journal,
+    required this.onDesignLab, this.loadStocks, this.loadStockResearch, this.broker, this.portfolio, this.journal, this.ingestionEvents, this.startIngestion,
     this.refreshInterval = const Duration(seconds: 2),
     super.key});
   final Future<Object?> Function() load;
@@ -89,6 +90,8 @@ class MindLiveCommandCenter extends StatefulWidget {
   final MindPaperPortfolioRepository? portfolio;
   final MindPaperJournalRepository? journal;
   final Duration refreshInterval;
+  final Stream<Map<String, dynamic>> Function()? ingestionEvents;
+  final Future<Object?> Function()? startIngestion;
 
   @override
   State<MindLiveCommandCenter> createState() => _MindLiveCommandCenterState();
@@ -127,7 +130,7 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _visible = state == AppLifecycleState.resumed;
     if (_visible) {
-      _start();
+      if (_view != 8) _start();
     } else {
       _timer?.cancel();
       _motion.stop();
@@ -141,7 +144,7 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
       (_current?.count('fresh', 'feed') ?? 0) > 0;
 
   Future<void> _refresh() async {
-    if (!mounted || !_visible || _loading) return;
+    if (!mounted || !_visible || _loading || _view == 8) return;
     _loading = true;
     try {
       final next = MindLiveSnapshot.parse(await widget.load().timeout(const Duration(seconds: 8)));
@@ -407,12 +410,20 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
         ])),
         const SizedBox(height:12),
         SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
-          for (final (i,label) in ['Live','Processing','Coverage','Health','Scanner','Execution','Risk','Audit'].indexed)
+          for (final (i,label) in ['Live','Processing','Coverage','Health','Scanner','Execution','Risk','Audit', if (widget.ingestionEvents != null) 'Data Ingestion'].indexed)
             Padding(padding:const EdgeInsets.only(right:8),child: ChoiceChip(
               key:ValueKey('mind-live-view-$i'),label:Text(label),selected:_view==i,
               labelStyle:TextStyle(color:_view==i?MindLivePalette.background:MindLivePalette.text),
               selectedColor:MindLivePalette.mint,backgroundColor:MindLivePalette.panel,
-              onSelected: (_) => setState(() => _view=i))),
+              onSelected: (_) {
+                setState(() => _view=i);
+                if (i == 8) {
+                  _timer?.cancel();
+                  _motion.stop();
+                } else {
+                  _start();
+                }
+              })),
         ])),
         const SizedBox(height:14),
         switch(_view) {
@@ -429,6 +440,7 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
             },
             broker: widget.broker, portfolio: widget.portfolio, journal: widget.journal,
             onNavigate: widget.onNavigate),
+          8 => MindHistoryIngestionPanel(events: widget.ingestionEvents!, start: widget.startIngestion),
           _ => _overview(),
         },
         const SizedBox(height:12),

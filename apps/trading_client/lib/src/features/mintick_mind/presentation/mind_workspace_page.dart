@@ -666,6 +666,8 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> {
                     load: () => (widget.progressRepository as HttpMindProgressRepository).api.getJson('/api/customer/mind/v1/live-processing'),
                     loadStocks: () => (widget.progressRepository as HttpMindProgressRepository).api.getJson('/api/customer/mind/v1/live-processing/stocks'),
                     loadStockResearch: (id) => (widget.progressRepository as HttpMindProgressRepository).api.getJson('/api/customer/mind/v1/live-processing/stocks/$id'),
+                    ingestionEvents: () => (widget.progressRepository as HttpMindProgressRepository).api.eventJson('/api/customer/mind/v1/history-ingestion/events'),
+                    startIngestion: () => (widget.progressRepository as HttpMindProgressRepository).api.postJson('/api/customer/mind/v1/history-ingestion/start'),
                     broker: widget.brokerPreferenceRepository,
                     portfolio: widget.paperPortfolioRepository,
                     journal: widget.paperJournalRepository,
