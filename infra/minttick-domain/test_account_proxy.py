@@ -1203,12 +1203,56 @@ class AccountProxyTest(unittest.TestCase):
         self.assertNotIn("unverified", result["body"])
         send.assert_not_called()
         for method, path in (("POST", proxy.FLATTRADE_CALLBACK),
-                             ("GET", "/api/customer/brokers/flattrade/funds"),
                              ("POST", "/api/customer/brokers/flattrade/orders"),
                              ("GET", proxy.FLATTRADE_CALLBACK + "/extra")):
             with mock.patch.object(proxy.urllib.request, "urlopen") as send:
                 self.assertEqual(proxy.handler(event(method, path), None)["statusCode"], 404)
             send.assert_not_called()
+
+    def test_flattrade_live_browser_routes_validate_and_forward_only_exact_capabilities(self):
+        launch = event("GET", proxy.FLATTRADE_LAUNCH, jwt={"claims": {}}, bearer="")
+        launch["rawQueryString"] = "ticket=" + "A" * 43
+        response = proxy.urllib.error.HTTPError(
+            proxy.BACKEND + proxy.FLATTRADE_LAUNCH, 303, "See Other",
+            {"Location": "https://auth.flattrade.in/?app_key=test",
+             "Set-Cookie": proxy.FLATTRADE_COOKIE + "=" + "B" * 43 + "; HttpOnly"}, None)
+        with mock.patch.object(proxy.urllib.request, "build_opener") as opener:
+            opener.return_value.open.side_effect = response
+            result = proxy.handler(launch, None)
+            self.assertEqual(result["statusCode"], 303)
+            self.assertEqual(result["headers"]["location"], "https://auth.flattrade.in/?app_key=test")
+            self.assertIn("SameSite=Lax", result["cookies"][0])
+            self.assertIn("HttpOnly", result["cookies"][0])
+            self.assertIsInstance(opener.call_args.args[0], proxy.FlattradeNoRedirect)
+
+        callback = event("GET", proxy.FLATTRADE_CALLBACK, jwt={"claims": {}}, bearer="")
+        callback["rawQueryString"] = "request_code=private-code"
+        with mock.patch.object(proxy.urllib.request, "build_opener") as opener:
+            self.assertEqual(proxy.handler(callback, None)["statusCode"], 400)
+            opener.assert_not_called()
+        callback["cookies"] = [proxy.FLATTRADE_COOKIE + "=" + "B" * 43, "other=private"]
+        with mock.patch.object(proxy.urllib.request, "build_opener") as opener:
+            upstream = opener.return_value.open.return_value.__enter__.return_value
+            upstream.status, upstream.headers = 200, {}
+            result = proxy.handler(callback, None)
+            self.assertEqual(result["statusCode"], 200)
+            self.assertNotIn("private-code", result["body"])
+            self.assertIn("Max-Age=0", result["cookies"][0])
+            request = opener.return_value.open.call_args.args[0]
+            self.assertEqual(request.get_header("Cookie"), proxy.FLATTRADE_COOKIE + "=" + "B" * 43)
+        callback["rawQueryString"] += "&request_code=duplicate"
+        with mock.patch.object(proxy.urllib.request, "build_opener") as opener:
+            self.assertEqual(proxy.handler(callback, None)["statusCode"], 400)
+            opener.assert_not_called()
+
+    def test_flattrade_account_reads_require_jwt_and_order_mutations_remain_denied(self):
+        root = "/api/customer/brokers/flattrade/"
+        for action in ("status", "funds", "holdings", "positions", "orders", "trades"):
+            self.assertTrue(proxy.allowed("GET", root + action))
+            with mock.patch.object(proxy.urllib.request, "urlopen") as send:
+                self.assertEqual(proxy.handler(event("GET", root + action, jwt={"claims": {}}, bearer=""), None)["statusCode"], 401)
+                send.assert_not_called()
+        self.assertFalse(proxy.allowed("POST", root + "orders"))
 
     def test_flattrade_postback_empty_probe_does_not_acknowledge_orders(self):
         for payload in ("", '""', "{}"):
@@ -1237,7 +1281,7 @@ class AccountProxyTest(unittest.TestCase):
 
     def test_flattrade_registration_route_template(self):
         text = Path(__file__).with_name("bootstrap-account-api.yml").read_text()
-        for method, path in (("GET", proxy.FLATTRADE_CALLBACK), ("HEAD", proxy.FLATTRADE_CALLBACK),
+        for method, path in (("GET", proxy.FLATTRADE_LAUNCH), ("GET", proxy.FLATTRADE_CALLBACK), ("HEAD", proxy.FLATTRADE_CALLBACK),
                              ("GET", proxy.FLATTRADE_POSTBACK), ("HEAD", proxy.FLATTRADE_POSTBACK),
                              ("POST", proxy.FLATTRADE_POSTBACK)):
             self.assertEqual(text.count("RouteKey: '" + method + " " + path + "'"), 1)
