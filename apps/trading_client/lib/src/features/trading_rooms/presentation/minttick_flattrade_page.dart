@@ -44,10 +44,12 @@ class _MintTickFlattradePageState extends State<MintTickFlattradePage>
     try {
       await task();
     } catch (_) {
-      if (mounted) setState(() {
-        _data = null;
-        _error = 'Flattrade request could not be verified. Refresh or reconnect.';
-      });
+      if (mounted) {
+        setState(() {
+          _data = null;
+          _error = 'Flattrade request could not be verified. Refresh or reconnect.';
+        });
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
