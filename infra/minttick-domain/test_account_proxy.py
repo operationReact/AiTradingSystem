@@ -1257,7 +1257,9 @@ class AccountProxyTest(unittest.TestCase):
         callback = event("GET", proxy.FLATTRADE_CALLBACK, jwt={"claims": {}}, bearer="")
         callback["cookies"] = [proxy.FLATTRADE_COOKIE + "=" + "B" * 43]
         for query in ("request_code=private-code", "request_token=private-code",
-                      "%72equest_code=private-code"):
+                      "%72equest_code=private-code", "code=private-code",
+                      "client=untrusted&code=private-code&status=Ok",
+                      "request_code=private-code&state=untrusted"):
             callback["rawQueryString"] = query
             with self.subTest(query=query), mock.patch.object(proxy.urllib.request, "build_opener") as opener:
                 upstream = opener.return_value.open.return_value.__enter__.return_value
@@ -1267,10 +1269,14 @@ class AccountProxyTest(unittest.TestCase):
                 request = opener.return_value.open.call_args.args[0]
                 self.assertTrue(request.full_url.endswith("?request_code=private-code"))
                 self.assertNotIn("private-code", result["body"])
-        for query in ("state=untrusted&request_code=private-code",
-                      "request_code=private-code&request_token=duplicate",
+        for query in ("request_code=private-code&request_token=duplicate",
+                      "code=private-code&request_code=duplicate",
                       "request_token=private-code&request_token=duplicate",
-                      "request_token=", "code=private-code", "broken"):
+                      "code=private-code&client=a&client=b",
+                      "code=private-code&error=denied",
+                      "code=private-code&client=%0A",
+                      "request_token=", "client=untrusted", "broken",
+                      "code=private-code&" + "&".join(f"x{i}=1" for i in range(12))):
             callback["rawQueryString"] = query
             with self.subTest(query=query), mock.patch.object(proxy.urllib.request, "build_opener") as opener:
                 result = proxy.handler(callback, None)
