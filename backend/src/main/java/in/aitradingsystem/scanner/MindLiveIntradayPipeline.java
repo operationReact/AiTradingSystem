@@ -31,6 +31,10 @@ public final class MindLiveIntradayPipeline implements AutoCloseable {
     private final Map<Long, Instant> lastAccepted = new HashMap<>();
     private final Map<Long, Instant> lastCompleted = new HashMap<>();
     private long accepted, completed, failed, duplicates, invalid, gaps, overloaded, maxProcessingNanos;
+    private final long startedNanos = System.nanoTime();
+    private final long[] latencyBuckets = new long[9];
+    private static final long[] LATENCY_MS = {1, 5, 10, 25, 50, 100, 250, 1000};
+    public record Performance(double completedPerSecond, Long p99UpperBoundMs, long heapUsedBytes, long heapMaxBytes, Double processCpuPercent, long sampleCount) {}
     private boolean closed;
 
     public MindLiveIntradayPipeline(int capacity, Set<Long> roster, int workers,
@@ -95,7 +99,11 @@ public final class MindLiveIntradayPipeline implements AutoCloseable {
             success = true;
         } finally {
             synchronized (this) {
-                maxProcessingNanos = Math.max(maxProcessingNanos, System.nanoTime() - start);
+                long elapsed = System.nanoTime() - start;
+                maxProcessingNanos = Math.max(maxProcessingNanos, elapsed);
+                int bucket=0;
+                while (bucket<LATENCY_MS.length && elapsed>LATENCY_MS[bucket]*1_000_000L) bucket++;
+                latencyBuckets[bucket]++;
                 if (success) {
                     completed++;
                     lastCompleted.put(context.instrumentId(), time);
@@ -111,6 +119,28 @@ public final class MindLiveIntradayPipeline implements AutoCloseable {
         return new Progress(capacity, roster.size(), lastCompleted.size(), accepted, completed,
                 failed, duplicates, invalid, gaps, overloaded, accepted - completed - failed,
                 maxProcessingNanos, closed);
+    }
+
+    /** Process-wide JVM resource readings and lifetime completion rate; null means unavailable. */
+    public synchronized Performance performance() {
+        long n=completed+failed;
+        Long p99=null;
+        if(n>0){
+            long target=(long)Math.ceil(n*.99), sum=0;
+            for(int i=0;i<latencyBuckets.length;i++){
+                sum+=latencyBuckets[i];
+                if(sum>=target){p99=i<LATENCY_MS.length?LATENCY_MS[i]:(maxProcessingNanos+999_999)/1_000_000;break;}
+            }
+        }
+        var heap=java.lang.management.ManagementFactory.getMemoryMXBean().getHeapMemoryUsage();
+        var os=java.lang.management.ManagementFactory.getOperatingSystemMXBean();
+        Double cpu=null;
+        if(os instanceof com.sun.management.OperatingSystemMXBean extended){
+            double load=extended.getProcessCpuLoad();
+            if(load>=0 && Double.isFinite(load)) cpu=100*load;
+        }
+        double elapsed=Math.max(1e-9,(System.nanoTime()-startedNanos)/1e9);
+        return new Performance(completed/elapsed,p99,heap.getUsed(),heap.getMax(),cpu,n);
     }
 
     /** Stop admission and drain accepted work; no silent queue discard. */
