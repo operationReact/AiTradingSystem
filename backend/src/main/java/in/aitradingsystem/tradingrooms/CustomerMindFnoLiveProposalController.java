@@ -1,6 +1,7 @@
 package in.aitradingsystem.tradingrooms;
 
 import in.aitradingsystem.user.CustomerIdentityStore;
+import in.aitradingsystem.mind.MindOwnerBrokerGuard;
 import java.util.UUID;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
@@ -22,17 +23,20 @@ import org.springframework.web.server.ResponseStatusException;
 public final class CustomerMindFnoLiveProposalController {
     private final CustomerMindFnoLiveProposalService proposals;
     private final CustomerIdentityStore identities;
+    private final MindOwnerBrokerGuard mindBrokerGuard;
 
     public CustomerMindFnoLiveProposalController(CustomerMindFnoLiveProposalService proposals,
-            CustomerIdentityStore identities) {
+            CustomerIdentityStore identities, MindOwnerBrokerGuard mindBrokerGuard) {
         this.proposals=proposals;
         this.identities=identities;
+        this.mindBrokerGuard = mindBrokerGuard;
     }
 
     @GetMapping
     public ResponseEntity<CustomerMindFnoLiveProposalService.Proposal> inspect(
             @PathVariable UUID roomId,Authentication authentication) {
         UUID owner=owner(authentication);
+        mindBrokerGuard.requireBroker(authentication,owner,"UPSTOX");
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
             .body(proposals.inspect(owner,roomId,authentication));
     }

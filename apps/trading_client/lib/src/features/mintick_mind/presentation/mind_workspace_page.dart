@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../data/mind_fixtures.dart';
 import '../data/mind_readiness_repository.dart';
+import '../data/mind_broker_preference_repository.dart';
+import 'mind_broker_settings_panel.dart';
 import '../data/mind_fno_research_repository.dart';
 import '../data/mind_fno_live_proposal_repository.dart';
 import 'mind_fno_live_proposal_panel.dart';
@@ -125,6 +127,7 @@ class MintickMindWorkspacePage extends StatefulWidget {
   const MintickMindWorkspacePage({
     this.embeddedInProductShell = false,
     this.readinessRepository,
+    this.brokerPreferenceRepository,
     this.fnoResearchRepository,
     this.fnoLiveProposalRepository,
     this.fnoAutoPaperRepository,
@@ -159,6 +162,7 @@ class MintickMindWorkspacePage extends StatefulWidget {
 
   /// A production app injects authenticated evidence, never fake balances.
   final MindReadinessRepository? readinessRepository;
+  final HttpMindBrokerPreferenceRepository? brokerPreferenceRepository;
 
   /// Backend-evaluated, authenticated NIFTY F&O research; never orders.
   final MindFnoResearchRepository? fnoResearchRepository;
