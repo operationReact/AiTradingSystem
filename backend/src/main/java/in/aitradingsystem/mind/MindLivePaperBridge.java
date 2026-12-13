@@ -1,0 +1,255 @@
+package in.aitradingsystem.mind;
+
+import in.aitradingsystem.certification.IntradayStrategyEligibilityService;
+import in.aitradingsystem.instrument.InstrumentMasterService;
+import in.aitradingsystem.marketdata.GoldenSourceRightsRepository;
+import in.aitradingsystem.marketdata.MarketLastTickStore;
+import in.aitradingsystem.marketdata.MarketSessionCalendar;
+import in.aitradingsystem.tradingrooms.CustomerPaperOrderService;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.sql.Timestamp;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.util.List;
+import java.util.UUID;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/** Opt-in, cash-equity, long-only virtual execution. Never imports a broker order client. */
+@Service
+public class MindLivePaperBridge {
+    static final String CONTRACT="MIND_LONG_PAPER_V1";
+    private static final ZoneId INDIA=ZoneId.of("Asia/Kolkata");
+    private static final BigDecimal MAX_DIVERGENCE=new BigDecimal("0.03");
+    private final JdbcTemplate jdbc;
+    private final CustomerPaperOrderService orders;
+    private final InstrumentMasterService instruments;
+    private final MarketLastTickStore ticks;
+    private final MarketSessionCalendar calendar;
+    private final GoldenSourceRightsRepository rights;
+    private final IntradayStrategyEligibilityService eligibility;
+    private final MindBrokerPreferenceService preferences;
+    private final Clock clock;
+    private final boolean enabled;
+    private final String ownerSubject;
+    private final UUID owner,room;
+
+    public MindLivePaperBridge(JdbcTemplate jdbc,CustomerPaperOrderService orders,
+            InstrumentMasterService instruments,MarketLastTickStore ticks,MarketSessionCalendar calendar,
+            GoldenSourceRightsRepository rights,IntradayStrategyEligibilityService eligibility,
+            MindBrokerPreferenceService preferences,Clock clock,
+            @Value("${app.mind.live-paper.enabled:false}") boolean enabled,
+            @Value("${MINTTICK_FLATTRADE_OWNER_SUB:${MINTTICK_ANGEL_ONE_OWNER_SUB:}}") String ownerSubject,
+            @Value("${app.mind.live-paper.owner-id:}") String ownerId,
+            @Value("${app.mind.live-paper.room-id:}") String roomId){
+        this.jdbc=jdbc;this.orders=orders;this.instruments=instruments;this.ticks=ticks;
+        this.calendar=calendar;this.rights=rights;this.eligibility=eligibility;
+        this.preferences=preferences;this.clock=clock;this.enabled=enabled;
+        this.ownerSubject=ownerSubject;
+        this.owner=ownerId.isBlank()?null:UUID.fromString(ownerId);
+        this.room=roomId.isBlank()?null:UUID.fromString(roomId);
+    }
+
+    record Signal(UUID id,long instrument,UUID catalogue,String symbol,String strategy,String provider,
+            String revision,String direction,Instant evaluated,Instant expires,
+            BigDecimal reference,BigDecimal stop,BigDecimal target) {}
+    record Wallet(long initial,long cash,long realized) {}
+    record Trade(UUID signal,long instrument,int quantity,BigDecimal stop,BigDecimal target,
+            UUID entry,Instant enteredAt) {}
+    public record Outcome(String state,UUID signalId,UUID orderId) {}
+    private static Outcome result(String state,UUID signal){return new Outcome(state,signal,null);}
+
+    public boolean configured(){return enabled&&owner!=null&&room!=null&&!ownerSubject.isBlank();}
+
+    public List<UUID> candidates(){
+        if(!configured())return List.of();
+        Instant now=clock.instant();
+        return jdbc.query("""
+            SELECT s.signal_id FROM mind_live_research_signal s
+            JOIN mind_live_paper_contract c ON c.strategy_id='strategy.'||s.strategy_id
+              AND c.evaluator_revision=s.evaluator_revision AND c.provider=s.data_provider
+              AND c.execution_contract=?
+            WHERE s.direction='LONG' AND s.decision_posture='RESEARCH_ONLY'
+              AND s.evaluated_at<=? AND s.expires_at>?
+              AND c.approved_at<=? AND c.expires_at>? AND c.revoked_at IS NULL
+              AND NOT EXISTS(SELECT 1 FROM mind_live_paper_trade t
+                WHERE t.user_id=? AND t.room_id=? AND t.signal_id=s.signal_id)
+            ORDER BY s.evaluated_at DESC,s.signal_id LIMIT 20
+            """,(rs,n)->rs.getObject(1,UUID.class),CONTRACT,Timestamp.from(now),Timestamp.from(now),
+            Timestamp.from(now),Timestamp.from(now),owner,room);
+    }
+    public List<UUID> openTrades(){
+        if(!configured())return List.of();
+        return jdbc.query("""
+            SELECT signal_id FROM mind_live_paper_trade WHERE user_id=? AND room_id=?
+            AND exit_order_id IS NULL ORDER BY entry_at LIMIT 100
+            """,(rs,n)->rs.getObject(1,UUID.class),owner,room);
+    }
+
+    /** Serialize with the existing wallet transaction; no separate simulated balance. */
+    private Wallet lockWallet(){
+        if(!configured())return null;
+        var mode=jdbc.query("""
+            SELECT active_mode,order_execution_mode FROM trading_execution_mode WHERE id=1 FOR SHARE
+            """,(rs,n)->rs.getString(1)+":"+rs.getString(2));
+        if(!mode.equals(List.of("PAPER:AUTOMATED")))return null;
+        var halt=jdbc.query("SELECT new_orders_halted FROM trading_control WHERE id=1 FOR SHARE",
+            (rs,n)->rs.getBoolean(1));
+        if(!halt.equals(List.of(false)))return null;
+        var wallets=jdbc.query("""
+            SELECT w.initial_cash_paise,w.available_cash_paise,w.realized_pnl_paise
+            FROM customer_paper_account w JOIN customer_trading_room r
+              ON r.id=w.room_id AND r.user_id=w.user_id
+            JOIN app_user u ON u.id=w.user_id
+            WHERE w.user_id=? AND w.room_id=? AND r.mode='PAPER' AND r.focus='INTRADAY'
+              AND r.market_scope='EQUITY' AND r.status='PAPER_FUNDED' AND w.halted=FALSE
+              AND u.status='ACTIVE' AND u.role='CUSTOMER'
+              AND EXISTS(SELECT 1 FROM app_auth_identity i WHERE i.user_id=u.id
+                AND i.provider='cognito' AND i.subject=?)
+            FOR UPDATE OF w
+            """,(rs,n)->new Wallet(rs.getLong(1),rs.getLong(2),rs.getLong(3)),owner,room,ownerSubject);
+        return wallets.size()==1?wallets.getFirst():null;
+    }
+
+    @Transactional
+    public Outcome enter(UUID signalId){
+        Wallet wallet=lockWallet();
+        if(wallet==null)return result("AUTOMATION_OR_ROOM_DISABLED",signalId);
+        var pref=preferences.get(owner);
+        if(pref==null||!pref.valid()||"NONE".equals(pref.defaultBroker()))return result("EXECUTION_ACCOUNT_DISABLED",signalId);
+        if(Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS(SELECT 1 FROM mind_live_paper_trade WHERE user_id=? AND room_id=? AND signal_id=?)
+            """,Boolean.class,owner,room,signalId)))return result("ALREADY_PROCESSED",signalId);
+        var signals=jdbc.query("""
+            SELECT signal_id,instrument_id,catalogue_version,trading_symbol,strategy_id,data_provider,
+                evaluator_revision,direction,evaluated_at,expires_at,reference_price,invalidation_price,target_price
+            FROM mind_live_research_signal WHERE signal_id=? AND decision_posture='RESEARCH_ONLY'
+            """,(rs,n)->new Signal(rs.getObject(1,UUID.class),rs.getLong(2),rs.getObject(3,UUID.class),
+            rs.getString(4),rs.getString(5),rs.getString(6),rs.getString(7),rs.getString(8),
+            rs.getTimestamp(9).toInstant(),rs.getTimestamp(10).toInstant(),rs.getBigDecimal(11),
+            rs.getBigDecimal(12),rs.getBigDecimal(13)),signalId);
+        if(signals.size()!=1)return result("SIGNAL_UNAVAILABLE",signalId);
+        Signal s=signals.getFirst();
+        Instant now=clock.instant();
+        if(!"LONG".equals(s.direction())||s.evaluated().isAfter(now)||!now.isBefore(s.expires()))
+            return result("SIGNAL_INELIGIBLE",signalId);
+        if(!calendar.isInsideCashSession(now)||!now.isBefore(sessionClose(now).minusSeconds(1800)))
+            return result("ENTRY_WINDOW_CLOSED",signalId);
+        if(!eligibility.executableForPaper("strategy."+s.strategy())||!contractValid(s,now))
+            return result("EXACT_PAPER_CONTRACT_NOT_CERTIFIED",signalId);
+        if(!rights.isPermitted(s.provider(),"live_equity",GoldenSourceRightsRepository.Use.MODEL_INFERENCE,now)
+                ||!rights.isPermitted(s.provider(),"live_equity",GoldenSourceRightsRepository.Use.RAW_RETENTION,now))
+            return result("SOURCE_USE_UNAVAILABLE",signalId);
+        var instrument=instruments.requireActiveInstrument(s.instrument());
+        if(!s.catalogue().equals(instrument.catalogueVersion())||!s.symbol().equals(instrument.tradingSymbol())
+                ||!"NSE".equals(instrument.exchange()))return result("INSTRUMENT_CHANGED",signalId);
+        if(position(s.instrument())>0||Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS(SELECT 1 FROM mind_live_paper_trade WHERE room_id=? AND instrument_id=?
+                AND exit_order_id IS NULL)
+            """,Boolean.class,room,s.instrument())))return result("POSITION_ALREADY_OPEN",signalId);
+        BigDecimal quote=quote(s.instrument(),now);
+        if(!entryPriceValid(quote,s.reference(),s.stop(),s.target()))return result("QUOTE_OR_PROTECTION_INVALID",signalId);
+        // Use a marketable tick-aligned limit no higher than the observed quote.
+        BigDecimal limit=aligned(quote,instrument.tickSize(),RoundingMode.UNNECESSARY);
+        int qty=quantity(wallet,limit,s.stop());
+        if(qty<1)return result("RISK_OR_CASH_LIMIT",signalId);
+        var fill=orders.submit(owner,room,"mind-entry-"+signalId,s.instrument(),"BUY",qty,limit);
+        // A concurrently updated quote can improve the limit but cannot cross the protective stop.
+        // Throw to roll back BOTH the fill and bridge state atomically.
+        if(!entryPriceValid(fill.fillPrice(),s.reference(),s.stop(),s.target())||fill.quantity()!=qty
+                ||!now.isBefore(s.expires())||!clock.instant().isBefore(s.expires()))
+            throw new IllegalStateException("Entry fill no longer qualified");
+        jdbc.update("""
+            INSERT INTO mind_live_paper_trade(user_id,room_id,signal_id,instrument_id,quantity,
+                stop_price,target_price,entry_order_id,entry_at) VALUES (?,?,?,?,?,?,?,?,?)
+            """,owner,room,signalId,s.instrument(),qty,s.stop(),s.target(),fill.id(),Timestamp.from(fill.createdAt()));
+        return new Outcome("ENTRY_FILLED",signalId,fill.id());
+    }
+
+    /** Existing positions remain protected even if a research certificate expires. */
+    @Transactional
+    public Outcome exit(UUID signalId){
+        if(lockWallet()==null)return result("AUTOMATION_OR_ROOM_DISABLED",signalId);
+        var trades=jdbc.query("""
+            SELECT signal_id,instrument_id,quantity,stop_price,target_price,entry_order_id,entry_at
+            FROM mind_live_paper_trade WHERE user_id=? AND room_id=? AND signal_id=? AND exit_order_id IS NULL
+            """,(rs,n)->new Trade(rs.getObject(1,UUID.class),rs.getLong(2),rs.getInt(3),rs.getBigDecimal(4),
+            rs.getBigDecimal(5),rs.getObject(6,UUID.class),rs.getTimestamp(7).toInstant()),owner,room,signalId);
+        if(trades.size()!=1)return result("NO_OPEN_TRADE",signalId);
+        Trade trade=trades.getFirst();
+        // Do not liquidate manually modified holdings. Require the exact original position.
+        if(position(trade.instrument())!=trade.quantity()||Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS(SELECT 1 FROM customer_paper_manual_order WHERE user_id=? AND room_id=?
+                AND instrument_id=? AND id<>? AND created_at>=?)
+            """,Boolean.class,owner,room,trade.instrument(),trade.entry(),Timestamp.from(trade.enteredAt()))))
+            return result("POSITION_RECONCILIATION_REQUIRED",signalId);
+        Instant now=clock.instant();
+        if(!calendar.isInsideCashSession(now))return result("MARKET_CLOSED",signalId);
+        BigDecimal quote=quote(trade.instrument(),now);
+        if(quote==null)return result("FRESH_QUOTE_UNAVAILABLE",signalId);
+        String reason=exitReason(quote,trade.stop(),trade.target(),!now.isBefore(sessionClose(now).minusSeconds(900)));
+        if(reason==null)return result("HOLD",signalId);
+        var instrument=instruments.requireActiveInstrument(trade.instrument());
+        var limit=aligned(quote,instrument.tickSize(),RoundingMode.UNNECESSARY);
+        var fill=orders.submit(owner,room,"mind-exit-"+signalId,trade.instrument(),"SELL",trade.quantity(),limit);
+        if(fill.quantity()!=trade.quantity())throw new IllegalStateException("Exit quantity mismatch");
+        int changed=jdbc.update("""
+            UPDATE mind_live_paper_trade SET exit_order_id=?,exit_reason=?,exit_at=?
+            WHERE user_id=? AND room_id=? AND signal_id=? AND exit_order_id IS NULL
+            """,fill.id(),reason,Timestamp.from(fill.createdAt()),owner,room,signalId);
+        if(changed!=1)throw new IllegalStateException("Exit reconciliation failed");
+        return new Outcome(reason,signalId,fill.id());
+    }
+
+    private boolean contractValid(Signal s,Instant now){
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS(SELECT 1 FROM mind_live_paper_contract WHERE strategy_id=? AND evaluator_revision=?
+                AND provider=? AND execution_contract=? AND approved_at<=? AND expires_at>? AND revoked_at IS NULL)
+            """,Boolean.class,"strategy."+s.strategy(),s.revision(),s.provider(),CONTRACT,
+            Timestamp.from(now),Timestamp.from(now)));
+    }
+    private int position(long instrument){
+        return jdbc.query("""
+            SELECT quantity FROM customer_paper_manual_position WHERE user_id=? AND room_id=? AND instrument_id=?
+            """,(rs,n)->rs.getInt(1),owner,room,instrument).stream().findFirst().orElse(0);
+    }
+    private Instant sessionClose(Instant now){return calendar.session(now.atZone(INDIA).toLocalDate()).close().toInstant();}
+    private BigDecimal quote(long instrument,Instant now){
+        var tick=ticks.lastFor(List.of(instrument)).get(instrument);
+        if(tick==null||tick.ltp()==null||tick.ltp().signum()<=0||tick.exchangeAt()==null
+                ||tick.exchangeAt().isAfter(now)||tick.exchangeAt().isBefore(now.minusSeconds(15))
+                ||!calendar.isInsideCashSession(tick.exchangeAt()))return null;
+        return tick.ltp();
+    }
+    static boolean entryPriceValid(BigDecimal quote,BigDecimal reference,BigDecimal stop,BigDecimal target){
+        return quote!=null&&reference!=null&&reference.signum()>0&&stop!=null&&target!=null
+                &&stop.signum()>0&&quote.compareTo(stop)>0&&quote.compareTo(target)<0
+                &&quote.subtract(reference).abs().compareTo(reference.multiply(MAX_DIVERGENCE))<=0;
+    }
+    static BigDecimal aligned(BigDecimal price,BigDecimal tick,RoundingMode mode){
+        if(tick==null||tick.signum()<=0)throw new IllegalArgumentException("Verified tick size required");
+        return price.divide(tick,0,mode).multiply(tick).stripTrailingZeros();
+    }
+    static int quantity(Wallet wallet,BigDecimal price,BigDecimal stop){
+        if(wallet.initial()<=0||wallet.cash()<=0||wallet.realized()<=-(wallet.initial()*0.03)
+                ||price.compareTo(stop)<=0)return 0;
+        var initial=BigDecimal.valueOf(wallet.initial(),2);
+        var cash=BigDecimal.valueOf(wallet.cash(),2);
+        // Include conservative fee reserve; exact wallet and exposure checks are also in the order service.
+        var feeReserve=new BigDecimal("2.00").add(price.multiply(new BigDecimal("0.002")));
+        var risk=price.subtract(stop).add(feeReserve);
+        var riskQty=initial.multiply(new BigDecimal("0.01")).divide(risk,0,RoundingMode.DOWN);
+        var exposureQty=initial.multiply(new BigDecimal("0.20")).divide(price,0,RoundingMode.DOWN);
+        var cashQty=cash.divide(price.add(feeReserve),0,RoundingMode.DOWN);
+        return riskQty.min(exposureQty).min(cashQty).min(BigDecimal.valueOf(10000)).intValueExact();
+    }
+    static String exitReason(BigDecimal quote,BigDecimal stop,BigDecimal target,boolean closeWindow){
+        if(quote.compareTo(stop)<=0)return "STOP_LOSS";
+        if(quote.compareTo(target)>=0)return "TARGET";
+        return closeWindow?"SESSION_EXIT":null;
+    }
+}
