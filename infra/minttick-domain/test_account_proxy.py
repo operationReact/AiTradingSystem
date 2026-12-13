@@ -38,6 +38,14 @@ class Reply:
         return b'{"userId":"00000000-0000-4000-8000-000000000001","role":"CUSTOMER"}'
 
 class AccountProxyTest(unittest.TestCase):
+    def test_mind_broker_preferences_only_exact_authenticated_routes(self):
+        root = '/api/customer/mind/v1/'
+        for method, suffix in [('GET','broker-preference'),('POST','broker-preference'),('GET','broker-context')]:
+            self.assertTrue(proxy.allowed(method, root + suffix))
+            self.assertEqual(401, proxy.handler(event(method, root+suffix, jwt={'claims':{}}),None)['statusCode'])
+        for method, suffix in [('DELETE','broker-preference'),('POST','broker-context'),('GET','broker-preference/raw')]:
+            self.assertFalse(proxy.allowed(method,root+suffix))
+
     def test_only_explicit_account_and_customer_routes_allowed(self):
         self.assertTrue(proxy.allowed("POST","/api/auth/cognito/provision"))
         self.assertTrue(proxy.allowed("GET","/api/auth/cognito/me"))

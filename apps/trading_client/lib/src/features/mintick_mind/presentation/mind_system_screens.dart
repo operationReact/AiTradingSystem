@@ -653,6 +653,8 @@ extension _MindSystemScreens on _MindWorkspaceState {
         _value('Backend revision',snap==null?'Loading…':(snap.revisionKnown?snap.backendRevision:'Unknown')),
       ])),
       const SizedBox(height:12),
+      if(widget.brokerPreferenceRepository!=null)
+        MindPanel(child:MindBrokerSettingsPanel(repository:widget.brokerPreferenceRepository!)),
       _section('PAPER Room Controls',Icons.pan_tool_outlined,[
         if(p==null) const MindPanel(child:Text('Loading PAPER rooms…',
           style:TextStyle(color:MindPalette.muted,fontSize:12))),
