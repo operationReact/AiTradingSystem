@@ -61,6 +61,26 @@ class MindBrokerContext {
   }
 }
 
+class MindExecutionRouting {
+  const MindExecutionRouting(this.selectedBroker, this.tradingMode,
+      this.executionMode, this.destination, this.fundedIntradayPaperRooms);
+  final String selectedBroker, tradingMode, executionMode, destination;
+  final int fundedIntradayPaperRooms;
+  factory MindExecutionRouting.decode(Object? raw) {
+    if (raw is! Map || raw['selectedBroker'] is! String ||
+        raw['tradingMode'] is! String || raw['executionMode'] is! String ||
+        raw['destination'] is! String ||
+        raw['fundedIntradayPaperRooms'] is! int ||
+        raw['automaticBrokerFallback'] != false ||
+        raw['orderDispatchAuthorized'] != false) {
+      throw const FormatException('Invalid Mind routing status');
+    }
+    return MindExecutionRouting(raw['selectedBroker'] as String,
+        raw['tradingMode'] as String, raw['executionMode'] as String,
+        raw['destination'] as String, raw['fundedIntradayPaperRooms'] as int);
+  }
+}
+
 class HttpMindBrokerPreferenceRepository {
   const HttpMindBrokerPreferenceRepository(this.api);
   final AuthenticatedApiClient api;
@@ -69,6 +89,8 @@ class HttpMindBrokerPreferenceRepository {
       MindBrokerPreference.decode(await api.getJson('$root/broker-preference'));
   Future<MindBrokerPreference> save(MindBrokerPreference p) async =>
       MindBrokerPreference.decode(await api.postJson('$root/broker-preference', body:p.toJson()));
+  Future<MindExecutionRouting> routing() async =>
+      MindExecutionRouting.decode(await api.getJson('$root/execution-routing'));
   Future<MindBrokerContext> context() async =>
       MindBrokerContext.decode(await api.getJson('$root/broker-context'));
 }
