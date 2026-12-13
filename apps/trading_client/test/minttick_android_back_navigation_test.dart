@@ -100,7 +100,7 @@ void main() {
         findsOneWidget);
 
     await gestureBack(tester);
-    expect(find.byKey(const ValueKey('mind-original-overview')),
+    expect(find.byKey(const ValueKey('mind-live-command-center')),
         findsOneWidget);
     expect(find.byKey(const ValueKey('mobile-nav-mind')), findsOneWidget);
     expect(tester.takeException(), isNull);

@@ -31,6 +31,7 @@ import '../data/mind_prospective_outcomes_repository.dart';
 import '../data/mind_prospective_evidence_completeness_repository.dart';
 import '../data/mind_progress_repository.dart';
 import 'mind_progress_panel.dart';
+import 'mind_live_command_center.dart';
 import 'mind_data_readiness_panel.dart';
 import '../data/mind_paper_cycle_repository.dart';
 import 'mind_paper_cycle_panel.dart';
@@ -219,6 +220,9 @@ class MintickMindWorkspacePage extends StatefulWidget {
 
 class _MindWorkspaceState extends State<MintickMindWorkspacePage> {
   String _route = 'overview';
+  bool _legacyOverview = false;
+  bool get _liveOverview => _route == 'overview' && !_legacyOverview &&
+      widget.progressRepository is HttpMindProgressRepository;
   bool _showDataReadiness = false;
 
   /// Screens whose content has no backend source yet. They keep their labelled
@@ -466,6 +470,7 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> {
         if (_mindRouteHistory.length > 24) _mindRouteHistory.removeAt(0);
       }
       _route = route;
+      if (route == 'overview') _legacyOverview = false;
       if (route != 'coverage') _showDataReadiness = false;
     });
     if (route == 'news-analyzer') {
@@ -656,8 +661,18 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> {
           Expanded(child: Column(children: [
             if (_route != 'overview' || widget.embeddedInProductShell)
               _topbar(wide),
-            Expanded(child: _route == 'overview'
-                ? MintickMindPage(
+            Expanded(child: _liveOverview
+                ? MindLiveCommandCenter(
+                    load: () => (widget.progressRepository as HttpMindProgressRepository).api.getJson('/api/customer/mind/v1/live-processing'),
+                    onNavigate: _go,
+                    onDesignLab: () => setState(() => _legacyOverview = true),
+                  )
+                : _route == 'overview'
+                ? Column(children: [
+                    if (_legacyOverview) TextButton.icon(
+                      onPressed: () => setState(() => _legacyOverview = false),
+                      icon: const Icon(Icons.arrow_back), label: const Text('Return to Mind Live')),
+                    Expanded(child: MintickMindPage(
                     key: const ValueKey('mind-original-overview'),
                     readinessRepository: widget.readinessRepository,
                     strategyReplayRepository: widget.strategyReplayRepository,
@@ -672,7 +687,8 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> {
                         widget.prospectiveEvidenceCompletenessRepository,
                     progressRepository: widget.progressRepository,
                     onOpenProgress: () => _go('coverage'),
-                  )
+                  )),
+                  ])
                 : _screen()),
             if (!wide && !widget.embeddedInProductShell) _mobileNavigation(),
           ])),
@@ -691,7 +707,9 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> {
         Expanded(child:Text('MintTick',maxLines:1,overflow:TextOverflow.ellipsis,style:TextStyle(fontSize:22,fontWeight:FontWeight.w800,color:MindPalette.text))),
       ]),
       const SizedBox(height: 7),
-      const Text('MINTTICK MIND · MOCK WORKSPACE', style: TextStyle(color: MindPalette.purple, fontSize: 9, letterSpacing: 1.0)),
+      Text(widget.progressRepository is HttpMindProgressRepository
+          ? 'MINTTICK MIND · LIVE WORKSPACE' : 'MINTTICK MIND · MOCK WORKSPACE',
+          style: const TextStyle(color: MindPalette.purple, fontSize: 9, letterSpacing: 1.0)),
       const SizedBox(height: 18),
       Expanded(child: SingleChildScrollView(child: Column(children: [
         for (final group in ['PRIMARY','AGENTS','RESEARCH','CAPITAL','SYSTEM']) ...[
@@ -745,6 +763,7 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> {
         _showDataReadiness
           ? MindTag(widget.progressRepository == null
               ? 'NOT VERIFIED' : 'SOURCE REGISTRY · READ ONLY')
+          : _liveOverview ? const MindTag('RUNTIME EVIDENCE · READ ONLY')
           : const MindTag('DEMO DATA', color: MindPalette.yellow),
       const SizedBox(width: 4),
       if (MediaQuery.sizeOf(context).width >= 480 &&
