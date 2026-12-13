@@ -58,6 +58,6 @@ final class FlattradeSsmCredentials {
         if (key == null || secret == null || key.length() > 1024 || secret.length() > 4096
                 || clientId == null || !clientId.matches("[A-Za-z0-9_-]{1,128}"))
             return EMPTY;
-        return new Credentials(key, secret);
+        return new Credentials(key, secret, clientId);
     }
 }
