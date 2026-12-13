@@ -405,6 +405,50 @@ public final class UpstoxAnalyticsSource {
     public record EquityMinute(String key, Instant start, BigDecimal open, BigDecimal high,
             BigDecimal low, BigDecimal close, long volume) {}
 
+    /** Current trading-day finalized minutes, one verified instrument per request.
+     * Caller owns source-use permission and quota allocation. No persistence. */
+    public List<EquityMinute> currentSessionMinutes(String key,Instant through,Instant observedAt){
+        if(!enabled||key==null||!key.matches("NSE_EQ\\|IN[A-Z0-9]{10}")||through==null
+                ||observedAt==null||observedAt.isBefore(through.plusSeconds(60)))
+            throw new IllegalArgumentException("invalid session recovery request");
+        var rows=get("/v3/historical-candle/intraday/{key}/minutes/1",key).path("data").path("candles");
+        return parseSessionMinutes(rows,key,through,observedAt);
+    }
+
+    static List<EquityMinute> parseSessionMinutes(JsonNode rows,String key,Instant through,Instant observedAt){
+        var zone=java.time.ZoneId.of("Asia/Kolkata");
+        var date=through.atZone(zone).toLocalDate();
+        Instant open=date.atTime(9,15).atZone(zone).toInstant();
+        long count=java.time.Duration.between(open,through).toMinutes()+1;
+        if(!rows.isArray()||rows.size()>400||count<1||count>375
+                ||!open.plusSeconds((count-1)*60).equals(through)
+                ||!date.equals(observedAt.atZone(zone).toLocalDate())
+                ||observedAt.isBefore(through.plusSeconds(60)))
+            throw unavailable("UPSTOX_INVALID_SESSION_PREFIX");
+        var sorted=new java.util.TreeMap<Instant,EquityMinute>();
+        for(var row:rows){
+            if(!row.isArray()||row.size()!=7)throw unavailable("UPSTOX_INVALID_SESSION_PREFIX");
+            Instant at=OffsetDateTime.parse(row.get(0).asText()).toInstant();
+            if(!date.equals(at.atZone(zone).toLocalDate())||at.isBefore(open)
+                    ||at.getEpochSecond()%60!=0||at.getNano()!=0
+                    ||!at.isBefore(open.plusSeconds(375*60L)))throw unavailable("UPSTOX_INVALID_SESSION_PREFIX");
+            if(at.isAfter(through))continue;
+            for(int i=1;i<=4;i++)if(!row.get(i).isNumber())throw unavailable("UPSTOX_INVALID_SESSION_PREFIX");
+            if(!row.get(5).isIntegralNumber()||!row.get(5).canConvertToLong())
+                throw unavailable("UPSTOX_INVALID_SESSION_PREFIX");
+            var o=row.get(1).decimalValue();var h=row.get(2).decimalValue();
+            var l=row.get(3).decimalValue();var c=row.get(4).decimalValue();long v=row.get(5).longValue();
+            if(v<0||l.signum()<=0||h.compareTo(l)<0||o.compareTo(l)<0||o.compareTo(h)>0
+                    ||c.compareTo(l)<0||c.compareTo(h)>0
+                    ||sorted.putIfAbsent(at,new EquityMinute(key,at,o,h,l,c,v))!=null)
+                throw unavailable("UPSTOX_INVALID_SESSION_PREFIX");
+        }
+        if(sorted.size()!=count)throw unavailable("UPSTOX_INCOMPLETE_SESSION_PREFIX");
+        for(int i=0;i<count;i++)if(!sorted.containsKey(open.plusSeconds(i*60L)))
+            throw unavailable("UPSTOX_INCOMPLETE_SESSION_PREFIX");
+        return List.copyOf(sorted.values());
+    }
+
     public List<EquityMinute> previousEquityMinutes(List<String> keys, Instant expectedStart) {
         if (!enabled || keys == null || keys.isEmpty() || keys.size() > 500
                 || keys.stream().anyMatch(k -> !UpstoxFnoV3FeedCodec.validSpotKey(k))

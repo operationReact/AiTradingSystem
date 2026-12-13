@@ -60,6 +60,15 @@ public final class MindLiveIntradayPipeline implements AutoCloseable {
 
     /** Accept only complete, contiguous, fresh NSE five-minute contexts. No tick is fabricated. */
     public synchronized Submission submit(ScanContext context) {
+        return submit(context,false);
+    }
+
+    /** Resume a verified full prefix; stale missed bars are never evaluated as live signals. */
+    synchronized Submission resumeAfterRecovery(ScanContext context) {
+        return submit(context,true);
+    }
+
+    private Submission submit(ScanContext context,boolean recoveredPrefix) {
         if (closed) return Submission.CLOSED;
         if (context == null || !roster.contains(context.instrumentId())
                 || IntradayFinalEntryResearch.validated(context, 1).isEmpty()) {
@@ -76,7 +85,7 @@ public final class MindLiveIntradayPipeline implements AutoCloseable {
         // A new exchange day starts a new prefix; same-session gaps require upstream recovery.
         if (previous != null && previous.atZone(IntradayFinalEntryResearch.INDIA).toLocalDate()
                 .equals(time.atZone(IntradayFinalEntryResearch.INDIA).toLocalDate())
-                && !previous.plus(BAR).equals(time)) {
+                && !previous.plus(BAR).equals(time) && !recoveredPrefix) {
             gaps++;
             return Submission.GAP;
         }

@@ -21,11 +21,19 @@ public final class MindLiveCandleBridge implements AutoCloseable {
     @FunctionalInterface public interface MinuteSource {
         List<UpstoxAnalyticsSource.EquityMinute> read(List<String> keys, Instant minute);
     }
+    @FunctionalInterface public interface RecoverySource {
+        List<UpstoxAnalyticsSource.EquityMinute> read(String key,Instant through,Instant observedAt);
+    }
     public record Progress(long rounds, long received, long missing, long failures, long busyMinutes,
-                           long retryRounds, long recovered) {}
+                           long retryRounds, long recovered,long sessionRecoveryRequests,long sessionRecoveries) {}
     private final Map<String,Long> roster;
     private final List<String> keys;
     private final MinuteSource source;
+    private final RecoverySource recoverySource;
+    private final java.util.Map<String,Instant> lastRecovery=new java.util.HashMap<>();
+    private Instant recoveryMinute,recoveryCooldownUntil;
+    private int recoveryRequestsThisMinute;
+    private final AtomicLong sessionRecoveryRequests=new AtomicLong(),sessionRecoveries=new AtomicLong();
     private final MindLiveBarAggregator aggregator;
     private final Clock clock;
     private final MarketSessionCalendar calendar;
@@ -44,10 +52,15 @@ public final class MindLiveCandleBridge implements AutoCloseable {
     public MindLiveCandleBridge(Map<String,Long> roster, MinuteSource source,
             MindLiveBarAggregator aggregator, Clock clock, MarketSessionCalendar calendar,
             BooleanSupplier permitted) {
+        this(roster,source,null,aggregator,clock,calendar,permitted);
+    }
+    public MindLiveCandleBridge(Map<String,Long> roster, MinuteSource source,RecoverySource recoverySource,
+            MindLiveBarAggregator aggregator, Clock clock, MarketSessionCalendar calendar,
+            BooleanSupplier permitted) {
         if(roster==null||roster.isEmpty()||roster.size()>1500||source==null||aggregator==null
                 ||clock==null||calendar==null||permitted==null)throw new IllegalArgumentException("invalid bridge");
         this.roster=Map.copyOf(roster);this.keys=roster.keySet().stream().sorted().toList();
-        this.source=source;this.aggregator=aggregator;this.clock=clock;this.calendar=calendar;this.permitted=permitted;
+        this.source=source;this.recoverySource=recoverySource;this.aggregator=aggregator;this.clock=clock;this.calendar=calendar;this.permitted=permitted;
     }
 
     public synchronized void onTick(UpstoxMindEquityLiveFeed.Tick tick){
@@ -123,6 +136,43 @@ public final class MindLiveCandleBridge implements AutoCloseable {
                     }
                 }catch(RuntimeException ex){failures.incrementAndGet();}
             }
+            // Normal batched collection takes priority. Recover only symbols with
+            // an actual earlier gap; bounded per minute, per key and on provider 429.
+            if(recoverySource!=null&&stillCurrent(minute)&&permitted.getAsBoolean()){
+                if(!minute.equals(recoveryMinute)){recoveryMinute=minute;recoveryRequestsThisMinute=0;}
+                var now=clock.instant();
+                if(recoveryCooldownUntil==null||!now.isBefore(recoveryCooldownUntil)){
+                    var candidates=pending.stream().filter(k->aggregator.needsRecovery(roster.get(k),minute))
+                        .sorted(java.util.Comparator.comparing(k->lastRecovery.getOrDefault(k,Instant.MIN))).toList();
+                    for(var key:candidates){
+                        now=clock.instant();
+                        if(recoveryRequestsThisMinute>=10||!stillCurrent(minute)||!permitted.getAsBoolean())break;
+                        var prior=lastRecovery.get(key);
+                        if(prior!=null&&now.isBefore(prior.plusSeconds(300)))continue;
+                        // Avoid keeping the ordinary quote collector busy until the next minute.
+                        if(now.isAfter(minute.plusSeconds(100)))break;
+                        lastRecovery.put(key,now);recoveryRequestsThisMinute++;sessionRecoveryRequests.incrementAndGet();
+                        try{
+                            var data=recoverySource.read(key,minute,now);
+                            if(!stillCurrent(minute)||!permitted.getAsBoolean())break;
+                            Instant receivedAt=clock.instant();
+                            if(data.stream().anyMatch(row->row==null||!key.equals(row.key())))throw new IllegalArgumentException("invalid recovery identity");
+                            var prefix=data.stream().map(row->new MindLiveBarAggregator.Minute(roster.get(key),
+                                    row.start(),row.open(),row.high(),row.low(),row.close(),row.volume(),receivedAt)).toList();
+                            var result=aggregator.recoverPrefix(roster.get(key),minute,prefix,receivedAt);
+                            if(result==MindLiveBarAggregator.Result.SUBMITTED||result==MindLiveBarAggregator.Result.BUFFERED
+                                    ||result==MindLiveBarAggregator.Result.DUPLICATE){
+                                pending.remove(key);received.incrementAndGet();succeeded++;sessionRecoveries.incrementAndGet();
+                            }else failures.incrementAndGet();
+                        }catch(RuntimeException ex){
+                            failures.incrementAndGet();
+                            if("UPSTOX_RATE_LIMITED".equals(ex.getMessage())){
+                                recoveryCooldownUntil=clock.instant().plusSeconds(1800);break;
+                            }
+                        }
+                    }
+                }
+            }
         }finally{
             synchronized(this){
                 // Each missing instrument-minute counts once; successful retries remove it.
@@ -133,6 +183,6 @@ public final class MindLiveCandleBridge implements AutoCloseable {
         }
     }
     public Progress progress(){return new Progress(rounds.get(),received.get(),missing.get(),failures.get(),
-            busyMinutes.get(),retryRounds.get(),recovered.get());}
+            busyMinutes.get(),retryRounds.get(),recovered.get(),sessionRecoveryRequests.get(),sessionRecoveries.get());}
     @Override public synchronized void close(){closed=true;worker.shutdownNow();}
 }
