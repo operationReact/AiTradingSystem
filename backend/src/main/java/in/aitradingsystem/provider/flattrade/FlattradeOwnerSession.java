@@ -42,12 +42,12 @@ public final class FlattradeOwnerSession {
             @Value("${MINTTICK_FLATTRADE_CLIENT_ID:}") String client,
             @Value("${MINTTICK_FLATTRADE_SSM_ENABLED:false}") boolean useSsm) {
         this(new FlattradePiClient(mapper), Clock.systemUTC(), enabled,
-             FlattradeSsmCredentials.resolve(enabled, useSsm, key, secret), client);
+             FlattradeSsmCredentials.resolve(enabled, useSsm, key, secret, client));
     }
 
     private FlattradeOwnerSession(FlattradePiClient pi, Clock clock, boolean enabled,
-            FlattradeSsmCredentials.Credentials credentials, String client) {
-        this(pi, clock, enabled, credentials.key(), credentials.secret(), client);
+            FlattradeSsmCredentials.Credentials credentials) {
+        this(pi, clock, enabled, credentials.key(), credentials.secret(), credentials.clientId());
     }
 
     FlattradeOwnerSession(FlattradePiClient pi, Clock clock, boolean enabled,
