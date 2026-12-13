@@ -52,6 +52,27 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('selected stock renders actual strategy outcome', (tester) async {
+    final raw = fixture();
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
+      child: MindLiveStockScanner(load: () async => raw, onNavigate: (_) {},
+        loadResearch: (id) async => {
+          'instrumentId': id, 'startedAt': raw['startedAt'],
+          'asOf': raw['asOf'], 'latestClosedBarAt': raw['latestClosedBarAt'],
+          'latestResearch': {'candleAt': raw['latestClosedBarAt'], 'rules': [
+            {'strategyId': 'STR-002', 'direction': 'LONG', 'outcome': 'WARMING_UP'},
+          ]},
+        }),
+    ))));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('mind-stock-1')));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('STR-002 · LONG'), findsOneWidget);
+    expect(find.text('WARMING_UP'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('unavailable endpoint does not fabricate a roster', (tester) async {
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: MindLiveStockScanner(
       load: () async => throw StateError('not deployed'), onNavigate: (_) {},
