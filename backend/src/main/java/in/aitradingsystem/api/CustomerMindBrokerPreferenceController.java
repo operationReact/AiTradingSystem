@@ -15,11 +15,13 @@ import org.springframework.web.server.ResponseStatusException;
 public class CustomerMindBrokerPreferenceController {
     private final MindBrokerPreferenceService service;
     private final CustomerIdentityStore identities;
+    private final in.aitradingsystem.mind.MindExecutionRoutePlanner routing;
     private final String ownerSubject;
     public CustomerMindBrokerPreferenceController(MindBrokerPreferenceService service,
             CustomerIdentityStore identities,
+            in.aitradingsystem.mind.MindExecutionRoutePlanner routing,
             @Value("${MINTTICK_FLATTRADE_OWNER_SUB:${MINTTICK_ANGEL_ONE_OWNER_SUB:}}") String ownerSubject) {
-        this.service=service; this.identities=identities; this.ownerSubject=ownerSubject;
+        this.service=service; this.identities=identities; this.ownerSubject=ownerSubject; this.routing=routing;
     }
 
     @GetMapping("/broker-preference")
@@ -36,6 +38,11 @@ public class CustomerMindBrokerPreferenceController {
     @GetMapping("/broker-context")
     public ResponseEntity<MindBrokerPreferenceService.Context> context(Authentication auth) {
         return noStore(service.context(owner(auth)));
+    }
+
+    @GetMapping("/execution-routing")
+    public ResponseEntity<in.aitradingsystem.mind.MindExecutionRoutePlanner.Configuration> executionRouting(Authentication auth) {
+        return noStore(routing.configuration(owner(auth)));
     }
 
     private UUID owner(Authentication auth) {
