@@ -52,16 +52,24 @@ class PortfolioInstrument {
       // A non-empty but unrecognizable response must not become a verified
       // empty portfolio. Only an actual [] is a broker-confirmed zero.
       if (value is! Map) return null;
-      final symbol = _string(_first(value, [
+      Map symbolSource = value;
+      if (broker == 'FLATTRADE' && !position) {
+        final symbols = value['exch_tsym'];
+        if (symbols is! List || symbols.isEmpty || symbols.any((row) => row is! Map)) return null;
+        final candidates = symbols.cast<Map>();
+        symbolSource = candidates.firstWhere((row) => row['exch'] == 'NSE',
+          orElse: () => candidates.first);
+      }
+      final symbol = _string(_first(symbolSource, [
         'tradingsymbol', 'trading_symbol', 'tradingSymbol',
-        'symbol', 'symbol_name', 'instrument_key',
+        'symbol', 'symbol_name', 'instrument_key', 'tsym',
       ]));
       if (symbol == null) return null;
       final quantity = _number(_first(value, [
-        'quantity', 'netqty', 'net_qty', 'net_quantity', 'holding_quantity',
+        'quantity', 'netqty', 'net_qty', 'net_quantity', 'holding_quantity', 'holdqty',
       ]));
       final ltp = _number(_first(value, [
-        'ltp', 'last_price', 'lastPrice', 'last_traded_price',
+        'ltp', 'last_price', 'lastPrice', 'last_traded_price', 'lp',
       ]));
       final providedValue = _number(_first(value, [
         'holdingvalue', 'holding_value', 'current_value', 'currentValue',
@@ -79,7 +87,7 @@ class PortfolioInstrument {
         lastPrice: ltp,
         marketValue: providedValue ?? inferredValue,
         averagePrice: _number(_first(value, [
-          'averageprice', 'average_price', 'averagePrice', 'buy_avg', 'buyAvg',
+          'averageprice', 'average_price', 'averagePrice', 'buy_avg', 'buyAvg', 'netavgprc',
         ])),
         previousClose: position ? null : _number(_first(value, [
           'previous_close', 'previousClose', 'prev_close', 'prevClose',
@@ -177,6 +185,9 @@ num? portfolioAmount(Object? raw, {required String broker}) {
     }
   } else if (broker == 'ANGEL_ONE') {
     value = data['availablecash'] ?? data['availableCash'];
+  } else if (broker == 'FLATTRADE') {
+    // Raw broker cash is displayed as cash, never as buying power.
+    value = data['cash'];
   }
   if (value is num && value.toDouble().isFinite) return value;
   if (value is String) {
