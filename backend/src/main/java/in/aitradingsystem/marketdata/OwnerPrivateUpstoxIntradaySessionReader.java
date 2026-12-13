@@ -12,6 +12,8 @@ import java.util.ArrayList;
 import java.time.Instant;
 import in.aitradingsystem.provider.upstox.UpstoxAnalyticsSource.Candle;
 import java.util.Objects;
+import java.util.HashSet;
+import org.slf4j.LoggerFactory;
 
 /**
  * Bounded owner-private research preparation only. No Spring registration,
@@ -63,17 +65,89 @@ final class OwnerPrivateUpstoxIntradaySessionReader {
             if(slots.get(j)==null||slots.get(j).interval()!=INTERVAL
                     ||!open.plusSeconds(j*300L).equals(slots.get(j).timestamp()))
                 throw rejected("NONSTANDARD_SESSION");
-        var rows=source.historicalEquityCandles("NSE_EQ|"+isin,"minutes",sourceMinutes,date,date);
-        if(sourceMinutes==1)rows=aggregateMinutes(open,rows);
+        // Diagnostic counts are local operational telemetry only, never raw
+        // provider payloads, credentials, prices, or account identifiers.
+        List<Candle> rows;
+        try {
+            rows=source.historicalEquityCandles("NSE_EQ|"+isin,"minutes",sourceMinutes,date,date);
+        } catch (IllegalStateException failure) {
+            if ("UPSTOX_INVALID_CANDLES".equals(failure.getMessage()))
+                LoggerFactory.getLogger(getClass()).warn(
+                    "Private history validation: date={}, interval={}, stage=PROVIDER_PARSER, reason=INVALID_PROVIDER_ROWS",
+                    date,sourceMinutes);
+            throw failure;
+        }
+        var quality=inspect(open,sourceMinutes,rows);
+        try {
+            if(sourceMinutes==1)rows=aggregateMinutes(open,rows);
+        } catch (MarketDataException failure) {
+            report(date,sourceMinutes,"MINUTE_AGGREGATION",quality);
+            throw failure;
+        }
         if(!identities.resolve("NSE",instrument.tradingSymbol()).filter(isin::equals).isPresent())
             throw rejected("UPSTOX_ISIN_MAPPING_CHANGED");
         // Reuse the exact strict slot/price/volume validation. Relabel the
         // ephemeral result before returning it; never write to shared storage.
-        var validated=SharedFiveMinuteSessionValidator.prepare(instrument,date,slots,rows,clock.instant());
+        List<MarketCandle> validated;
+        try {
+            validated=SharedFiveMinuteSessionValidator.prepare(instrument,date,slots,rows,clock.instant());
+        } catch (MarketDataException failure) {
+            report(date,sourceMinutes,"FINAL_FIVE_MINUTE_VALIDATION",quality);
+            throw failure;
+        }
         var privateRows=validated.stream().map(c->new MarketCandle(0,c.instrumentId(),c.exchange(),
                 c.tradingSymbol(),c.symbolToken(),c.catalogueVersion(),c.interval(),
                 c.candleTime(),c.open(),c.high(),c.low(),c.close(),c.volume(),SOURCE,c.fetchedAt())).toList();
         return new Session(isin,date,privateRows,sourceMinutes);
+    }
+
+    record Quality(int expected,int received,int missing,int duplicate,int offGrid,
+                   int outOfOrder,int zeroVolume,int invalidValues,int zeroVolumeBuckets) {}
+
+    static Quality inspect(Instant open,int interval,List<Candle> rows){
+        int expected=375/interval;
+        int received=rows==null?0:rows.size();
+        int duplicate=0,offGrid=0,order=0,zero=0,invalid=0;
+        var seen=new HashSet<Instant>();
+        var slots=new HashSet<Integer>();
+        var positiveBuckets=new HashSet<Integer>();
+        var bucketCounts=new int[75];
+        Instant previous=null;
+        for(var row:rows==null?List.<Candle>of():rows){
+            if(row==null){invalid++;continue;}
+            var t=row.time();
+            if(t==null){offGrid++;}
+            else{
+                if(!seen.add(t))duplicate++;
+                if(previous!=null&&!t.isAfter(previous))order++;
+                previous=t;
+                long seconds=t.getEpochSecond()-open.getEpochSecond();
+                if(t.getNano()!=open.getNano()||seconds<0||seconds>=375*60L||seconds%(interval*60L)!=0)
+                    offGrid++;
+                else{
+                    int slot=(int)(seconds/(interval*60L));
+                    if(slots.add(slot))bucketCounts[slot*interval/5]++;
+                    if(row.volume()>0)positiveBuckets.add(slot*interval/5);
+                }
+            }
+            if(row.volume()==0)zero++;
+            if(row.volume()<0||row.openInterest()<0||row.open()==null||row.high()==null
+                ||row.low()==null||row.close()==null||row.low().signum()<=0
+                ||row.open().compareTo(row.low())<0||row.close().compareTo(row.low())<0
+                ||row.high().compareTo(row.open())<0||row.high().compareTo(row.close())<0)
+                invalid++;
+        }
+        int zeroBuckets=0;
+        for(int j=0;j<75;j++)
+            if(bucketCounts[j]==5/interval&&!positiveBuckets.contains(j))zeroBuckets++;
+        return new Quality(expected,received,expected-slots.size(),duplicate,offGrid,order,zero,invalid,zeroBuckets);
+    }
+
+    private void report(LocalDate date,int interval,String stage,Quality q){
+        LoggerFactory.getLogger(getClass()).warn(
+            "Private history validation: date={}, interval={}, stage={}, expected={}, received={}, missing={}, duplicates={}, offGrid={}, outOfOrder={}, zeroVolume={}, invalidValues={}, zeroVolumeBuckets={}",
+            date,interval,stage,q.expected(),q.received(),q.missing(),q.duplicate(),q.offGrid(),
+            q.outOfOrder(),q.zeroVolume(),q.invalidValues(),q.zeroVolumeBuckets());
     }
 
     // Entire session must come from the same resolution. No gap filling or
