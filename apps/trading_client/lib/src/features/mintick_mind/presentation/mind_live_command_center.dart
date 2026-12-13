@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' show FontFeature;
 import 'package:flutter/material.dart';
 
 /// Operational palette, scoped to the new live workspace only.
@@ -103,7 +102,14 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
   void _start() {
     _timer?.cancel();
     unawaited(_refresh());
-    _timer = Timer.periodic(widget.refreshInterval, (_) => unawaited(_refresh()));
+    _timer = Timer.periodic(widget.refreshInterval, (_) {
+      // A hanging network request must not leave the last pulse running.
+      if (mounted && _current != null && !_fresh) {
+        _motion.stop();
+        setState(() { _previous = null; });
+      }
+      unawaited(_refresh());
+    });
   }
 
   @override
@@ -127,7 +133,7 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
     if (!mounted || !_visible || _loading) return;
     _loading = true;
     try {
-      final next = MindLiveSnapshot.parse(await widget.load());
+      final next = MindLiveSnapshot.parse(await widget.load().timeout(const Duration(seconds: 8)));
       if (!mounted || !_visible) return;
       setState(() {
         _previous = _current;
