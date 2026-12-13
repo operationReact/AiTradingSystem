@@ -62,6 +62,17 @@ class IntradayDirectionalHistoricalReplayTest {
         var t=r.trades().getFirst();assertEquals(AUTO_SQUARE_OFF,t.exitReason());
         assertEquals(OPEN.plusSeconds(72*300),t.exitBar());eq("0",r.netPnl());
     }
+    @Test void closesOwnerPrivateShortSessionAtLastContinuousBarOpen(){
+        var bars=longBars().subList(0,72);
+        var result=replay.replay(new Request("STR-001",LONG,1,"RELIANCE-EQ","UPSTOX_OWNER_PRIVATE",
+                List.of(DATE),List.of(new Session(DATE,bars)),ZERO,ZERO));
+        assertEquals(COMPLETE,result.status());
+        var trade=result.trades().getFirst();
+        assertEquals(AUTO_SQUARE_OFF,trade.exitReason());
+        assertEquals(OPEN.plusSeconds(71*300L),trade.exitBar());
+        assertEquals(INVALID_SESSION,replay.replay(request(bars,LONG,ZERO,ZERO)).status());
+    }
+
     @Test void squareOffUsesOpenBeforeAnyLaterIntrabarPrice(){
         var b=longBars();b.set(72,candle(72,101,110,95,102,1000));
         var t=replay.replay(request(b,LONG,ZERO,ZERO)).trades().getFirst();

@@ -380,6 +380,7 @@ class _TradingAppState extends State<TradingApp> {
                 paperRepository: HttpCustomerRoomRepository(_api),
                 brokerRepository: HttpCustomerAngelOneRepository(_api),
                 upstoxRepository: HttpCustomerUpstoxRepository(_api),
+                flattradeRepository: HttpCustomerFlattradeRepository(_api),
                 portfolioRepository: HttpCustomerPortfolioRepository(_api),
                 paperTradingRepository: HttpCustomerPaperTradingRepository(_api),
                 marketRepository: HttpCustomerMarketRepository(_api),

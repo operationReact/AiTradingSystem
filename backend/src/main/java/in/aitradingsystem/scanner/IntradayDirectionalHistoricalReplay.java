@@ -1,6 +1,7 @@
 package in.aitradingsystem.scanner;
 
 import in.aitradingsystem.marketdata.MarketCandle;
+import in.aitradingsystem.marketdata.RelianceContinuousSession;
 import in.aitradingsystem.scanner.IntradayDirectionalResearchScanner.Direction;
 import in.aitradingsystem.scanner.IntradayDirectionalResearchScanner.Signal;
 import java.math.BigDecimal;
@@ -64,11 +65,18 @@ public final class IntradayDirectionalHistoricalReplay {
         var trades=new ArrayList<Trade>();int signals=0,skipped=0;
         for(var session:r.sessions()){
             var b=session.candles();Position held=null;
+            LocalTime squareOff=r.squareOffTime();
+            if (privateReliance(r)) {
+                // If continuous trading closes at the usual cutoff, flatten at the
+                // last tradable bar's observed open, before the auction.
+                var lastOpen=b.getLast().candleTime().atZone(IntradayFinalEntryResearch.INDIA).toLocalTime();
+                if (lastOpen.isBefore(squareOff)) squareOff=lastOpen;
+            }
             for(int i=1;i<b.size();i++){
                 var bar=b.get(i);
                 // Match the legacy default square-off boundary: flatten at its observed open,
                 // before reading that bar\u2019s high/low/close or generating any further entry.
-                if(!bar.candleTime().atZone(IntradayFinalEntryResearch.INDIA).toLocalTime().isBefore(r.squareOffTime())){
+                if(!bar.candleTime().atZone(IntradayFinalEntryResearch.INDIA).toLocalTime().isBefore(squareOff)){
                     if(held!=null){trades.add(close(r,session.date(),held,bar.candleTime(),bar.open(),ExitReason.AUTO_SQUARE_OFF));held=null;}
                     break;
                 }
@@ -110,9 +118,10 @@ public final class IntradayDirectionalHistoricalReplay {
         return new Result(Status.COMPLETE,r.sessions().size(),signals,skipped,trades,gross,fees,net);
     }
     private static boolean validSession(Request r,Session s){
-        if(s.candles().size()!=75)return false;
+        int barCount=privateReliance(r) ? RelianceContinuousSession.fiveMinuteBars(s.date()) : 75;
+        if(s.candles().size()!=barCount)return false;
         Instant open=s.date().atTime(LocalTime.of(9,15)).atZone(IntradayFinalEntryResearch.INDIA).toInstant();
-        for(int i=0;i<75;i++){
+        for(int i=0;i<barCount;i++){
             var c=s.candles().get(i);
             if(c.instrumentId()!=r.instrumentId()||!r.tradingSymbol().equals(c.tradingSymbol())||!"NSE".equals(c.exchange())
                     ||!"FIVE_MINUTE".equals(c.interval())||!open.plusSeconds(i*300L).equals(c.candleTime())
@@ -122,6 +131,10 @@ public final class IntradayDirectionalHistoricalReplay {
         }
         return true;
     }
+    private static boolean privateReliance(Request r) {
+        return "UPSTOX_OWNER_PRIVATE".equals(r.sourceReference()) && "RELIANCE-EQ".equals(r.tradingSymbol());
+    }
+
     private static boolean positive(BigDecimal n){return n!=null&&n.signum()>0&&Double.isFinite(n.doubleValue());}
     private static boolean validSquareOff(LocalTime t){
         return t!=null&&t.isAfter(LocalTime.of(9,15))&&!t.isAfter(DEFAULT_SQUARE_OFF)
