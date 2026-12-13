@@ -179,6 +179,20 @@ class MindLiveIntradayPipelineTest {
         }
     }
 
+    @Test void stockRuleReceiptsPreserveActualStrategyOutcomeAndCandleTime(){
+        var rule=new MindLiveResearchEvaluator.Rule("STR-002",IntradayDirectionalResearchScanner.Direction.LONG);
+        var batches=new ArrayList<MindLiveResearchEvaluator.Batch>();
+        var evaluator=new MindLiveResearchEvaluator(java.util.Set.of(rule),batches::add);
+        evaluator.accept(context(1,1));
+        var receipt=MindLiveRuntime.RuleBatch.from(batches.getFirst());
+        assertEquals(OPEN,receipt.candleAt());
+        assertEquals(List.of(new MindLiveRuntime.RuleReceipt("STR-002","LONG","WARMING_UP")),receipt.rules());
+        evaluator.accept(context(1,35));
+        var next=MindLiveRuntime.RuleBatch.from(batches.getLast());
+        assertEquals(OPEN.plusSeconds(34*300L),next.candleAt());
+        assertEquals("NO_OBSERVATION",next.rules().getFirst().outcome());
+    }
+
     @Test void explicitAllowlistAndWarmupAreDistinguishedFromNoSignal() {
         var rule = new MindLiveResearchEvaluator.Rule("STR-002", IntradayDirectionalResearchScanner.Direction.LONG);
         var results = new ArrayList<MindLiveResearchEvaluator.Batch>();
