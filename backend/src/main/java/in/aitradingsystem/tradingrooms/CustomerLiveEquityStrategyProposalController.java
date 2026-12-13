@@ -1,6 +1,7 @@
 package in.aitradingsystem.tradingrooms;
 
 import in.aitradingsystem.user.CustomerIdentityStore;
+import in.aitradingsystem.mind.MindOwnerBrokerGuard;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import java.util.UUID;
@@ -29,11 +30,13 @@ import org.springframework.web.server.ResponseStatusException;
 public class CustomerLiveEquityStrategyProposalController {
     private final LiveEquityStrategyProposalService proposals;
     private final CustomerIdentityStore identities;
+    private final MindOwnerBrokerGuard mindBrokerGuard;
 
     public CustomerLiveEquityStrategyProposalController(
-            LiveEquityStrategyProposalService proposals, CustomerIdentityStore identities) {
+            LiveEquityStrategyProposalService proposals, CustomerIdentityStore identities, MindOwnerBrokerGuard mindBrokerGuard) {
         this.proposals = proposals;
         this.identities = identities;
+        this.mindBrokerGuard = mindBrokerGuard;
     }
 
     public record CreateRequest(@NotNull UUID sourcePaperRoomId, @NotNull UUID sourceCycleId) {}
@@ -42,7 +45,9 @@ public class CustomerLiveEquityStrategyProposalController {
     public ResponseEntity<LiveEquityStrategyProposalService.Proposal> create(
             @PathVariable UUID roomId, @Valid @RequestBody CreateRequest request,
             Authentication authentication) {
-        var proposal = proposals.create(customer(authentication), roomId,
+        UUID owner=customer(authentication);
+        mindBrokerGuard.requireRoom(authentication,owner,roomId);
+        var proposal = proposals.create(owner, roomId,
             request.sourcePaperRoomId(), request.sourceCycleId());
         return noStore(proposal);
     }
@@ -52,7 +57,9 @@ public class CustomerLiveEquityStrategyProposalController {
             @PathVariable UUID roomId, @PathVariable UUID proposalId,
             @RequestHeader(value="X-Confirm-Live-Equity-Order", required=false) String confirmation,
             Authentication authentication) {
-        var submission = proposals.submit(customer(authentication), roomId, proposalId, confirmation);
+        UUID owner=customer(authentication);
+        mindBrokerGuard.requireProposal(authentication,owner,roomId,proposalId);
+        var submission = proposals.submit(owner, roomId, proposalId, confirmation);
         return ResponseEntity.status(submission.created() ? HttpStatus.CREATED : HttpStatus.OK)
             .cacheControl(CacheControl.noStore()).body(submission);
     }

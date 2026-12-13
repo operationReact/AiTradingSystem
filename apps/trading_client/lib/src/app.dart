@@ -30,6 +30,7 @@ import 'features/mintick_mind/presentation/mind_workspace_page.dart';
 import 'features/market_data_ingestion/data/market_ingestion_repository.dart';
 import 'features/market_data_ingestion/presentation/market_ingestion_dashboard_page.dart';
 import 'features/mintick_mind/data/mind_readiness_repository.dart';
+import 'features/mintick_mind/data/mind_broker_preference_repository.dart';
 import 'features/mintick_mind/data/mind_fno_research_repository.dart';
 import 'features/mintick_mind/data/mind_fno_live_proposal_repository.dart';
 import 'features/mintick_mind/data/mind_fno_auto_paper_repository.dart';
@@ -247,6 +248,7 @@ class _TradingAppState extends State<TradingApp> {
         '/mind': (_) => widget.session.isCustomerAuthenticated
             ? MintickMindWorkspacePage(
                 embeddedInProductShell: true,
+                brokerPreferenceRepository: HttpMindBrokerPreferenceRepository(_api),
                 readinessRepository: HttpMindReadinessRepository(_api),
                 fnoResearchRepository: HttpMindFnoResearchRepository(_api),
                 fnoLiveProposalRepository: HttpMindFnoLiveProposalRepository(_api),
