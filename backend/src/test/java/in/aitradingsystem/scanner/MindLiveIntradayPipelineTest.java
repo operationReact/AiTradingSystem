@@ -114,4 +114,34 @@ class MindLiveIntradayPipelineTest {
             assertEquals(0, p.pending());
         }
     }
+
+    @Test void realResearchRuleProcesses1500StockSyntheticBurst() throws Exception {
+        var roster = LongStream.rangeClosed(1, 1500).boxed().collect(Collectors.toSet());
+        var seen = new ConcurrentHashMap<Long, MindLiveResearchEvaluator.Batch>();
+        var rule = new MindLiveResearchEvaluator.Rule("STR-002", IntradayDirectionalResearchScanner.Direction.LONG);
+        var evaluator = new MindLiveResearchEvaluator(java.util.Set.of(rule), batch -> seen.put(batch.instrumentId(), batch));
+        try (var pipeline = new MindLiveIntradayPipeline(1500, roster, 8, 512, evaluator)) {
+            for (long id : roster) assertEquals(MindLiveIntradayPipeline.Submission.ACCEPTED, pipeline.submit(context(id, 35)));
+            pipeline.close();
+            assertTrue(pipeline.awaitTermination(Duration.ofSeconds(30)));
+            assertEquals(1500, pipeline.progress().completed());
+            assertEquals(0, pipeline.progress().failed());
+            assertEquals(1500, seen.size());
+            for (var batch : seen.values()) {
+                assertEquals(1, batch.results().size());
+                assertEquals(rule, batch.results().getFirst().rule());
+                assertEquals(MindLiveResearchEvaluator.Outcome.NO_OBSERVATION, batch.results().getFirst().outcome());
+            }
+        }
+    }
+
+    @Test void explicitAllowlistAndWarmupAreDistinguishedFromNoSignal() {
+        var rule = new MindLiveResearchEvaluator.Rule("STR-002", IntradayDirectionalResearchScanner.Direction.LONG);
+        var results = new ArrayList<MindLiveResearchEvaluator.Batch>();
+        var evaluator = new MindLiveResearchEvaluator(java.util.Set.of(rule), results::add);
+        evaluator.accept(context(1, 1));
+        assertEquals(MindLiveResearchEvaluator.Outcome.WARMING_UP, results.getFirst().results().getFirst().outcome());
+        assertThrows(IllegalArgumentException.class, () -> new MindLiveResearchEvaluator(java.util.Set.of(
+                new MindLiveResearchEvaluator.Rule("STR-002", IntradayDirectionalResearchScanner.Direction.SHORT)), results::add));
+    }
 }
