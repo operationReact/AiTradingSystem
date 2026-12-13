@@ -69,6 +69,26 @@ class MindLiveIntradayPipelineTest {
         }
     }
 
+    @Test void symbolActivityReportsOnlyActualReceiptsForExactBar() throws Exception {
+        try(var pipeline=new MindLiveIntradayPipeline(3,java.util.Set.of(1L,2L,3L),1,8,ctx->{
+            if(ctx.instrumentId()==2L)throw new IllegalStateException("fixture");
+        })){
+            assertEquals("NO_CLOSED_BAR",pipeline.instrumentActivity(null).getFirst().latestBarState());
+            assertEquals(MindLiveIntradayPipeline.Submission.ACCEPTED,pipeline.submit(context(1,1)));
+            assertEquals(MindLiveIntradayPipeline.Submission.ACCEPTED,pipeline.submit(context(2,1)));
+            pipeline.close();
+            assertTrue(pipeline.awaitTermination(Duration.ofSeconds(5)));
+            var rows=pipeline.instrumentActivity(OPEN);
+            assertEquals(List.of(1L,2L,3L),rows.stream().map(MindLiveIntradayPipeline.InstrumentActivity::instrumentId).toList());
+            assertEquals(List.of("COMPLETED","FAILED","NOT_OBSERVED"),rows.stream().map(MindLiveIntradayPipeline.InstrumentActivity::latestBarState).toList());
+            assertEquals(OPEN,rows.getFirst().lastCompletedAt());
+            assertEquals(OPEN,rows.get(1).lastFailedAt());
+            assertNull(rows.get(1).lastCompletedAt());
+            assertNull(rows.getLast().lastAcceptedAt());
+            assertTrue(pipeline.instrumentActivity(OPEN.plusSeconds(300)).stream().allMatch(x->x.latestBarState().equals("NOT_OBSERVED")));
+        }
+    }
+
     @Test void rejectsUnknownDuplicateGapAndClosedWithoutInflatingProgress() throws Exception {
         try (var pipeline = new MindLiveIntradayPipeline(1500, java.util.Set.of(1L), 1, 4, ctx -> {})) {
             assertEquals(MindLiveIntradayPipeline.Submission.INVALID, pipeline.submit(context(2, 1)));
