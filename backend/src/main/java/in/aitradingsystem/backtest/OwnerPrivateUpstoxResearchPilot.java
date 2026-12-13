@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import in.aitradingsystem.instrument.InstrumentMasterService;
 import in.aitradingsystem.marketdata.HistoricalCandleInterval;
 import in.aitradingsystem.marketdata.MarketSessionCalendar;
+import in.aitradingsystem.marketdata.RelianceContinuousSession;
 import in.aitradingsystem.provider.upstox.UpstoxNseEquityIsinSource;
 import java.math.BigDecimal;
 import java.time.*;
@@ -18,7 +19,7 @@ import org.springframework.stereotype.Component;
 @Component
 @ConditionalOnProperty(name="MINTTICK_UPSTOX_OWNER_PRIVATE_INTRADAY_ENABLED",havingValue="true")
 public class OwnerPrivateUpstoxResearchPilot {
-    private static final String POLICY="private-preliminary-v1-5bps-5bps";
+    private static final String POLICY="private-preliminary-v2-nse-cts-5bps-5bps";
     private static final String SYMBOL="RELIANCE-EQ";
     private static final ZoneId INDIA=ZoneId.of("Asia/Kolkata");
     private final JdbcTemplate jdbc;
@@ -51,8 +52,13 @@ public class OwnerPrivateUpstoxResearchPilot {
         var dates=calendar.expectedSessionDates(start,limit,HistoricalCandleInterval.FIVE_MINUTE);
         if(dates.size()<80)return;
         LocalDate end=dates.get(79);
-        if(dates.subList(0,80).stream().anyMatch(d->
-                calendar.expectedSlots(d,HistoricalCandleInterval.FIVE_MINUTE).size()!=75))return;
+        var cohort=dates.subList(0,80);
+        int expected=0;
+        for(var date:cohort){
+            var slots=RelianceContinuousSession.expectedSlots(calendar,date);
+            if(slots.isEmpty())return;
+            expected+=slots.size();
+        }
         var instrument=instruments.activeInstrumentBySymbol("NSE",SYMBOL).orElse(null);
         var isin=identities.resolve("NSE",SYMBOL).orElse(null);
         if(instrument==null||isin==null)return;
@@ -60,7 +66,7 @@ public class OwnerPrivateUpstoxResearchPilot {
             SELECT count(*) FROM owner_private_upstox_intraday_candle
             WHERE owner_subject=? AND isin=? AND trading_symbol=? AND session_date BETWEEN ? AND ?
             """,Long.class,owner,isin,SYMBOL,start,end);
-        if(count==null||count!=6000)return;
+        if(count==null||count!=expected)return;
         var at=clock.instant().truncatedTo(ChronoUnit.MICROS).atOffset(ZoneOffset.UTC);
         boolean claimed=jdbc.query("""
             INSERT INTO owner_private_upstox_intraday_research

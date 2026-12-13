@@ -67,7 +67,7 @@ public class OwnerPrivateUpstoxIntradayCollector {
         var dates=calendar.expectedSessionDates(start,end,HistoricalCandleInterval.FIVE_MINUTE);
         var attempted=archive.attemptedDates(owner,isin,start,end,clock.instant());
         for(var day:orderedDates(dates,attempted)){
-            if(calendar.expectedSlots(day,HistoricalCandleInterval.FIVE_MINUTE).size()!=75)continue;
+            if(RelianceContinuousSession.expectedSlots(calendar,day).isEmpty())continue;
             var attempt=clock.instant().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
             if(!archive.claim(owner,isin,day,attempt))continue;
             try{

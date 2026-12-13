@@ -50,7 +50,7 @@ final class OwnerPrivateUpstoxIntradaySessionReader {
     private Session read(Instrument instrument,LocalDate date,int sourceMinutes){
         if(!source.enabled()||instrument==null||instrument.id()<1
                 ||!"NSE".equals(instrument.exchange())||!"NSE_CM".equals(instrument.exchangeSegment())
-                ||instrument.tradingSymbol()==null||!instrument.tradingSymbol().endsWith("-EQ")
+                ||!"RELIANCE-EQ".equals(instrument.tradingSymbol())
                 ||instrument.symbolToken()==null||instrument.symbolToken().isBlank()
                 ||instrument.catalogueVersion()==null||date==null
                 ||!date.isBefore(LocalDate.now(clock.withZone(INDIA))))
@@ -58,10 +58,11 @@ final class OwnerPrivateUpstoxIntradaySessionReader {
         var isin=identities.resolve("NSE",instrument.tradingSymbol())
                 .filter(s->s.matches("[A-Z]{2}[A-Z0-9]{9}[0-9]"))
                 .orElseThrow(()->rejected("UPSTOX_ISIN_MAPPING_UNAVAILABLE"));
-        var slots=calendar.expectedSlots(date,INTERVAL);
+        var slots=RelianceContinuousSession.expectedSlots(calendar,date);
+        int barCount=RelianceContinuousSession.fiveMinuteBars(date);
         var open=date.atTime(LocalTime.of(9,15)).atZone(INDIA).toInstant();
-        if(slots.size()!=75)throw rejected("NONSTANDARD_SESSION");
-        for(int j=0;j<75;j++)
+        if(slots.size()!=barCount)throw rejected("NONSTANDARD_SESSION");
+        for(int j=0;j<barCount;j++)
             if(slots.get(j)==null||slots.get(j).interval()!=INTERVAL
                     ||!open.plusSeconds(j*300L).equals(slots.get(j).timestamp()))
                 throw rejected("NONSTANDARD_SESSION");
@@ -77,9 +78,17 @@ final class OwnerPrivateUpstoxIntradaySessionReader {
                     date,sourceMinutes);
             throw failure;
         }
-        var quality=inspect(open,sourceMinutes,rows);
+        if (rows != null) {
+            rows = rows.stream().filter(row -> {
+                if (row == null || row.time() == null) return true;
+                var local = row.time().atZone(INDIA);
+                return !date.equals(local.toLocalDate())
+                        || !RelianceContinuousSession.isAuctionTime(date, local.toLocalTime());
+            }).toList();
+        }
+        var quality=inspect(open,sourceMinutes,rows,barCount);
         try {
-            if(sourceMinutes==1)rows=aggregateMinutes(open,rows);
+            if(sourceMinutes==1)rows=aggregateMinutes(open,rows,barCount);
         } catch (MarketDataException failure) {
             report(date,sourceMinutes,"MINUTE_AGGREGATION",quality);
             throw failure;
@@ -90,7 +99,7 @@ final class OwnerPrivateUpstoxIntradaySessionReader {
         // ephemeral result before returning it; never write to shared storage.
         List<MarketCandle> validated;
         try {
-            validated=SharedFiveMinuteSessionValidator.prepare(instrument,date,slots,rows,clock.instant());
+            validated=SharedFiveMinuteSessionValidator.prepareExactSession(instrument,date,slots,rows,clock.instant(),barCount);
         } catch (MarketDataException failure) {
             report(date,sourceMinutes,"FINAL_FIVE_MINUTE_VALIDATION",quality);
             throw failure;
@@ -104,14 +113,14 @@ final class OwnerPrivateUpstoxIntradaySessionReader {
     record Quality(int expected,int received,int missing,int duplicate,int offGrid,
                    int outOfOrder,int zeroVolume,int invalidValues,int zeroVolumeBuckets) {}
 
-    static Quality inspect(Instant open,int interval,List<Candle> rows){
-        int expected=375/interval;
+    static Quality inspect(Instant open,int interval,List<Candle> rows,int barCount){
+        int expected=barCount*5/interval;
         int received=rows==null?0:rows.size();
         int duplicate=0,offGrid=0,order=0,zero=0,invalid=0;
         var seen=new HashSet<Instant>();
         var slots=new HashSet<Integer>();
         var positiveBuckets=new HashSet<Integer>();
-        var bucketCounts=new int[75];
+        var bucketCounts=new int[barCount];
         Instant previous=null;
         for(var row:rows==null?List.<Candle>of():rows){
             if(row==null){invalid++;continue;}
@@ -122,7 +131,7 @@ final class OwnerPrivateUpstoxIntradaySessionReader {
                 if(previous!=null&&!t.isAfter(previous))order++;
                 previous=t;
                 long seconds=t.getEpochSecond()-open.getEpochSecond();
-                if(t.getNano()!=open.getNano()||seconds<0||seconds>=375*60L||seconds%(interval*60L)!=0)
+                if(t.getNano()!=open.getNano()||seconds<0||seconds>=barCount*300L||seconds%(interval*60L)!=0)
                     offGrid++;
                 else{
                     int slot=(int)(seconds/(interval*60L));
@@ -138,7 +147,7 @@ final class OwnerPrivateUpstoxIntradaySessionReader {
                 invalid++;
         }
         int zeroBuckets=0;
-        for(int j=0;j<75;j++)
+        for(int j=0;j<barCount;j++)
             if(bucketCounts[j]==5/interval&&!positiveBuckets.contains(j))zeroBuckets++;
         return new Quality(expected,received,expected-slots.size(),duplicate,offGrid,order,zero,invalid,zeroBuckets);
     }
@@ -152,11 +161,11 @@ final class OwnerPrivateUpstoxIntradaySessionReader {
 
     // Entire session must come from the same resolution. No gap filling or
     // interpolation, no mixing native five-minute and derived candles.
-    static List<Candle> aggregateMinutes(Instant open,List<Candle> rows){
-        if(rows==null||rows.size()!=375)
+    private static List<Candle> aggregateMinutes(Instant open,List<Candle> rows,int barCount){
+        if(rows==null||rows.size()!=barCount*5)
             throw new MarketDataException("SHARED_INTRADAY_SESSION_REJECTED","INCOMPLETE_OR_NONSTANDARD_SESSION");
-        var result=new ArrayList<Candle>(75);
-        for(int j=0;j<75;j++){
+        var result=new ArrayList<Candle>(barCount);
+        for(int j=0;j<barCount;j++){
             var first=rows.get(j*5);
             var last=rows.get(j*5+4);
             java.math.BigDecimal high=null,low=null;

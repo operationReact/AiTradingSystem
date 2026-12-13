@@ -44,6 +44,25 @@ class OwnerPrivateUpstoxIntradaySessionReaderTest {
         assertThat(session.candles()).hasSize(75).allMatch(c->"UPSTOX_OWNER_PRIVATE".equals(c.source()));
         assertThat(session.candles().getLast().candleTime()).isEqualTo(OPEN.plusSeconds(74*300L));
     }
+    @Test void separatesAuctionFromContinuousSessionWithoutAcceptingMissingBars(){
+        var date=LocalDate.of(2026,8,3);
+        var open=date.atTime(9,15).atZone(ZoneId.of("Asia/Kolkata")).toInstant();
+        var augustReader=new OwnerPrivateUpstoxIntradaySessionReader(
+                source,identities,calendar,Clock.fixed(open.plusSeconds(86400),ZoneOffset.UTC));
+        when(calendar.expectedSlots(date,INTERVAL)).thenReturn(IntStream.range(0,75)
+                .mapToObj(j->new ExpectedCandleSlot(open.plusSeconds(j*300L),INTERVAL)).toList());
+        var providerBars=IntStream.range(0,75).mapToObj(j->new UpstoxAnalyticsSource.Candle(
+                open.plusSeconds(j*300L),PRICE,PRICE,PRICE,PRICE,j==72||j==73?0:100,0)).toList();
+        when(source.historicalEquityCandles("NSE_EQ|"+ISIN,"minutes",5,date,date)).thenReturn(providerBars);
+        var session=augustReader.read(instrument,date);
+        assertThat(session.candles()).hasSize(72);
+        assertThat(session.candles().getLast().candleTime()).isEqualTo(open.plusSeconds(71*300L));
+
+        when(source.historicalEquityCandles("NSE_EQ|"+ISIN,"minutes",5,date,date))
+                .thenReturn(providerBars.stream().filter(row->!row.time().equals(open.plusSeconds(300))).toList());
+        assertThatThrownBy(()->augustReader.read(instrument,date)).isInstanceOf(MarketDataException.class);
+    }
+
     @Test void rejectsMissingClosingSlot(){
         when(source.historicalEquityCandles("NSE_EQ|"+ISIN,"minutes",5,DAY,DAY))
                 .thenReturn(rows().subList(0,74));
@@ -98,7 +117,7 @@ class OwnerPrivateUpstoxIntradaySessionReaderTest {
         bars.set(1,bars.get(0));
         var last=bars.getLast();
         bars.set(74,new UpstoxAnalyticsSource.Candle(last.time(),PRICE,PRICE,PRICE,PRICE,0,0));
-        var q=OwnerPrivateUpstoxIntradaySessionReader.inspect(OPEN,5,bars);
+        var q=OwnerPrivateUpstoxIntradaySessionReader.inspect(OPEN,5,bars,75);
         assertThat(q.expected()).isEqualTo(75);
         assertThat(q.received()).isEqualTo(75);
         assertThat(q.missing()).isEqualTo(1);
@@ -111,7 +130,7 @@ class OwnerPrivateUpstoxIntradaySessionReaderTest {
         var bars=new ArrayList<>(rows());
         bars.set(0,new UpstoxAnalyticsSource.Candle(OPEN.plusSeconds(1),PRICE,PRICE,PRICE,PRICE,100,0));
         bars.set(1,new UpstoxAnalyticsSource.Candle(OPEN.plusSeconds(300),PRICE,PRICE,PRICE,PRICE.add(BigDecimal.ONE),100,0));
-        var q=OwnerPrivateUpstoxIntradaySessionReader.inspect(OPEN,5,bars);
+        var q=OwnerPrivateUpstoxIntradaySessionReader.inspect(OPEN,5,bars,75);
         assertThat(q.offGrid()).isEqualTo(1);
         assertThat(q.missing()).isEqualTo(1);
         assertThat(q.invalidValues()).isEqualTo(1);
@@ -122,7 +141,7 @@ class OwnerPrivateUpstoxIntradaySessionReaderTest {
             var b=bars.get(i);
             bars.set(i,new UpstoxAnalyticsSource.Candle(b.time(),b.open(),b.high(),b.low(),b.close(),0,0));
         }
-        var q=OwnerPrivateUpstoxIntradaySessionReader.inspect(OPEN,1,bars);
+        var q=OwnerPrivateUpstoxIntradaySessionReader.inspect(OPEN,1,bars,75);
         assertThat(q.expected()).isEqualTo(375);
         assertThat(q.missing()).isZero();
         assertThat(q.zeroVolume()).isEqualTo(6);

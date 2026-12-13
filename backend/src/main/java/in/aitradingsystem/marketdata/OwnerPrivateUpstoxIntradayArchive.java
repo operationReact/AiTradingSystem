@@ -51,8 +51,9 @@ public class OwnerPrivateUpstoxIntradayArchive {
     public void save(String owner,String isin,LocalDate day,Instant attempt,
             OwnerPrivateUpstoxIntradaySessionReader.Session session){
         check(owner,isin,day,attempt);
+        int barCount=RelianceContinuousSession.fiveMinuteBars(day);
         if(session==null||!isin.equals(session.isin())||!day.equals(session.date())
-                ||session.candles().size()!=75)
+                ||session.candles().size()!=barCount)
             throw new IllegalArgumentException("Incomplete or mismatched private session");
         // Lock the exact claimed session and reject stale workers before writes.
         int changed=jdbc.update("""
@@ -61,7 +62,7 @@ public class OwnerPrivateUpstoxIntradayArchive {
             """,session.sourceIntervalMinutes(),owner,isin,day,attempt.atOffset(ZoneOffset.UTC));
         if(changed!=1)throw new IllegalStateException("Private session claim expired");
         var first=session.candles().getFirst();
-        for(int j=0;j<75;j++){
+        for(int j=0;j<barCount;j++){
             var c=session.candles().get(j);
             if(!OwnerPrivateUpstoxIntradaySessionReader.SOURCE.equals(c.source())
                     ||!first.tradingSymbol().equals(c.tradingSymbol())
