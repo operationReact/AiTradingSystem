@@ -238,6 +238,8 @@ public final class AccountApiOnlyFilter extends OncePerRequestFilter {
             || (MIND_PAPER_PORTFOLIO.equals(path) && Set.of("GET", "OPTIONS").contains(method))
             || (MIND_PAPER_JOURNAL.equals(path) && Set.of("GET", "OPTIONS").contains(method))
             || (MIND_RESEARCH_READS.contains(path) && Set.of("GET", "OPTIONS").contains(method))
+            || ("/api/customer/mind/v1/broker-preference".equals(path) && Set.of("GET","POST","OPTIONS").contains(method))
+            || ("/api/customer/mind/v1/broker-context".equals(path) && Set.of("GET","OPTIONS").contains(method))
             || (MIND_ASSISTANT_QUERY.equals(path) && Set.of("POST", "OPTIONS").contains(method))
             || (MIND_RESEARCH_ENGINES.equals(path) && Set.of("GET", "OPTIONS").contains(method))
             || (ORDER_AFFORDABILITY.equals(path) && Set.of("POST", "OPTIONS").contains(method))
