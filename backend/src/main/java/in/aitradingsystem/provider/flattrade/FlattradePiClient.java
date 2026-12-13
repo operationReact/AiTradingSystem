@@ -78,7 +78,7 @@ public final class FlattradePiClient {
         String token = response.path("token").asText("");
         // Only fixed internal categories leave this method; provider text,
         // returned account identifiers and token material never enter logs.
-        if (!"Ok".equals(response.path("status").asText())) {
+        if (!authSucceeded(response)) {
             throw new ProviderFailure(classifyAuthRejection(response));
         }
         if (!expectedClient.equals(client)) {
@@ -88,6 +88,25 @@ public final class FlattradePiClient {
             throw new ProviderFailure("FLATTRADE_AUTH_TOKEN_INVALID");
         }
         return new Session(client, token);
+    }
+
+    /**
+     * Pi documentation uses status; the official Python token generator reads stat.
+     * Require an explicit success, reject contradictory fields, and retain the
+     * configured owner and nonempty token checks in exchange().
+     */
+    static boolean authSucceeded(JsonNode response) {
+        if (!response.isObject()) return false;
+        boolean hasStatus = response.has("status");
+        boolean hasStat = response.has("stat");
+        if (!hasStatus && !hasStat) return false;
+        if (hasStatus && !"Ok".equals(response.path("status").asText())) return false;
+        if (hasStat && !"Ok".equals(response.path("stat").asText())) return false;
+        // An explicit provider error must not be treated as a success.
+        if (response.hasNonNull("error")) return false;
+        JsonNode message = response.path("emsg");
+        return message.isMissingNode() || message.isNull()
+            || (message.isTextual() && message.asText().isBlank());
     }
 
     /** Classify only fixed categories; never persist, log or reflect broker text. */
