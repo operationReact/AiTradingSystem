@@ -29,6 +29,7 @@ public final class MindLiveRuntime {
     private final InstrumentMasterService instruments;
     private final MarketSessionCalendar calendar;
     private final Clock clock;
+    private final MindLiveCurrentRoster currentRoster;
     private final boolean enabled;
     private UpstoxMindEquityLiveFeed feed;
     private MindLiveCandleBridge bridge;
@@ -42,10 +43,10 @@ public final class MindLiveRuntime {
 
     public MindLiveRuntime(UpstoxAnalyticsSource source, GoldenSourceRightsRepository rights,
             GoldenListingIdentityRepository identities, InstrumentMasterService instruments,
-            MarketSessionCalendar calendar, Clock clock,
+            MarketSessionCalendar calendar, Clock clock, MindLiveCurrentRoster currentRoster,
             @Value("${MINTTICK_MIND_LIVE_RESEARCH_ENABLED:false}") boolean enabled){
         this.source=source;this.rights=rights;this.identities=identities;this.instruments=instruments;
-        this.calendar=calendar;this.clock=clock;this.enabled=enabled;
+        this.calendar=calendar;this.clock=clock;this.currentRoster=currentRoster;this.enabled=enabled;
     }
 
     private boolean permitted(){
@@ -54,15 +55,10 @@ public final class MindLiveRuntime {
     }
 
     public synchronized Status start(Map<String,Long> verifiedKeys,Set<MindLiveResearchEvaluator.Rule> rules){
-        if(!enabled||!permitted())throw new IllegalStateException("live research disabled or source rights unavailable");
-        if(feed!=null)throw new IllegalStateException("live research already running");
+        requireStartWindow();
         if(verifiedKeys==null||verifiedKeys.isEmpty()||verifiedKeys.size()>1500)
             throw new IllegalArgumentException("invalid roster");
         Instant now=clock.instant();
-        var session=calendar.session(now.atZone(INDIA).toLocalDate());
-        if(!session.tradingDay()||now.isAfter(session.open().toInstant().plusSeconds(60))
-                ||now.isBefore(session.open().toInstant().minusSeconds(900)))
-            throw new IllegalStateException("start near market open; historical prefix recovery required for late start");
         Map<Long,MindLiveBarAggregator.Listing> listings=new HashMap<>();
         for(var row:verifiedKeys.entrySet()){
             if(row.getKey()==null||!row.getKey().matches("NSE_EQ\\|IN[A-Z0-9]{10}")||row.getValue()==null)
@@ -76,7 +72,46 @@ public final class MindLiveRuntime {
                     i.id(),i.tradingSymbol(),i.symbolToken(),i.catalogueVersion()))!=null)
                 throw new IllegalArgumentException("unverified or duplicate listing");
         }
-        if(!permitted())throw new IllegalStateException("source rights unavailable");
+        return startVerified(verifiedKeys,listings,rules);
+    }
+
+    public record CurrentPreflight(boolean enabled,boolean sourceEnabled,boolean inferencePermitted,
+            int eligible,int matched,int unmatched,Instant publishedAt,Instant checkedAt,String sourceSha256){}
+
+    /** Read-only catalogue preflight; no historical records or rights are created. */
+    public synchronized CurrentPreflight currentPreflight(){
+        var roster=currentRoster.snapshot();
+        return new CurrentPreflight(enabled,source.enabled(),permitted(),roster.eligible(),
+                roster.matched(),roster.unmatched(),roster.publishedAt(),roster.checkedAt(),roster.sourceSha256());
+    }
+
+    /** Current-session activation with server-fetched official roster evidence. */
+    public synchronized Status startCurrent(Set<MindLiveResearchEvaluator.Rule> rules){
+        requireStartWindow();
+        var roster=currentRoster.snapshot();
+        Map<String,Long> keys=new HashMap<>();
+        Map<Long,MindLiveBarAggregator.Listing> listings=new HashMap<>();
+        for(var entry:roster.listings().entrySet()){
+            var listing=entry.getValue();
+            keys.put(entry.getKey(),listing.instrumentId());
+            listings.put(listing.instrumentId(),listing);
+        }
+        return startVerified(keys,listings,rules);
+    }
+
+    private void requireStartWindow(){
+        if(!enabled||!permitted())throw new IllegalStateException("live research disabled or source rights unavailable");
+        if(feed!=null)throw new IllegalStateException("live research already running");
+        Instant now=clock.instant();
+        var session=calendar.session(now.atZone(INDIA).toLocalDate());
+        if(!session.tradingDay()||now.isAfter(session.open().toInstant().plusSeconds(60))
+                ||now.isBefore(session.open().toInstant().minusSeconds(900)))
+            throw new IllegalStateException("start near market open; historical prefix recovery required for late start");
+    }
+
+    private Status startVerified(Map<String,Long> verifiedKeys,Map<Long,MindLiveBarAggregator.Listing> listings,
+            Set<MindLiveResearchEvaluator.Rule> rules){
+        requireStartWindow();
         var evaluator=new MindLiveResearchEvaluator(rules,batch->{
             evaluations.addAndGet(batch.results().stream().filter(x->x.outcome()!=MindLiveResearchEvaluator.Outcome.WARMING_UP).count());
             observations.addAndGet(batch.results().stream().filter(x->x.outcome()==MindLiveResearchEvaluator.Outcome.OBSERVATION).count());
