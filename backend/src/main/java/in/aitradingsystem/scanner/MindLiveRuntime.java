@@ -120,7 +120,7 @@ public final class MindLiveRuntime {
         pipeline=new MindLiveIntradayPipeline(1500,listings.keySet(),8,512,evaluator);
         try{
             var aggregator=new MindLiveBarAggregator(listings,pipeline);
-            bridge=new MindLiveCandleBridge(verifiedKeys,source::previousEquityMinutes,aggregator,clock,calendar,this::permitted);
+            bridge=new MindLiveCandleBridge(verifiedKeys,source::previousEquityMinutes,source::currentSessionMinutes,aggregator,clock,calendar,this::permitted);
             feed=new UpstoxMindEquityLiveFeed(source,clock,verifiedKeys,bridge::onTick);
             startedAt=clock.instant();feed.start();return status();
         }catch(RuntimeException ex){stop();throw ex;}
