@@ -52,7 +52,10 @@ public class MindHistoryPreliminaryReplay {
             """,(rs,n)->new Candidate(rs.getObject(1,UUID.class),rs.getLong(2),rs.getString(3),rs.getString(4),
                 rs.getObject(5,UUID.class),rs.getObject(6,LocalDate.class)),owner);
         for(var c:candidates){
-            var dates=calendar.expectedSessionDates(c.through().minusMonths(6),c.through(),HistoricalCandleInterval.FIVE_MINUTE);
+            // A single fixed, comparable, pre-CAS preliminary cohort for the initial run.
+            // Never represent this result as the latest-period replay. Persist the actual dates.
+            var cutoff=c.through().equals(LocalDate.of(2026,11,30))?LocalDate.of(2026,7,31):c.through();
+            var dates=MindHistoryIngestionService.regularSessionDates(calendar,cutoff.minusMonths(6),cutoff);
             if(dates.size()<80)continue;
             dates=List.copyOf(dates.subList(dates.size()-80,dates.size()));
             LocalDate from=dates.getFirst(),through=dates.getLast();
