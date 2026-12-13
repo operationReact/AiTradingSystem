@@ -20,6 +20,10 @@ public class MindLiveRuntimeController {
     public ResponseEntity<MindLiveRuntime.Status> status(){
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(runtime.status());
     }
+    @GetMapping("/api/customer/mind/v1/live-processing/stocks")
+    public ResponseEntity<MindLiveRuntime.ActivitySnapshot> stocks(){
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(runtime.stockActivity());
+    }
     @PostMapping("/api/admin/mind/live-processing/start")
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<MindLiveRuntime.Status> start(@RequestBody Start request){
