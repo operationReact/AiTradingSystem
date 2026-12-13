@@ -1199,7 +1199,7 @@ class AccountProxyTest(unittest.TestCase):
             request["rawQueryString"] = "code=DO_NOT_REFLECT&client=PRIVATE_ACCOUNT"
             with mock.patch.object(proxy.urllib.request, "urlopen") as send:
                 result = proxy.handler(request, None)
-            self.assertEqual(result["statusCode"], 503)
+            self.assertEqual(result["statusCode"], 400 if path == proxy.FLATTRADE_CALLBACK else 503)
             self.assertNotIn("DO_NOT_REFLECT", result["body"])
             self.assertNotIn("PRIVATE_ACCOUNT", result["body"])
             send.assert_not_called()
@@ -1249,6 +1249,36 @@ class AccountProxyTest(unittest.TestCase):
             request = opener.return_value.open.call_args.args[0]
             self.assertEqual(request.get_header("Cookie"), proxy.FLATTRADE_COOKIE + "=" + "B" * 43)
         callback["rawQueryString"] += "&request_code=duplicate"
+        with mock.patch.object(proxy.urllib.request, "build_opener") as opener:
+            self.assertEqual(proxy.handler(callback, None)["statusCode"], 400)
+            opener.assert_not_called()
+
+    def test_flattrade_callback_parsing_and_aliases_are_fail_closed(self):
+        callback = event("GET", proxy.FLATTRADE_CALLBACK, jwt={"claims": {}}, bearer="")
+        callback["cookies"] = [proxy.FLATTRADE_COOKIE + "=" + "B" * 43]
+        for query in ("request_code=private-code", "request_token=private-code",
+                      "%72equest_code=private-code"):
+            callback["rawQueryString"] = query
+            with self.subTest(query=query), mock.patch.object(proxy.urllib.request, "build_opener") as opener:
+                upstream = opener.return_value.open.return_value.__enter__.return_value
+                upstream.status, upstream.headers = 200, {}
+                result = proxy.handler(callback, None)
+                self.assertEqual(result["statusCode"], 200)
+                request = opener.return_value.open.call_args.args[0]
+                self.assertTrue(request.full_url.endswith("?request_code=private-code"))
+                self.assertNotIn("private-code", result["body"])
+        for query in ("state=untrusted&request_code=private-code",
+                      "request_code=private-code&request_token=duplicate",
+                      "request_token=private-code&request_token=duplicate",
+                      "request_token=", "code=private-code", "broken"):
+            callback["rawQueryString"] = query
+            with self.subTest(query=query), mock.patch.object(proxy.urllib.request, "build_opener") as opener:
+                result = proxy.handler(callback, None)
+                self.assertEqual(result["statusCode"], 400)
+                self.assertNotIn("private-code", result["body"])
+                opener.assert_not_called()
+        callback["rawQueryString"] = "request_token=private-code"
+        callback["cookies"] = []
         with mock.patch.object(proxy.urllib.request, "build_opener") as opener:
             self.assertEqual(proxy.handler(callback, None)["statusCode"], 400)
             opener.assert_not_called()

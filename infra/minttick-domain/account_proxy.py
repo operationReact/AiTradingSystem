@@ -335,11 +335,20 @@ def flattrade_browser(event, path):
         fields = urllib.parse.parse_qs(query, keep_blank_values=True,
             strict_parsing=True, max_num_fields=1)
     except (ValueError, UnicodeError):
+        print("flattrade_browser_rejected reason=query_parse")
         return failure()
     launch = path == FLATTRADE_LAUNCH
     name = "ticket" if launch else "request_code"
-    values = fields.get(name, [])
-    if set(fields) != {name} or len(values) != 1:
+    # The provider describes the browser code as request_token in Pi V2,
+    # while its URL example uses request_code. Normalize one exact field;
+    # never forward extra fields or accept multiple aliases.
+    keys = {"ticket"} if launch else {"request_code", "request_token"}
+    if len(fields) != 1 or not set(fields) <= keys:
+        print("flattrade_browser_rejected reason=parameters")
+        return failure()
+    values = next(iter(fields.values()))
+    if len(values) != 1:
+        print("flattrade_browser_rejected reason=parameters")
         return failure()
     value = values[0]
     if launch:
@@ -357,6 +366,7 @@ def flattrade_browser(event, path):
             for c in cookies for part in c.split(";")
             if part.strip().startswith(FLATTRADE_COOKIE + "=")]
         if len(candidates) != 1 or not re.fullmatch(r"[A-Za-z0-9_-]{43}", candidates[0]):
+            print("flattrade_browser_rejected reason=session_cookie")
             return failure()
         headers["Cookie"] = FLATTRADE_COOKIE + "=" + candidates[0]
     request = urllib.request.Request(BACKEND + path + "?" + urllib.parse.urlencode({name: value}),
@@ -371,6 +381,7 @@ def flattrade_browser(event, path):
     except (urllib.error.URLError, TimeoutError, OSError):
         return failure()
     if not launch:
+        print("flattrade_callback_upstream result=" + ("success" if status == 200 else "rejected"))
         return flattrade_browser_response(200, "Flattrade connected. Return to MintTick.", "") if status == 200 else failure()
     if status != 303:
         return failure()
@@ -396,8 +407,11 @@ def flattrade_browser(event, path):
 def handler(event, context):
     method = event.get("requestContext", {}).get("http", {}).get("method", "")
     path = event.get("rawPath", "")
+    # Empty callback GET/HEAD remains a registration probe; every nonempty
+    # browser callback must go through the strict parser, not the inert route.
     if method == "GET" and (path == FLATTRADE_LAUNCH or
-            (path == FLATTRADE_CALLBACK and event.get("rawQueryString", "").startswith("request_code="))):
+            (path == FLATTRADE_CALLBACK and (event.get("rawQueryString", "")
+                or event.get("body") or event.get("isBase64Encoded")))):
         return flattrade_browser(event, path)
     if ((path == FLATTRADE_CALLBACK and method in {"GET", "HEAD"})
             or (path == FLATTRADE_POSTBACK and method in {"GET", "HEAD", "POST"})):
