@@ -331,25 +331,31 @@ def flattrade_browser(event, path):
     if (not isinstance(query, str) or len(query) > 4096
             or event.get("body") or event.get("isBase64Encoded")):
         return failure()
+    launch = path == FLATTRADE_LAUNCH
     try:
         fields = urllib.parse.parse_qs(query, keep_blank_values=True,
-            strict_parsing=True, max_num_fields=1)
+            strict_parsing=True, max_num_fields=1 if launch else 12)
     except (ValueError, UnicodeError):
         print("flattrade_browser_rejected reason=query_parse")
         return failure()
-    launch = path == FLATTRADE_LAUNCH
     name = "ticket" if launch else "request_code"
-    # The provider describes the browser code as request_token in Pi V2,
-    # while its URL example uses request_code. Normalize one exact field;
-    # never forward extra fields or accept multiple aliases.
-    keys = {"ticket"} if launch else {"request_code", "request_token"}
-    if len(fields) != 1 or not set(fields) <= keys:
+    # Pi V2 docs use request_code; the official pythonAPI token generator
+    # uses code. Other callback fields are untrusted metadata: never forward
+    # or interpret them as identity. Backend cookie and account checks remain.
+    keys = {"ticket"} if launch else {"request_code", "request_token", "code"}
+    matched_keys = set(fields) & keys
+    invalid_metadata = any(
+        not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", k)
+        or len(v) != 1 or len(v[0]) > 2048
+        or any(ord(ch) < 32 or ord(ch) == 127 for ch in v[0])
+        for k, v in fields.items())
+    if (len(matched_keys) != 1 or invalid_metadata
+            or (launch and len(fields) != 1)
+            or (not launch and any(k.lower() in {"error", "error_description", "error_uri"}
+                                  for k in fields))):
         print("flattrade_browser_rejected reason=parameters")
         return failure()
-    values = next(iter(fields.values()))
-    if len(values) != 1:
-        print("flattrade_browser_rejected reason=parameters")
-        return failure()
+    values = fields[next(iter(matched_keys))]
     value = values[0]
     if launch:
         if not re.fullmatch(r"[A-Za-z0-9_-]{43}", value):
