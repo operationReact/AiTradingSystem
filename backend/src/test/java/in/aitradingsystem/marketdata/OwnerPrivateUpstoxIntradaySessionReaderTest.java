@@ -93,6 +93,41 @@ class OwnerPrivateUpstoxIntradaySessionReaderTest {
         when(source.historicalEquityCandles("NSE_EQ|"+ISIN,"minutes",1,DAY,DAY)).thenReturn(bars);
         assertThatThrownBy(()->reader.recoverFromMinuteBars(instrument,DAY)).isInstanceOf(MarketDataException.class);
     }
+    @Test void diagnosticsDistinguishMissingDuplicateAndZeroVolume(){
+        var bars=new ArrayList<>(rows());
+        bars.set(1,bars.get(0));
+        var last=bars.getLast();
+        bars.set(74,new UpstoxAnalyticsSource.Candle(last.time(),PRICE,PRICE,PRICE,PRICE,0,0));
+        var q=OwnerPrivateUpstoxIntradaySessionReader.inspect(OPEN,5,bars);
+        assertThat(q.expected()).isEqualTo(75);
+        assertThat(q.received()).isEqualTo(75);
+        assertThat(q.missing()).isEqualTo(1);
+        assertThat(q.duplicate()).isEqualTo(1);
+        assertThat(q.outOfOrder()).isEqualTo(1);
+        assertThat(q.zeroVolume()).isEqualTo(1);
+        assertThat(q.zeroVolumeBuckets()).isEqualTo(1);
+    }
+    @Test void diagnosticsDistinguishOffGridAndInvalidPrice(){
+        var bars=new ArrayList<>(rows());
+        bars.set(0,new UpstoxAnalyticsSource.Candle(OPEN.plusSeconds(1),PRICE,PRICE,PRICE,PRICE,100,0));
+        bars.set(1,new UpstoxAnalyticsSource.Candle(OPEN.plusSeconds(300),PRICE,PRICE,PRICE,PRICE.add(BigDecimal.ONE),100,0));
+        var q=OwnerPrivateUpstoxIntradaySessionReader.inspect(OPEN,5,bars);
+        assertThat(q.offGrid()).isEqualTo(1);
+        assertThat(q.missing()).isEqualTo(1);
+        assertThat(q.invalidValues()).isEqualTo(1);
+    }
+    @Test void diagnosticsDistinguishMinuteZeroVolumeFromEmptyFiveMinuteBucket(){
+        var bars=new ArrayList<>(minuteRows());
+        for(int i=0;i<6;i++){
+            var b=bars.get(i);
+            bars.set(i,new UpstoxAnalyticsSource.Candle(b.time(),b.open(),b.high(),b.low(),b.close(),0,0));
+        }
+        var q=OwnerPrivateUpstoxIntradaySessionReader.inspect(OPEN,1,bars);
+        assertThat(q.expected()).isEqualTo(375);
+        assertThat(q.missing()).isZero();
+        assertThat(q.zeroVolume()).isEqualTo(6);
+        assertThat(q.zeroVolumeBuckets()).isEqualTo(1);
+    }
     @Test void rejectsMissingIdentityBeforeFetching(){
         when(identities.resolve("NSE","RELIANCE-EQ")).thenReturn(Optional.empty());
         assertThatThrownBy(()->reader.read(instrument,DAY)).isInstanceOf(MarketDataException.class);
