@@ -3,6 +3,7 @@ import 'dart:async';
 import '../../../data/authenticated_api_client.dart';
 import 'customer_angel_one_repository.dart';
 import 'customer_upstox_repository.dart';
+import 'customer_flattrade_repository.dart';
 
 /// Explicit restoration state for one broker. Every value is derived from the
 /// server's answer; nothing here is cached connection state from a previous session.
@@ -37,6 +38,7 @@ class CustomerBrokerAutoRestore {
   CustomerBrokerAutoRestore({
     required this.angelOne,
     required this.upstox,
+    this.flattrade,
     this.useRestoreEndpoint = false,
     this.retryDelays = const [Duration(milliseconds: 400), Duration(milliseconds: 1200)],
     Future<void> Function(Duration delay)? wait,
@@ -44,6 +46,7 @@ class CustomerBrokerAutoRestore {
 
   final HttpCustomerAngelOneRepository angelOne;
   final HttpCustomerUpstoxRepository upstox;
+  final HttpCustomerFlattradeRepository? flattrade;
   final bool useRestoreEndpoint;
 
   /// Backoff before each retry of a transient failure. Total attempts = length + 1.
@@ -66,6 +69,7 @@ class CustomerBrokerAutoRestore {
   }
 
   Future<BrokerRestoreResult> _restoreOnce() async {
+    final flattradeResult = _restoreFlattrade();
     final upstoxResult = await _restoreUpstox();
     final angel = await _restoreAngelOne();
     return BrokerRestoreResult(
@@ -74,7 +78,31 @@ class CustomerBrokerAutoRestore {
       angelOneFailureCode: angel.failureCode,
       upstoxConnected: upstoxResult.connected,
       upstoxAuthorizationRequired: upstoxResult.authorizationRequired,
+      flattradeState: await flattradeResult,
     );
+  }
+
+  Future<BrokerRestoreState> _restoreFlattrade() async {
+    final repository = flattrade;
+    if (repository == null) return BrokerRestoreState.idle;
+    try {
+      // Owner-authenticated status also restores a securely persisted session
+      // on the server. Never launch a browser or generate a replacement token.
+      final status = await _withRetry(repository.status);
+      if (status.connected && status.expiresAt != null &&
+          status.expiresAt!.isAfter(DateTime.now())) {
+        return BrokerRestoreState.connected;
+      }
+      return status.configured
+          ? BrokerRestoreState.reconnectRequired
+          : BrokerRestoreState.idle;
+    } on ApiFailure catch (failure) {
+      return _requiresCustomerAction(failure)
+          ? BrokerRestoreState.reconnectRequired
+          : BrokerRestoreState.failed;
+    } catch (_) {
+      return BrokerRestoreState.failed;
+    }
   }
 
   Future<_UpstoxOutcome> _restoreUpstox() async {
@@ -203,6 +231,7 @@ class BrokerRestoreResult {
     required this.upstoxAuthorizationRequired,
     this.angelOneState = BrokerRestoreState.idle,
     this.angelOneFailureCode,
+    this.flattradeState = BrokerRestoreState.idle,
   });
 
   final bool angelOneConnected;
@@ -212,4 +241,6 @@ class BrokerRestoreResult {
   final String? angelOneFailureCode;
   final bool upstoxConnected;
   final bool upstoxAuthorizationRequired;
+  final BrokerRestoreState flattradeState;
+  bool get flattradeConnected => flattradeState == BrokerRestoreState.connected;
 }
