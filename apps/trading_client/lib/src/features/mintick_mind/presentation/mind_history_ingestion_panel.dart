@@ -195,14 +195,14 @@ class _MindHistoryIngestionPanelState extends State<MindHistoryIngestionPanel>
             ('${_v('workersActive')}/${_v('workerLimit')} workers', Icons.layers_outlined, MindLivePalette.mint),
             ('Data quality', Icons.verified_user_outlined, MindLivePalette.cyan),
             ('PostgreSQL', Icons.storage_outlined, MindLivePalette.cyan),
-            ('Backtests: ${_v('backtestRunning')} running', Icons.bar_chart, MindLivePalette.violet),
+            ('Backtest queue', Icons.bar_chart, MindLivePalette.violet),
           ];
           return Wrap(spacing: 6, runSpacing: 6, children: [
             for (final (i,node) in nodes.indexed) SizedBox(width: width,
-              child: Container(height: 80, padding: const EdgeInsets.all(5), decoration: BoxDecoration(
+              child: Container(constraints: const BoxConstraints(minHeight: 94), padding: const EdgeInsets.all(5), decoration: BoxDecoration(
                 color: MindLivePalette.background, borderRadius: BorderRadius.circular(11),
                 border: Border.all(color: node.$3.withValues(alpha: i==5 ? .35 : .8))),
-                child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                child: Column(mainAxisSize: MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.center, children: [
                   Icon(node.$2, color: node.$3, size: 22), const SizedBox(height: 6),
                   Text(node.$1, textAlign: TextAlign.center, style: const TextStyle(color: MindLivePalette.text, fontSize: 11)),
                 ]))),
