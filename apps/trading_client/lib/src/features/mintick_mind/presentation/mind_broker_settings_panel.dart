@@ -11,6 +11,7 @@ class MindBrokerSettingsPanel extends StatefulWidget {
 class _MindBrokerSettingsPanelState extends State<MindBrokerSettingsPanel> {
   MindBrokerPreference? _preference;
   MindBrokerContext? _context;
+  MindExecutionRouting? _routing;
   bool _busy = false;
   String? _error;
 
@@ -39,12 +40,12 @@ class _MindBrokerSettingsPanelState extends State<MindBrokerSettingsPanel> {
 
   Future<void> _load() => _run(() async {
     final p=await widget.repository.load();
-    if (mounted) setState(() { _preference=p; _context=null; });
+    if (mounted) setState(() { _preference=p; _context=null; _routing=null; });
   });
 
   Future<void> _save(MindBrokerPreference p) => _run(() async {
     final saved=await widget.repository.save(p);
-    if (mounted) setState(() { _preference=saved; _context=null; });
+    if (mounted) setState(() { _preference=saved; _context=null; _routing=null; });
   });
 
   Future<void> _verify() => _run(() async {
@@ -59,6 +60,18 @@ class _MindBrokerSettingsPanelState extends State<MindBrokerSettingsPanel> {
         }
       });
     }
+  });
+
+  Future<void> _checkRouting() => _run(() async {
+    if (mounted) setState(() => _routing=null);
+    final result=await widget.repository.routing();
+    if (mounted) setState(() {
+      if (result.selectedBroker == _preference?.defaultBroker) {
+        _routing=result;
+      } else {
+        _error='Account preference changed. Refresh settings.';
+      }
+    });
   });
 
   @override
@@ -91,6 +104,14 @@ class _MindBrokerSettingsPanelState extends State<MindBrokerSettingsPanel> {
           verified.status=='READ_VERIFIED'
             ? '${_name(verified.broker)} · ${verified.holdingsCount} broker-reported holdings'
             : '${_name(verified.broker)} · ${verified.status.replaceAll('_',' ')}'),
+        if (_routing != null) ...[
+          Text('Execution route: ${_routing!.destination.replaceAll('_', ' ')}'),
+          Text('${_routing!.tradingMode} · ${_routing!.executionMode} · '
+              '${_routing!.fundedIntradayPaperRooms} funded intraday equity rooms'),
+          const Text('Routing preview only. Order dispatch is not authorized.'),
+        ],
+        OutlinedButton(onPressed:_busy?null:_checkRouting,
+          child:const Text('Check execution route')),
         OutlinedButton(onPressed:_busy||p.defaultBroker=='NONE'?null:_verify,
           child:const Text('Verify selected account')),
       ],
