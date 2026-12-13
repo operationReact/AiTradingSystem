@@ -664,6 +664,10 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> {
             Expanded(child: _liveOverview
                 ? MindLiveCommandCenter(
                     load: () => (widget.progressRepository as HttpMindProgressRepository).api.getJson('/api/customer/mind/v1/live-processing'),
+                    loadStocks: () => (widget.progressRepository as HttpMindProgressRepository).api.getJson('/api/customer/mind/v1/live-processing/stocks'),
+                    broker: widget.brokerPreferenceRepository,
+                    portfolio: widget.paperPortfolioRepository,
+                    journal: widget.paperJournalRepository,
                     onNavigate: _go,
                     onDesignLab: () => setState(() => _legacyOverview = true),
                   )
