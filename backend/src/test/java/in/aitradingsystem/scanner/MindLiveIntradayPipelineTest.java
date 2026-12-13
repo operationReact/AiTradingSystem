@@ -126,6 +126,14 @@ class MindLiveIntradayPipelineTest {
             assertTrue(pipeline.awaitTermination(Duration.ofSeconds(30)));
             assertEquals(1500, pipeline.progress().completed());
             assertEquals(0, pipeline.progress().failed());
+            var performance = pipeline.performance();
+            assertEquals(1500, performance.sampleCount());
+            assertTrue(performance.completedPerSecond() > 0);
+            assertNotNull(performance.p99UpperBoundMs());
+            System.out.printf(java.util.Locale.ROOT,
+                    "MIND_SYNTHETIC_BENCHMARK samples=%d barsPerSecond=%.2f p99ComputeUpperMs=%d heapUsedBytes=%d heapMaxBytes=%d processCpuPercent=%s%n",
+                    performance.sampleCount(),performance.completedPerSecond(),performance.p99UpperBoundMs(),
+                    performance.heapUsedBytes(),performance.heapMaxBytes(),performance.processCpuPercent());
             assertEquals(1500, seen.size());
             for (var batch : seen.values()) {
                 assertEquals(1, batch.results().size());
