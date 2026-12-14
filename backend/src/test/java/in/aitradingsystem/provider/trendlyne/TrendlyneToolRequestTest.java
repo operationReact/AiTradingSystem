@@ -79,4 +79,38 @@ class TrendlyneToolRequestTest {
         assertThrows(TrendlyneMcpDiscovery.DiscoveryException.class,
             () -> client.verifyToolSchema(request,null));
     }
+
+    @Test void supportsOwnershipInsiderAndBlockDealViews() {
+        var req = TrendlyneToolRequest.ownership("INFY", TrendlyneToolRequest.OwnershipView.SHAREHOLDING);
+        assertEquals("get_ownership_deals_insider_sast",req.name());
+        assertEquals("INFY",req.arguments().path("stock_code").asText());
+        assertEquals("shareholding",req.arguments().path("type").asText());
+        assertEquals("sast",TrendlyneToolRequest.ownership("INFY",
+            TrendlyneToolRequest.OwnershipView.SAST).arguments().path("type").asText());
+        assertEquals("bulblockdeal",TrendlyneToolRequest.ownership("INFY",
+            TrendlyneToolRequest.OwnershipView.BULBLOCKDEAL).arguments().path("type").asText());
+    }
+    @Test void supportsAllDocumentedOverviewViews() {
+        for (var view : TrendlyneToolRequest.OverviewView.values()) {
+            var req = TrendlyneToolRequest.overview("RELIANCE",view);
+            assertEquals("get_overview_news_corp_events",req.name());
+            assertEquals(view.name().toLowerCase(java.util.Locale.ROOT),req.arguments().path("type").asText());
+        }
+    }
+    @Test void supportsDocumentAndRecentEodResearch() {
+        var docs = TrendlyneToolRequest.documents("Infosys annual report operating margin");
+        assertEquals("get_document_search_results",docs.name());
+        assertEquals("Infosys annual report operating margin",docs.arguments().path("query").asText());
+        var bars = TrendlyneToolRequest.eod("INFY",TrendlyneToolRequest.EodPeriod.MONTHLY);
+        assertEquals("get_stock_eod_ohlc",bars.name());
+        assertEquals("monthly",bars.arguments().path("period").asText());
+        assertEquals("weekly",TrendlyneToolRequest.eod("INFY",TrendlyneToolRequest.EodPeriod.WEEKLY)
+            .arguments().path("period").asText());
+    }
+    @Test void rejectsMissingViewAndInvalidStockCode() {
+        assertThrows(IllegalArgumentException.class, () -> TrendlyneToolRequest.eod("INFY",null));
+        assertThrows(IllegalArgumentException.class, () -> TrendlyneToolRequest.overview("bad code",
+            TrendlyneToolRequest.OverviewView.NEWS));
+        assertThrows(IllegalArgumentException.class, () -> TrendlyneToolRequest.documents(" "));
+    }
 }
