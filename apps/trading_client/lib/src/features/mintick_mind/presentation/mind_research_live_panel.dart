@@ -167,8 +167,13 @@ class _MindResearchLivePanelState extends State<MindResearchLivePanel> {
           Text('${_value(evaluations)} / ${_value(target)} evaluations',
             style: const TextStyle(color: MindLivePalette.cyan, fontWeight: FontWeight.w800, fontSize: 23)),
           const SizedBox(height: 7),
-          if (fraction != null) LinearProgressIndicator(value: fraction,
-              color: MindLivePalette.mint, backgroundColor: MindLivePalette.border),
+          if (fraction != null) TweenAnimationBuilder<double>(
+            tween: Tween<double>(begin: 0, end: fraction),
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero : const Duration(milliseconds: 450),
+            builder: (_, progress, _) => LinearProgressIndicator(value: progress,
+                color: MindLivePalette.mint, backgroundColor: MindLivePalette.border),
+          ),
           _label('100 direction combinations per instrument · incomplete data remains excluded'),
         ])),
         const SizedBox(height: 8),
