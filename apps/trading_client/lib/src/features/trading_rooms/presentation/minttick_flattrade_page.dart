@@ -65,11 +65,13 @@ class _MintTickFlattradePageState extends State<MintTickFlattradePage>
     try {
       await task();
     } catch (_) {
-      if (mounted) setState(() {
-        _status = null;
-        _clearReads();
-        _error = 'Flattrade connection could not be verified. Refresh to retry.';
-      });
+      if (mounted) {
+        setState(() {
+          _status = null;
+          _clearReads();
+          _error = 'Flattrade connection could not be verified. Refresh to retry.';
+        });
+      }
     } finally {
       if (mounted) {
         setState(() => _busy = false);
@@ -138,9 +140,11 @@ class _MintTickFlattradePageState extends State<MintTickFlattradePage>
         }
       });
     } catch (_) {
-      if (mounted && epoch == _epoch) setState(() {
-        _errors[section] = 'Broker data temporarily unavailable. Refresh to retry.';
-      });
+      if (mounted && epoch == _epoch) {
+        setState(() {
+          _errors[section] = 'Broker data temporarily unavailable. Refresh to retry.';
+        });
+      }
     } finally {
       if (mounted && epoch == _epoch) setState(() => _reading.remove(section));
     }
