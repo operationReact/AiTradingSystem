@@ -130,4 +130,11 @@ class IntradayDonchianResearchStrategyTest {
                 "FIVE_MINUTE", t, p, p.add(BigDecimal.ONE), p.subtract(BigDecimal.ONE), p,
                 1000, "TEST_FIXTURE", t.plusSeconds(300));
     }
+
+    IntradayAllStrategyReferenceAuditTest.Case auditCase() {
+        var bars = flat(50);
+        bars.add(candle(50, BigDecimal.valueOf(104)));
+        var context = context(bars, 51);
+        return new IntradayAllStrategyReferenceAuditTest.Case("STR-008",IntradayDirectionalResearchScanner.Direction.LONG,context,BigDecimal.valueOf(104),BigDecimal.valueOf(99),BigDecimal.valueOf(114));
+    }
 }

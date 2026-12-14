@@ -128,4 +128,9 @@ class IntradayCupHandleResearchStrategyTest {
                 BigDecimal.valueOf(open),BigDecimal.valueOf(high),BigDecimal.valueOf(low),
                 BigDecimal.valueOf(close),volume,"TEST_FIXTURE",t.plusSeconds(300));
     }
+
+    IntradayAllStrategyReferenceAuditTest.Case auditCase() {
+        var ctx=context(setup(),18);
+        return new IntradayAllStrategyReferenceAuditTest.Case("STR-032",IntradayDirectionalResearchScanner.Direction.LONG,ctx,BigDecimal.valueOf(112),BigDecimal.valueOf(106),BigDecimal.valueOf(124));
+    }
 }

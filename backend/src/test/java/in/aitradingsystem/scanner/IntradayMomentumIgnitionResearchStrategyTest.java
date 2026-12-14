@@ -115,4 +115,10 @@ class IntradayMomentumIgnitionResearchStrategyTest {
                 "FIVE_MINUTE",t,BigDecimal.valueOf(open),BigDecimal.valueOf(high),BigDecimal.valueOf(low),
                 BigDecimal.valueOf(close),volume,"TEST_FIXTURE",t.plusSeconds(300));
     }
+
+    IntradayAllStrategyReferenceAuditTest.Case auditCase() {
+        var bars = setup();
+        var ctx = context(bars,12);
+        return new IntradayAllStrategyReferenceAuditTest.Case("STR-020",IntradayDirectionalResearchScanner.Direction.LONG,ctx,BigDecimal.valueOf(105),BigDecimal.valueOf(99),BigDecimal.valueOf(117));
+    }
 }

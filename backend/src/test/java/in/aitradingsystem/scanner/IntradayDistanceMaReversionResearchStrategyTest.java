@@ -106,4 +106,8 @@ class IntradayDistanceMaReversionResearchStrategyTest {
                 new BigDecimal(open),new BigDecimal(high),new BigDecimal(low),new BigDecimal(close),
                 volume,"TEST_FIXTURE",t.plusSeconds(300));
     }
+
+    IntradayAllStrategyReferenceAuditTest.Case auditCase() {
+        return new IntradayAllStrategyReferenceAuditTest.Case("STR-045",IntradayDirectionalResearchScanner.Direction.LONG,context(setup(),22),new BigDecimal("97.5"),new BigDecimal("96.5"),new BigDecimal("99.8"));
+    }
 }

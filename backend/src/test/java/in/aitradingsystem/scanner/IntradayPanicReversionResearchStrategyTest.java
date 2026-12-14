@@ -108,4 +108,8 @@ class IntradayPanicReversionResearchStrategyTest {
                 new BigDecimal(open),new BigDecimal(high),new BigDecimal(low),new BigDecimal(close),
                 volume,"TEST_FIXTURE",t.plusSeconds(300));
     }
+
+    IntradayAllStrategyReferenceAuditTest.Case auditCase() {
+        return new IntradayAllStrategyReferenceAuditTest.Case("STR-046",IntradayDirectionalResearchScanner.Direction.LONG,context(setup(),12),new BigDecimal("97.5"),new BigDecimal("96"),new BigDecimal("100"));
+    }
 }

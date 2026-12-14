@@ -106,4 +106,9 @@ class IntradayVwapReclaimResearchStrategyTest {
                 new BigDecimal(open),new BigDecimal(high),new BigDecimal(low),new BigDecimal(close),
                 volume,"TEST_FIXTURE",t.plusSeconds(300));
     }
+
+    IntradayAllStrategyReferenceAuditTest.Case auditCase() {
+        var ctx=context(setup(),12);
+        return new IntradayAllStrategyReferenceAuditTest.Case("STR-039",IntradayDirectionalResearchScanner.Direction.LONG,ctx,new BigDecimal("100"),new BigDecimal("97"),new BigDecimal("105"));
+    }
 }
