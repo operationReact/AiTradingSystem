@@ -57,4 +57,11 @@ class TrendlyneQuotaLedgerIT extends AbstractPostgresIT {
         assertThrows(IllegalArgumentException.class, () -> new TrendlyneQuotaLedger.Allocation(PRO,400,2001));
         assertFalse(ledger.reserve(new TrendlyneQuotaLedger.Allocation(PRO,0,0)).accepted());
     }
+
+    @Test void usageSnapshotDoesNotReserveAndExcludesExpiredRows() {
+        jdbc.update("INSERT INTO trendlyne_personal_quota_reservation(reserved_at) VALUES (clock_timestamp()),(clock_timestamp()-interval '2 days'),(clock_timestamp()-interval '32 days')");
+        assertEquals(new TrendlyneQuotaLedger.Usage(1,2),ledger.usage());
+        assertEquals(new TrendlyneQuotaLedger.Usage(1,2),ledger.usage());
+        assertEquals(3,jdbc.queryForObject("SELECT count(*) FROM trendlyne_personal_quota_reservation",Integer.class));
+    }
 }

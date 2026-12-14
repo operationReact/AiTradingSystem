@@ -59,4 +59,31 @@ class TrendlynePersonalQuotaGatewayTest {
         verify(provider).call(eq(synthetic),eq(request),any());
         verifyNoMoreInteractions(ledger,provider);
     }
+
+    @Test void statusUsesOnlyLocalReadOnlyCounters() {
+        when(ledger.usage()).thenReturn(new TrendlyneQuotaLedger.Usage(3,20));
+        var status = gateway(true,cap).status();
+        assertEquals("CONNECTIVITY_UNVERIFIED",status.state());
+        assertEquals(7,status.remainingLocalCalls());
+        assertFalse(status.providerConnectivityVerified());
+        assertEquals("MINTTICK_LOCAL_ROLLING",status.usageScope());
+        verify(ledger).usage();
+        verifyNoMoreInteractions(ledger);
+        verifyNoInteractions(endpoint,provider);
+    }
+    @Test void statusNeverInventsUsageWhenLedgerUnavailable() {
+        when(ledger.usage()).thenThrow(new IllegalStateException("synthetic"));
+        var status = gateway(true,cap).status();
+        assertEquals("LEDGER_UNAVAILABLE",status.state());
+        assertNull(status.remainingLocalCalls());
+        assertNull(status.reserved24h());
+        assertFalse(status.providerConnectivityVerified());
+        verifyNoInteractions(endpoint,provider);
+    }
+    @Test void statusReportsDisabledAndExhaustedSeparately() {
+        when(ledger.usage()).thenReturn(new TrendlyneQuotaLedger.Usage(10,20));
+        assertEquals("DISABLED",gateway(false,cap).status().state());
+        assertEquals("QUOTA_EXHAUSTED",gateway(true,cap).status().state());
+        verifyNoInteractions(endpoint,provider);
+    }
 }
