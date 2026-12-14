@@ -47,4 +47,36 @@ class TrendlyneToolRequestTest {
             client.checkedToolResult(mapper.readTree("{}")));
         assertTrue(client.checkedToolResult(mapper.readTree("{\"content\":[{\"type\":\"text\",\"text\":\"synthetic\"}]}")).has("content"));
     }
+
+    @Test void checksDiscoveredSchemaBeforeInvokingTool() throws Exception {
+        var mapper = new ObjectMapper();
+        var client = new TrendlyneMcpDiscovery();
+        var request = TrendlyneToolRequest.stockValues(List.of("INFY"),List.of("roea"));
+        var schema = mapper.readTree("""
+            {"type":"object","properties":{
+                "stock_codes":{"type":"array","items":{"type":"string"},"maxItems":10},
+                "parameters":{"type":"array","items":{"type":"string"},"maxItems":50}
+            },"required":["stock_codes","parameters"]}
+            """);
+        assertDoesNotThrow(() -> client.verifyToolSchema(request,schema));
+        var changed = schema.deepCopy();
+        ((com.fasterxml.jackson.databind.node.ObjectNode)changed.path("properties").path("stock_codes"))
+            .put("type","string");
+        assertEquals(TrendlyneMcpDiscovery.Failure.TOOL_SCHEMA_MISMATCH,
+            assertThrows(TrendlyneMcpDiscovery.DiscoveryException.class,
+                () -> client.verifyToolSchema(request,changed)).reason());
+    }
+    @Test void refusesMissingRequiredArgumentAndUnknownSchema() throws Exception {
+        var mapper = new ObjectMapper();
+        var client = new TrendlyneMcpDiscovery();
+        var request = TrendlyneToolRequest.searchParameters("ROE");
+        var schema = mapper.readTree("""
+            {"type":"object","properties":{"query":{"type":"string"},"new_required":{"type":"string"}},
+             "required":["query","new_required"]}
+            """);
+        assertThrows(TrendlyneMcpDiscovery.DiscoveryException.class,
+            () -> client.verifyToolSchema(request,schema));
+        assertThrows(TrendlyneMcpDiscovery.DiscoveryException.class,
+            () -> client.verifyToolSchema(request,null));
+    }
 }
