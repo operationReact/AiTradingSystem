@@ -46,4 +46,30 @@ class TrendlyneMcpDiscoveryTest {
         assertThrows(TrendlyneMcpDiscovery.DiscoveryException.class, () -> discovery.parseResult(
             "{\"jsonrpc\":\"2.0\",\"id\":9,\"result\":{}}", "application/json", 2));
     }
+
+    private static final class Subscription implements java.util.concurrent.Flow.Subscription {
+        boolean cancelled;
+        public void request(long n) {}
+        public void cancel() { cancelled = true; }
+    }
+    @Test void rejectsOversizedResponseBeforeBufferingIt() {
+        var sub = new TrendlyneMcpDiscovery.BoundedBody(4, null);
+        var control = new Subscription();
+        sub.onSubscribe(control);
+        sub.onNext(java.util.List.of(java.nio.ByteBuffer.wrap(new byte[5])));
+        assertTrue(control.cancelled);
+        assertTrue(sub.getBody().toCompletableFuture().isCompletedExceptionally());
+    }
+    @Test void completesSseAtMatchingResponseEvenWithoutEof() {
+        var sub = new TrendlyneMcpDiscovery.BoundedBody(2000, 2);
+        var control = new Subscription();
+        sub.onSubscribe(control);
+        String message = "data: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[]}}\r\n\r\n";
+        byte[] bytes = message.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        sub.onNext(java.util.List.of(java.nio.ByteBuffer.wrap(bytes, 0, 10)));
+        assertFalse(sub.getBody().toCompletableFuture().isDone());
+        sub.onNext(java.util.List.of(java.nio.ByteBuffer.wrap(bytes, 10, bytes.length - 10)));
+        assertTrue(control.cancelled);
+        assertEquals(message, sub.getBody().toCompletableFuture().join());
+    }
 }
