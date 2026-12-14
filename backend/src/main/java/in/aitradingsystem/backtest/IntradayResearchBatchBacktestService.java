@@ -158,7 +158,8 @@ public final class IntradayResearchBatchBacktestService {
                 return reject(Status.EVALUATOR_ERROR,"REPLAY_REJECTED_"+d.strategyId()+"_"+direction);
             try {
                 all.add(new Evaluation(d.strategyId(),direction,metrics(a),metrics(b),a.signals(),b.signals(),
-                        IntradayReplayDiagnostics.summarize(a),IntradayReplayDiagnostics.summarize(b)));
+                        IntradayReplayDiagnostics.summarize(a,sessions.subList(0,split)),
+                        IntradayReplayDiagnostics.summarize(b,sessions.subList(split,sessions.size()))));
             } catch (IllegalArgumentException inconsistentLedger) {
                 return reject(Status.EVALUATOR_ERROR,"REPLAY_ACCOUNTING_MISMATCH_"+d.strategyId()+"_"+direction);
             }
