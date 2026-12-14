@@ -392,12 +392,12 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
           const SizedBox(width:9),
           const Expanded(child: Text('MintTick Mind Live', style: TextStyle(
               color:MindLivePalette.text,fontSize:25,fontWeight:FontWeight.w800,letterSpacing:-.7))),
-          IconButton(onPressed: () => unawaited(_refresh()), tooltip:'Refresh runtime',
+          if (_view != 8) IconButton(onPressed: () => unawaited(_refresh()), tooltip:'Refresh runtime',
               icon:const Icon(Icons.refresh,color:MindLivePalette.cyan)),
         ]),
         _label('Central market intelligence · read-only live observability'),
         const SizedBox(height:12),
-        _panel(Row(children: [
+        if (_view != 8) _panel(Row(children: [
           Icon(_flowing ? Icons.sensors : Icons.pause_circle_outline,
               color: _flowing ? MindLivePalette.mint : MindLivePalette.amber),
           const SizedBox(width:10),
@@ -444,7 +444,7 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
           _ => _overview(),
         },
         const SizedBox(height:12),
-        TextButton.icon(onPressed:widget.onDesignLab,icon:const Icon(Icons.science_outlined),
+        if (_view != 8) TextButton.icon(onPressed:widget.onDesignLab,icon:const Icon(Icons.science_outlined),
             label:const Text('Open legacy research preview (mock-labelled)')),
       ]),
     )));
