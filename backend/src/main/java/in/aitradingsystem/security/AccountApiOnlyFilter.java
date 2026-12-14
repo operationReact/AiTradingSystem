@@ -112,6 +112,7 @@ public final class AccountApiOnlyFilter extends OncePerRequestFilter {
         "/api/customer/mind/v1/delivery-progress",
         "/api/customer/mind/v1/overview",
         "/api/customer/mind/v1/live-processing",
+        "/api/customer/mind/v1/owner-trendlyne-status",
         "/api/customer/mind/v1/fno-evaluation",
         "/api/customer/mind/v1/evidence",
         "/api/customer/mind/v1/strategy-replay",
