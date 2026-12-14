@@ -196,6 +196,12 @@ services:
       MINTTICK_CAPABILITY_OPTION_GREEKS_FALLBACK: "${MINTTICK_CAPABILITY_OPTION_GREEKS_FALLBACK:-NONE}"
       MINTTICK_CAPABILITY_ORDER_EXECUTION_PRIMARY: "${MINTTICK_CAPABILITY_ORDER_EXECUTION_PRIMARY:-FLATTRADE}"
       MINTTICK_CAPABILITY_ORDER_EXECUTION_FALLBACK: "${MINTTICK_CAPABILITY_ORDER_EXECUTION_FALLBACK:-NONE}"
+      # Trendlyne research remains disabled and unallocated by default.
+      # Only non-secret settings are forwarded; the gateway reads its named SecureString.
+      MINTTICK_TRENDLYNE_PERSONAL_ENABLED: "${MINTTICK_TRENDLYNE_PERSONAL_ENABLED:-false}"
+      MINTTICK_TRENDLYNE_PLAN: "${MINTTICK_TRENDLYNE_PLAN:-PRO}"
+      MINTTICK_TRENDLYNE_LOCAL_DAILY_ALLOCATION: "${MINTTICK_TRENDLYNE_LOCAL_DAILY_ALLOCATION:-0}"
+      MINTTICK_TRENDLYNE_LOCAL_MONTHLY_ALLOCATION: "${MINTTICK_TRENDLYNE_LOCAL_MONTHLY_ALLOCATION:-0}"
       # News and AI paths remain off unless protected host-local runtime.env
       # explicitly opts in. Source policy separately gates ingest, retention,
       # display and Gemini transfer. Provider credentials stay backend-only.
