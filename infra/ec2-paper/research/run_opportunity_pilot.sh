@@ -17,7 +17,14 @@ flock -n 9 || { echo "Another pilot is running"; exit 3; }
 owner=$(docker exec aitradingsystem-paper-backend-1 printenv MINTTICK_ANGEL_ONE_OWNER_SUB)
 [[ -n "$owner" && ${#owner} -le 200 ]] || { echo "Owner not configured"; exit 2; }
 dir=$(mktemp -d "$root/opportunity-v1-XXXXXX")
-trap 'rm -f "$dir/bundle.json"' EXIT
+container="minttick-opportunity-${dir##*-}"
+cleanup() {
+  docker rm -f "$container" >/dev/null 2>&1 || true
+  rm -f "$dir/bundle.json"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 sql="$(dirname "$0")/export_opportunity_pilot.sql"
 {
   echo 'BEGIN READ ONLY ISOLATION LEVEL REPEATABLE READ;'
@@ -33,7 +40,7 @@ unset owner
 chown 65532:65532 "$dir/bundle.json"
 chmod 400 "$dir/bundle.json"
 install -d -m 700 -o 65532 -g 65532 "$dir/output"
-timeout --kill-after=15s 20m docker run --rm --pull never --network none --read-only \
+timeout --kill-after=15s 20m docker run --rm --name "$container" --pull never --network none --read-only \
   --cpus 1 --memory 768m --memory-swap 768m --pids-limit 96 \
   --cap-drop ALL --security-opt no-new-privileges --user 65532:65532 \
   --tmpfs /tmp:rw,noexec,nosuid,size=64m \
