@@ -21,10 +21,13 @@ public final class IntradayReplayDiagnostics {
             int grossPositiveTrades,int feeErasedTrades,
             BigDecimal meanGrossBps,BigDecimal meanFeeBps,BigDecimal meanNetBps,
             BigDecimal tradedNotionalPerShare,
-            Map<ExitReason,Integer> exits) {
+            Map<ExitReason,Integer> exits, IntradayEntryRegimeAttribution.Report entryRegimes) {
         public Summary { exits=Map.copyOf(exits); }
     }
     public static Summary summarize(Result result){
+        return summarize(result,null);
+    }
+    public static Summary summarize(Result result,java.util.List<in.aitradingsystem.scanner.IntradayDirectionalHistoricalReplay.Session> sessions){
         if(result==null||result.status()!=Status.COMPLETE)
             throw new IllegalArgumentException("complete replay required");
         var exits=new EnumMap<ExitReason,Integer>(ExitReason.class);
@@ -47,7 +50,8 @@ public final class IntradayReplayDiagnostics {
         }
         int count=result.trades().size();
         return new Summary(result.signals(),count,result.skippedEntries(),grossPositive,feeErased,
-                mean(gross,count),mean(fees,count),mean(net,count),turnover,exits);
+                mean(gross,count),mean(fees,count),mean(net,count),turnover,exits,
+                sessions==null?null:IntradayEntryRegimeAttribution.summarize(result,sessions));
     }
     private static BigDecimal mean(BigDecimal total,int count){
         return count==0?null:total.divide(BigDecimal.valueOf(count),MC);
