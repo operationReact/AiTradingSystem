@@ -102,6 +102,17 @@ public class NewsAnalysisService {
         }
         if (!inFlight.add(articleId)) throw new AnalysisInProgressException();
         try {
+            // Another request may have completed after the first DB read and before
+            // this request acquired the in-flight guard. Reuse its stored result
+            // instead of making a second billable model call.
+            if (!force) {
+                var latest = news.findArticle(articleId)
+                    .orElseThrow(() -> new NotFoundException("News article not found: " + articleId));
+                requireModelTransferRight(latest.source());
+                if (latest.analysis() != null && "ANALYZED".equals(latest.analysis().status()))
+                    return latest.analysis();
+                return runWithRetries(latest, provider);
+            }
             return runWithRetries(article, provider);
         } finally {
             inFlight.remove(articleId);
