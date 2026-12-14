@@ -47,11 +47,16 @@ public final class IntradayResearchBatchBacktestService {
     }
     public record Batch(Status status,String symbol,LocalDate from,LocalDate to,int sessions,
             int developmentSessions,int holdoutSessions,List<Evaluation> evaluations,String reason,
-            ShortlistReport shortlist){
+            ShortlistReport shortlist,IntradayRegimeResearchShortlist.Report regimeShortlist){
         public Batch{evaluations=List.copyOf(evaluations);}
         public Batch(Status status,String symbol,LocalDate from,LocalDate to,int sessions,
+                int developmentSessions,int holdoutSessions,List<Evaluation> evaluations,String reason,
+                ShortlistReport shortlist){
+            this(status,symbol,from,to,sessions,developmentSessions,holdoutSessions,evaluations,reason,shortlist,null);
+        }
+        public Batch(Status status,String symbol,LocalDate from,LocalDate to,int sessions,
                 int developmentSessions,int holdoutSessions,List<Evaluation> evaluations,String reason){
-            this(status,symbol,from,to,sessions,developmentSessions,holdoutSessions,evaluations,reason,null);
+            this(status,symbol,from,to,sessions,developmentSessions,holdoutSessions,evaluations,reason,null,null);
         }
     }
     /** Preliminary strategy-direction candidates, not approval or certification. */
@@ -66,7 +71,8 @@ public final class IntradayResearchBatchBacktestService {
         return new Batch(batch.status(),batch.symbol(),batch.from(),batch.to(),batch.sessions(),
                 batch.developmentSessions(),batch.holdoutSessions(),batch.evaluations(),batch.reason(),
                 new ShortlistReport(limit,developmentTrades,holdoutTrades,
-                    "DEVELOPMENT_NET_PER_SHARE_DESC_THEN_DRAWDOWN_ASC","PRELIMINARY_UNCERTIFIED",candidates));
+                    "DEVELOPMENT_NET_PER_SHARE_DESC_THEN_DRAWDOWN_ASC","PRELIMINARY_UNCERTIFIED",candidates),
+                IntradayRegimeResearchShortlist.select(batch,3,developmentTrades,holdoutTrades));
     }
     private final InstrumentMasterService instruments;
     private final MarketDataRepository data;
