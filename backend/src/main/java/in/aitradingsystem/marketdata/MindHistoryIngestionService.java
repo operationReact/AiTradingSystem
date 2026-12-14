@@ -61,7 +61,17 @@ public class MindHistoryIngestionService {
     public record StockFlow(String symbol,int windows,int completed,int incomplete,long candles,String stage,Instant updatedAt){}
     public record Snapshot(String state,Instant asOf,int target,int months,int workerLimit,int workersActive,
             long totalWindows,long completedWindows,long failedWindows,long requests,long requestsLastMinute,
-            long storedCandles,long expectedSessions,long storedSessions,List<StockFlow> stocks,String backtestState,long backtestWaiting,long backtestRunning,long backtestCompleted,long backtestFailed){}
+            long storedCandles,long expectedSessions,long storedSessions,List<StockFlow> stocks,String backtestState,long backtestWaiting,long backtestRunning,long backtestCompleted,long backtestFailed,
+            MindResearchTelemetry.Snapshot extendedResearch){
+        public Snapshot(String state,Instant asOf,int target,int months,int workerLimit,int workersActive,
+                long totalWindows,long completedWindows,long failedWindows,long requests,long requestsLastMinute,
+                long storedCandles,long expectedSessions,long storedSessions,List<StockFlow> stocks,String backtestState,
+                long backtestWaiting,long backtestRunning,long backtestCompleted,long backtestFailed){
+            this(state,asOf,target,months,workerLimit,workersActive,totalWindows,completedWindows,failedWindows,
+                requests,requestsLastMinute,storedCandles,expectedSessions,storedSessions,stocks,backtestState,
+                backtestWaiting,backtestRunning,backtestCompleted,backtestFailed,null);
+        }
+    }
 
     /** Starts only on explicit enabled configuration or authenticated owner command. */
     @Scheduled(initialDelay=15000,fixedDelay=15000)
@@ -338,7 +348,10 @@ public class MindHistoryIngestionService {
             """,id);
         return new Snapshot(startup,clock.instant(),TARGET,MONTHS,WORKERS,active.get(),number(counts,"total"),number(counts,"completed"),
                 number(counts,"failed"),number(requests,"total"),number(requests,"recent"),number(counts,"candles"),number(counts,"expected"),
-                number(counts,"sessions"),stocks,"OWNER_PRIVATE_PRELIMINARY",number(replay,"waiting"),number(replay,"running"),number(replay,"complete"),number(replay,"failed"));
+                number(counts,"sessions"),stocks,"OWNER_PRIVATE_PRELIMINARY",number(replay,"waiting"),number(replay,"running"),number(replay,"complete"),number(replay,"failed"),MindResearchTelemetry.read(jdbc,owner,id));
+    }
+    public Optional<String> extendedResearchResult(long instrumentId){
+        return MindResearchTelemetry.result(jdbc,owner,run,instrumentId);
     }
     private static long number(Map<String,Object> row,String key){return ((Number)row.get(key)).longValue();}
     public synchronized SseEmitter subscribe(){
