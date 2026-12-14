@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'mind_live_stock_scanner.dart';
+import 'mind_trendlyne_panel.dart';
 import 'mind_history_ingestion_panel.dart';
 import 'mind_live_execution_views.dart';
 import '../data/mind_broker_preference_repository.dart';
@@ -79,12 +80,14 @@ class MindLiveSnapshot {
 class MindLiveCommandCenter extends StatefulWidget {
   const MindLiveCommandCenter({required this.load, required this.onNavigate,
     required this.onDesignLab, this.loadStocks, this.loadStockResearch, this.broker, this.portfolio, this.journal, this.ingestionEvents, this.startIngestion, this.loadResearchResult,
+    this.loadTrendlyneStatus,
     this.refreshInterval = const Duration(seconds: 2),
     super.key});
   final Future<Object?> Function() load;
   final ValueChanged<String> onNavigate;
   final VoidCallback onDesignLab;
   final Future<Object?> Function()? loadStocks;
+  final Future<Object?> Function()? loadTrendlyneStatus;
   final Future<Object?> Function(int)? loadStockResearch;
   final HttpMindBrokerPreferenceRepository? broker;
   final MindPaperPortfolioRepository? portfolio;
@@ -367,6 +370,10 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
       _metric('Persisted signals', _n('persistedSignals')),
     ]),
     const SizedBox(height: 16), _pipeline(),
+    if (widget.loadTrendlyneStatus != null) ...[
+      const SizedBox(height: 16),
+      MindTrendlynePanel(load: widget.loadTrendlyneStatus!),
+    ],
     const SizedBox(height: 16), _heading('Intelligence & execution'), const SizedBox(height: 10),
     _link('Strategies & models','Audited strategy inventory','strategies',Icons.layers_outlined),
     _link('News intelligence','Existing news analysis','news-analyzer',Icons.newspaper),
