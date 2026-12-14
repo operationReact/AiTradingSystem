@@ -87,32 +87,19 @@ public class NewsAnalysisService {
      * clicks do not create duplicate AI requests. Failures are persisted and returned, not thrown.
      */
     public AnalysisView analyze(UUID articleId, boolean force) {
-        NewsService.ArticleView article = news.findArticle(articleId)
-            .orElseThrow(() -> new NotFoundException("News article not found: " + articleId));
-
-        requireModelTransferRight(article.source());
-
-        if (!force && article.analysis() != null && "ANALYZED".equals(article.analysis().status())) {
-            return article.analysis();
-        }
-
-        NewsAnalysisProvider provider = providers.get(props.provider());
-        if (provider == null || !provider.configured()) {
-            throw new AiProviderException(AiErrorCode.UNCONFIGURED, "No AI news provider is configured");
-        }
+        // Acquire before reading persisted evidence: another analysis cannot
+        // finish between the cache check and acquisition and trigger a duplicate
+        // billable model call. This also avoids a second database read.
         if (!inFlight.add(articleId)) throw new AnalysisInProgressException();
         try {
-            // Another request may have completed after the first DB read and before
-            // this request acquired the in-flight guard. Reuse its stored result
-            // instead of making a second billable model call.
-            if (!force) {
-                var latest = news.findArticle(articleId)
-                    .orElseThrow(() -> new NotFoundException("News article not found: " + articleId));
-                requireModelTransferRight(latest.source());
-                if (latest.analysis() != null && "ANALYZED".equals(latest.analysis().status()))
-                    return latest.analysis();
-                return runWithRetries(latest, provider);
-            }
+            NewsService.ArticleView article = news.findArticle(articleId)
+                .orElseThrow(() -> new NotFoundException("News article not found: " + articleId));
+            requireModelTransferRight(article.source());
+            if (!force && article.analysis() != null && "ANALYZED".equals(article.analysis().status()))
+                return article.analysis();
+            NewsAnalysisProvider provider = providers.get(props.provider());
+            if (provider == null || !provider.configured())
+                throw new AiProviderException(AiErrorCode.UNCONFIGURED, "No AI news provider is configured");
             return runWithRetries(article, provider);
         } finally {
             inFlight.remove(articleId);
