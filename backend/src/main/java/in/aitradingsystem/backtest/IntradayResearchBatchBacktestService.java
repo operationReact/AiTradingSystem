@@ -37,14 +37,32 @@ public final class IntradayResearchBatchBacktestService {
             BigDecimal grossPnlPerShare,BigDecimal feesPerShare,BigDecimal netPnlPerShare,
             BigDecimal maxRealizedDrawdownPerShare,Optional<BigDecimal> profitFactor){}
     public record Evaluation(String strategyId,Direction direction,Metrics development,Metrics holdout,
-            int developmentSignals,int holdoutSignals){}
+            int developmentSignals,int holdoutSignals,
+            IntradayReplayDiagnostics.Summary developmentDiagnostics,
+            IntradayReplayDiagnostics.Summary holdoutDiagnostics,
+            IntradayChronologicalValidation.Report chronologicalValidation){
+        public Evaluation(String strategyId,Direction direction,Metrics development,Metrics holdout,
+                int developmentSignals,int holdoutSignals,IntradayReplayDiagnostics.Summary developmentDiagnostics,
+                IntradayReplayDiagnostics.Summary holdoutDiagnostics){
+            this(strategyId,direction,development,holdout,developmentSignals,holdoutSignals,developmentDiagnostics,holdoutDiagnostics,null);
+        }
+        public Evaluation(String strategyId,Direction direction,Metrics development,Metrics holdout,
+                int developmentSignals,int holdoutSignals){
+            this(strategyId,direction,development,holdout,developmentSignals,holdoutSignals,null,null,null);
+        }
+    }
     public record Batch(Status status,String symbol,LocalDate from,LocalDate to,int sessions,
             int developmentSessions,int holdoutSessions,List<Evaluation> evaluations,String reason,
-            ShortlistReport shortlist){
+            ShortlistReport shortlist,IntradayRegimeResearchShortlist.Report regimeShortlist){
         public Batch{evaluations=List.copyOf(evaluations);}
         public Batch(Status status,String symbol,LocalDate from,LocalDate to,int sessions,
+                int developmentSessions,int holdoutSessions,List<Evaluation> evaluations,String reason,
+                ShortlistReport shortlist){
+            this(status,symbol,from,to,sessions,developmentSessions,holdoutSessions,evaluations,reason,shortlist,null);
+        }
+        public Batch(Status status,String symbol,LocalDate from,LocalDate to,int sessions,
                 int developmentSessions,int holdoutSessions,List<Evaluation> evaluations,String reason){
-            this(status,symbol,from,to,sessions,developmentSessions,holdoutSessions,evaluations,reason,null);
+            this(status,symbol,from,to,sessions,developmentSessions,holdoutSessions,evaluations,reason,null,null);
         }
     }
     /** Preliminary strategy-direction candidates, not approval or certification. */
@@ -59,7 +77,8 @@ public final class IntradayResearchBatchBacktestService {
         return new Batch(batch.status(),batch.symbol(),batch.from(),batch.to(),batch.sessions(),
                 batch.developmentSessions(),batch.holdoutSessions(),batch.evaluations(),batch.reason(),
                 new ShortlistReport(limit,developmentTrades,holdoutTrades,
-                    "DEVELOPMENT_NET_PER_SHARE_DESC_THEN_DRAWDOWN_ASC","PRELIMINARY_UNCERTIFIED",candidates));
+                    "DEVELOPMENT_NET_PER_SHARE_DESC_THEN_DRAWDOWN_ASC","PRELIMINARY_UNCERTIFIED",candidates),
+                IntradayRegimeResearchShortlist.select(batch,3,developmentTrades,holdoutTrades));
     }
     private final InstrumentMasterService instruments;
     private final MarketDataRepository data;
@@ -149,7 +168,14 @@ public final class IntradayResearchBatchBacktestService {
                     sourceReference,dates.subList(split,dates.size()),sessions.subList(split,sessions.size()),r.feeBpsPerSide(),r.slippageBpsPerSide()));
             if(a.status()!=IntradayDirectionalHistoricalReplay.Status.COMPLETE||b.status()!=IntradayDirectionalHistoricalReplay.Status.COMPLETE)
                 return reject(Status.EVALUATOR_ERROR,"REPLAY_REJECTED_"+d.strategyId()+"_"+direction);
-            all.add(new Evaluation(d.strategyId(),direction,metrics(a),metrics(b),a.signals(),b.signals()));
+            try {
+                all.add(new Evaluation(d.strategyId(),direction,metrics(a),metrics(b),a.signals(),b.signals(),
+                        IntradayReplayDiagnostics.summarize(a,sessions.subList(0,split)),
+                        IntradayReplayDiagnostics.summarize(b,sessions.subList(split,sessions.size())),
+                        IntradayChronologicalValidation.assess(dates,split,a,b)));
+            } catch (IllegalArgumentException inconsistentLedger) {
+                return reject(Status.EVALUATOR_ERROR,"REPLAY_ACCOUNTING_MISMATCH_"+d.strategyId()+"_"+direction);
+            }
         }
         return new Batch(Status.COMPLETE_UNCERTIFIED,i.tradingSymbol(),r.from(),r.to(),dates.size(),split,dates.size()-split,
                 all,("UPSTOX_OWNER_PRIVATE".equals(sourceReference)?"OWNER_PRIVATE_PRELIMINARY; ":"")
@@ -159,11 +185,23 @@ public final class IntradayResearchBatchBacktestService {
         if(result.status()!=IntradayDirectionalHistoricalReplay.Status.COMPLETE)throw new IllegalArgumentException("complete replay required");
         int wins=0,losses=0,flat=0;
         BigDecimal gains=BigDecimal.ZERO,loss=BigDecimal.ZERO,equity=BigDecimal.ZERO,peak=BigDecimal.ZERO,dd=BigDecimal.ZERO;
+        BigDecimal gross=BigDecimal.ZERO,fees=BigDecimal.ZERO;
+        if(result.signals()<0||result.skippedEntries()<0
+                ||(long)result.signals()!=(long)result.trades().size()+result.skippedEntries())
+            throw new IllegalArgumentException("replay signal ledger mismatch");
         for(var t:result.trades()){
+            if(t.grossPnl()==null||t.fees()==null||t.netPnl()==null||t.fees().signum()<0
+                    ||t.grossPnl().subtract(t.fees()).compareTo(t.netPnl())!=0)
+                throw new IllegalArgumentException("replay trade ledger mismatch");
+            gross=gross.add(t.grossPnl());fees=fees.add(t.fees());
             var n=t.netPnl();
             if(n.signum()>0){wins++;gains=gains.add(n);}else if(n.signum()<0){losses++;loss=loss.subtract(n);}else flat++;
             equity=equity.add(n);peak=peak.max(equity);dd=dd.max(peak.subtract(equity));
         }
+        if(result.grossPnl()==null||result.fees()==null||result.netPnl()==null
+                ||gross.compareTo(result.grossPnl())!=0||fees.compareTo(result.fees())!=0
+                ||equity.compareTo(result.netPnl())!=0)
+            throw new IllegalArgumentException("replay aggregate ledger mismatch");
         int count=result.trades().size();
         var rate=count==0?BigDecimal.ZERO:BigDecimal.valueOf(wins).multiply(BigDecimal.valueOf(100)).divide(BigDecimal.valueOf(count),MC);
         return new Metrics(count,wins,losses,flat,rate,result.grossPnl(),result.fees(),result.netPnl(),dd,
