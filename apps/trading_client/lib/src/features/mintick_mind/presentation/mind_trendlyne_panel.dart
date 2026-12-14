@@ -38,6 +38,8 @@ class _MindTrendlynePanelState extends State<MindTrendlynePanel> {
         'QUOTA_EXHAUSTED' => 'Local quota exhausted',
         'LEDGER_UNAVAILABLE' => 'Quota ledger unavailable',
         'CONNECTIVITY_UNVERIFIED' => 'Connectivity unverified',
+        'CONNECTIVITY_VERIFIED' => data?['providerConnectivityVerified'] == true
+            ? 'Recent response verified' : 'Connectivity unverified',
         _ => 'Status unavailable',
       };
       final loading = snap.connectionState != ConnectionState.done;
@@ -73,8 +75,10 @@ class _MindTrendlynePanelState extends State<MindTrendlynePanel> {
             const SizedBox(height: 8),
             Text('Plan: ${plan == 'PRO' || plan == 'MAX' ? plan : '—'}',
                 style: const TextStyle(color: text)),
-            const Text('Provider connectivity not verified',
-                style: TextStyle(color: muted)),
+            Text(data['providerConnectivityVerified'] == true
+                ? 'Recent numeric provider response verified (not data freshness)'
+                : 'Provider connectivity not verified',
+                style: const TextStyle(color: muted)),
             const SizedBox(height: 8),
             for (final entry in <(String,String)>[
               ('Reserved / 24h', "${count('reserved24h')} / ${count('dailyAllocation')}"),
