@@ -130,11 +130,41 @@ class _MindResearchLivePanelState extends State<MindResearchLivePanel> {
       ],
     ));
 
+  Widget _modelReceipt(Map<String, dynamic> model) {
+    final score = model['holdoutBrier'];
+    final baseline = model['baselineBrier'];
+    final comparable = score is num && baseline is num;
+    return _panel(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      _heading(_human(model['key'])),
+      _label(_human(model['status'])),
+      const SizedBox(height: 8),
+      _grid([
+        _metric('Development trades', model['trainingTrades'], MindLivePalette.cyan),
+        _metric('Holdout trades', model['holdoutTrades'], MindLivePalette.violet),
+        _metric('Regime parameters', model['regimeParameters'], MindLivePalette.mint),
+        _metric('Fallback parameters', model['fallbackParameters'], MindLivePalette.text),
+      ]),
+      const SizedBox(height: 8),
+      _label('Probability error (Brier score; lower is better)'),
+      _label('Model: ${score is num ? score.toStringAsFixed(5) : '—'}'),
+      _label('Baseline: ${baseline is num ? baseline.toStringAsFixed(5) : '—'}'),
+      if (comparable) Text(score < baseline ? 'Below baseline error' :
+          score == baseline ? 'Matches baseline error' : 'Above baseline error',
+          style: TextStyle(color: score < baseline ? MindLivePalette.mint : MindLivePalette.amber)),
+      _label('${_value(model['instruments'])} instruments · ${_value(model['createdAt'])}'),
+      if (model['holdoutPreviouslyObserved'] == true)
+        _label('Previously observed holdout: exploratory evidence, not independent validation.'),
+      _label('Artifact SHA-256: ${_value(model['fingerprint'])}'),
+      _label('No model promotion or trading authority.'),
+    ]));
+  }
+
   @override
   Widget build(BuildContext context) {
     final research = _map(widget.snapshot?['extendedResearch']);
     final stocks = _rows(research['stocks']);
     final stages = _rows(research['stages']);
+    final models = _rows(research['models']);
     final evaluations = research['evaluations'] as num?;
     final target = research['targetEvaluations'] as num?;
     final fraction = target != null && target > 0 && evaluations != null
@@ -199,6 +229,10 @@ class _MindResearchLivePanelState extends State<MindResearchLivePanel> {
               ])),
             ])),
         ])),
+        const SizedBox(height: 12),
+        _heading('Mathematical learning history'),
+        if (models.isEmpty) _label('No persisted statistical model receipt yet.'),
+        for (final model in models) _modelReceipt(model),
         const SizedBox(height: 12),
         _heading('Live instrument checkpoints'),
         TextField(onChanged: (s) => setState(() { _query = s; _limit = 12; }),

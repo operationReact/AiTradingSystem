@@ -1,5 +1,6 @@
 package in.aitradingsystem.marketdata;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
@@ -12,10 +13,14 @@ public final class MindResearchTelemetry {
     public record Stock(long instrumentId,String symbol,String state,int evaluations,int strategies,
             String reason,String revision,Instant updatedAt){}
     public record Stage(String key,String state,String evidence){}
+    public record ModelReceipt(String key,String status,Instant createdAt,String fingerprint,
+            int instruments,long trainingTrades,long holdoutTrades,int regimeParameters,
+            int fallbackParameters,BigDecimal holdoutBrier,BigDecimal baselineBrier,
+            boolean holdoutPreviouslyObserved){}
     public record Snapshot(String cohort,LocalDate from,LocalDate through,int developmentSessions,
             int holdoutSessions,int total,int queued,int running,int completed,int incomplete,int failed,
-            int evaluations,int targetEvaluations,List<Stock> stocks,List<Stage> stages){
-        public Snapshot{stocks=List.copyOf(stocks);stages=List.copyOf(stages);}
+            int evaluations,int targetEvaluations,List<Stock> stocks,List<Stage> stages,List<ModelReceipt> models){
+        public Snapshot{stocks=List.copyOf(stocks);stages=List.copyOf(stages);models=List.copyOf(models);}
     }
     public static Snapshot read(JdbcTemplate jdbc,String owner,UUID run){
         var stocks=jdbc.query("""
@@ -35,6 +40,20 @@ public final class MindResearchTelemetry {
             failed=count(stocks,"FAILED");
         String state=stocks.isEmpty()?"NOT_STARTED":running>0?"RUNNING":queued>0?"QUEUED":
             incomplete+failed>0?"PARTIAL":"COMPLETE_UNCERTIFIED";
+        var models=jdbc.query("""
+            SELECT m.model_key,m.receipt_json->>'status',m.created_at,m.receipt_sha256,
+              jsonb_array_length(m.receipt_json->'cohortInstruments'),
+              (m.receipt_json->>'trainingTrades')::bigint,(m.receipt_json->>'holdoutTrades')::bigint,
+              jsonb_array_length(m.receipt_json->'regimeParameters'),
+              jsonb_array_length(m.receipt_json->'fallbackParameters'),
+              (m.receipt_json->>'holdoutBrier')::numeric,(m.receipt_json->>'baselineBrier')::numeric,
+              (m.receipt_json->>'holdoutPreviouslyObserved')::boolean
+            FROM mind_statistical_learning_receipt m
+            JOIN mind_history_ingestion_run r ON r.id=m.run_id
+            WHERE r.owner_subject=? AND m.run_id=? ORDER BY m.model_key
+            """,(rs,n)->new ModelReceipt(rs.getString(1),rs.getString(2),rs.getTimestamp(3).toInstant(),
+              rs.getString(4),rs.getInt(5),rs.getLong(6),rs.getLong(7),rs.getInt(8),rs.getInt(9),
+              rs.getBigDecimal(10),rs.getBigDecimal(11),rs.getBoolean(12)),owner,run);
         return new Snapshot("PRE_CAS_200_V1",LocalDate.of(2025,10,7),LocalDate.of(2026,7,31),100,100,
                 stocks.size(),queued,running,completed,incomplete,failed,
                 stocks.stream().filter(s->"COMPLETE_UNCERTIFIED".equals(s.state())).mapToInt(Stock::evaluations).sum(),
@@ -42,11 +61,13 @@ public final class MindResearchTelemetry {
                     new Stage("HISTORICAL_REPLAY",state,"Persisted instrument checkpoints"),
                     new Stage("REGIME_AND_CHRONOLOGY",completed>0?"EVIDENCE_AVAILABLE":"AWAITING_REPLAY",
                             "Available in completed instrument results"),
-                    new Stage("MATHEMATICAL_MODELS","NO_RUNTIME_TELEMETRY","No persisted model-run receipt connected"),
+                    new Stage("MATHEMATICAL_MODELS",models.isEmpty()?"AWAITING_EVIDENCE":"EVIDENCE_AVAILABLE",
+                            models.isEmpty()?"No validated statistical receipt yet":"Persisted development-fit statistical model"),
                     new Stage("ML_TRAINING","NO_RUNTIME_TELEMETRY","No persisted model-run receipt connected"),
                     new Stage("AI_INFERENCE","NO_RUNTIME_TELEMETRY","No persisted model-run receipt connected"),
-                    new Stage("MODEL_REGISTRY","NO_RUNTIME_TELEMETRY","No persisted model-run receipt connected"),
-                    new Stage("PROMOTION","NOT_AUTHORIZED","Research does not authorize trading")));
+                    new Stage("MODEL_REGISTRY",models.isEmpty()?"NO_RUNTIME_TELEMETRY":"EVIDENCE_AVAILABLE",
+                            models.isEmpty()?"No persisted model-run receipt connected":"Private statistical receipt storage; ML registry not yet connected"),
+                    new Stage("PROMOTION","NOT_AUTHORIZED","Research does not authorize trading")),models);
     }
     private static int count(List<Stock> rows,String state){
         return (int)rows.stream().filter(s->state.equals(s.state())).count();
