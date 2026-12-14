@@ -45,16 +45,18 @@ docker load --input "$work/image.tar.gz" >/dev/null
 [[ "$(docker image inspect "$image" --format '{{.Id}}')" == "$image" ]]
 [[ "$(docker image inspect "$image" --format '{{.Architecture}}')" == arm64 ]]
 stage=PRIVATE_TRAINING
+started_ns=$(date +%s%N)
 # Preserve the existing guard and avoid emitting any private training data or metrics to CI.
 bash "$work/run_opportunity_pilot.sh" "$image" >"$work/training.log" 2>&1
 stage=RECEIPT_VERIFY
-python3 - "$root" "$source_sha" <<'PY'
+python3 - "$root" "$source_sha" "$started_ns" <<'PY'
 import hashlib, json, os, sys
 from pathlib import Path
 root, sha = Path(sys.argv[1]), sys.argv[2]
 receipts = sorted(root.glob("opportunity-v1-*/output/model/pilot-receipt.json"),
                   key=lambda p: p.stat().st_mtime_ns, reverse=True)
-assert receipts
+receipts = [p for p in receipts if p.stat().st_mtime_ns >= int(sys.argv[3])]
+assert len(receipts)==1
 path=receipts[0]
 r=json.loads(path.read_text())
 assert r["status"]=="EXPLORATORY_RESEARCH_ONLY" and r["train_examples"]==6600
