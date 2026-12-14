@@ -57,7 +57,7 @@ final class TrendlyneNumericBatch {
             if (row == null) continue;
             for (String parameter : new java.util.LinkedHashSet<>(batch.parameters())) {
                 JsonNode value = row.path(parameter);
-                if (value.isNumber() && !value.isNaN()) {
+                if (value.isNumber() && (!value.isFloatingPointNumber() || value.isBigDecimal() || Double.isFinite(value.doubleValue()))) {
                     result.add(new Metric(code, parameter, value.decimalValue()));
                 }
             }
