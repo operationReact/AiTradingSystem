@@ -1,0 +1,10 @@
+{
+  "kind": "mind-private-opportunity-pilot-v1",
+  "operation": "deliver-and-train-abb-research-only",
+  "source_sha": "a1f29e8c027d8c2da9ef78829b685963089b1d83",
+  "workflow_run": 49250311772,
+  "artifact_id": 16733218798,
+  "instance_id": "i-09c01b470fb39b85a",
+  "region": "ap-south-1",
+  "confirmation": "TRAIN_FIXED_OWNER_PRIVATE_COHORT_NO_PROMOTION"
+}
