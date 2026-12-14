@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 import java.time.Instant;
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -35,6 +36,21 @@ class MindResearchTelemetryTest {
                 &&s.state().equals("NO_RUNTIME_TELEMETRY")));
         assertTrue(snapshot.stages().stream().anyMatch(s->s.key().equals("PROMOTION")
                 &&s.state().equals("NOT_AUTHORIZED")));
+    }
+    @Test void persistedReceiptSuppliesModelMetricsWithoutInventingMlTraining(){
+        var model=new MindResearchTelemetry.ModelReceipt("REGIME_PROBABILITY_V1",
+                "EXPLORATORY_RESEARCH_ONLY",Instant.EPOCH,"b".repeat(64),12,65646,64665,
+                321,91,new BigDecimal("0.20486"),new BigDecimal("0.20459"),true);
+        when(jdbc.query(contains("FROM mind_statistical_learning_receipt"),
+                org.mockito.ArgumentMatchers.<RowMapper<MindResearchTelemetry.ModelReceipt>>any(),
+                eq("owner"),eq(run))).thenReturn(List.of(model));
+        var snapshot=MindResearchTelemetry.read(jdbc,"owner",run);
+        assertEquals(List.of(model),snapshot.models());
+        assertTrue(snapshot.stages().stream().anyMatch(s->s.key().equals("MATHEMATICAL_MODELS")
+                &&s.state().equals("EVIDENCE_AVAILABLE")));
+        assertTrue(snapshot.stages().stream().anyMatch(s->s.key().equals("ML_TRAINING")
+                &&s.state().equals("NO_RUNTIME_TELEMETRY")));
+        assertTrue(MindResearchTelemetry.read(jdbc,"other",run).models().isEmpty());
     }
     @Test void resultQueryBindsOwnerAndRunAndRequiresCompleteResult(){
         when(jdbc.query(contains("e.state='COMPLETE_UNCERTIFIED'"),
