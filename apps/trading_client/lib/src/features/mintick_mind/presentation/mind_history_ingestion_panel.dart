@@ -150,8 +150,10 @@ class _MindHistoryIngestionPanelState extends State<MindHistoryIngestionPanel>
   });
   @override
   Widget build(BuildContext context) {
-    if (widget.researchOnly) return MindResearchLivePanel(snapshot: _snapshot,
-        connected: _connected, loadResult: widget.loadResearchResult);
+    if (widget.researchOnly) {
+      return MindResearchLivePanel(snapshot: _snapshot,
+          connected: _connected, loadResult: widget.loadResearchResult);
+    }
     final stocks = (_snapshot?['stocks'] as List? ?? const []).whereType<Map<String, dynamic>>().toList();
     final total = _n('totalWindows') ?? 0;
     final completed = _n('completedWindows') ?? 0;
