@@ -39,10 +39,16 @@ public final class IntradayResearchBatchBacktestService {
     public record Evaluation(String strategyId,Direction direction,Metrics development,Metrics holdout,
             int developmentSignals,int holdoutSignals,
             IntradayReplayDiagnostics.Summary developmentDiagnostics,
-            IntradayReplayDiagnostics.Summary holdoutDiagnostics){
+            IntradayReplayDiagnostics.Summary holdoutDiagnostics,
+            IntradayChronologicalValidation.Report chronologicalValidation){
+        public Evaluation(String strategyId,Direction direction,Metrics development,Metrics holdout,
+                int developmentSignals,int holdoutSignals,IntradayReplayDiagnostics.Summary developmentDiagnostics,
+                IntradayReplayDiagnostics.Summary holdoutDiagnostics){
+            this(strategyId,direction,development,holdout,developmentSignals,holdoutSignals,developmentDiagnostics,holdoutDiagnostics,null);
+        }
         public Evaluation(String strategyId,Direction direction,Metrics development,Metrics holdout,
                 int developmentSignals,int holdoutSignals){
-            this(strategyId,direction,development,holdout,developmentSignals,holdoutSignals,null,null);
+            this(strategyId,direction,development,holdout,developmentSignals,holdoutSignals,null,null,null);
         }
     }
     public record Batch(Status status,String symbol,LocalDate from,LocalDate to,int sessions,
@@ -165,7 +171,8 @@ public final class IntradayResearchBatchBacktestService {
             try {
                 all.add(new Evaluation(d.strategyId(),direction,metrics(a),metrics(b),a.signals(),b.signals(),
                         IntradayReplayDiagnostics.summarize(a,sessions.subList(0,split)),
-                        IntradayReplayDiagnostics.summarize(b,sessions.subList(split,sessions.size()))));
+                        IntradayReplayDiagnostics.summarize(b,sessions.subList(split,sessions.size())),
+                        IntradayChronologicalValidation.assess(dates,split,a,b)));
             } catch (IllegalArgumentException inconsistentLedger) {
                 return reject(Status.EVALUATOR_ERROR,"REPLAY_ACCOUNTING_MISMATCH_"+d.strategyId()+"_"+direction);
             }
