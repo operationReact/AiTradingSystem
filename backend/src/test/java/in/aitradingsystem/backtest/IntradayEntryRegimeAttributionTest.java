@@ -31,8 +31,27 @@ class IntradayEntryRegimeAttributionTest {
         assertEquals(IntradayEntryRegimeAttribution.Trend.UP,a.trend());
         for(int i=25;i<b.size();i++)b.set(i,bar(i,1));
         assertEquals(a,IntradayEntryRegimeAttribution.classify(b,entry));
-        assertEquals(IntradayEntryRegimeAttribution.Trend.UNKNOWN,
-                IntradayEntryRegimeAttribution.classify(b,OPEN.plusSeconds(24*300L)).trend());
+        assertEquals(IntradayEntryRegimeAttribution.Volatility.UNKNOWN,
+                IntradayEntryRegimeAttribution.classify(b,OPEN.plusSeconds(24*300L)).volatility());
+    }
+    @Test void trendWarmsUpIndependentlyOfVolatility(){
+        var b=trend(1);
+        var before=IntradayEntryRegimeAttribution.classify(b,OPEN.plusSeconds(12*300L));
+        assertEquals(IntradayEntryRegimeAttribution.Trend.UNKNOWN,before.trend());
+        assertEquals(IntradayEntryRegimeAttribution.Volatility.UNKNOWN,before.volatility());
+        var entry=OPEN.plusSeconds(13*300L);
+        var early=IntradayEntryRegimeAttribution.classify(b,entry);
+        assertEquals(IntradayEntryRegimeAttribution.Trend.UP,early.trend());
+        assertEquals(IntradayEntryRegimeAttribution.Volatility.UNKNOWN,early.volatility());
+        assertEquals(IntradayEntryRegimeAttribution.Trend.DOWN,
+                IntradayEntryRegimeAttribution.classify(trend(-1),entry).trend());
+        assertEquals(IntradayEntryRegimeAttribution.Trend.SIDEWAYS,
+                IntradayEntryRegimeAttribution.classify(trend(0),entry).trend());
+        for(int i=13;i<b.size();i++)b.set(i,bar(i,1));
+        assertEquals(early,IntradayEntryRegimeAttribution.classify(b,entry));
+        var full=IntradayEntryRegimeAttribution.classify(trend(1),OPEN.plusSeconds(25*300L));
+        assertEquals(IntradayEntryRegimeAttribution.Trend.UP,full.trend());
+        assertNotEquals(IntradayEntryRegimeAttribution.Volatility.UNKNOWN,full.volatility());
     }
     @Test void identifiesDowntrendFlatAndRelativeHighVolatility(){
         var entry=OPEN.plusSeconds(25*300L);
