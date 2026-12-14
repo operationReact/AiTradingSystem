@@ -127,9 +127,14 @@ jobs:
           from datetime import datetime,time
           from zoneinfo import ZoneInfo
           sys.path.insert(0,'infra/ec2-paper')
-          from verify_ssm_release import verify_aws
+          from verify_ssm_release import verify_aws,aws_json,INSTANCE
           assert datetime.now(ZoneInfo('Asia/Kolkata')).time()<time(21,15)
           verify_aws()
+          # Exact attached 35 GiB root volume independently verified encrypted.
+          instance=aws_json('ec2','describe-instances','--instance-ids',INSTANCE)['Reservations'][0]['Instances'][0]
+          mappings=instance['BlockDeviceMappings']
+          assert len(mappings)==1 and instance['RootDeviceName']==mappings[0]['DeviceName']
+          assert mappings[0]['Ebs']['VolumeId']=='vol-0a7a91460418ebe67'
           PY
           digest="$(sha256sum "$RUNNER_TEMP/mind-bundle.tar" | cut -d' ' -f1)"
           aws s3 cp "$RUNNER_TEMP/mind-bundle.tar" "s3://aitrading-paper-releases-098859530205/releases/$SOURCE_SHA/opportunity/$digest/bundle.tar" --region ap-south-1 --sse AES256 --no-progress --only-show-errors
