@@ -37,7 +37,14 @@ public final class IntradayResearchBatchBacktestService {
             BigDecimal grossPnlPerShare,BigDecimal feesPerShare,BigDecimal netPnlPerShare,
             BigDecimal maxRealizedDrawdownPerShare,Optional<BigDecimal> profitFactor){}
     public record Evaluation(String strategyId,Direction direction,Metrics development,Metrics holdout,
-            int developmentSignals,int holdoutSignals){}
+            int developmentSignals,int holdoutSignals,
+            IntradayReplayDiagnostics.Summary developmentDiagnostics,
+            IntradayReplayDiagnostics.Summary holdoutDiagnostics){
+        public Evaluation(String strategyId,Direction direction,Metrics development,Metrics holdout,
+                int developmentSignals,int holdoutSignals){
+            this(strategyId,direction,development,holdout,developmentSignals,holdoutSignals,null,null);
+        }
+    }
     public record Batch(Status status,String symbol,LocalDate from,LocalDate to,int sessions,
             int developmentSessions,int holdoutSessions,List<Evaluation> evaluations,String reason,
             ShortlistReport shortlist){
@@ -150,7 +157,8 @@ public final class IntradayResearchBatchBacktestService {
             if(a.status()!=IntradayDirectionalHistoricalReplay.Status.COMPLETE||b.status()!=IntradayDirectionalHistoricalReplay.Status.COMPLETE)
                 return reject(Status.EVALUATOR_ERROR,"REPLAY_REJECTED_"+d.strategyId()+"_"+direction);
             try {
-                all.add(new Evaluation(d.strategyId(),direction,metrics(a),metrics(b),a.signals(),b.signals()));
+                all.add(new Evaluation(d.strategyId(),direction,metrics(a),metrics(b),a.signals(),b.signals(),
+                        IntradayReplayDiagnostics.summarize(a),IntradayReplayDiagnostics.summarize(b)));
             } catch (IllegalArgumentException inconsistentLedger) {
                 return reject(Status.EVALUATOR_ERROR,"REPLAY_ACCOUNTING_MISMATCH_"+d.strategyId()+"_"+direction);
             }
