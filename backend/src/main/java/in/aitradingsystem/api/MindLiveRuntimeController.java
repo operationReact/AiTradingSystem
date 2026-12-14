@@ -30,6 +30,13 @@ public class MindLiveRuntimeController {
         try{return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(runtime.stockResearch(instrumentId));}
         catch(IllegalArgumentException ex){throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Instrument not in active roster");}
     }
+    @GetMapping("/api/admin/mind/live-processing/enrichment-priority")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<in.aitradingsystem.scanner.MindEnrichmentPriority.Snapshot> enrichmentPriority(
+            @RequestParam(defaultValue="200") int limit){
+        if(limit<1||limit>1500)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid enrichment limit");
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(runtime.enrichmentPriority(limit));
+    }
     @PostMapping("/api/admin/mind/live-processing/start")
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<MindLiveRuntime.Status> start(@RequestBody Start request){
