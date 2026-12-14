@@ -14,11 +14,12 @@ import java.util.Map;
 import java.util.TreeMap;
 
 /** Fixed, descriptive stock-local regime attribution. Not a trade filter.
- * Two adjacent 12-return windows; only bars completed before the entry.
+ * Trend uses the latest 12 returns; relative volatility requires two adjacent 12-return windows.
+ * Only bars completed at or before entry are used.
  * Thresholds are research hypotheses, not fitted to the observed holdout.
  */
 public final class IntradayEntryRegimeAttribution {
-    public static final String VERSION="SESSION_LOCAL_12_RETURN_EFFICIENCY_VOL_RATIO_V1";
+    public static final String VERSION="SESSION_LOCAL_12_RETURN_EFFICIENCY_VOL_RATIO_INDEPENDENT_WARMUP_V2";
     private static final int WINDOW=12;
     private static final MathContext MC=MathContext.DECIMAL128;
     private static final BigDecimal BPS=BigDecimal.valueOf(10000);
@@ -39,9 +40,10 @@ public final class IntradayEntryRegimeAttribution {
         // A candle stamped at the entry itself is not complete.
         int end=0;
         while(end<candles.size()&&!candles.get(end).candleTime().plusSeconds(300).isAfter(entry))end++;
-        if(end<2*WINDOW+1)return UNKNOWN;
-        int start=end-1-2*WINDOW;
-        double[] returns=new double[2*WINDOW];
+        if(end<WINDOW+1)return UNKNOWN;
+        int count=end>=2*WINDOW+1?2*WINDOW:WINDOW;
+        int start=end-1-count;
+        double[] returns=new double[count];
         for(int j=0;j<returns.length;j++){
             double a=candles.get(start+j).close().doubleValue();
             double b=candles.get(start+j+1).close().doubleValue();
@@ -50,9 +52,10 @@ public final class IntradayEntryRegimeAttribution {
             returns[j]=Math.log(b/a);
         }
         double signed=0,path=0;
-        for(int j=WINDOW;j<2*WINDOW;j++){signed+=returns[j];path+=Math.abs(returns[j]);}
+        for(int j=count-WINDOW;j<count;j++){signed+=returns[j];path+=Math.abs(returns[j]);}
         double efficiency=path==0?0:Math.abs(signed)/path;
         Trend trend=efficiency<0.60||signed==0?Trend.SIDEWAYS:signed>0?Trend.UP:Trend.DOWN;
+        if(count==WINDOW)return new Regime(trend,Volatility.UNKNOWN);
         double previous=rms(returns,0),current=rms(returns,WINDOW);
         Volatility vol=previous==0?(current==0?Volatility.NORMAL:Volatility.HIGH)
                 :current/previous>=1.5?Volatility.HIGH:current/previous<=2.0/3?Volatility.LOW:Volatility.NORMAL;
