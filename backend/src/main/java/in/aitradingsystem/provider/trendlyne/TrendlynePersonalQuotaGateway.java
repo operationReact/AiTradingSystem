@@ -56,6 +56,48 @@ public final class TrendlynePersonalQuotaGateway {
             Integer reserved24h, Integer reserved31d, Integer remainingLocalCalls,
             String state, boolean providerConnectivityVerified, String usageScope) {}
 
+    public record Acceptance(java.time.Instant checkedAt, String state, boolean numericResponseVerified) {}
+    private volatile Acceptance latestAcceptance;
+    private final java.util.concurrent.locks.ReentrantLock acceptanceLock =
+            new java.util.concurrent.locks.ReentrantLock();
+
+    /**
+     * Explicit operator-only fixed documented stock/metric probe. Uses the same
+     * committed reservation path as research; no retries or raw response retention.
+     * One call maximum, and repeated requests within five minutes reuse the receipt.
+     * Numeric response evidence is not a freshness or investment-quality guarantee.
+     */
+    public Acceptance verifyConnectivity() {
+        if (!acceptanceLock.tryLock())
+            return new Acceptance(java.time.Instant.now(),"IN_PROGRESS",false);
+        try {
+            var now = java.time.Instant.now();
+            var previous = latestAcceptance;
+            if (previous != null && now.isBefore(previous.checkedAt().plusSeconds(300)))
+                return previous;
+            var result = execute(TrendlyneToolRequest.stockValues(
+                    java.util.List.of("INFY"),java.util.List.of("roea")));
+            boolean verified = false;
+            String state = result.state().name();
+            if (result.state() == State.RECEIVED) {
+                try {
+                    verified = TrendlyneAcceptanceEvidence.containsRequestedMetric(
+                            TrendlyneAcceptanceEvidence.payload(result.data()));
+                } catch (RuntimeException ignored) { /* no raw content in receipt */ }
+                state = verified ? "NUMERIC_RESPONSE_VERIFIED" : "RESPONSE_UNVERIFIED";
+            }
+            var receipt = new Acceptance(java.time.Instant.now(),state,verified);
+            latestAcceptance = receipt;
+            return receipt;
+        } finally { acceptanceLock.unlock(); }
+    }
+
+    private boolean recentConnectivity() {
+        var receipt = latestAcceptance;
+        return enabled && receipt != null && receipt.numericResponseVerified()
+            && java.time.Instant.now().isBefore(receipt.checkedAt().plusSeconds(3600));
+    }
+
     /** Read-only visibility: no secret reads, provider requests or quota reservations. */
     public Status status() {
         TrendlyneQuotaLedger.Usage usage;
@@ -69,9 +111,9 @@ public final class TrendlynePersonalQuotaGateway {
         int remaining = Math.max(0, Math.min(allocation.daily()-usage.used24h(),
                 allocation.monthly()-usage.used31d()));
         String state = !enabled ? "DISABLED" : allocation.daily()==0 || allocation.monthly()==0
-                ? "NO_ALLOCATION" : remaining==0 ? "QUOTA_EXHAUSTED" : "CONNECTIVITY_UNVERIFIED";
+                ? "NO_ALLOCATION" : remaining==0 ? "QUOTA_EXHAUSTED" : recentConnectivity() ? "CONNECTIVITY_VERIFIED" : "CONNECTIVITY_UNVERIFIED";
         return new Status(enabled, allocation.plan().name(), allocation.daily(), allocation.monthly(),
-                usage.used24h(),usage.used31d(),remaining,state,false,"MINTTICK_LOCAL_ROLLING");
+                usage.used24h(),usage.used31d(),remaining,state,recentConnectivity(),"MINTTICK_LOCAL_ROLLING");
     }
 
     Outcome execute(TrendlyneToolRequest request) {
