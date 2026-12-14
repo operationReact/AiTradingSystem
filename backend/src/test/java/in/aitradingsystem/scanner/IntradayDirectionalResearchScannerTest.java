@@ -67,6 +67,52 @@ class IntradayDirectionalResearchScannerTest {
             else assertEquals(NO_OBSERVATION,r.status(),d.strategyId()+" "+direction);
         }
     }
+    @Test void everySupportedDirectionRespectsWarmupAndPointInTimeInput(){
+        for(var d:scanner.definitions())for(var direction:d.directions()){
+            String label=d.strategyId()+" "+direction;
+            int n=d.minimumCandles();
+            if(n>1)assertEquals(NO_OBSERVATION,
+                    scanner.evaluate(d.strategyId(),direction,ctx(flat(n-1))).status(),label);
+            var b=flat(74);
+            assertEquals(INVALID_CONTEXT,scanner.evaluate(d.strategyId(),direction,
+                    new ScanContext(1,"RELIANCE-EQ","NSE","FIVE_MINUTE",OPEN.plusSeconds(74*300L-1),b)).status(),label);
+            assertEquals(INVALID_CONTEXT,scanner.evaluate(d.strategyId(),direction,ctx(b,75)).status(),label);
+            b.set(1,b.getFirst());
+            assertEquals(INVALID_CONTEXT,scanner.evaluate(d.strategyId(),direction,ctx(b)).status(),label);
+            b=flat(74);
+            b.set(1,normal(1,100,0));
+            assertEquals(INVALID_CONTEXT,scanner.evaluate(d.strategyId(),direction,ctx(b)).status(),label);
+        }
+    }
+    @Test void everySupportedDirectionIsDeterministicAcrossDiverseCompletedSessionPrefixes(){
+        for(int profile=0;profile<4;profile++){
+            var bars=flat(74);
+            for(int i=0;i<bars.size();i++){
+                double p=switch(profile){
+                    case 0 -> 100+i*0.35;
+                    case 1 -> 150-i*0.35;
+                    case 2 -> 100+4*Math.sin(i*0.7);
+                    default -> 100+(i<35?i*0.15:(i-35)%5*2.5);
+                };
+                bars.set(i,normal(i,p,1000L+(i%7)*200L));
+            }
+            for(var d:scanner.definitions())for(var direction:d.directions()){
+                for(int n=d.minimumCandles();n<=74;n+=5){
+                    var c=ctx(bars.subList(0,n));
+                    String label=d.strategyId()+" "+direction+" profile="+profile+" bars="+n;
+                    var a=scanner.evaluate(d.strategyId(),direction,c);
+                    assertTrue(a.status()==OBSERVATION||a.status()==NO_OBSERVATION,label+" "+a.status());
+                    assertEquals(a,scanner.evaluate(d.strategyId(),direction,c),label);
+                    a.signal().ifPresent(s->{
+                        assertEquals(d.strategyId(),s.strategyId(),label);
+                        assertEquals(direction,s.direction(),label);
+                        assertEquals(c.candles().getLast().candleTime(),s.candleTime(),label);
+                        assertEquals(c.evaluatedAt(),s.evaluatedAt(),label);
+                    });
+                }
+            }
+        }
+    }
     @Test void externalDataAndControlsAreNotSilentlyDispatched(){
         var c=ctx(flat(74));
         for(int i:new int[]{14,17,23,26,33,35,42,43,71,73,75,79,82,83,218,220,221,222,223,224,225,226,227,228,229,230,231,232})
