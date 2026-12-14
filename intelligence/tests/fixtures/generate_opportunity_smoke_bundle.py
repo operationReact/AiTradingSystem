@@ -2,7 +2,7 @@
 import json
 import math
 import sys
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -18,7 +18,7 @@ def make_bundle():
     ]
     training, holdout = weekdays[:100], weekdays[-100:]
     assert training[-1] < holdout[0]
-    generated = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    generated = datetime(2026, 12, 1, tzinfo=UTC)
 
     def export(days):
         candles = []
@@ -43,7 +43,8 @@ def make_bundle():
             "contractVersion": "market-history.v1",
             "generatedAt": generated.isoformat(),
             "instrumentId": 1, "exchange": "NSE", "tradingSymbol": "ABB-EQ",
-            "symbolToken": "SYNTHETIC", "catalogueVersion": "12345678-1234-1234-1234-123456789abc",
+            "symbolToken": "SYNTHETIC",
+            "catalogueVersion": "12345678-1234-1234-1234-123456789abc",
             "interval": "FIVE_MINUTE",
             "fromInclusive": candles[0]["candleTime"],
             "toExclusive": candles[-1]["availableAt"],
