@@ -28,13 +28,17 @@ WITH cohort AS MATERIALIZED (
     SELECT strategy,direction,sum(n) AS n,sum(wins) AS wins,
       (sum(wins)+1)/(sum(n)+2) AS p
     FROM data WHERE part='development' GROUP BY 1,2
+), global_base AS (
+    SELECT (sum(wins)+1)/(sum(n)+2) AS p FROM data WHERE part='development'
 ), fitted AS (
     SELECT strategy,direction,regime,n,wins,(wins+1)/(n+2) AS p
     FROM data WHERE part='development' AND n>=30
 ), scored AS (
-    SELECT h.n,h.wins,coalesce(f.p,b.p) AS p,b.p AS base_p
-    FROM data h JOIN base b USING(strategy,direction)
+    SELECT h.n,h.wins,coalesce(f.p,b.p,g.p) AS p,
+      coalesce(b.p,g.p) AS base_p,b.p IS NULL AS unseen_strategy
+    FROM data h LEFT JOIN base b USING(strategy,direction)
     LEFT JOIN fitted f USING(strategy,direction,regime)
+    CROSS JOIN global_base g
     WHERE h.part='holdout'
 ), checks AS (
     SELECT (SELECT count(*) FROM cohort)=12
@@ -53,12 +57,14 @@ SELECT jsonb_build_object(
     'cohort','PRE_CAS_200_V1',
     'cohortInstruments',(SELECT jsonb_agg(symbol ORDER BY symbol) FROM cohort),
     'evaluatorRevision',(SELECT min(evaluator_revision) FROM cohort),
-    'trainingRule','Laplace-smoothed development win probability; 30 trades per regime; strategy-direction fallback',
+    'trainingRule','Laplace-smoothed development win probability; 30 trades per regime; strategy-direction then global fallback',
     'holdoutPreviouslyObserved',true,
     'promotionAllowed',false,
     'capitalAuthority',false,
     'trainingTrades',(SELECT sum(n) FROM data WHERE part='development'),
     'holdoutTrades',(SELECT sum(n) FROM scored),
+    'globalFallbackProbability',(SELECT p FROM global_base),
+    'holdoutTradesWithUnseenStrategy',coalesce((SELECT sum(n) FROM scored WHERE unseen_strategy),0),
     'regimeParameters',(SELECT jsonb_agg(to_jsonb(f) ORDER BY strategy,direction,regime) FROM fitted f),
     'fallbackParameters',(SELECT jsonb_agg(to_jsonb(b) ORDER BY strategy,direction) FROM base b),
     'holdoutBrier',(SELECT sum(wins*power(1-p,2)+(n-wins)*power(p,2))/nullif(sum(n),0) FROM scored),
