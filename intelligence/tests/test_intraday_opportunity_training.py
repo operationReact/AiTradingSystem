@@ -1,9 +1,12 @@
+import hashlib
+import json
 from datetime import date, datetime, time, timedelta
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
 import pytest
 
+from aitrading_intelligence import intraday_opportunity_training as training
 from aitrading_intelligence.intraday_opportunity_training import (
     baseline_probabilities,
     examples,
@@ -93,3 +96,26 @@ def test_bucket_baseline_fits_training_only():
     after = baseline_probabilities(fitted, changed)
     assert before[0] == after[0]
     assert 0 < fitted["unconditional"] < 1
+
+
+def test_native_models_persist_with_digest_and_research_only_manifest(tmp_path, monkeypatch):
+    # The reduced session requirement is restricted to this synthetic software test.
+    monkeypatch.setattr(training, "MIN_SESSIONS", 1)
+    later = DAY + timedelta(days=1)
+    output = tmp_path / "models"
+    report = training.train_research(
+        export(future_bump=True), export(day=later, future_bump=True),
+        [DAY], [later], output,
+    )
+    assert report["train_examples"] == 66
+    assert set(report["reports"]) == {"UNCONDITIONAL", "STATISTICAL", "LIGHTGBM", "CATBOOST"}
+    assert report["promotion_allowed"] is False
+    assert report["can_authorize_capital"] is False
+    assert json.loads((output / "manifest.json").read_text()) == report
+    for name, digest in report["artifact_sha256"].items():
+        assert hashlib.sha256((output / name).read_bytes()).hexdigest() == digest
+    with pytest.raises(ValueError, match="nonoverlapping"):
+        training.train_research(
+            export(future_bump=True), export(future_bump=True),
+            [DAY], [DAY], tmp_path / "overlap",
+        )
