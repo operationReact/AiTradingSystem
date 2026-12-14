@@ -1,0 +1,83 @@
+package in.aitradingsystem.provider.trendlyne;
+
+import in.aitradingsystem.scanner.MindEnrichmentPriority;
+import java.math.BigDecimal;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.locks.ReentrantLock;
+import org.springframework.stereotype.Service;
+
+/**
+ * Explicit operator research against the existing Mind candidate snapshot.
+ * At most one quota-reserved batch per invocation. Does not start a new scan,
+ * schedule requests, persist provider data, or influence trading decisions.
+ * Acquisition time is not the provider's market-data timestamp.
+ */
+@Service
+public final class TrendlyneMindResearchService {
+    public record Observation(String stockCode, String parameter, BigDecimal value) {}
+    public record Receipt(String state, Instant acquiredAt, int candidateStocks,
+            int mappedStocks, long requiredCalls, List<Observation> observations) {}
+    private record Recent(TrendlyneRequestPlanner.Batch batch, Instant attemptedAt, Receipt receipt) {}
+    private static final Duration REUSE_WINDOW = Duration.ofMinutes(5);
+    private final TrendlynePersonalQuotaGateway gateway;
+    private final ReentrantLock lock = new ReentrantLock();
+    private Recent recent;
+
+    public TrendlyneMindResearchService(TrendlynePersonalQuotaGateway gateway) {
+        this.gateway = gateway;
+    }
+
+    public Receipt research(MindEnrichmentPriority.Snapshot snapshot,
+            Map<Long,String> resolvedCodes, List<String> parameters) {
+        // No externally supplied quota or freshness evidence can authorize a call.
+        var preview = TrendlyneMindEnrichmentPlan.preview(snapshot,resolvedCodes,parameters,
+                List.of(),new TrendlyneRequestPlanner.Budget(1,1,0));
+        if (preview.batches().isEmpty()) return empty("NO_MAPPED_BATCH",preview);
+        if (!lock.tryLock()) return empty("IN_PROGRESS",preview);
+        try {
+            var status = gateway.status();
+            if (!status.enabled() || status.remainingLocalCalls() == null)
+                return empty(status.state(),preview);
+            var batch = preview.batches().get(0);
+            var now = Instant.now();
+            if (recent != null && now.isBefore(recent.attemptedAt().plus(REUSE_WINDOW))) {
+                // Reuse only identical successful observations while verification
+                // is current; never retry ambiguous provider failures here.
+                if (status.providerConnectivityVerified() && recent.batch().equals(batch)
+                        && "NORMALIZED".equals(recent.receipt().state()))
+                    return new Receipt("REUSED",recent.receipt().acquiredAt(),
+                        preview.candidateStocks(),preview.mappedStocks(),preview.requiredCalls(),
+                        recent.receipt().observations());
+                return empty("RECENT_ATTEMPT",preview);
+            }
+            if (status.remainingLocalCalls() <= 0) return empty("QUOTA_EXHAUSTED",preview);
+            if (!status.providerConnectivityVerified()) return empty("CONNECTIVITY_UNVERIFIED",preview);
+            var outcome = gateway.execute(TrendlyneToolRequest.stockValues(batch.stocks(),batch.parameters()));
+            Receipt receipt;
+            if (outcome.state() != TrendlynePersonalQuotaGateway.State.RECEIVED) {
+                receipt = empty(outcome.state().name(),preview);
+            } else {
+                try {
+                    var values = TrendlyneNumericBatch.normalize(
+                        TrendlyneAcceptanceEvidence.payload(outcome.data()),batch).stream()
+                        .map(v -> new Observation(v.stockCode(),v.parameter(),v.value())).toList();
+                    receipt = values.isEmpty() ? empty("RESPONSE_UNVERIFIED",preview)
+                        : new Receipt("NORMALIZED",Instant.now(),preview.candidateStocks(),
+                            preview.mappedStocks(),preview.requiredCalls(),values);
+                } catch (RuntimeException ex) {
+                    receipt = empty("RESPONSE_UNVERIFIED",preview);
+                }
+            }
+            recent = new Recent(batch,Instant.now(),receipt);
+            return receipt;
+        } finally { lock.unlock(); }
+    }
+
+    private static Receipt empty(String state, TrendlyneMindEnrichmentPlan.Preview preview) {
+        return new Receipt(state,null,preview.candidateStocks(),preview.mappedStocks(),
+            preview.requiredCalls(),List.of());
+    }
+}
