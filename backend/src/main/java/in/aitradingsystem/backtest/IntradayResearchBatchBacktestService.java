@@ -149,7 +149,11 @@ public final class IntradayResearchBatchBacktestService {
                     sourceReference,dates.subList(split,dates.size()),sessions.subList(split,sessions.size()),r.feeBpsPerSide(),r.slippageBpsPerSide()));
             if(a.status()!=IntradayDirectionalHistoricalReplay.Status.COMPLETE||b.status()!=IntradayDirectionalHistoricalReplay.Status.COMPLETE)
                 return reject(Status.EVALUATOR_ERROR,"REPLAY_REJECTED_"+d.strategyId()+"_"+direction);
-            all.add(new Evaluation(d.strategyId(),direction,metrics(a),metrics(b),a.signals(),b.signals()));
+            try {
+                all.add(new Evaluation(d.strategyId(),direction,metrics(a),metrics(b),a.signals(),b.signals()));
+            } catch (IllegalArgumentException inconsistentLedger) {
+                return reject(Status.EVALUATOR_ERROR,"REPLAY_ACCOUNTING_MISMATCH_"+d.strategyId()+"_"+direction);
+            }
         }
         return new Batch(Status.COMPLETE_UNCERTIFIED,i.tradingSymbol(),r.from(),r.to(),dates.size(),split,dates.size()-split,
                 all,("UPSTOX_OWNER_PRIVATE".equals(sourceReference)?"OWNER_PRIVATE_PRELIMINARY; ":"")
@@ -159,11 +163,23 @@ public final class IntradayResearchBatchBacktestService {
         if(result.status()!=IntradayDirectionalHistoricalReplay.Status.COMPLETE)throw new IllegalArgumentException("complete replay required");
         int wins=0,losses=0,flat=0;
         BigDecimal gains=BigDecimal.ZERO,loss=BigDecimal.ZERO,equity=BigDecimal.ZERO,peak=BigDecimal.ZERO,dd=BigDecimal.ZERO;
+        BigDecimal gross=BigDecimal.ZERO,fees=BigDecimal.ZERO;
+        if(result.signals()<0||result.skippedEntries()<0
+                ||(long)result.signals()!=(long)result.trades().size()+result.skippedEntries())
+            throw new IllegalArgumentException("replay signal ledger mismatch");
         for(var t:result.trades()){
+            if(t.grossPnl()==null||t.fees()==null||t.netPnl()==null||t.fees().signum()<0
+                    ||t.grossPnl().subtract(t.fees()).compareTo(t.netPnl())!=0)
+                throw new IllegalArgumentException("replay trade ledger mismatch");
+            gross=gross.add(t.grossPnl());fees=fees.add(t.fees());
             var n=t.netPnl();
             if(n.signum()>0){wins++;gains=gains.add(n);}else if(n.signum()<0){losses++;loss=loss.subtract(n);}else flat++;
             equity=equity.add(n);peak=peak.max(equity);dd=dd.max(peak.subtract(equity));
         }
+        if(result.grossPnl()==null||result.fees()==null||result.netPnl()==null
+                ||gross.compareTo(result.grossPnl())!=0||fees.compareTo(result.fees())!=0
+                ||equity.compareTo(result.netPnl())!=0)
+            throw new IllegalArgumentException("replay aggregate ledger mismatch");
         int count=result.trades().size();
         var rate=count==0?BigDecimal.ZERO:BigDecimal.valueOf(wins).multiply(BigDecimal.valueOf(100)).divide(BigDecimal.valueOf(count),MC);
         return new Metrics(count,wins,losses,flat,rate,result.grossPnl(),result.fees(),result.netPnl(),dd,

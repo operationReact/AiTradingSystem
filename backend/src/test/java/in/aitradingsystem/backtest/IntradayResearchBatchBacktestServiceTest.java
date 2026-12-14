@@ -100,6 +100,28 @@ class IntradayResearchBatchBacktestServiceTest {
         assertThrows(IllegalArgumentException.class,()->IntradayResearchBatchBacktestService.metrics(
                 new Result(Status.INVALID_SESSION,0,0,0,List.of(),ZERO,ZERO,ZERO)));
     }
+    @Test void refusesTradeWithInconsistentNetOrNegativeFees(){
+        for(var broken:List.of(trade("5","1","5"),trade("5","-1","6"))){
+            var r=new Result(Status.COMPLETE,80,1,0,List.of(broken),broken.grossPnl(),broken.fees(),broken.netPnl());
+            assertThrows(IllegalArgumentException.class,()->IntradayResearchBatchBacktestService.metrics(r));
+        }
+    }
+    @Test void refusesAggregateThatDoesNotReconcileToTrades(){
+        var trades=List.of(trade("5","1","4"));
+        for(var broken:List.of(
+                new Result(Status.COMPLETE,80,1,0,trades,new BigDecimal("6"),new BigDecimal("2"),new BigDecimal("4")),
+                new Result(Status.COMPLETE,80,1,0,trades,new BigDecimal("5"),BigDecimal.ONE,new BigDecimal("3")),
+                new Result(Status.COMPLETE,80,2,0,trades,new BigDecimal("5"),BigDecimal.ONE,new BigDecimal("4")))){
+            assertThrows(IllegalArgumentException.class,()->IntradayResearchBatchBacktestService.metrics(broken));
+        }
+    }
+    @Test void reconcilesSkippedSignalsAndLossCausedByFees(){
+        var m=IntradayResearchBatchBacktestService.metrics(new Result(Status.COMPLETE,80,3,2,
+                List.of(trade("0.5","1","-0.5")),new BigDecimal("0.5"),BigDecimal.ONE,new BigDecimal("-0.5")));
+        assertEquals(1,m.trades());assertEquals(1,m.losses());
+        assertEquals(0,new BigDecimal("0.5").compareTo(m.maxRealizedDrawdownPerShare()));
+        assertEquals(0,m.profitFactor().orElseThrow().signum());
+    }
     private static Trade trade(String gross,String fees,String net){
         return new Trade(FROM,NOW,NOW,NOW,Direction.LONG,BigDecimal.TEN,BigDecimal.TEN,
                 BigDecimal.ONE,new BigDecimal("20"),ExitReason.SESSION_CLOSE,
