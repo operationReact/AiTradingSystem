@@ -1,0 +1,66 @@
+-- Owner-private exploratory statistical model. The enclosing transaction must be READ ONLY.
+-- Fail closed if the deployment contains more than one ingestion run.
+-- Freeze 12 completed instruments, and never select regimes using holdout outcomes.
+WITH cohort AS MATERIALIZED (
+    SELECT e.instrument_id,q.symbol,e.evaluator_revision,e.result_json
+    FROM mind_history_extended_replay e
+    JOIN mind_history_ingestion_replay q USING(run_id,instrument_id)
+    WHERE (SELECT count(*) FROM mind_history_ingestion_run)=1
+      AND e.cohort_key='PRE_CAS_200_V1'
+      AND e.state='COMPLETE_UNCERTIFIED'
+      AND e.evaluation_count=100 AND e.strategy_count=75
+    ORDER BY e.updated_at,e.instrument_id LIMIT 12
+), evaluations AS MATERIALIZED (
+    SELECT c.instrument_id,x
+    FROM cohort c CROSS JOIN LATERAL jsonb_array_elements(c.result_json->'evaluations') x
+), bins AS (
+    SELECT x->>'strategyId' AS strategy,x->>'direction' AS direction,
+      part, b.key AS regime,(b.value->>'trades')::bigint AS n,
+      (b.value->>'wins')::bigint AS wins
+    FROM evaluations CROSS JOIN (VALUES ('development'),('holdout')) p(part)
+    CROSS JOIN LATERAL jsonb_each(x->(part||'Diagnostics')->'entryRegimes'->'buckets') b
+    WHERE x->(part||'Diagnostics')->'entryRegimes'->>'methodology'
+        ='SESSION_LOCAL_12_RETURN_EFFICIENCY_VOL_RATIO_INDEPENDENT_WARMUP_V2'
+), data AS MATERIALIZED (
+    SELECT strategy,direction,part,regime,sum(n) AS n,sum(wins) AS wins
+    FROM bins GROUP BY 1,2,3,4
+), base AS (
+    SELECT strategy,direction,sum(n) AS n,sum(wins) AS wins,
+      (sum(wins)+1)/(sum(n)+2) AS p
+    FROM data WHERE part='development' GROUP BY 1,2
+), fitted AS (
+    SELECT strategy,direction,regime,n,wins,(wins+1)/(n+2) AS p
+    FROM data WHERE part='development' AND n>=30
+), scored AS (
+    SELECT h.n,h.wins,coalesce(f.p,b.p) AS p,b.p AS base_p
+    FROM data h JOIN base b USING(strategy,direction)
+    LEFT JOIN fitted f USING(strategy,direction,regime)
+    WHERE h.part='holdout'
+), checks AS (
+    SELECT (SELECT count(*) FROM cohort)=12
+      AND (SELECT count(*) FROM evaluations)=1200
+      AND (SELECT count(DISTINCT evaluator_revision) FROM cohort)=1
+      AND NOT EXISTS(SELECT 1 FROM data WHERE wins<0 OR wins>n)
+      AND (SELECT sum(n) FROM data WHERE part='development') =
+          (SELECT sum((x->'development'->>'trades')::bigint) FROM evaluations)
+      AND (SELECT sum(n) FROM scored) =
+          (SELECT sum((x->'holdout'->>'trades')::bigint) FROM evaluations) AS valid
+)
+SELECT jsonb_build_object(
+    'contract','mind-regime-probability.v1',
+    'status','EXPLORATORY_RESEARCH_ONLY',
+    'createdAt',now(),
+    'cohort','PRE_CAS_200_V1',
+    'cohortInstruments',(SELECT jsonb_agg(symbol ORDER BY symbol) FROM cohort),
+    'evaluatorRevision',(SELECT min(evaluator_revision) FROM cohort),
+    'trainingRule','Laplace-smoothed development win probability; 30 trades per regime; strategy-direction fallback',
+    'holdoutPreviouslyObserved',true,
+    'promotionAllowed',false,
+    'capitalAuthority',false,
+    'trainingTrades',(SELECT sum(n) FROM data WHERE part='development'),
+    'holdoutTrades',(SELECT sum(n) FROM scored),
+    'regimeParameters',(SELECT jsonb_agg(to_jsonb(f) ORDER BY strategy,direction,regime) FROM fitted f),
+    'fallbackParameters',(SELECT jsonb_agg(to_jsonb(b) ORDER BY strategy,direction) FROM base b),
+    'holdoutBrier',(SELECT sum(wins*power(1-p,2)+(n-wins)*power(p,2))/nullif(sum(n),0) FROM scored),
+    'baselineBrier',(SELECT sum(wins*power(1-base_p,2)+(n-wins)*power(base_p,2))/nullif(sum(n),0) FROM scored)
+)::text FROM checks WHERE valid;
