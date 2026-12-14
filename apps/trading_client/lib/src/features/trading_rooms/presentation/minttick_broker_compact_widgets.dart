@@ -146,11 +146,12 @@ class MintTickBrokerPortfolioHero extends StatelessWidget {
 class MintTickBrokerTabs extends StatelessWidget {
   const MintTickBrokerTabs({
     required this.selected, required this.onSelected,
-    required this.keyPrefix, super.key,
+    required this.keyPrefix, this.includeTrades = false, super.key,
   });
   final String selected;
   final ValueChanged<String> onSelected;
   final String keyPrefix;
+  final bool includeTrades;
 
   @override
   Widget build(BuildContext context) {
@@ -158,11 +159,12 @@ class MintTickBrokerTabs extends StatelessWidget {
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: Row(children: [
-        for (final (id, title) in const [
+        for (final (id, title) in [
           ('holdings', 'Holdings'),
           ('positions', 'Positions'),
           ('funds', 'Funds'),
           ('orders', 'Orders'),
+          if (includeTrades) ('trades', 'Trades'),
         ]) ...[
           ChoiceChip(
             key: ValueKey('$keyPrefix$id'),
