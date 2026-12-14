@@ -33,6 +33,26 @@ void main() {
     expect(find.textContaining(' / 100 evaluations'), findsNothing);
   });
 
+  testWidgets('renders measured model evidence and baseline comparison', (tester) async {
+    final snapshot = event('COMPLETE_UNCERTIFIED', 1);
+    final research = snapshot['extendedResearch'] as Map<String, dynamic>;
+    research['models'] = [
+      {
+        'key': 'REGIME_PROBABILITY_V1', 'status': 'EXPLORATORY_RESEARCH_ONLY',
+        'trainingTrades': 65646, 'holdoutTrades': 64665, 'regimeParameters': 321,
+        'fallbackParameters': 91, 'holdoutBrier': 0.20486, 'baselineBrier': 0.20459,
+        'instruments': 12, 'holdoutPreviouslyObserved': true, 'fingerprint': 'test-digest',
+      },
+    ];
+    await tester.pumpWidget(view(snapshot));
+    expect(find.text('REGIME PROBABILITY V1'), findsOneWidget);
+    expect(find.text('Model: 0.20486'), findsOneWidget);
+    expect(find.text('Baseline: 0.20459'), findsOneWidget);
+    expect(find.text('Above baseline error'), findsOneWidget);
+    expect(find.text('65646'), findsOneWidget);
+    expect(find.text('No model promotion or trading authority.'), findsOneWidget);
+  });
+
   testWidgets('updates evaluation counts and shows unavailable model telemetry', (tester) async {
     await tester.pumpWidget(view(event('RUNNING', 0)));
     expect(find.text('0 / 100 evaluations'), findsOneWidget);
