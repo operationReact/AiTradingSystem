@@ -13,7 +13,7 @@ import software.amazon.awssdk.services.ssm.model.GetParameterRequest;
 import software.amazon.awssdk.services.ssm.model.ParameterType;
 
 /**
- * Internal personal research gateway. No controller, scheduler, startup call,
+ * Internal personal research gateway. No execution controller, scheduler, startup call,
  * shared customer use or trading hook. The explicit local allocation must be
  * reconciled with usage outside MintTick before activation.
  */
@@ -50,6 +50,28 @@ public final class TrendlynePersonalQuotaGateway {
         this.allocation = Objects.requireNonNull(allocation);
         this.endpoint = Objects.requireNonNull(endpoint);
         this.provider = Objects.requireNonNull(provider);
+    }
+
+    public record Status(boolean enabled, String plan, int dailyAllocation, int monthlyAllocation,
+            Integer reserved24h, Integer reserved31d, Integer remainingLocalCalls,
+            String state, boolean providerConnectivityVerified, String usageScope) {}
+
+    /** Read-only visibility: no secret reads, provider requests or quota reservations. */
+    public Status status() {
+        TrendlyneQuotaLedger.Usage usage;
+        try {
+            usage = ledger.usage();
+            if (usage == null) throw new IllegalStateException("Quota unavailable");
+        } catch (RuntimeException ex) {
+            return new Status(enabled, allocation.plan().name(), allocation.daily(), allocation.monthly(),
+                null,null,null,"LEDGER_UNAVAILABLE",false,"MINTTICK_LOCAL_ROLLING");
+        }
+        int remaining = Math.max(0, Math.min(allocation.daily()-usage.used24h(),
+                allocation.monthly()-usage.used31d()));
+        String state = !enabled ? "DISABLED" : allocation.daily()==0 || allocation.monthly()==0
+                ? "NO_ALLOCATION" : remaining==0 ? "QUOTA_EXHAUSTED" : "CONNECTIVITY_UNVERIFIED";
+        return new Status(enabled, allocation.plan().name(), allocation.daily(), allocation.monthly(),
+                usage.used24h(),usage.used31d(),remaining,state,false,"MINTTICK_LOCAL_ROLLING");
     }
 
     Outcome execute(TrendlyneToolRequest request) {
