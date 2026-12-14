@@ -51,13 +51,14 @@ WITH candidate AS MATERIALIZED (
     SELECT (SELECT count(*) FROM cohort)=12
       AND (SELECT count(*) FROM evaluations)=1200
       AND (SELECT count(DISTINCT evaluator_revision) FROM cohort)=1
-      AND NOT EXISTS(SELECT 1 FROM data WHERE wins<0 OR wins>n)
+      AND NOT EXISTS(SELECT 1 FROM data WHERE wins<0 OR wins>n OR n<=0)
+      AND (SELECT sum(n) FROM data WHERE part='development')>0
+      AND (SELECT sum(n) FROM scored)>0
       AND (SELECT sum(n) FROM data WHERE part='development') =
           (SELECT sum((x->'development'->>'trades')::bigint) FROM evaluations)
       AND (SELECT sum(n) FROM scored) =
           (SELECT sum((x->'holdout'->>'trades')::bigint) FROM evaluations) AS valid
-)
- , receipt AS (
+), receipt AS (
 SELECT jsonb_build_object(
     'contract','mind-regime-probability.v1',
     'status','EXPLORATORY_RESEARCH_ONLY',
@@ -73,8 +74,8 @@ SELECT jsonb_build_object(
     'holdoutTrades',(SELECT sum(n) FROM scored),
     'globalFallbackProbability',(SELECT p FROM global_base),
     'holdoutTradesWithUnseenStrategy',coalesce((SELECT sum(n) FROM scored WHERE unseen_strategy),0),
-    'regimeParameters',(SELECT jsonb_agg(to_jsonb(f) ORDER BY strategy,direction,regime) FROM fitted f),
-    'fallbackParameters',(SELECT jsonb_agg(to_jsonb(b) ORDER BY strategy,direction) FROM base b),
+    'regimeParameters',coalesce((SELECT jsonb_agg(to_jsonb(f) ORDER BY strategy,direction,regime) FROM fitted f),'[]'::jsonb),
+    'fallbackParameters',coalesce((SELECT jsonb_agg(to_jsonb(b) ORDER BY strategy,direction) FROM base b),'[]'::jsonb),
     'holdoutBrier',(SELECT sum(wins*power(1-p,2)+(n-wins)*power(p,2))/nullif(sum(n),0) FROM scored),
     'baselineBrier',(SELECT sum(wins*power(1-base_p,2)+(n-wins)*power(base_p,2))/nullif(sum(n),0) FROM scored)
 ) AS payload FROM checks WHERE valid
