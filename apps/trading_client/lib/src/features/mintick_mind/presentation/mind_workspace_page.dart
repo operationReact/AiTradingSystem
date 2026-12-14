@@ -671,6 +671,7 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> {
                       return api.eventJson(api.baseUri.host == 'api.minttick.com'
                           ? '/mind-stream/events' : '/api/customer/mind/v1/history-ingestion/events');
                     },
+                    loadResearchResult: (id) => (widget.progressRepository as HttpMindProgressRepository).api.getJson('/api/customer/mind/v1/history-ingestion/research/$id'),
                     startIngestion: () {
                       final api = (widget.progressRepository as HttpMindProgressRepository).api;
                       return api.postJson(api.baseUri.host == 'api.minttick.com'
