@@ -86,4 +86,39 @@ class TrendlynePersonalQuotaGatewayTest {
         assertEquals("QUOTA_EXHAUSTED",gateway(true,cap).status().state());
         verifyNoInteractions(endpoint,provider);
     }
+
+    @Test void verificationUsesOneDurableCallAndReusesReceipt() throws Exception {
+        when(endpoint.get()).thenReturn(synthetic);
+        when(ledger.reserve(cap)).thenReturn(new TrendlyneQuotaLedger.Reservation(true,1,1));
+        when(ledger.usage()).thenReturn(new TrendlyneQuotaLedger.Usage(1,1));
+        var envelope = new ObjectMapper().readTree(
+            "{\"structuredContent\":{\"data\":[{\"nse_code\":\"INFY\",\"roea\":25.4}]}}");
+        when(provider.call(eq(synthetic),any(),any())).thenReturn(envelope);
+        var gateway = gateway(true,cap);
+        var receipt = gateway.verifyConnectivity();
+        assertTrue(receipt.numericResponseVerified());
+        assertEquals("NUMERIC_RESPONSE_VERIFIED",receipt.state());
+        assertEquals(receipt,gateway.verifyConnectivity());
+        assertTrue(gateway.status().providerConnectivityVerified());
+        assertEquals("CONNECTIVITY_VERIFIED",gateway.status().state());
+        var captured = org.mockito.ArgumentCaptor.forClass(TrendlyneToolRequest.class);
+        verify(ledger,times(1)).reserve(cap);
+        verify(provider,times(1)).call(eq(synthetic),captured.capture(),any());
+        assertEquals("get_stock_parameter_values",captured.getValue().name());
+        assertEquals("INFY",captured.getValue().arguments().path("stock_codes").get(0).asText());
+        assertEquals("roea",captured.getValue().arguments().path("parameters").get(0).asText());
+    }
+
+    @Test void verificationFailsClosedForDisabledOrUnprovenResponse() throws Exception {
+        assertEquals("DISABLED",gateway(false,cap).verifyConnectivity().state());
+        verifyNoInteractions(endpoint,provider,ledger);
+        when(endpoint.get()).thenReturn(synthetic);
+        when(ledger.reserve(cap)).thenReturn(new TrendlyneQuotaLedger.Reservation(true,1,1));
+        when(provider.call(eq(synthetic),any(),any())).thenReturn(new ObjectMapper().readTree(
+            "{\"structuredContent\":{\"data\":[{\"nse_code\":\"INFY\",\"roea\":null}]}}"));
+        var receipt = gateway(true,cap).verifyConnectivity();
+        assertEquals("RESPONSE_UNVERIFIED",receipt.state());
+        assertFalse(receipt.numericResponseVerified());
+        verify(ledger,times(1)).reserve(cap);
+    }
 }

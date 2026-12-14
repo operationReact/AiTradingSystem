@@ -20,4 +20,10 @@ public class MindTrendlyneStatusController {
     public ResponseEntity<TrendlynePersonalQuotaGateway.Status> status() {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(gateway.status());
     }
+    /** Explicit internal operator request; not exposed by the customer edge. */
+    @org.springframework.web.bind.annotation.PostMapping("/api/admin/mind/trendlyne/verify-connectivity")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<TrendlynePersonalQuotaGateway.Acceptance> verifyConnectivity() {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(gateway.verifyConnectivity());
+    }
 }

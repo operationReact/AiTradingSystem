@@ -27,4 +27,17 @@ void main() {
     expect(find.text('Status unavailable'), findsOneWidget);
     expect(find.text('Remaining local calls'), findsNothing);
   });
+
+  testWidgets('shows verified only with real response evidence flag', (tester) async {
+    await tester.pumpWidget(host(() async => <String, dynamic>{
+      'plan': 'PRO', 'state': 'CONNECTIVITY_VERIFIED',
+      'usageScope': 'MINTTICK_LOCAL_ROLLING', 'reserved24h': 1,
+      'reserved31d': 1, 'dailyAllocation': 10, 'monthlyAllocation': 100,
+      'remainingLocalCalls': 9, 'providerConnectivityVerified': true,
+    }));
+    await tester.pumpAndSettle();
+    expect(find.text('Recent response verified'), findsOneWidget);
+    expect(find.text('Recent numeric provider response verified (not data freshness)'), findsOneWidget);
+    expect(find.text('Provider connectivity not verified'), findsNothing);
+  });
 }
