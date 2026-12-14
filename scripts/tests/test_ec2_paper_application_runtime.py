@@ -64,6 +64,19 @@ class PaperAppRuntimeContract(unittest.TestCase):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden,source)
 
+    def test_trendlyne_configuration_default_off_and_backend_only(self):
+        source=COMPOSE.read_text(encoding="utf-8")
+        for key, default in (
+            ("MINTTICK_TRENDLYNE_PERSONAL_ENABLED", "false"),
+            ("MINTTICK_TRENDLYNE_PLAN", "PRO"),
+            ("MINTTICK_TRENDLYNE_LOCAL_DAILY_ALLOCATION", "0"),
+            ("MINTTICK_TRENDLYNE_LOCAL_MONTHLY_ALLOCATION", "0"),
+        ):
+            expected = key + ': "' + '${' + key + ':-' + default + '}"'
+            self.assertEqual(1, source.count(expected))
+            self.assertIn(expected, source.split("  backend:",1)[1].split("  web:",1)[0])
+        self.assertNotIn("MINTTICK_TRENDLYNE_MCP_URL", source)
+
     def test_idempotent_script_requires_exact_reviewed_arm64_and_host_secrets(self):
         script=RUN.read_text(encoding="utf-8")
         for required in (
