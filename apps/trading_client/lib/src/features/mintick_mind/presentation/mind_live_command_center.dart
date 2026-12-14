@@ -78,7 +78,7 @@ class MindLiveSnapshot {
 
 class MindLiveCommandCenter extends StatefulWidget {
   const MindLiveCommandCenter({required this.load, required this.onNavigate,
-    required this.onDesignLab, this.loadStocks, this.loadStockResearch, this.broker, this.portfolio, this.journal, this.ingestionEvents, this.startIngestion,
+    required this.onDesignLab, this.loadStocks, this.loadStockResearch, this.broker, this.portfolio, this.journal, this.ingestionEvents, this.startIngestion, this.loadResearchResult,
     this.refreshInterval = const Duration(seconds: 2),
     super.key});
   final Future<Object?> Function() load;
@@ -92,6 +92,7 @@ class MindLiveCommandCenter extends StatefulWidget {
   final Duration refreshInterval;
   final Stream<Map<String, dynamic>> Function()? ingestionEvents;
   final Future<Object?> Function()? startIngestion;
+  final Future<Object?> Function(int)? loadResearchResult;
 
   @override
   State<MindLiveCommandCenter> createState() => _MindLiveCommandCenterState();
@@ -410,7 +411,7 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
         ])),
         const SizedBox(height:12),
         SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
-          for (final (i,label) in ['Live','Processing','Coverage','Health','Scanner','Execution','Risk','Audit', if (widget.ingestionEvents != null) 'Data Ingestion'].indexed)
+          for (final (i,label) in ['Live','Processing','Coverage','Health','Scanner','Execution','Risk','Audit', if (widget.ingestionEvents != null) 'Data Ingestion', if (widget.ingestionEvents != null) 'Research & AI'].indexed)
             Padding(padding:const EdgeInsets.only(right:8),child: ChoiceChip(
               key:ValueKey('mind-live-view-$i'),label:Text(label),selected:_view==i,
               labelStyle:TextStyle(color:_view==i?MindLivePalette.background:MindLivePalette.text),
@@ -440,7 +441,9 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
             },
             broker: widget.broker, portfolio: widget.portfolio, journal: widget.journal,
             onNavigate: widget.onNavigate),
-          8 => MindHistoryIngestionPanel(events: widget.ingestionEvents!, start: widget.startIngestion),
+          8 => MindHistoryIngestionPanel(key: const ValueKey('ingestion'), events: widget.ingestionEvents!, start: widget.startIngestion),
+          9 => MindHistoryIngestionPanel(key: const ValueKey('research-live'), events: widget.ingestionEvents!,
+              researchOnly: true, loadResearchResult: widget.loadResearchResult),
           _ => _overview(),
         },
         const SizedBox(height:12),

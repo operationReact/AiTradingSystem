@@ -27,6 +27,14 @@ public class CustomerMindHistoryIngestionController {
     @GetMapping public ResponseEntity<MindHistoryIngestionService.Snapshot> snapshot(Authentication auth){
         owner(auth);return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ingestion.snapshot());
     }
+    @GetMapping(value="/research/{instrumentId}",produces=MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<String> research(Authentication auth,@PathVariable long instrumentId){
+        owner(auth);
+        return ingestion.extendedResearchResult(instrumentId)
+                .map(value->ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                        .contentType(MediaType.APPLICATION_JSON).body(value))
+                .orElseGet(()->ResponseEntity.notFound().build());
+    }
     @PostMapping("/start") public ResponseEntity<MindHistoryIngestionService.Snapshot> start(Authentication auth){
         owner(auth);try{ingestion.start();}catch(IllegalStateException ex){throw new ResponseStatusException(HttpStatus.CONFLICT,"History source unavailable");}
         return ResponseEntity.accepted().cacheControl(CacheControl.noStore()).body(ingestion.snapshot());
