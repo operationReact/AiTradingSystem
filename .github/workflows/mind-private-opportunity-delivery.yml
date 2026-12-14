@@ -1,0 +1,181 @@
+name: Mind private opportunity pilot delivery
+
+on:
+  pull_request:
+    branches: [dev, main]
+    paths:
+      - '.github/workflows/mind-private-opportunity-delivery.yml'
+      - 'infra/ec2-paper/research/ssm_apply_opportunity_pilot.sh'
+  push:
+    branches: [main]
+    paths:
+      - 'infra/ec2-paper/requests/mind-opportunity-pilot.json'
+
+permissions:
+  contents: read
+
+env:
+  SOURCE_SHA: a1f29e8c027d8c2da9ef78829b685963089b1d83
+  IMAGE_RUN: '49250311772'
+  IMAGE_ARTIFACT: '16733218798'
+  AWS_REGION: ap-south-1
+  INSTANCE_ID: i-09c01b470fb39b85a
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Check host script and exact one-file main release authorization
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n infra/ec2-paper/research/ssm_apply_opportunity_pilot.sh
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            python3 - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+          p="infra/ec2-paper/requests/mind-opportunity-pilot.json"
+          assert subprocess.check_output(
+              ["git","diff-tree","--no-commit-id","--name-only","-r","HEAD"],
+              text=True).splitlines()==[p]
+          assert json.loads(Path(p).read_text())=={
+              "kind":"mind-private-opportunity-pilot-v1",
+              "operation":"deliver-and-train-abb-research-only",
+              "source_sha":os.environ["SOURCE_SHA"],
+              "workflow_run":int(os.environ["IMAGE_RUN"]),
+              "artifact_id":int(os.environ["IMAGE_ARTIFACT"]),
+              "instance_id":os.environ["INSTANCE_ID"],
+              "region":"ap-south-1",
+              "confirmation":"TRAIN_FIXED_OWNER_PRIVATE_COHORT_NO_PROMOTION"
+          }
+          PY
+          fi
+
+  execute:
+    needs: verify
+    if: github.event_name == 'push' && github.repository == 'operationReact/AiTradingSystem' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    concurrency:
+      group: aitrading-paper-ec2-manual-lifecycle
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify successful merged dev image build and exact artifact identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$IMAGE_RUN" > "$RUNNER_TEMP/run.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$IMAGE_ARTIFACT" > "$RUNNER_TEMP/artifact.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          p=Path(os.environ['RUNNER_TEMP'])
+          run=json.loads((p/'run.json').read_text())
+          artifact=json.loads((p/'artifact.json').read_text())
+          sha=os.environ['SOURCE_SHA']
+          assert run['head_sha']==sha and run['head_branch']=='dev'
+          assert run['event']=='push' and run['conclusion']=='success'
+          assert run['path']=='.github/workflows/mind-opportunity-arm64.yml'
+          assert artifact['name']=='mind-opportunity-arm64-'+sha
+          assert artifact['workflow_run']['id']==int(os.environ['IMAGE_RUN'])
+          assert artifact['workflow_run']['head_sha']==sha and not artifact['expired']
+          PY
+      - uses: actions/checkout@v4
+        with:
+          ref: a1f29e8c027d8c2da9ef78829b685963089b1d83
+          path: pilot-source
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: mind-opportunity-arm64-a1f29e8c027d8c2da9ef78829b685963089b1d83
+          run-id: 49250311772
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/mind-image
+      - name: Package verified image and exact merged private runner scripts only
+        run: |
+          set -euo pipefail
+          test "$(git -C pilot-source rev-parse HEAD)" = "$SOURCE_SHA"
+          work="$RUNNER_TEMP/mind-image"
+          test "$(cat "$work/source-sha.txt")" = "$SOURCE_SHA"
+          [[ "$(cat "$work/image-id.txt")" =~ ^sha256:[0-9a-f]{64}$ ]]
+          [[ "$(cat "$work/python-base.txt")" =~ @sha256:[0-9a-f]{64}$ ]]
+          (cd "$work"; sha256sum -c image.tar.gz.sha256)
+          cp pilot-source/infra/ec2-paper/research/{run_opportunity_pilot.sh,export_opportunity_pilot.sql} "$work/"
+          tar -cf "$RUNNER_TEMP/mind-bundle.tar" -C "$work" image.tar.gz image-id.txt source-sha.txt python-base.txt run_opportunity_pilot.sh export_opportunity_pilot.sql
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::098859530205:role/aitrading-paper-ec2-ssm-deploy
+          aws-region: ap-south-1
+          role-session-name: mind-private-opportunity
+      - name: Use exact existing PAPER host, schedule and short-lived release storage
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import sys
+          from datetime import datetime,time
+          from zoneinfo import ZoneInfo
+          sys.path.insert(0,'infra/ec2-paper')
+          from verify_ssm_release import verify_aws
+          assert datetime.now(ZoneInfo('Asia/Kolkata')).time()<time(21,15)
+          verify_aws()
+          PY
+          digest="$(sha256sum "$RUNNER_TEMP/mind-bundle.tar" | cut -d' ' -f1)"
+          aws s3 cp "$RUNNER_TEMP/mind-bundle.tar" "s3://aitrading-paper-releases-098859530205/releases/$SOURCE_SHA/opportunity/$digest/bundle.tar" --region ap-south-1 --sse AES256 --no-progress --only-show-errors
+          printf '%s' "$digest" > "$RUNNER_TEMP/mind-bundle.digest"
+      - name: Run fixed host-side pilot and expose only safe completion marker
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64,json,os,re,sys,time
+          from pathlib import Path
+          sys.path.insert(0,'infra/ec2-paper')
+          from verify_ssm_release import aws_json,INSTANCE
+          digest=(Path(os.environ['RUNNER_TEMP'])/'mind-bundle.digest').read_text()
+          assert re.fullmatch('[a-f0-9]{64}',digest)
+          code=base64.b64encode(Path('infra/ec2-paper/research/ssm_apply_opportunity_pilot.sh').read_bytes()).decode()
+          command=f"printf '%s' '{code}' | base64 -d | bash -s -- {digest}"
+          response=aws_json('ssm','send-command','--document-name','AWS-RunShellScript',
+              '--instance-ids',INSTANCE,'--timeout-seconds','120',
+              '--parameters',json.dumps({'commands':[command],'executionTimeout':['1800']}),
+              '--comment','Fixed owner-private ABB research-only ML pilot')
+          ident=response['Command']['CommandId']
+          assert re.fullmatch('[a-f0-9-]{36}',ident)
+          for attempt in range(220):
+              time.sleep(8)
+              try:
+                  result=aws_json('ssm','get-command-invocation','--command-id',ident,
+                                  '--instance-id',INSTANCE)
+              except RuntimeError:
+                  if attempt<5:
+                      continue
+                  raise
+              state=result.get('Status')
+              output=str(result.get('StandardOutputContent',''))
+              if state=='Success':
+                  assert set(output.splitlines()) & {
+                      'MIND_ML_PRIVATE_RECEIPT_VERIFIED','MIND_ML_ALREADY_COMPLETE'}
+                  print('Private ML receipt verified on exact PAPER host')
+                  break
+              if state in ('Failed','Cancelled','TimedOut','Cancelling'):
+                  stage=re.search(r'MIND_ML_FAILED_STAGE:([A-Z_]+)',output)
+                  allowed={'PRECHECK','ARTIFACT_FETCH','ARTIFACT_INTEGRITY',
+                           'IMAGE_LOAD','PRIVATE_TRAINING','RECEIPT_VERIFY'}
+                  raise SystemExit('Private ML pilot failed at '+(
+                      stage.group(1) if stage and stage.group(1) in allowed else 'UNKNOWN'))
+              assert state in ('Pending','InProgress','Delayed')
+          else:
+              raise SystemExit('Private ML execution did not return a verified receipt')
+          PY
