@@ -2,11 +2,15 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'mind_live_command_center.dart' show MindLivePalette;
+import 'mind_research_live_panel.dart';
 
 class MindHistoryIngestionPanel extends StatefulWidget {
-  const MindHistoryIngestionPanel({required this.events, this.start, super.key});
+  const MindHistoryIngestionPanel({required this.events, this.start, this.researchOnly = false,
+    this.loadResearchResult, super.key});
   final Stream<Map<String, dynamic>> Function() events;
   final Future<Object?> Function()? start;
+  final bool researchOnly;
+  final Future<Object?> Function(int)? loadResearchResult;
   @override
   State<MindHistoryIngestionPanel> createState() => _MindHistoryIngestionPanelState();
 }
@@ -48,7 +52,9 @@ class _MindHistoryIngestionPanelState extends State<MindHistoryIngestionPanel>
            previous?['storedCandles'] != event['storedCandles'] ||
            previous?['completedWindows'] != event['completedWindows']);
       final replayActual = previous != null &&
-          previous['backtestCompleted'] != event['backtestCompleted'];
+          (previous['backtestCompleted'] != event['backtestCompleted'] ||
+           (previous['extendedResearch'] as Map?)?['evaluations'] !=
+           (event['extendedResearch'] as Map?)?['evaluations']);
       setState(() {
         _connected = true;
         _snapshot = event;
@@ -144,6 +150,8 @@ class _MindHistoryIngestionPanelState extends State<MindHistoryIngestionPanel>
   });
   @override
   Widget build(BuildContext context) {
+    if (widget.researchOnly) return MindResearchLivePanel(snapshot: _snapshot,
+        connected: _connected, loadResult: widget.loadResearchResult);
     final stocks = (_snapshot?['stocks'] as List? ?? const []).whereType<Map<String, dynamic>>().toList();
     final total = _n('totalWindows') ?? 0;
     final completed = _n('completedWindows') ?? 0;
