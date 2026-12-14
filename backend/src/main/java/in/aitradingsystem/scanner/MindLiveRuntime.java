@@ -169,6 +169,13 @@ public final class MindLiveRuntime {
         return new StockResearch(now,startedAt,coverage==null?null:coverage.candleAt(),
                 id,symbol,activeResearch.get(id));
     }
+    /** Read-only priorities from this runtime; no extra scanning or provider call. */
+    public synchronized MindEnrichmentPriority.Snapshot enrichmentPriority(int limit){
+        Instant now=clock.instant();
+        var coverage=latestCoverage(now);
+        return MindEnrichmentPriority.select(now,coverage==null?null:coverage.candleAt(),
+                activeSymbols,activeResearch,limit);
+    }
     public record StockActivity(long instrumentId,String symbol,Instant lastAcceptedAt,
             Instant lastCompletedAt,Instant lastFailedAt,String latestBarState) {}
     public record ActivitySnapshot(Instant asOf,Instant startedAt,Instant latestClosedBarAt,
