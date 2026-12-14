@@ -21,7 +21,9 @@ from .market_source import MarketResearchExport, load_market_export
 
 VERSION = "intraday-next-open-opportunity.v1"
 INDIA = ZoneInfo("Asia/Kolkata")
-FEATURE_NAMES = ("return_1", "return_3", "range_over_close", "relative_volume_3", "session_progress")
+FEATURE_NAMES = (
+    "return_1", "return_3", "range_over_close", "relative_volume_3", "session_progress",
+)
 FEE = 0.0005
 SLIPPAGE = 0.0005
 THRESHOLD = 0.55
@@ -168,8 +170,8 @@ def train_research(
     y = [e.label for e in train]
     if len(set(y)) != 2 or len({e.label for e in test}) != 2:
         raise ValueError("both partitions need positive and negative labels")
-    x = [e.features for e in train]
-    xt = [e.features for e in test]
+    x = [list(e.features) for e in train]
+    xt = [list(e.features) for e in test]
     statistical = fit_probability_baseline(train)
     lgb = lightgbm.LGBMClassifier(
         n_estimators=120, learning_rate=0.05, num_leaves=15, max_depth=5,
@@ -189,7 +191,9 @@ def train_research(
         "CATBOOST": metrics(test, [float(p[1]) for p in cat.predict_proba(xt)]),
     }
     output.mkdir(mode=0o700, parents=False, exist_ok=False)
-    (output / "statistical.json").write_text(json.dumps(statistical, sort_keys=True), encoding="utf-8")
+    (output / "statistical.json").write_text(
+        json.dumps(statistical, sort_keys=True), encoding="utf-8"
+    )
     lgb.booster_.save_model(str(output / "lightgbm.txt"))
     cat.save_model(str(output / "catboost.cbm"))
     manifest = {
