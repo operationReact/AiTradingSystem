@@ -4,6 +4,13 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.net.URI;
+import java.io.ByteArrayOutputStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.Flow;
+import java.util.concurrent.TimeUnit;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -100,11 +107,77 @@ public final class TrendlyneMcpDiscovery {
             .header("Content-Type", "application/json").header("Accept", "application/json, text/event-stream");
         if (session != null) req.header("Mcp-Session-Id", session);
         if (version != null) req.header("MCP-Protocol-Version", version);
-        var response = http.send(req.POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body))).build(),
-            HttpResponse.BodyHandlers.ofString());
-        if (response.statusCode()<200 || response.statusCode()>=300 || response.body().length()>MAX_BODY)
-            throw new DiscoveryException(Failure.HTTP_FAILURE);
-        return response;
+        Integer id = body.has("id") ? body.path("id").asInt() : null;
+        var future = http.sendAsync(req.POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body))).build(),
+            info -> new BoundedBody(MAX_BODY, info.headers().firstValue("Content-Type").orElse("")
+                .contains("text/event-stream") && id != null ? id : null));
+        try {
+            var response = future.get(25, TimeUnit.SECONDS);
+            if (response.statusCode()<200 || response.statusCode()>=300)
+                throw new DiscoveryException(Failure.HTTP_FAILURE);
+            return response;
+        } finally {
+            if (!future.isDone()) future.cancel(true);
+        }
+    }
+
+    /** Limit bytes before allocation and close a stream once the requested SSE response arrives. */
+    static final class BoundedBody implements HttpResponse.BodySubscriber<String> {
+        private final int limit;
+        private final Integer sseId;
+        private final ByteArrayOutputStream data = new ByteArrayOutputStream();
+        private final ByteArrayOutputStream line = new ByteArrayOutputStream();
+        private final StringBuilder event = new StringBuilder();
+        private final ObjectMapper json = new ObjectMapper();
+        private final CompletableFuture<String> result = new CompletableFuture<>();
+        private Flow.Subscription subscription;
+        BoundedBody(int limit, Integer sseId) { this.limit = limit; this.sseId = sseId; }
+        @Override public CompletionStage<String> getBody() { return result; }
+        @Override public void onSubscribe(Flow.Subscription s) {
+            if (subscription != null) { s.cancel(); return; }
+            subscription = s;
+            s.request(1);
+        }
+        @Override public void onNext(List<ByteBuffer> items) {
+            if (result.isDone()) return;
+            try {
+                for (ByteBuffer item : items) {
+                    while (item.hasRemaining()) {
+                        if (data.size() >= limit) throw new IllegalStateException();
+                        byte b = item.get();
+                        data.write(b);
+                        if (sseId != null && acceptByte(b)) {
+                            result.complete(data.toString(StandardCharsets.UTF_8));
+                            subscription.cancel();
+                            return;
+                        }
+                    }
+                }
+                subscription.request(1);
+            } catch (Exception e) {
+                result.completeExceptionally(new DiscoveryException(Failure.HTTP_FAILURE));
+                subscription.cancel();
+            }
+        }
+        private boolean acceptByte(byte b) throws Exception {
+            if (b != '\n') { line.write(b); return false; }
+            String text = line.toString(StandardCharsets.UTF_8);
+            line.reset();
+            if (text.endsWith("\r")) text = text.substring(0, text.length()-1);
+            if (text.startsWith("data:")) event.append(text.substring(5).stripLeading()).append('\n');
+            else if (text.isEmpty() && !event.isEmpty()) {
+                JsonNode node = json.readTree(event.toString());
+                event.setLength(0);
+                return node != null && node.path("id").isIntegralNumber() && node.path("id").asInt()==sseId;
+            }
+            return false;
+        }
+        @Override public void onError(Throwable t) {
+            result.completeExceptionally(new DiscoveryException(Failure.HTTP_FAILURE));
+        }
+        @Override public void onComplete() {
+            result.complete(data.toString(StandardCharsets.UTF_8));
+        }
     }
 
     private JsonNode result(HttpResponse<String> response, int id) throws Exception {
