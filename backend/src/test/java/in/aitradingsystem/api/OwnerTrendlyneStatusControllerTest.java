@@ -1,0 +1,38 @@
+package in.aitradingsystem.api;
+
+import in.aitradingsystem.provider.trendlyne.TrendlynePersonalQuotaGateway;
+import java.time.Instant;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.web.server.ResponseStatusException;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+class OwnerTrendlyneStatusControllerTest {
+    private JwtAuthenticationToken identity(String subject, String role) {
+        var jwt = Jwt.withTokenValue("synthetic").header("alg","RS256")
+            .subject(subject).issuedAt(Instant.EPOCH).expiresAt(Instant.EPOCH.plusSeconds(3600)).build();
+        return new JwtAuthenticationToken(jwt,List.of(new SimpleGrantedAuthority(role)));
+    }
+
+    @Test void exactOwnerCustomerOnly() {
+        var gateway = mock(TrendlynePersonalQuotaGateway.class);
+        var controller = new OwnerTrendlyneStatusController("owner",gateway);
+        assertEquals(403,assertThrows(ResponseStatusException.class,
+            () -> controller.status(identity("other","ROLE_CUSTOMER"))).getStatusCode().value());
+        assertEquals(403,assertThrows(ResponseStatusException.class,
+            () -> controller.status(identity("owner","ROLE_ADMIN"))).getStatusCode().value());
+        assertEquals(403,assertThrows(ResponseStatusException.class,
+            () -> controller.status(null)).getStatusCode().value());
+        assertEquals(403,assertThrows(ResponseStatusException.class,
+            () -> new OwnerTrendlyneStatusController("",gateway).status(identity("owner","ROLE_CUSTOMER"))).getStatusCode().value());
+        verifyNoInteractions(gateway);
+        var result = controller.status(identity("owner","ROLE_CUSTOMER"));
+        assertEquals(200,result.getStatusCode().value());
+        assertEquals("no-store",result.getHeaders().getCacheControl());
+        verify(gateway).status();
+    }
+}
