@@ -14,7 +14,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 /** Operator preview only. Never calls a provider or exposes private provider data. */
 @RestController
-public final class TrendlyneMindEnrichmentController {
+public class TrendlyneMindEnrichmentController {
     private final MindLiveRuntime runtime;
     public TrendlyneMindEnrichmentController(MindLiveRuntime runtime) { this.runtime=runtime; }
 
