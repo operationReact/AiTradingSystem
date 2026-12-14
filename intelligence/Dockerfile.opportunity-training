@@ -1,5 +1,6 @@
 # Separate one-shot research runtime. No HTTP service, database credentials or order API.
-FROM python:3.11-slim
+ARG PYTHON_BASE
+FROM ${PYTHON_BASE}
 RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
