@@ -32,6 +32,19 @@ public class TrendlyneQuotaLedger {
     }
 
     public record Reservation(boolean accepted, int used24h, int used31d) {}
+    public record Usage(int used24h, int used31d) {}
+
+    /** Read-only local snapshot, not a reservation or provider-account counter. */
+    public Usage usage() {
+        return jdbc.queryForObject("""
+            SELECT count(*) FILTER (WHERE reserved_at > statement_timestamp() - interval '24 hours') AS daily,
+                   count(*) AS monthly
+              FROM trendlyne_personal_quota_reservation
+             WHERE reserved_at > statement_timestamp() - interval '31 days'
+               AND EXISTS (SELECT 1 FROM trendlyne_personal_quota_guard WHERE id = 1)
+            HAVING EXISTS (SELECT 1 FROM trendlyne_personal_quota_guard WHERE id = 1)
+            """, (rs, row) -> new Usage(rs.getInt("daily"),rs.getInt("monthly")));
+    }
 
     /** Serialized across instances using the guard row; commit precedes returning an accepted reservation. */
     public Reservation reserve(Allocation allocation) {
