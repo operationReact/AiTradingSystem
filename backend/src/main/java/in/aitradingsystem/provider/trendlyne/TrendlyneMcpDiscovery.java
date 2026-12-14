@@ -35,7 +35,7 @@ public final class TrendlyneMcpDiscovery {
         .followRedirects(HttpClient.Redirect.NEVER).build();
 
     public record Catalog(String protocolVersion, List<String> tools) {}
-    public enum Failure { INVALID_ENDPOINT, HTTP_FAILURE, PROTOCOL_FAILURE, INTERRUPTED }
+    public enum Failure { INVALID_ENDPOINT, HTTP_FAILURE, PROTOCOL_FAILURE, INTERRUPTED, TOOL_UNAVAILABLE, TOOL_SCHEMA_MISMATCH, TOOL_ERROR, BUDGET_EXHAUSTED }
     public static final class DiscoveryException extends RuntimeException {
         private final Failure reason;
         DiscoveryException(Failure reason) { super(reason.name()); this.reason = reason; }
@@ -54,7 +54,23 @@ public final class TrendlyneMcpDiscovery {
         } catch (RuntimeException ex) { throw new DiscoveryException(Failure.INVALID_ENDPOINT); }
     }
 
+    private record Exchange(Catalog catalog, JsonNode toolResult) {}
+
     public Catalog discover(String configuredUrl) {
+        return exchange(configuredUrl, null).catalog();
+    }
+
+    /** One explicit read-only request. The caller must reserve the budget atomically
+     * against actual account usage before invoking; this check alone is not a ledger.
+     * No retries or persistence are performed here.
+     */
+    JsonNode call(String configuredUrl, TrendlyneToolRequest tool, TrendlyneRequestPlanner.Budget budget) {
+        if (tool == null || budget == null || budget.available() < 1)
+            throw new DiscoveryException(Failure.BUDGET_EXHAUSTED);
+        return exchange(configuredUrl, tool).toolResult();
+    }
+
+    private Exchange exchange(String configuredUrl, TrendlyneToolRequest toolRequest) {
         URI uri = endpoint(configuredUrl);
         try {
             ObjectNode init = request("initialize", 1);
@@ -68,6 +84,7 @@ public final class TrendlyneMcpDiscovery {
             String session = first.headers().firstValue("Mcp-Session-Id").orElse(null);
             send(uri, request("notifications/initialized", null), session, version);
             List<String> names = new ArrayList<>();
+            JsonNode requestedSchema = null;
             Set<String> cursors = new HashSet<>();
             String cursor = null;
             for (int i=0; i<MAX_PAGES; i++) {
@@ -82,9 +99,22 @@ public final class TrendlyneMcpDiscovery {
                     String name = tool.path("name").asText();
                     if (name.isBlank()) throw new DiscoveryException(Failure.PROTOCOL_FAILURE);
                     names.add(name);
+                    if (toolRequest != null && name.equals(toolRequest.name())) {
+                        if (requestedSchema != null) throw new DiscoveryException(Failure.TOOL_SCHEMA_MISMATCH);
+                        requestedSchema = tool.path("inputSchema");
+                    }
                 }
                 cursor = payload.path("nextCursor").asText("");
-                if (cursor.isEmpty()) return new Catalog(version, List.copyOf(names));
+                if (cursor.isEmpty()) {
+                    Catalog catalog = new Catalog(version, List.copyOf(names));
+                    if (toolRequest == null) return new Exchange(catalog, null);
+                    if (!names.contains(toolRequest.name())) throw new DiscoveryException(Failure.TOOL_UNAVAILABLE);
+                    verifyToolSchema(toolRequest, requestedSchema);
+                    int callId = MAX_PAGES + 2;
+                    ObjectNode rpc = toolCall(toolRequest, callId);
+                    JsonNode toolResult = result(send(uri, rpc, session, version), callId);
+                    return new Exchange(catalog, checkedToolResult(toolResult));
+                }
                 if (!cursors.add(cursor)) throw new DiscoveryException(Failure.PROTOCOL_FAILURE);
             }
             throw new DiscoveryException(Failure.PROTOCOL_FAILURE);
@@ -93,6 +123,55 @@ public final class TrendlyneMcpDiscovery {
             Thread.currentThread().interrupt();
             throw new DiscoveryException(Failure.INTERRUPTED);
         } catch (Exception ex) { throw new DiscoveryException(Failure.HTTP_FAILURE); }
+    }
+
+    /** Fail closed when the live catalog disagrees with the documented request contract. */
+    void verifyToolSchema(TrendlyneToolRequest tool, JsonNode schema) {
+        if (schema == null || !"object".equals(schema.path("type").asText())
+            || !schema.path("properties").isObject())
+            throw new DiscoveryException(Failure.TOOL_SCHEMA_MISMATCH);
+        JsonNode properties = schema.path("properties");
+        ObjectNode arguments = tool.arguments();
+        var fields = arguments.fields();
+        while (fields.hasNext()) {
+            var field = fields.next();
+            JsonNode spec = properties.path(field.getKey());
+            JsonNode value = field.getValue();
+            String type = spec.path("type").asText();
+            if (!(value.isTextual() && "string".equals(type)
+                || value.isIntegralNumber() && "integer".equals(type)
+                || value.isArray() && "array".equals(type)
+                    && "string".equals(spec.path("items").path("type").asText())))
+                throw new DiscoveryException(Failure.TOOL_SCHEMA_MISMATCH);
+            if (value.isArray() && (spec.has("maxItems") && value.size()>spec.path("maxItems").asInt()
+                || spec.has("minItems") && value.size()<spec.path("minItems").asInt()))
+                throw new DiscoveryException(Failure.TOOL_SCHEMA_MISMATCH);
+            if (spec.path("enum").isArray()) {
+                boolean permitted = false;
+                for (JsonNode option : spec.path("enum")) if (option.equals(value)) permitted = true;
+                if (!permitted) throw new DiscoveryException(Failure.TOOL_SCHEMA_MISMATCH);
+            }
+        }
+        if (schema.has("required") && !schema.path("required").isArray())
+            throw new DiscoveryException(Failure.TOOL_SCHEMA_MISMATCH);
+        for (JsonNode required : schema.path("required")) {
+            if (!required.isTextual() || !arguments.has(required.asText()))
+                throw new DiscoveryException(Failure.TOOL_SCHEMA_MISMATCH);
+        }
+    }
+
+    ObjectNode toolCall(TrendlyneToolRequest tool, int id) {
+        ObjectNode rpc = request("tools/call", id);
+        ObjectNode params = rpc.putObject("params").put("name", tool.name());
+        params.set("arguments", tool.arguments());
+        return rpc;
+    }
+
+    JsonNode checkedToolResult(JsonNode result) {
+        if (result == null || result.path("isError").asBoolean(false)
+            || (!result.path("content").isArray() && !result.path("structuredContent").isObject()))
+            throw new DiscoveryException(Failure.TOOL_ERROR);
+        return result;
     }
 
     private ObjectNode request(String method, Integer id) {
