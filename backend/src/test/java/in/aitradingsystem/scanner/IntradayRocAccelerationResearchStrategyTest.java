@@ -122,4 +122,10 @@ class IntradayRocAccelerationResearchStrategyTest {
                 "FIVE_MINUTE", t, p, p.add(BigDecimal.ONE), p.subtract(BigDecimal.ONE), p,
                 volume, "TEST_FIXTURE", t.plusSeconds(300));
     }
+
+    IntradayAllStrategyReferenceAuditTest.Case auditCase() {
+        var bars = signal();
+        var ctx = context(bars, 15);
+        return new IntradayAllStrategyReferenceAuditTest.Case("STR-015",IntradayDirectionalResearchScanner.Direction.LONG,ctx,BigDecimal.valueOf(101),BigDecimal.valueOf(99),BigDecimal.valueOf(105));
+    }
 }

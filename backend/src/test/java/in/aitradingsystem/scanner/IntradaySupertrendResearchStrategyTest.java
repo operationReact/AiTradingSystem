@@ -98,4 +98,11 @@ class IntradaySupertrendResearchStrategyTest {
                 "FIVE_MINUTE", t, p, p.add(BigDecimal.ONE), p.subtract(BigDecimal.ONE), p,
                 1000, "TEST_FIXTURE", t.plusSeconds(300));
     }
+
+    IntradayAllStrategyReferenceAuditTest.Case auditCase() {
+        var bars = falling(40);
+        bars.add(candle(40, BigDecimal.valueOf(132.5)));
+        var context = context(bars, 41);
+        return new IntradayAllStrategyReferenceAuditTest.Case("STR-003",IntradayDirectionalResearchScanner.Direction.LONG,context,BigDecimal.valueOf(132.5),BigDecimal.valueOf(113.75),BigDecimal.valueOf(170));
+    }
 }

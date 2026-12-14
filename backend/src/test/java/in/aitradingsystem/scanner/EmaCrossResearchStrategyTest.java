@@ -89,4 +89,10 @@ class EmaCrossResearchStrategyTest {
                 "FIVE_MINUTE", t, p, p.add(BigDecimal.ONE), p.subtract(BigDecimal.ONE), p,
                 1000, "TEST_FIXTURE", t.plusSeconds(300));
     }
+
+    IntradayAllStrategyReferenceAuditTest.Case auditCase() {
+        var bars = bars(35, true);
+        var context = context(bars, OPEN.plusSeconds(35 * 300L));
+        return new IntradayAllStrategyReferenceAuditTest.Case("STR-002",IntradayDirectionalResearchScanner.Direction.LONG,context,new BigDecimal("102"),new BigDecimal("99"),new BigDecimal("108"));
+    }
 }

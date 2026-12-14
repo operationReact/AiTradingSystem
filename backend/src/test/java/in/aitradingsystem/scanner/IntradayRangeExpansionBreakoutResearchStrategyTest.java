@@ -114,4 +114,9 @@ class IntradayRangeExpansionBreakoutResearchStrategyTest {
                 BigDecimal.valueOf(open),BigDecimal.valueOf(high),BigDecimal.valueOf(low),
                 BigDecimal.valueOf(close),volume,"TEST_FIXTURE",t.plusSeconds(300));
     }
+
+    IntradayAllStrategyReferenceAuditTest.Case auditCase() {
+        var ctx=context(setup(),12);
+        return new IntradayAllStrategyReferenceAuditTest.Case("STR-034",IntradayDirectionalResearchScanner.Direction.LONG,ctx,BigDecimal.valueOf(104),BigDecimal.valueOf(99),BigDecimal.valueOf(114));
+    }
 }

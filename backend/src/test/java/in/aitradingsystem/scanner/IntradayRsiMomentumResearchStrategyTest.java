@@ -120,4 +120,10 @@ class IntradayRsiMomentumResearchStrategyTest {
                 "FIVE_MINUTE", t, p, p.add(BigDecimal.ONE), p.subtract(BigDecimal.ONE), p,
                 volume, "TEST_FIXTURE", t.plusSeconds(300));
     }
+
+    IntradayAllStrategyReferenceAuditTest.Case auditCase() {
+        var bars = signal(102);
+        var ctx = context(bars, 30);
+        return new IntradayAllStrategyReferenceAuditTest.Case("STR-013",IntradayDirectionalResearchScanner.Direction.LONG,ctx,BigDecimal.valueOf(102),BigDecimal.valueOf(99),BigDecimal.valueOf(108));
+    }
 }

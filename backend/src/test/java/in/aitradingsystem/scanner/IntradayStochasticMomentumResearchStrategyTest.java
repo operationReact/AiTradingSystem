@@ -122,4 +122,10 @@ class IntradayStochasticMomentumResearchStrategyTest {
                 "FIVE_MINUTE",t,p,BigDecimal.valueOf(110),BigDecimal.valueOf(90),p,
                 volume,"TEST_FIXTURE",t.plusSeconds(300));
     }
+
+    IntradayAllStrategyReferenceAuditTest.Case auditCase() {
+        var bars = signal(104);
+        var ctx = context(bars, 22);
+        return new IntradayAllStrategyReferenceAuditTest.Case("STR-018",IntradayDirectionalResearchScanner.Direction.LONG,ctx,BigDecimal.valueOf(104),BigDecimal.valueOf(90),BigDecimal.valueOf(132));
+    }
 }

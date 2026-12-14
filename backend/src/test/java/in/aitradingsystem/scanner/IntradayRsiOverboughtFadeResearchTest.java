@@ -119,4 +119,9 @@ class IntradayRsiOverboughtFadeResearchTest {
                 BigDecimal.valueOf(open),BigDecimal.valueOf(high),BigDecimal.valueOf(low),
                 BigDecimal.valueOf(close),volume,"TEST_FIXTURE",t.plusSeconds(300));
     }
+
+    IntradayAllStrategyReferenceAuditTest.Case auditCase() {
+        var ctx=context(setup(),30);
+        return new IntradayAllStrategyReferenceAuditTest.Case("STR-037",IntradayDirectionalResearchScanner.Direction.SHORT,ctx,BigDecimal.valueOf(121),BigDecimal.valueOf(129),BigDecimal.valueOf(105));
+    }
 }

@@ -111,4 +111,8 @@ class IntradayShortTermOversoldResearchStrategyTest {
                 new BigDecimal(open),new BigDecimal(high),new BigDecimal(low),new BigDecimal(close),
                 volume,"TEST_FIXTURE",t.plusSeconds(300));
     }
+
+    IntradayAllStrategyReferenceAuditTest.Case auditCase() {
+        return new IntradayAllStrategyReferenceAuditTest.Case("STR-044",IntradayDirectionalResearchScanner.Direction.LONG,context(setup(),9),new BigDecimal("93.5"),new BigDecimal("92.5"),new BigDecimal("95"));
+    }
 }
