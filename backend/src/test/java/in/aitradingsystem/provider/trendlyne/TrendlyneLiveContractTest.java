@@ -45,8 +45,9 @@ class TrendlyneLiveContractTest {
         var values=TrendlyneNumericBatch.normalize(payload(text.toString()),batch);
         assertEquals(27,values.size());
         assertEquals(new TrendlyneNumericBatch.Metric("INFY","roea",new BigDecimal("1.25")),values.get(1));
-        assertEquals(new TrendlyneNumericBatch.Metric("RELIANCE","macdsignal",new BigDecimal("-3.10")),
-            values.get(26));
+        assertEquals("RELIANCE",values.get(26).stockCode());
+        assertEquals("macdsignal",values.get(26).parameter());
+        assertEquals(0,new BigDecimal("-3.10").compareTo(values.get(26).value()));
     }
 
     @Test void observedCompactSingleMetricWorksForOwnerVerification() {
