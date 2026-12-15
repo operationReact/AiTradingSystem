@@ -239,6 +239,7 @@ public final class AccountApiOnlyFilter extends OncePerRequestFilter {
             || (MIND_PROGRESS_INVENTORY.equals(path) && Set.of("GET", "OPTIONS").contains(method))
             || (MIND_PAPER_PORTFOLIO.equals(path) && Set.of("GET", "OPTIONS").contains(method))
             || (MIND_PAPER_JOURNAL.equals(path) && Set.of("GET", "OPTIONS").contains(method))
+            || ("/api/customer/mind/v1/owner-trendlyne-verify".equals(path) && Set.of("POST", "OPTIONS").contains(method))
             || (MIND_RESEARCH_READS.contains(path) && Set.of("GET", "OPTIONS").contains(method))
             || ("/api/customer/mind/v1/broker-preference".equals(path) && Set.of("GET","POST","OPTIONS").contains(method))
             || ("/api/customer/mind/v1/broker-context".equals(path) && Set.of("GET","OPTIONS").contains(method))
