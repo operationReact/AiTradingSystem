@@ -148,22 +148,8 @@ public final class TrendlyneMcpDiscovery {
         var fields = arguments.fields();
         while (fields.hasNext()) {
             var field = fields.next();
-            JsonNode spec = properties.path(field.getKey());
-            JsonNode value = field.getValue();
-            String type = spec.path("type").asText();
-            if (!(value.isTextual() && "string".equals(type)
-                || value.isIntegralNumber() && "integer".equals(type)
-                || value.isArray() && "array".equals(type)
-                    && "string".equals(spec.path("items").path("type").asText())))
+            if (!matchesArgument(field.getValue(), properties.path(field.getKey()), 0))
                 throw new DiscoveryException(Failure.TOOL_SCHEMA_MISMATCH);
-            if (value.isArray() && (spec.has("maxItems") && value.size()>spec.path("maxItems").asInt()
-                || spec.has("minItems") && value.size()<spec.path("minItems").asInt()))
-                throw new DiscoveryException(Failure.TOOL_SCHEMA_MISMATCH);
-            if (spec.path("enum").isArray()) {
-                boolean permitted = false;
-                for (JsonNode option : spec.path("enum")) if (option.equals(value)) permitted = true;
-                if (!permitted) throw new DiscoveryException(Failure.TOOL_SCHEMA_MISMATCH);
-            }
         }
         if (schema.has("required") && !schema.path("required").isArray())
             throw new DiscoveryException(Failure.TOOL_SCHEMA_MISMATCH);
@@ -171,6 +157,98 @@ public final class TrendlyneMcpDiscovery {
             if (!required.isTextual() || !arguments.has(required.asText()))
                 throw new DiscoveryException(Failure.TOOL_SCHEMA_MISMATCH);
         }
+    }
+
+    /** Bounded support for the scalar/array subset used by typed read-only tools.
+     * Unknown validation keywords fail closed; metadata never authorizes a call. */
+    private static boolean matchesArgument(JsonNode value, JsonNode spec, int depth) {
+        if (depth > 8 || !spec.isObject()) return false;
+        var allowed = Set.of("type","items","minItems","maxItems","enum","const","anyOf","oneOf",
+            "title","description","default","examples","deprecated","readOnly","writeOnly",
+            "minLength","maxLength","minimum","maximum","uniqueItems");
+        var keys = spec.fieldNames();
+        while (keys.hasNext()) if (!allowed.contains(keys.next())) return false;
+        boolean typed = spec.has("type");
+        if (typed) {
+            var type = spec.path("type");
+            if (type.isTextual()) {
+                if (!matchesType(value,type.asText())) return false;
+            } else if (type.isArray() && !type.isEmpty()) {
+                boolean matched = false;
+                for (var t : type) {
+                    if (!t.isTextual()) return false;
+                    matched |= matchesType(value,t.asText());
+                }
+                if (!matched) return false;
+            } else return false;
+        }
+        boolean composed = false;
+        for (String keyword : List.of("anyOf","oneOf")) {
+            if (!spec.has(keyword)) continue;
+            composed = true;
+            var options = spec.path(keyword);
+            if (!options.isArray() || options.isEmpty() || options.size() > 32) return false;
+            int matches = 0;
+            for (var option : options) if (matchesArgument(value,option,depth+1)) matches++;
+            if (matches == 0 || ("oneOf".equals(keyword) && matches != 1)) return false;
+        }
+        if (!typed && !composed && !spec.has("enum") && !spec.has("const")) return false;
+        if (spec.has("const") && !spec.path("const").equals(value)) return false;
+        if (spec.has("enum")) {
+            var options = spec.path("enum");
+            if (!options.isArray() || options.isEmpty()) return false;
+            boolean found = false;
+            for (var option : options) found |= option.equals(value);
+            if (!found) return false;
+        }
+        if (value.isArray()) {
+            // A directly declared array must describe its items. Composed branches
+            // validate their own items; sibling constraints still apply.
+            if (typed && !composed && !spec.has("items")) return false;
+            if (spec.has("items")) for (var item : value)
+                if (!matchesArgument(item,spec.path("items"),depth+1)) return false;
+            if (!boundedSize(spec,"minItems",value.size(),true)
+                    || !boundedSize(spec,"maxItems",value.size(),false)) return false;
+            if (spec.has("uniqueItems")) {
+                if (!spec.path("uniqueItems").isBoolean()) return false;
+                if (spec.path("uniqueItems").asBoolean()) {
+                    var unique = new HashSet<JsonNode>();
+                    for (var item : value) if (!unique.add(item)) return false;
+                }
+            }
+        }
+        if (value.isTextual()) {
+            int len = value.asText().codePointCount(0,value.asText().length());
+            if (!boundedSize(spec,"minLength",len,true)
+                    || !boundedSize(spec,"maxLength",len,false)) return false;
+        }
+        if (value.isNumber()) {
+            for (String key : List.of("minimum","maximum")) if (spec.has(key)) {
+                if (!spec.path(key).isNumber()) return false;
+                int cmp = value.decimalValue().compareTo(spec.path(key).decimalValue());
+                if ("minimum".equals(key) ? cmp<0 : cmp>0) return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean matchesType(JsonNode value, String type) {
+        return switch (type) {
+            case "string" -> value.isTextual();
+            case "integer" -> value.isIntegralNumber();
+            case "number" -> value.isNumber();
+            case "array" -> value.isArray();
+            case "null" -> value.isNull();
+            case "boolean" -> value.isBoolean();
+            default -> false;
+        };
+    }
+
+    private static boolean boundedSize(JsonNode spec, String key, int size, boolean minimum) {
+        if (!spec.has(key)) return true;
+        var limit = spec.path(key);
+        return limit.isIntegralNumber() && limit.canConvertToInt() && limit.asInt()>=0
+            && (minimum ? size>=limit.asInt() : size<=limit.asInt());
     }
 
     ObjectNode toolCall(TrendlyneToolRequest tool, int id) {
