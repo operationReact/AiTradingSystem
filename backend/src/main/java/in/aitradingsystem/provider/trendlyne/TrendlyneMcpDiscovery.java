@@ -25,6 +25,7 @@ import java.util.Set;
  * The caller supplies the credential from the approved runtime secret mechanism.
  */
 public final class TrendlyneMcpDiscovery {
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(TrendlyneMcpDiscovery.class);
     private static final Set<String> VERSIONS =
         Set.of("2025-03-26", "2025-06-18", "2025-11-25");
     private static final int MAX_PAGES = 10;
@@ -72,6 +73,7 @@ public final class TrendlyneMcpDiscovery {
 
     private Exchange exchange(String configuredUrl, TrendlyneToolRequest toolRequest) {
         URI uri = endpoint(configuredUrl);
+        String phase = "INITIALIZE";
         try {
             ObjectNode init = request("initialize", 1);
             ObjectNode params = init.putObject("params");
@@ -82,7 +84,9 @@ public final class TrendlyneMcpDiscovery {
             String version = result(first, 1).path("protocolVersion").asText();
             if (!VERSIONS.contains(version)) throw new DiscoveryException(Failure.PROTOCOL_FAILURE);
             String session = first.headers().firstValue("Mcp-Session-Id").orElse(null);
+            phase = "INITIALIZED_NOTIFICATION";
             send(uri, request("notifications/initialized", null), session, version);
+            phase = "TOOLS_LIST";
             List<String> names = new ArrayList<>();
             JsonNode requestedSchema = null;
             Set<String> cursors = new HashSet<>();
@@ -109,7 +113,9 @@ public final class TrendlyneMcpDiscovery {
                     Catalog catalog = new Catalog(version, List.copyOf(names));
                     if (toolRequest == null) return new Exchange(catalog, null);
                     if (!names.contains(toolRequest.name())) throw new DiscoveryException(Failure.TOOL_UNAVAILABLE);
+                    phase = "TOOL_SCHEMA";
                     verifyToolSchema(toolRequest, requestedSchema);
+                    phase = "TOOL_CALL";
                     int callId = MAX_PAGES + 2;
                     ObjectNode rpc = toolCall(toolRequest, callId);
                     JsonNode toolResult = result(send(uri, rpc, session, version), callId);
@@ -118,11 +124,18 @@ public final class TrendlyneMcpDiscovery {
                 if (!cursors.add(cursor)) throw new DiscoveryException(Failure.PROTOCOL_FAILURE);
             }
             throw new DiscoveryException(Failure.PROTOCOL_FAILURE);
-        } catch (DiscoveryException ex) { throw ex; }
+        } catch (DiscoveryException ex) {
+            LOG.warn("Trendlyne MCP diagnostic phase={} reason={}", phase, ex.reason());
+            throw ex;
+        }
         catch (InterruptedException ex) {
+            LOG.warn("Trendlyne MCP diagnostic phase={} reason=INTERRUPTED", phase);
             Thread.currentThread().interrupt();
             throw new DiscoveryException(Failure.INTERRUPTED);
-        } catch (Exception ex) { throw new DiscoveryException(Failure.HTTP_FAILURE); }
+        } catch (Exception ex) {
+            LOG.warn("Trendlyne MCP diagnostic phase={} reason=TRANSPORT_OR_DECODE_FAILURE", phase);
+            throw new DiscoveryException(Failure.HTTP_FAILURE);
+        }
     }
 
     /** Fail closed when the live catalog disagrees with the documented request contract. */
@@ -192,8 +205,10 @@ public final class TrendlyneMcpDiscovery {
                 .contains("text/event-stream") && id != null ? id : null));
         try {
             var response = future.get(25, TimeUnit.SECONDS);
-            if (response.statusCode()<200 || response.statusCode()>=300)
+            if (response.statusCode()<200 || response.statusCode()>=300) {
+                LOG.warn("Trendlyne MCP diagnostic upstream_http_status={}", response.statusCode());
                 throw new DiscoveryException(Failure.HTTP_FAILURE);
+            }
             return response;
         } finally {
             if (!future.isDone()) future.cancel(true);
