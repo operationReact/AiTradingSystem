@@ -23,18 +23,26 @@ final class TrendlyneAcceptanceEvidence {
     }
 
     static JsonNode payload(JsonNode envelope) {
+        return payload(envelope,false);
+    }
+
+    static JsonNode categoryPayload(JsonNode envelope) {
+        return payload(envelope,true);
+    }
+
+    private static JsonNode payload(JsonNode envelope, boolean categoryText) {
         if (envelope == null || envelope.path("isError").asBoolean(false))
             throw new IllegalStateException("Provider reported an error");
         if (envelope.hasNonNull("structuredContent")) {
             // An explicit structured result is authoritative. Never fall back
             // to text if it contains an error or an ambiguous result.
-            return unwrap(envelope.path("structuredContent"),0);
+            return unwrap(envelope.path("structuredContent"),0,categoryText);
         }
         JsonNode candidate = null;
         for (JsonNode item : envelope.path("content")) {
             if (!"text".equals(item.path("type").asText()) || !item.path("text").isTextual()) continue;
             if (item.path("text").asText().isBlank()) continue;
-            JsonNode parsed = unwrap(item.path("text"),0);
+            JsonNode parsed = unwrap(item.path("text"),0,categoryText);
             if (candidate != null && !candidate.equals(parsed))
                 throw new IllegalStateException("Ambiguous provider content");
             candidate = parsed;
@@ -45,18 +53,21 @@ final class TrendlyneAcceptanceEvidence {
 
     /** Standard MCP scalar/list wrapper and serialized JSON text.
      * Bounded nesting, strict decoding, no inference or error suppression. */
-    private static JsonNode unwrap(JsonNode value, int depth) {
+    private static JsonNode unwrap(JsonNode value, int depth, boolean categoryText) {
         checkedPayload(value);
         if (depth > 5) throw new IllegalStateException("Excess provider result nesting");
         if (value.isObject() && value.size()==1 && value.has("result"))
-            return unwrap(value.path("result"),depth+1);
+            return unwrap(value.path("result"),depth+1,categoryText);
         if (value.isTextual()) {
             String text = value.asText();
             if (text.length()>2_000_000) throw new IllegalStateException("Oversized provider payload");
             if (TrendlyneNumericBatch.isMarkdownTable(text)) return value;
             try {
-                return unwrap(JSON.readTree(text),depth+1);
+                return unwrap(JSON.readTree(text),depth+1,categoryText);
             } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
+                // Category parser still has to recognize and validate its expected structure.
+                if (categoryText && !text.strip().startsWith("{") && !text.strip().startsWith("[")
+                    && !text.strip().startsWith("\"")) return value;
                 throw new IllegalStateException("Unexpected provider result format");
             }
         }
@@ -64,7 +75,13 @@ final class TrendlyneAcceptanceEvidence {
         throw new IllegalStateException("Unexpected provider result type");
     }
 
+    static final class PlanRestricted extends IllegalStateException {
+        PlanRestricted() { super("Provider plan restriction"); }
+    }
+
     private static JsonNode checkedPayload(JsonNode value) {
+        if (value != null && value.isObject() && "error".equalsIgnoreCase(value.path("status").asText())
+                && value.path("message").asText().contains("[code:1013]")) throw new PlanRestricted();
         if (value == null || value.isNull() || value.path("isError").asBoolean(false)
             || "error".equalsIgnoreCase(value.path("status").asText())
             || "failed".equalsIgnoreCase(value.path("status").asText())
