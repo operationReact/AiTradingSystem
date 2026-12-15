@@ -88,4 +88,57 @@ class TrendlyneOfflineContractReproductionTest {
             """);
         assertThrows(IllegalStateException.class,() -> TrendlyneAcceptanceEvidence.payload(envelope));
     }
+
+    @Test void composedSchemaPreservesSiblingAndBranchConstraints() throws Exception {
+        for (String property : List.of(
+            "{\"anyOf\":[{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"minItems\":2},{\"type\":\"null\"}]}",
+            "{\"anyOf\":[{\"type\":\"array\",\"items\":{\"type\":\"string\"}},{\"type\":\"null\"}],\"maxItems\":0}",
+            "{\"oneOf\":[{\"type\":\"array\",\"items\":{\"type\":\"string\"}},{\"type\":\"array\",\"items\":{\"type\":\"string\"}}]}",
+            "{\"anyOf\":[{\"type\":\"array\",\"items\":{\"type\":\"integer\"}},{\"type\":\"null\"}]}",
+            "{\"type\":\"array\",\"items\":{\"type\":\"string\",\"pattern\":\"^TCS$\"}}")) {
+            var schema = JSON.readTree("{\"type\":\"object\",\"properties\":{\"stock_codes\":"
+                + property + ",\"parameters\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}}}");
+            assertThrows(TrendlyneMcpDiscovery.DiscoveryException.class,
+                () -> new TrendlyneMcpDiscovery().verifyToolSchema(REQUEST,schema));
+        }
+    }
+
+    @Test void generalMarkdownBatchNormalizesOnlyExactRequestedStocksAndMetrics() {
+        var batch = new TrendlyneRequestPlanner.Batch(List.of("TCS","INFY"),List.of("roea","pettm"));
+        var table = "| stock_code | ROE Annual % | pettm | other |\n|---|---|---|---|\n"
+            + "| INFY | 25.4% | 30 | 999 |\n| TCS | 20 | 25 | 999 |\n| OTHER | 99 | 99 | 999 |";
+        var envelope = JSON.createObjectNode();
+        envelope.putArray("content").addObject().put("type","text").put("text",table);
+        var values = TrendlyneNumericBatch.normalize(TrendlyneAcceptanceEvidence.payload(envelope),batch);
+        assertEquals(4,values.size());
+        assertEquals("TCS",values.get(0).stockCode());
+        assertEquals("INFY",values.get(2).stockCode());
+        assertEquals(new java.math.BigDecimal("25.4"),values.get(2).value());
+        assertTrue(values.stream().noneMatch(v->"other".equals(v.parameter()) || "OTHER".equals(v.stockCode())));
+    }
+
+    @Test void duplicateStocksHeadersAndUnidentifiedUnitsFailClosed() {
+        for (String table : List.of(
+            MARKDOWN + "\n| INFY | 26.0% |",
+            "| Symbol | roea | ROE Annual % |\n|---|---|---|\n| INFY | 25 | 26 |",
+            "| Symbol | ROE quarterly |\n|---|---|\n| INFY | 25 |",
+            "| Symbol | roea |\n|---|---|\n| INFY | 25x |",
+            "| Symbol | roea |\n|---|---|\n| TCS | 25 |",
+            "| Symbol | roea |\n|---|---|\n| INFY | 25 |\n\n| Symbol | roea |\n|---|---|\n| INFY | 26 |",
+            "| Symbol | roea |\n| INFY | 25 |")) {
+            var payload = JSON.getNodeFactory().textNode(table);
+            assertTrue(TrendlyneNumericBatch.normalize(payload,BATCH).isEmpty(),table);
+            assertFalse(TrendlyneAcceptanceEvidence.containsRequestedMetric(payload),table);
+        }
+    }
+
+    @Test void acceptsMaximumDocumentedBatchWithoutAnyProviderCall() {
+        var stocks = java.util.stream.IntStream.range(0,10).mapToObj(i->"S"+i).toList();
+        var metrics = java.util.stream.IntStream.range(0,50).mapToObj(i->"p"+i).toList();
+        var batch = new TrendlyneRequestPlanner.Batch(stocks,metrics);
+        var table = new StringBuilder("| Symbol | ").append(String.join(" | ",metrics)).append(" |\n|---|")
+            .append("---|".repeat(50)).append('\n');
+        for (String stock : stocks) table.append("| ").append(stock).append(" |").append(" 1 |".repeat(50)).append('\n');
+        assertEquals(500,TrendlyneNumericBatch.normalize(JSON.getNodeFactory().textNode(table.toString()),batch).size());
+    }
 }
