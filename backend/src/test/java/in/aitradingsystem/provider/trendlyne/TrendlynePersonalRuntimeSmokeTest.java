@@ -23,16 +23,7 @@ class TrendlynePersonalRuntimeSmokeTest {
     private static final ObjectMapper JSON = new ObjectMapper();
 
     @Test void resolvesStockAndParameterThenRetrievesActualStockData() throws Exception {
-        String url;
-        try (SsmClient ssm = SsmClient.builder().region(Region.AP_SOUTH_1)
-                .overrideConfiguration(c -> c.apiCallTimeout(Duration.ofSeconds(12))).build()) {
-            var p = ssm.getParameter(GetParameterRequest.builder()
-                .name(TrendlynePersonalResearchService.PARAMETER).withDecryption(true).build()).parameter();
-            if (p == null || p.type() != ParameterType.SECURE_STRING
-                || !TrendlynePersonalResearchService.PARAMETER.equals(p.name()))
-                fail("Secure provider credential unavailable");
-            url = p.value();
-        } catch (RuntimeException e) { fail("Secure provider credential unavailable"); return; }
+        String url = configuredEndpoint();
 
         var client = new TrendlyneMcpDiscovery();
         // Manual acceptance reservation only, not the production account quota ledger.
@@ -57,6 +48,66 @@ class TrendlynePersonalRuntimeSmokeTest {
         // Validate a numeric observation, not its market accuracy or freshness.
         assertTrue(containsRequestedMetric(result),
             "Expected numeric annual ROE for requested stock; unknown formats fail acceptance");
+    }
+
+    /** Targeted pre-deployment gate. Run this method alone after explicitly
+     * reserving one provider call in the operator's allocation. No live trading,
+     * retries, raw response logging, or deployment. */
+    @Test void verifiesActualStockValueAndMindNormalization() {
+        String url = configuredEndpoint();
+        JsonNode envelope;
+        try {
+            envelope = new TrendlyneMcpDiscovery().call(url,
+                TrendlyneToolRequest.stockValues(List.of("INFY"),List.of("roea")),
+                new TrendlyneRequestPlanner.Budget(1,1,0));
+        } catch (TrendlyneMcpDiscovery.DiscoveryException ex) {
+            fail("MCP_EXCHANGE_FAILED: " + ex.reason().name());
+            return;
+        } catch (RuntimeException ex) {
+            fail("MCP_EXCHANGE_FAILED: unexpected runtime failure");
+            return;
+        }
+        String shape = responseShape(envelope);
+        JsonNode parsed;
+        try {
+            parsed = payload(envelope);
+        } catch (RuntimeException ex) {
+            fail("PAYLOAD_DECODE_FAILED: " + shape);
+            return;
+        }
+        var batch = new TrendlyneRequestPlanner.Batch(List.of("INFY"),List.of("roea"));
+        var observations = TrendlyneNumericBatch.normalize(parsed,batch);
+        String detail = shape + "; payload=" + parsed.getNodeType().name()
+            + "; data=" + parsed.path("data").getNodeType().name();
+        assertTrue(containsRequestedMetric(parsed),"REQUESTED_METRIC_UNVERIFIED: " + detail);
+        assertEquals(1,observations.size(),"MIND_NORMALIZATION_FAILED: " + detail);
+        assertEquals("INFY",observations.get(0).stockCode());
+        assertEquals("roea",observations.get(0).parameter());
+        assertNotNull(observations.get(0).value());
+        System.out.println("TRENDLYNE_REAL_PROVIDER_ACCEPTANCE: VERIFIED; numeric_observations=1");
+    }
+
+    private static String responseShape(JsonNode envelope) {
+        // Fixed field names and node types only; never log response values or URLs.
+        return "structuredContent=" + envelope.path("structuredContent").getNodeType().name()
+            + "; content=" + envelope.path("content").getNodeType().name()
+            + "; content_items=" + (envelope.path("content").isArray()
+                ? envelope.path("content").size() : 0)
+            + "; isError=" + envelope.path("isError").asBoolean(false);
+    }
+
+    private static String configuredEndpoint() {
+        try (SsmClient ssm = SsmClient.builder().region(Region.AP_SOUTH_1)
+                .overrideConfiguration(c -> c.apiCallTimeout(Duration.ofSeconds(12))).build()) {
+            var p = ssm.getParameter(GetParameterRequest.builder()
+                .name(TrendlynePersonalResearchService.PARAMETER).withDecryption(true).build()).parameter();
+            if (p == null || p.type() != ParameterType.SECURE_STRING
+                || !TrendlynePersonalResearchService.PARAMETER.equals(p.name()))
+                fail("Secure provider credential unavailable");
+            if (p.value() == null || p.value().isBlank()) fail("Secure provider credential unavailable");
+            return p.value();
+        } catch (RuntimeException e) { throw new AssertionError("Secure provider credential unavailable"); }
+
     }
 
     static boolean containsRequestedMetric(JsonNode result) {
