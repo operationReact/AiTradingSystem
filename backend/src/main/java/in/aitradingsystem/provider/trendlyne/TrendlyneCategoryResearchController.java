@@ -11,7 +11,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 /** Internal personal research only, not a customer edge or trading endpoint. */
 @RestController
-public final class TrendlyneCategoryResearchController {
+public class TrendlyneCategoryResearchController {
     private final TrendlyneCategoryResearchService service;
     public TrendlyneCategoryResearchController(TrendlyneCategoryResearchService service) {
         this.service=service;
