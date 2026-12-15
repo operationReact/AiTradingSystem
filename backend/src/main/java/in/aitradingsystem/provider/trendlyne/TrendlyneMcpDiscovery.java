@@ -205,8 +205,16 @@ public final class TrendlyneMcpDiscovery {
             // A directly declared array must describe its items. Composed branches
             // validate their own items; sibling constraints still apply.
             if (typed && !composed && !spec.has("items")) return false;
-            if (spec.has("items")) for (var item : value)
-                if (!matchesArgument(item,spec.path("items"),depth+1)) return false;
+            if (spec.has("items")) for (var item : value) {
+                var items = spec.path("items");
+                // The live Trendlyne stock-value catalog advertises items: {}.
+                // Our typed request builder supplies bounded string identifiers;
+                // accept only those strings under the unconstrained item schema.
+                if (items.isObject() && items.isEmpty()) {
+                    if (!item.isTextual() || !item.asText().matches("[A-Za-z0-9_.&-]{1,128}"))
+                        return false;
+                } else if (!matchesArgument(item,items,depth+1)) return false;
+            }
             if (!boundedSize(spec,"minItems",value.size(),true)
                     || !boundedSize(spec,"maxItems",value.size(),false)) return false;
             if (spec.has("uniqueItems")) {
