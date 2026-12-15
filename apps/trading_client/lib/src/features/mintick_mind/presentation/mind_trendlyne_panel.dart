@@ -2,14 +2,32 @@ import 'package:flutter/material.dart';
 
 /// Owner-only local quota evidence. Missing/error results never display zero.
 class MindTrendlynePanel extends StatefulWidget {
-  const MindTrendlynePanel({required this.load, super.key});
+  const MindTrendlynePanel({required this.load, this.verify, super.key});
   final Future<Object?> Function() load;
+  final Future<Object?> Function()? verify;
   @override
   State<MindTrendlynePanel> createState() => _MindTrendlynePanelState();
 }
 
 class _MindTrendlynePanelState extends State<MindTrendlynePanel> {
   late Future<Object?> _pending;
+  bool _verifying = false;
+  String? _verificationMessage;
+
+  Future<void> _verify() async {
+    if (_verifying || widget.verify == null) return;
+    setState(() { _verifying = true; _verificationMessage = null; });
+    String message;
+    try {
+      final receipt = await widget.verify!().timeout(const Duration(seconds: 60));
+      message = receipt is Map<String, dynamic> && receipt['numericResponseVerified'] == true && receipt['state'] == 'NUMERIC_RESPONSE_VERIFIED'
+          ? 'Provider numeric response verified' : 'Provider response not verified';
+    } catch (_) {
+      message = 'Verification unavailable; refresh status before retrying';
+    }
+    if (!mounted) return;
+    setState(() { _verifying = false; _verificationMessage = message; _pending = _load(); });
+  }
   @override
   void initState() {
     super.initState();
@@ -90,6 +108,17 @@ class _MindTrendlynePanelState extends State<MindTrendlynePanel> {
                   Expanded(child: Text(entry.$1, style: const TextStyle(color: muted))),
                   Text(entry.$2, style: const TextStyle(color: text, fontWeight: FontWeight.w700)),
                 ])),
+            if (widget.verify != null) ...[
+              const SizedBox(height: 8),
+              OutlinedButton(
+                onPressed: _verifying || loading || data['enabled'] != true ||
+                    data['remainingLocalCalls'] is! int || (data['remainingLocalCalls'] as int) <= 0
+                    ? null : _verify,
+                child: Text(_verifying ? 'Verifying…' : 'Verify provider (up to 1 call)'),
+              ),
+              if (_verificationMessage != null)
+                Text(_verificationMessage!, style: const TextStyle(color: muted)),
+            ],
             const Text('MintTick-local rolling reservations, not the provider account balance.',
                 style: TextStyle(color: muted, fontSize: 11)),
           ],

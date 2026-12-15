@@ -21,6 +21,32 @@ void main() {
     expect(find.text('MintTick-local rolling reservations, not the provider account balance.'), findsOneWidget);
   });
 
+  testWidgets('explicit verification consumes a single action and refreshes status', (tester) async {
+    int calls = 0;
+    int loads = 0;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: MindTrendlynePanel(
+      load: () async {
+        loads++;
+        return <String, dynamic>{
+          'enabled': true, 'plan': 'PRO', 'usageScope': 'MINTTICK_LOCAL_ROLLING',
+          'state': calls == 0 ? 'CONNECTIVITY_UNVERIFIED' : 'CONNECTIVITY_VERIFIED',
+          'providerConnectivityVerified': calls > 0, 'remainingLocalCalls': 7,
+        };
+      },
+      verify: () async {
+        calls++;
+        return <String, dynamic>{'state': 'NUMERIC_RESPONSE_VERIFIED', 'numericResponseVerified': true};
+      },
+    ))));
+    await tester.pumpAndSettle();
+    expect(calls, 0);
+    await tester.tap(find.text('Verify provider (up to 1 call)'));
+    await tester.pumpAndSettle();
+    expect(calls, 1);
+    expect(loads, 2);
+    expect(find.text('Provider numeric response verified'), findsOneWidget);
+  });
+
   testWidgets('failed owner read does not invent quota or connection', (tester) async {
     await tester.pumpWidget(host(() async => throw StateError('synthetic')));
     await tester.pumpAndSettle();

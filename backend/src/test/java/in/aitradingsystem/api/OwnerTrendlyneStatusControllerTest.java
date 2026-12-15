@@ -18,6 +18,25 @@ class OwnerTrendlyneStatusControllerTest {
         return new JwtAuthenticationToken(jwt,List.of(new SimpleGrantedAuthority(role)));
     }
 
+    @Test void fixedDiagnosticRequiresExactOwnerAndNeverAcceptsOtherRoles() {
+        var gateway = mock(TrendlynePersonalQuotaGateway.class);
+        var controller = new OwnerTrendlyneStatusController("owner",gateway);
+        for (var caller : List.of(identity("other","ROLE_CUSTOMER"),
+                identity("owner","ROLE_OPERATOR"),identity("owner","ROLE_ADMIN"))) {
+            assertEquals(403,assertThrows(ResponseStatusException.class,
+                () -> controller.verify(caller)).getStatusCode().value());
+        }
+        assertEquals(403,assertThrows(ResponseStatusException.class,
+            () -> controller.verify(null)).getStatusCode().value());
+        assertEquals(403,assertThrows(ResponseStatusException.class,
+            () -> new OwnerTrendlyneStatusController("",gateway).verify(identity("owner","ROLE_CUSTOMER"))).getStatusCode().value());
+        verifyNoInteractions(gateway);
+        var result = controller.verify(identity("owner","ROLE_CUSTOMER"));
+        assertEquals(200,result.getStatusCode().value());
+        assertEquals("no-store",result.getHeaders().getCacheControl());
+        verify(gateway).verifyConnectivity();
+    }
+
     @Test void exactOwnerCustomerOnly() {
         var gateway = mock(TrendlynePersonalQuotaGateway.class);
         var controller = new OwnerTrendlyneStatusController("owner",gateway);
