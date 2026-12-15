@@ -19,6 +19,7 @@ import software.amazon.awssdk.services.ssm.model.ParameterType;
  */
 @Service
 public final class TrendlynePersonalQuotaGateway {
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(TrendlynePersonalQuotaGateway.class);
     public enum State { DISABLED, NO_ALLOCATION, INVALID_REQUEST, SECRET_UNAVAILABLE,
         LEDGER_UNAVAILABLE, QUOTA_EXHAUSTED, PROVIDER_FAILED, RECEIVED }
     public record Outcome(State state, JsonNode data) {}
@@ -88,6 +89,7 @@ public final class TrendlynePersonalQuotaGateway {
             }
             var receipt = new Acceptance(java.time.Instant.now(),state,verified);
             latestAcceptance = receipt;
+            LOG.info("Trendlyne connectivity diagnostic state={} numeric_verified={}", receipt.state(), receipt.numericResponseVerified());
             return receipt;
         } finally { acceptanceLock.unlock(); }
     }
