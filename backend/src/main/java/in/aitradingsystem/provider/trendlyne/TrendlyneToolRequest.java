@@ -16,7 +16,9 @@ public final class TrendlyneToolRequest {
         DOCUMENTS("get_document_search_results"),
         OWNERSHIP("get_ownership_deals_insider_sast"),
         OVERVIEW("get_overview_news_corp_events"),
-        EOD("get_stock_eod_ohlc");
+        EOD("get_stock_eod_ohlc"),
+        SEMANTIC_STOCKS("get_parameter_values_multi_stock"),
+        UNDERLYING("get_underlying_info");
         final String wireName;
         Tool(String name) { wireName = name; }
     }
@@ -55,6 +57,15 @@ public final class TrendlyneToolRequest {
     }
     public static TrendlyneToolRequest eod(String code, EodPeriod period) {
         return stockView(Tool.EOD, code, "period", period);
+    }
+    public static TrendlyneToolRequest semanticStocks(String query) {
+        return new TrendlyneToolRequest(Tool.SEMANTIC_STOCKS,
+            JSON.createObjectNode().put("query",text(query)).put("type","stock"));
+    }
+    public static TrendlyneToolRequest underlying(String code) {
+        if (code == null) throw new IllegalArgumentException("Missing underlying");
+        return new TrendlyneToolRequest(Tool.UNDERLYING,
+            JSON.createObjectNode().put("StockCode",identifiers(List.of(code),1).get(0)));
     }
     private static TrendlyneToolRequest stockView(Tool tool, String code, String key, Enum<?> view) {
         if (view == null || code == null) throw new IllegalArgumentException("Missing stock or category");
