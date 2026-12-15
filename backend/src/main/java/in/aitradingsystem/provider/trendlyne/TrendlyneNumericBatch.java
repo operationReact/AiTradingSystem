@@ -27,7 +27,7 @@ final class TrendlyneNumericBatch {
         TrendlyneToolRequest.stockValues(batch.stocks(), batch.parameters());
         if (payload == null || payload.isNull() || failed(payload)) return List.of();
         JsonNode rows = payload;
-        if (payload.isTextual()) rows = markdownRows(payload.asText(),batch);
+        if (payload.isTextual()) rows = textRows(payload.asText(),batch);
         else if (payload.isObject() && !payload.has("data")) {
             if (payload.has("markdown") && payload.has("table")) return List.of();
             if (payload.path("markdown").isTextual()) rows = markdownRows(payload.path("markdown").asText(),batch);
@@ -35,7 +35,7 @@ final class TrendlyneNumericBatch {
         }
         if (payload.isObject() && payload.has("data")) {
             rows = payload.path("data");
-            if (rows.isTextual()) rows = markdownRows(rows.asText(),batch);
+            if (rows.isTextual()) rows = textRows(rows.asText(),batch);
             if (!rows.isArray() && !rows.isObject()) return List.of();
         }
         List<JsonNode> candidates = new ArrayList<>();
@@ -72,6 +72,71 @@ final class TrendlyneNumericBatch {
             }
         }
         return List.copyOf(result);
+    }
+
+    private static JsonNode textRows(String text, TrendlyneRequestPlanner.Batch batch) {
+        if (isMarkdownTable(text)) return markdownRows(text,batch);
+        return compactRows(text,batch);
+    }
+
+    // Exact labels observed in successful typed stock-value requests and
+    // documented parameter search. Never infer tokens by response position.
+    private static final Map<String,String> COMPACT_LABELS = Map.of(
+        "LTP","currentprice", "ROE Ann. %","roea", "PE TTM","pettm",
+        "PBV Adjusted","pbva", "Durability Score","tldurabilitymetric",
+        "Total Rev. Ann.","sra", "Day RSI","rsi", "Day MACD","macd",
+        "Day MACD Signal Line","macdsignal");
+
+    /** Captured live format: identity lines, blank line, metric blocks
+     * separated by --- and symbol:value observations. No fuzzy labels,
+     * implicit row order, unit conversion or invented values. */
+    private static JsonNode compactRows(String text, TrendlyneRequestPlanner.Batch batch) {
+        var empty = JsonNodeFactory.instance.arrayNode();
+        if (text == null || text.length() > 2_000_000) return empty;
+        String[] lines = text.strip().split("\\R",-1);
+        var identities = new java.util.LinkedHashMap<String,com.fasterxml.jackson.databind.node.ObjectNode>();
+        int cursor=0;
+        while (cursor<lines.length && !lines[cursor].isBlank()) {
+            String[] fields = lines[cursor++].split("\\|",-1);
+            if (fields.length!=5 || !fields[0].matches("[0-9]+") || fields[1].isBlank()
+                || !fields[2].matches("[A-Za-z0-9_.&-]{1,128}")
+                || !fields[3].matches("[0-9]{6}")) return empty;
+            try { java.time.LocalDate.parse(fields[4]); }
+            catch (java.time.format.DateTimeParseException ex) { return empty; }
+            if (!batch.stocks().contains(fields[2]) || identities.containsKey(fields[2])) return empty;
+            identities.put(fields[2],JsonNodeFactory.instance.objectNode().put("stock_code",fields[2]));
+        }
+        if (identities.isEmpty() || cursor>=lines.length) return empty;
+        var seenMetrics = new HashSet<String>();
+        while (cursor<lines.length) {
+            while (cursor<lines.length && lines[cursor].isBlank()) cursor++;
+            if (cursor==lines.length) break;
+            String label = lines[cursor++].strip();
+            String token = COMPACT_LABELS.get(label);
+            if (token==null && batch.parameters().contains(label)) token=label;
+            if (token==null || !batch.parameters().contains(token) || !seenMetrics.add(token)) return empty;
+            var seenStocks = new HashSet<String>();
+            boolean separated=false;
+            while (cursor<lines.length) {
+                String line=lines[cursor++].strip();
+                if (line.equals("---")) { separated=true; break; }
+                if (line.isEmpty()) continue;
+                int colon=line.indexOf(':');
+                if (colon<=0 || colon!=line.lastIndexOf(':')) return empty;
+                String code=line.substring(0,colon).strip();
+                String value=line.substring(colon+1).strip();
+                var row=identities.get(code);
+                if (row==null || !seenStocks.add(code)) return empty;
+                if (Set.of("None","null","N/A","-","").contains(value)) continue;
+                if (value.length()>128 || !value.matches("[+-]?\\d+(?:\\.\\d+)?")) return empty;
+                row.put(token,new BigDecimal(value));
+            }
+            if (seenStocks.isEmpty() || !separated) return empty;
+        }
+        if (seenMetrics.isEmpty()) return empty;
+        var rows=JsonNodeFactory.instance.arrayNode();
+        identities.values().forEach(rows::add);
+        return rows;
     }
 
     /** Only a single rectangular table with explicit stock identifiers and
