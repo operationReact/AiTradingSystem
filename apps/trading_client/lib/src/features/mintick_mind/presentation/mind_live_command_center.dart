@@ -80,7 +80,7 @@ class MindLiveSnapshot {
 class MindLiveCommandCenter extends StatefulWidget {
   const MindLiveCommandCenter({required this.load, required this.onNavigate,
     required this.onDesignLab, this.loadStocks, this.loadStockResearch, this.broker, this.portfolio, this.journal, this.ingestionEvents, this.startIngestion, this.loadResearchResult,
-    this.loadTrendlyneStatus,
+    this.loadTrendlyneStatus, this.verifyTrendlyne,
     this.refreshInterval = const Duration(seconds: 2),
     super.key});
   final Future<Object?> Function() load;
@@ -88,6 +88,7 @@ class MindLiveCommandCenter extends StatefulWidget {
   final VoidCallback onDesignLab;
   final Future<Object?> Function()? loadStocks;
   final Future<Object?> Function()? loadTrendlyneStatus;
+  final Future<Object?> Function()? verifyTrendlyne;
   final Future<Object?> Function(int)? loadStockResearch;
   final HttpMindBrokerPreferenceRepository? broker;
   final MindPaperPortfolioRepository? portfolio;
@@ -372,7 +373,7 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
     const SizedBox(height: 16), _pipeline(),
     if (widget.loadTrendlyneStatus != null) ...[
       const SizedBox(height: 16),
-      MindTrendlynePanel(load: widget.loadTrendlyneStatus!),
+      MindTrendlynePanel(load: widget.loadTrendlyneStatus!, verify: widget.verifyTrendlyne),
     ],
     const SizedBox(height: 16), _heading('Intelligence & execution'), const SizedBox(height: 10),
     _link('Strategies & models','Audited strategy inventory','strategies',Icons.layers_outlined),
