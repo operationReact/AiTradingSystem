@@ -671,6 +671,9 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> {
                           ? '/api/customer/mind/v1/owner-trendlyne-status'
                           : '/api/admin/mind/trendlyne/status');
                     },
+                    verifyTrendlyne: (widget.progressRepository as HttpMindProgressRepository).api.session.isCustomerAuthenticated
+                        ? () => (widget.progressRepository as HttpMindProgressRepository).api.postJson('/api/customer/mind/v1/owner-trendlyne-verify', timeout: const Duration(seconds: 60))
+                        : null,
                     loadStockResearch: (id) => (widget.progressRepository as HttpMindProgressRepository).api.getJson('/api/customer/mind/v1/live-processing/stocks/$id'),
                     ingestionEvents: () {
                       final api = (widget.progressRepository as HttpMindProgressRepository).api;
