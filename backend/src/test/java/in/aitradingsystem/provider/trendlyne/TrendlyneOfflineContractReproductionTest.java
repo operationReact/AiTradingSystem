@@ -141,4 +141,55 @@ class TrendlyneOfflineContractReproductionTest {
         for (String stock : stocks) table.append("| ").append(stock).append(" |").append(" 1 |".repeat(50)).append('\n');
         assertEquals(500,TrendlyneNumericBatch.normalize(JSON.getNodeFactory().textNode(table.toString()),batch).size());
     }
+
+    @Test void mcpScalarWrapperDecodesSerializedFinancialJsonAndMarkdown() throws Exception {
+        var data = JSON.readTree("{\"data\":[{\"nse_code\":\"INFY\",\"roea\":25.4}]}");
+        for (String wire : List.of(data.toString(),MARKDOWN,JSON.writeValueAsString(MARKDOWN))) {
+            var envelope = JSON.createObjectNode();
+            envelope.putObject("structuredContent").put("result",wire);
+            envelope.putArray("content").addObject().put("type","text").put("text",wire);
+            var parsed = TrendlyneAcceptanceEvidence.payload(envelope);
+            assertTrue(TrendlyneAcceptanceEvidence.containsRequestedMetric(parsed));
+            assertEquals(1,TrendlyneNumericBatch.normalize(parsed,BATCH).size());
+        }
+        var listEnvelope = JSON.createObjectNode();
+        listEnvelope.putObject("structuredContent").set("result",data.path("data"));
+        assertTrue(TrendlyneAcceptanceEvidence.containsRequestedMetric(
+            TrendlyneAcceptanceEvidence.payload(listEnvelope)));
+    }
+
+    @Test void textOnlySerializedWrapperDecodesWithoutGuessingFinancialFields() throws Exception {
+        var data = JSON.readTree("{\"stock_code\":\"INFY\",\"roea\":25.4}");
+        var nested = JSON.createObjectNode().put("result",data.toString());
+        var envelope = JSON.createObjectNode();
+        envelope.putArray("content").addObject().put("type","text").put("text",nested.toString());
+        assertEquals(1,TrendlyneNumericBatch.normalize(
+            TrendlyneAcceptanceEvidence.payload(envelope),BATCH).size());
+    }
+
+    @Test void wrappedErrorsConflictingContentAndDuplicateJsonKeysAreRejected() throws Exception {
+        for (String wire : List.of(
+            "{\"status\":\"error\",\"data\":[{\"nse_code\":\"INFY\",\"roea\":25.4}]}",
+            "{\"stock_code\":\"INFY\",\"roea\":25.4,\"roea\":99}",
+            "{\"stock_code\":\"INFY\",\"roea\":25.4} {}",
+            "null")) {
+            var envelope = JSON.createObjectNode();
+            envelope.putObject("structuredContent").put("result",wire);
+            envelope.putArray("content").addObject().put("type","text").put("text",MARKDOWN);
+            assertThrows(IllegalStateException.class,()->TrendlyneAcceptanceEvidence.payload(envelope));
+        }
+        var envelope = JSON.createObjectNode();
+        var content = envelope.putArray("content");
+        content.addObject().put("type","text").put("text",MARKDOWN);
+        content.addObject().put("type","text").put("text",MARKDOWN.replace("25.4","99"));
+        assertThrows(IllegalStateException.class,()->TrendlyneAcceptanceEvidence.payload(envelope));
+    }
+
+    @Test void nestedWrapperDepthIsBounded() {
+        var root = JSON.createObjectNode();
+        var wrapper = root.putObject("structuredContent");
+        for (int i=0;i<8;i++) wrapper = wrapper.putObject("result");
+        wrapper.put("result",MARKDOWN);
+        assertThrows(IllegalStateException.class,()->TrendlyneAcceptanceEvidence.payload(root));
+    }
 }
