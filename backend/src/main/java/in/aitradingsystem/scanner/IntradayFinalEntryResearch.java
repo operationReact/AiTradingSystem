@@ -98,12 +98,14 @@ public final class IntradayFinalEntryResearch {
                 &&x.high().compareTo(p.high())<0&&volumeAtLeast(b,n,5,"1");
     }
     private static boolean momentum(List<MarketCandle>b,int n){
-        double p=SwingIndicators.rsi(b,n-1,14),r=SwingIndicators.rsi(b,n,14);
+        var pair=SwingIndicators.rsiPair(b,n,14);
+        double p=pair.previous(),r=pair.current();
         return Double.isFinite(p)&&Double.isFinite(r)&&p>=40&&r<40&&r>=20
                 &&bear(b.get(n))&&b.get(n).close().compareTo(b.get(n-5).close().multiply(new BigDecimal("0.99")))<=0;
     }
     private static boolean overbought(List<MarketCandle>b,int n){
-        double p=SwingIndicators.rsi(b,n-1,14),r=SwingIndicators.rsi(b,n,14);
+        var pair=SwingIndicators.rsiPair(b,n,14);
+        double p=pair.previous(),r=pair.current();
         return Double.isFinite(p)&&Double.isFinite(r)&&p>=80&&r<80&&r>=50
                 &&bear(b.get(n))&&b.get(n).close().doubleValue()>SwingIndicators.sma(b,n,20)
                 &&b.get(n).close().compareTo(b.get(n-1).low())<0;
