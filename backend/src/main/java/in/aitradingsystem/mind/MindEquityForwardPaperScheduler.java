@@ -1,6 +1,7 @@
 package in.aitradingsystem.mind;
 
 import in.aitradingsystem.scanner.IntradayDirectionalResearchScanner;
+import in.aitradingsystem.marketdata.MarketSessionCalendar;
 import in.aitradingsystem.scanner.MindLiveResearchEvaluator;
 import in.aitradingsystem.scanner.MindLiveRuntime;
 import java.time.Clock;
@@ -22,13 +23,14 @@ public final class MindEquityForwardPaperScheduler {
     private final MindLiveRuntime runtime;
     private final MindEquityForwardPaperService simulation;
     private final Clock clock;
+    private final MarketSessionCalendar calendar;
     private final String subject;
     private final int maximum;
     private Instant startedByWorker,nextStartAttempt=Instant.MIN;
     public MindEquityForwardPaperScheduler(MindLiveRuntime runtime,MindEquityForwardPaperService simulation,
-            Clock clock,@Value("${MINTTICK_FLATTRADE_OWNER_SUB:${MINTTICK_ANGEL_ONE_OWNER_SUB:}}") String subject,
+            Clock clock,MarketSessionCalendar calendar,@Value("${MINTTICK_FLATTRADE_OWNER_SUB:${MINTTICK_ANGEL_ONE_OWNER_SUB:}}") String subject,
             @Value("${app.mind.equity-forward-paper.maximum:1500}") int maximum){
-        this.runtime=runtime;this.simulation=simulation;this.clock=clock;this.subject=subject;this.maximum=maximum;
+        this.runtime=runtime;this.simulation=simulation;this.clock=clock;this.calendar=calendar;this.subject=subject;this.maximum=maximum;
         if(maximum<1||maximum>1500)throw new IllegalArgumentException("Invalid forward research roster cap");
     }
     static Set<MindLiveResearchEvaluator.Rule> rules(){
@@ -42,10 +44,11 @@ public final class MindEquityForwardPaperScheduler {
             Instant now=clock.instant();
             var quotes=runtime.forwardQuotes();
             boolean allowed=simulation.owner(subject).isPresent()&&simulation.paperMode();
+            var session=calendar.session(now.atZone(ZoneId.of("Asia/Kolkata")).toLocalDate());
             if(startedByWorker!=null&&startedByWorker.equals(quotes.startedAt())
                 &&(!allowed||!startedByWorker.atZone(ZoneId.of("Asia/Kolkata")).toLocalDate()
                     .equals(now.atZone(ZoneId.of("Asia/Kolkata")).toLocalDate())
-                    ||!now.atZone(ZoneId.of("Asia/Kolkata")).toLocalTime().isBefore(java.time.LocalTime.of(15,31)))){
+                    ||!session.tradingDay()||!now.isBefore(session.close().toInstant().plusSeconds(60)))){
                 runtime.stop();startedByWorker=null;return;
             }
             if(!allowed)return;
