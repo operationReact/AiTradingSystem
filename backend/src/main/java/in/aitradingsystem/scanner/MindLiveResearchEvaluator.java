@@ -52,6 +52,11 @@ public final class MindLiveResearchEvaluator implements Consumer<ScanContext> {
         // Share one validated immutable prefix across every allowed rule/direction.
         var prepared = IntradayDirectionalResearchScanner.prepare(context);
         if (prepared == null) throw new IllegalArgumentException("invalid research context");
+        acceptPrepared(context,prepared);
+    }
+
+    // Package-only: the pipeline supplies the same immutable validated input it admitted.
+    void acceptPrepared(ScanContext context, IntradayDirectionalResearchScanner.PreparedSession prepared) {
         var results = new ArrayList<Result>(rules.size());
         for (Rule rule : rules) {
             if (prepared.size() < definitions.get(rule.strategyId()).minimumCandles()) {
