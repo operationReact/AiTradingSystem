@@ -48,7 +48,7 @@ class MindEquityForwardPaperIT extends AbstractPostgresIT {
         Instant later=NOW.plusSeconds(20);
         when(runtime.forwardQuotes()).thenReturn(quotes(instrument,catalogue,later.minusSeconds(1),"111"));
         var next=new MindEquityForwardPaperService(jdbc,runtime,rights,calendar,Clock.fixed(later,ZoneOffset.UTC));
-        jdbc.update("UPDATE trading_control SET new_orders_halted=TRUE WHERE id=1");
+        jdbc.update("UPDATE trading_control SET new_orders_halted=TRUE,reason='TEST_ONLY' WHERE id=1");
         var closed=next.poll(subject);
         assertEquals(2,closed.exits());
         assertEquals(0,closed.entries());
