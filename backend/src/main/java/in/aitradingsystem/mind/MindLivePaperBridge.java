@@ -129,7 +129,7 @@ public class MindLivePaperBridge {
     }
 
     /** Serialize with the existing wallet transaction; no separate simulated balance. */
-    private Wallet lockWallet(){
+    private Wallet lockWallet(boolean entry){
         if(!configured())return null;
         var mode=jdbc.query("""
             SELECT active_mode,order_execution_mode FROM trading_execution_mode WHERE id=1 FOR SHARE
@@ -137,7 +137,9 @@ public class MindLivePaperBridge {
         if(!mode.equals(List.of("PAPER:AUTOMATED")))return null;
         var halt=jdbc.query("SELECT new_orders_halted FROM trading_control WHERE id=1 FOR SHARE",
             (rs,n)->rs.getBoolean(1));
-        if(!halt.equals(List.of(false)))return null;
+        // The global control halts new entries, not liquidation of an existing
+        // exact owned PAPER position. Mode, owner and explicit room pause still apply.
+        if(halt.size()!=1||(entry&&halt.getFirst()))return null;
         // Match the immediate-fill catalogue-before-wallet lock order.
         if(!jdbc.query("SELECT singleton_id FROM instrument_catalogue_state WHERE singleton_id=1 FOR SHARE",
                 (rs,n)->rs.getInt(1)).equals(List.of(1)))return null;
@@ -158,7 +160,7 @@ public class MindLivePaperBridge {
 
     @Transactional
     public Outcome enter(UUID signalId){
-        Wallet wallet=lockWallet();
+        Wallet wallet=lockWallet(true);
         if(wallet==null)return result("AUTOMATION_OR_ROOM_DISABLED",signalId);
         var pref=preferences.get(owner);
         if(pref==null||!pref.valid()||"NONE".equals(pref.defaultBroker()))return result("EXECUTION_ACCOUNT_DISABLED",signalId);
@@ -236,7 +238,7 @@ public class MindLivePaperBridge {
     /** Existing positions remain protected even if a research certificate expires. */
     @Transactional
     public Outcome exit(UUID signalId){
-        if(lockWallet()==null)return result("AUTOMATION_OR_ROOM_DISABLED",signalId);
+        if(lockWallet(false)==null)return result("AUTOMATION_OR_ROOM_DISABLED",signalId);
         var trades=jdbc.query("""
             SELECT signal_id,instrument_id,quantity,stop_price,target_price,entry_order_id,entry_at
             FROM mind_live_paper_trade WHERE user_id=? AND room_id=? AND signal_id=? AND exit_order_id IS NULL
