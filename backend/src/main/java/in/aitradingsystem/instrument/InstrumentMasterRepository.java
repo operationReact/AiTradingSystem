@@ -84,6 +84,22 @@ public class InstrumentMasterRepository {
                 }
             }
 
+            // Publication allocates new instrument IDs. Existing open manual
+            // PAPER positions must remain sellable under the current catalogue.
+            // The shared catalogue lock in CustomerPaperOrderService.submit
+            // serializes position writes against this exclusive transition lock.
+            // Do not guess a replacement from a recycled token or symbol.
+            if (current.version() != null && Boolean.TRUE.equals(jdbc.queryForObject("""
+                    SELECT EXISTS (
+                        SELECT 1 FROM customer_paper_manual_position p
+                        JOIN instrument_master i ON i.instrument_id=p.instrument_id
+                        WHERE p.quantity>0 AND i.catalogue_version=?
+                    )
+                    """, Boolean.class, current.version()))) {
+                throw new InstrumentMasterException("OPEN_PAPER_POSITION_CATALOGUE_TRANSITION",
+                        "Open Paper positions require verified instrument reconciliation before catalogue refresh");
+            }
+
             insertInBatches(runId, instruments);
             int publishedCount = instruments.size();
             jdbc.update("""
