@@ -88,6 +88,30 @@ class IntradayDirectionalResearchScannerTest {
         assertEquals(NO_OBSERVATION,scanner.evaluate("STR-036",LONG,ctx(flat(16))).status());
         assertEquals(UNSUPPORTED_DIRECTION,scanner.evaluate("STR-036",SHORT,ctx(flat(16))).status());
     }
+    @Test void sharedPreparedPrefixPreservesAllRuleAndDirectionResults(){
+        var up=flat(20);up.add(candle(20,100,103,100,102,1000));
+        var down=flat(21);down.add(candle(21,100,100,96,97,1500));
+        for(var c:java.util.List.of(ctx(flat(1)),ctx(flat(74)),ctx(up),ctx(down))){
+            var prepared=IntradayDirectionalResearchScanner.prepare(c);
+            assertNotNull(prepared);
+            assertEquals(c.candles().size(),prepared.size());
+            assertEquals(c.candles().getLast().candleTime(),prepared.candleTime());
+            for(var definition:scanner.definitions())
+                for(var direction:IntradayDirectionalResearchScanner.Direction.values())
+                    assertEquals(scanner.evaluate(definition.strategyId(),direction,c),
+                        scanner.evaluatePrepared(definition.strategyId(),direction,prepared),
+                        definition.strategyId()+" "+direction);
+        }
+    }
+    @Test void preparedPrefixRejectsInvalidAndStaleInputs(){
+        var duplicate=flat(21);duplicate.set(1,duplicate.getFirst());
+        assertNull(IntradayDirectionalResearchScanner.prepare(ctx(duplicate)));
+        assertNull(IntradayDirectionalResearchScanner.prepare(ctx(flat(21),22)));
+        assertNull(IntradayDirectionalResearchScanner.prepare(null));
+        assertEquals(INVALID_CONTEXT,scanner.evaluatePrepared("STR-001",LONG,null).status());
+        assertEquals(UNSUPPORTED_RULE,scanner.evaluatePrepared("STR-999",LONG,null).status());
+        assertEquals(UNSUPPORTED_DIRECTION,scanner.evaluatePrepared("STR-001",null,null).status());
+    }
     @Test void signalConstructorRejectsWrongSidePriceGeometry(){
         assertThrows(IllegalArgumentException.class,()->new IntradayDirectionalResearchScanner.Signal("STR-001",SHORT,
                 1,"RELIANCE-EQ","NSE","FIVE_MINUTE",OPEN,OPEN.plusSeconds(300),
