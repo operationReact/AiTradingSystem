@@ -50,6 +50,25 @@ class MindPersistedRegimeShadowServiceTest {
                 eq("owner"),eq(run),eq(1L),eq("TEST-EQ"),eq(catalogue),
                 eq(java.sql.Timestamp.from(c.evaluatedAt())))).thenReturn(List.of(row));
     }
+    @Test void boundedRankingEnforcesOwnerUniqueInstrumentsAndCausalCutoffBeforeReads(){
+        var c=context(catalogue);
+        assertThrows(SecurityException.class,()->service.compareRanked("other",run,c.evaluatedAt(),List.of(c)));
+        authorize();
+        assertThrows(IllegalArgumentException.class,()->service.compareRanked("owner",run,c.evaluatedAt(),List.of(c,c)));
+        assertThrows(IllegalArgumentException.class,()->service.compareRanked("owner",run,c.evaluatedAt().plusSeconds(1),List.of(c)));
+        assertThrows(IllegalArgumentException.class,()->service.compareRanked("owner",run,c.evaluatedAt(),java.util.Collections.nCopies(51,c)));
+        verifyNoInteractions(jdbc);
+        var empty=service.compareRanked("owner",run,c.evaluatedAt(),List.of());
+        assertEquals(0,empty.requested());
+        assertTrue(empty.ranking().ranked().isEmpty());
+        var missing=service.compareRanked("owner",run,c.evaluatedAt(),List.of(c));
+        assertEquals(1,missing.requested());
+        assertEquals(1,missing.unavailable());
+        assertEquals(0,missing.noMatch());
+        assertTrue(missing.ranking().ranked().isEmpty());
+        assertFalse(missing.ranking().orderDispatchAuthorized());
+    }
+
     @Test void unauthorizedOrChangedCatalogueNeverReadsPrivateEvidence(){
         assertThrows(SecurityException.class,()->service.compare("other",run,context(catalogue)));
         authorize();
