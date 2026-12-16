@@ -90,19 +90,28 @@ public class OrderAffordabilityService {
         try {
             var funds = upstox.funds(customerId);
             fetchedAt = funds.fetchedAt();
-            available = number(funds.data(), "equity", "available_margin");
-            if (available == null) fundsCode = "UPSTOX_FUNDS_FIELD_MISSING";
+            if (!fresh(funds)) fundsCode = "UPSTOX_FUNDS_STALE_OR_UNVERIFIED";
+            else {
+                available = number(funds.data(), "equity", "available_margin");
+                if (available == null) fundsCode = "UPSTOX_FUNDS_FIELD_MISSING";
+            }
         } catch (UpstoxProviderException ex) {
             fundsCode = ex.code();
         }
 
         BigDecimal required = null;
         String marginCode = null;
+        Instant marginFetchedAt = null;
         try {
             var margin = upstox.orderMargin(customerId, new MarginInstrument(request.instrumentKey(),
                 request.quantity(), request.product(), request.transactionType(), request.price()));
-            required = number(margin.data(), "required_margin");
-            if (required == null) marginCode = "UPSTOX_MARGIN_FIELD_MISSING";
+            marginFetchedAt = margin.fetchedAt();
+            if (!fresh(margin)) marginCode = "UPSTOX_MARGIN_STALE_OR_UNVERIFIED";
+            else {
+                required = number(margin.data(), "required_margin");
+                if (required == null) marginCode = "UPSTOX_MARGIN_FIELD_MISSING";
+                else if (required.signum()<=0) { required=null; marginCode="UPSTOX_MARGIN_NONPOSITIVE"; }
+            }
         } catch (UpstoxProviderException ex) {
             marginCode = ex.code();
         }
@@ -113,7 +122,7 @@ public class OrderAffordabilityService {
         try {
             var brokerage = upstox.brokerageCharges(customerId, request.instrumentKey(), request.quantity(),
                 request.product(), request.transactionType(), request.price());
-            charges = charges(brokerage.data().get("charges"));
+            charges = fresh(brokerage) ? charges(brokerage.data().get("charges")) : null;
             if (charges == null) {
                 chargesCode = "UPSTOX_CHARGES_FIELD_MISSING";
             } else {
@@ -123,6 +132,14 @@ public class OrderAffordabilityService {
             chargesCode = ex.code();
         }
 
+        // Recheck freshness at the end of all three calls, not only at receipt.
+        Instant completed=clock.instant();
+        if(fundsCode==null&&!current(fetchedAt,completed)){
+            available=null;fundsCode="UPSTOX_FUNDS_STALE_OR_UNVERIFIED";
+        }
+        if(marginCode==null&&!current(marginFetchedAt,completed)){
+            required=null;marginCode="UPSTOX_MARGIN_STALE_OR_UNVERIFIED";
+        }
         BigDecimal shortfall = null;
         Integer maxByMargin = null;
         if (available != null && required != null) {
@@ -154,6 +171,13 @@ public class OrderAffordabilityService {
             chargesStatus == ChargesStatus.ESTIMATED ? null : chargesCode, charges, ACTUAL_CHARGES_STATUS);
     }
 
+    private boolean fresh(CustomerUpstoxOAuthService.AccountData data){
+        return data!=null&&"UPSTOX".equals(data.provider())&&data.data()!=null&&data.data().isObject()
+                &&current(data.fetchedAt(),clock.instant());
+    }
+    private static boolean current(Instant fetched,Instant now){
+        return fetched!=null&&!fetched.isAfter(now)&&!fetched.isBefore(now.minusSeconds(30));
+    }
     private static void validate(Request r) {
         Objects.requireNonNull(r, "request is required");
         if (r.broker() == null) throw new IllegalArgumentException("broker is required");

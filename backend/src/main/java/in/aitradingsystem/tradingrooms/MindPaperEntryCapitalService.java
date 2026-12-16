@@ -21,9 +21,11 @@ public class MindPaperEntryCapitalService {
     private final MindPaperCashReservationService reservations;
     private final CustomerPaperOrderService orders;
     private final Clock clock;
+    private final MindOwnerCapitalRiskService ownerRisk;
     public MindPaperEntryCapitalService(MindPaperAllocationPreviewService allocation,
-            MindPaperCashReservationService reservations,CustomerPaperOrderService orders,Clock clock){
-        this.allocation=allocation;this.reservations=reservations;this.orders=orders;this.clock=clock;
+            MindPaperCashReservationService reservations,CustomerPaperOrderService orders,Clock clock,
+            MindOwnerCapitalRiskService ownerRisk){
+        this.allocation=allocation;this.reservations=reservations;this.orders=orders;this.clock=clock;this.ownerRisk=ownerRisk;
     }
 
     /** Keep the existing bridge's conservative quantity ceiling as an additional
@@ -54,6 +56,7 @@ public class MindPaperEntryCapitalService {
         long notional=CustomerPaperOrderService.toPaise(limit.multiply(BigDecimal.valueOf(qty)));
         long amount=Math.addExact(notional,CustomerPaperOrderService.simulatedFees(notional));
         if(notional<=0||amount>line.plannedDebitPaise()||amount>wallet.availableCashPaise())return Optional.empty();
+        if(!ownerRisk.entryAllowed(owner,room,setup.instrumentId(),amount,plan.policyVersion()))return Optional.empty();
         Instant expiry=signalExpiry.isBefore(now.plusSeconds(60))?signalExpiry:now.plusSeconds(60);
         var hold=reservations.reserve(owner,room,signal,setup.instrumentId(),amount,wallet.ledgerVersion(),expiry);
         if(!hold.active())throw new IllegalStateException("Reservation already closed");

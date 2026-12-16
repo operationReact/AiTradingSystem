@@ -20,6 +20,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import in.aitradingsystem.tradingrooms.MindPaperAllocationPreviewService;
 import in.aitradingsystem.tradingrooms.MindPaperCashReservationService;
 import in.aitradingsystem.tradingrooms.MindPaperEntryCapitalService;
+import in.aitradingsystem.tradingrooms.MindOwnerCapitalRiskService;
 import in.aitradingsystem.tradingrooms.CustomerPaperSharedWalletAuditService;
 import in.aitradingsystem.risk.RiskPolicyConfigRepository;
 import in.aitradingsystem.risk.RiskPolicySnapshot;
@@ -103,7 +104,9 @@ class MindLivePaperBridgeIT extends AbstractPostgresIT {
                 new BigDecimal("0.0005"),BigDecimal.ZERO,"IT_ONLY"));
         var allocator=new MindPaperAllocationPreviewService(new MindPaperCapitalSnapshotService(wallets,clock),
                 client,instruments,policies,new PositionSizingService(),clock,ticks);
-        var capital=new MindPaperEntryCapitalService(allocator,new MindPaperCashReservationService(jdbc,clock),engine,clock);
+        var ownerRisk=mock(MindOwnerCapitalRiskService.class);
+        when(ownerRisk.entryAllowed(eq(owner),eq(room),eq(instrument),anyLong(),eq(1))).thenReturn(true);
+        var capital=new MindPaperEntryCapitalService(allocator,new MindPaperCashReservationService(jdbc,clock),engine,clock,ownerRisk);
         var bridge=new MindLivePaperBridge(jdbc,engine,instruments,ticks,calendar,rights,eligibility,
                 preferences,clock,true,subject,owner.toString(),room.toString(),capital,reservedEntry);
         tick(instrument,"100.00");
