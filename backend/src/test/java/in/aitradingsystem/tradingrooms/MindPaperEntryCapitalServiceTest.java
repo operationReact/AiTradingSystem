@@ -20,8 +20,9 @@ class MindPaperEntryCapitalServiceTest {
     private final MindPaperAllocationPreviewService allocation=mock(MindPaperAllocationPreviewService.class);
     private final MindPaperCashReservationService reservations=mock(MindPaperCashReservationService.class);
     private final CustomerPaperOrderService orders=mock(CustomerPaperOrderService.class);
+    private final MindOwnerCapitalRiskService ownerRisk=mock(MindOwnerCapitalRiskService.class);
     private final MindPaperEntryCapitalService service=new MindPaperEntryCapitalService(
-            allocation,reservations,orders,Clock.fixed(NOW,ZoneOffset.UTC));
+            allocation,reservations,orders,Clock.fixed(NOW,ZoneOffset.UTC),ownerRisk);
     private final PositionSizeRequest setup=new PositionSizeRequest(42,"NSE","TEST-EQ",
             new BigDecimal("100"),new BigDecimal("95"),new BigDecimal("110"),"STR-001",TradingStyle.INTRADAY);
     private MindPaperAllocationPreviewService.Preview plan(UUID accountOwner,List<String> blockers){
@@ -35,6 +36,7 @@ class MindPaperEntryCapitalServiceTest {
         when(allocation.preview(owner,room,List.of(setup))).thenReturn(plan(owner,List.of()));
         var hold=new MindPaperCashReservationService.Hold(signal,42,20100,4,NOW,NOW.plusSeconds(60),null,null);
         when(reservations.reserve(owner,room,signal,42,20100,4,NOW.plusSeconds(60))).thenReturn(hold);
+        when(ownerRisk.entryAllowed(owner,room,42,20100,1)).thenReturn(true);
         var receipt=mock(CustomerPaperOrderService.Receipt.class);
         when(orders.submitReservedBuy(owner,room,signal,42,2,setup.entryPrice())).thenReturn(receipt);
         assertSame(receipt,service.reserveAndFill(owner,room,signal,setup,3,2,NOW.plusSeconds(90)).orElseThrow());
@@ -52,10 +54,17 @@ class MindPaperEntryCapitalServiceTest {
         assertTrue(service.reserveAndFill(owner,room,signal,setup,3,1,NOW).isEmpty());
         verifyNoInteractions(reservations,orders);
     }
+    @Test void unapprovedOwnerPolicyBlocksBeforeCashMutation(){
+        when(allocation.preview(owner,room,List.of(setup))).thenReturn(plan(owner,List.of()));
+        assertTrue(service.reserveAndFill(owner,room,signal,setup,2,1,NOW.plusSeconds(60)).isEmpty());
+        verify(ownerRisk).entryAllowed(owner,room,42,20100,1);
+        verifyNoInteractions(reservations,orders);
+    }
     @Test void fillFailurePropagatesAndNeverFallsBackToUnreservedOrder(){
         when(allocation.preview(owner,room,List.of(setup))).thenReturn(plan(owner,List.of()));
         var hold=new MindPaperCashReservationService.Hold(signal,42,20100,4,NOW,NOW.plusSeconds(30),null,null);
         when(reservations.reserve(owner,room,signal,42,20100,4,NOW.plusSeconds(30))).thenReturn(hold);
+        when(ownerRisk.entryAllowed(owner,room,42,20100,1)).thenReturn(true);
         when(orders.submitReservedBuy(owner,room,signal,42,2,setup.entryPrice()))
                 .thenThrow(new IllegalStateException("stale quote"));
         assertThrows(IllegalStateException.class,()->service.reserveAndFill(owner,room,signal,setup,2,1,NOW.plusSeconds(30)));
