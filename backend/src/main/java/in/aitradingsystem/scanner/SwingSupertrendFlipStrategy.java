@@ -34,8 +34,9 @@ public final class SwingSupertrendFlipStrategy implements ScannerStrategy {
         List<MarketCandle> bars = context.candles();
         if (bars.size() < minimumCandles()) return Optional.empty();
         int last = bars.size() - 1;
-        double[] now = SwingRuleIndicators.superTrend(bars, last, ATR_PERIOD, MULTIPLIER);
-        double[] prev = SwingRuleIndicators.superTrend(bars, last - 1, ATR_PERIOD, MULTIPLIER);
+        var pair = SwingRuleIndicators.superTrendPair(bars, last, ATR_PERIOD, MULTIPLIER);
+        double[] now = pair.current();
+        double[] prev = pair.previous();
         if (!(prev[1] < 0 && now[1] > 0)) return Optional.empty();
 
         MarketCandle latest = bars.get(last);
