@@ -189,6 +189,23 @@ class MindLivePaperBridgeIT extends AbstractPostgresIT {
         assertEquals(realized,recorded.realizedPnlPaise().longValue());
         assertEquals(recorded.expectedSimulatorFeesPaise(),recorded.simulatedFeesPaise());
         assertTrue(recorded.blockers().isEmpty());
+        // MM09 uses the actual versioned private PAPER receipts, not research
+        // outcome estimates. A different owner must not see this trade.
+        var adaptive=new MindAdaptiveOutcomeService(jdbc,clock);
+        var report=adaptive.inspect(owner);
+        assertFalse(report.promotionAuthorized());
+        assertFalse(report.orderDispatchAuthorized());
+        assertEquals(1,report.privatePaper().size());
+        var outcome=report.privatePaper().getFirst();
+        assertEquals("STR-001",outcome.strategy());
+        assertEquals(REV,outcome.evaluatorRevision());
+        assertEquals("UPSTOX",outcome.provider());
+        assertEquals(1L,outcome.closedTrades());
+        assertEquals(1L,outcome.matchedReceipts());
+        assertEquals(realized,outcome.realizedPnlPaise().longValue());
+        assertEquals(recorded.simulatedFeesPaise(),outcome.feesPaise());
+        assertNotNull(outcome.meanNetBps());
+        assertTrue(adaptive.inspect(UUID.randomUUID()).privatePaper().isEmpty());
         assertEquals(exit.orderId(),jdbc.queryForObject("""
             SELECT exit_order_id FROM mind_live_paper_trade WHERE user_id=? AND room_id=? AND signal_id=?
             """,UUID.class,owner,room,signal));
