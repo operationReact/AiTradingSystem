@@ -108,9 +108,9 @@ public final class IntradayDirectionalResearchScanner {
         for(var p:IntradayVolumeVolatilityResearchBatch.Pattern.values()){
             if(switch(p){case UNUSUAL_VOLUME,DELIVERY_VOLUME_BREAKOUT,ATR_TRAILING_STOP,HISTORICAL_VOLATILITY_REGIME -> true;default -> false;})continue;
             var dirs=directions(p.supports(IntradayVolumeVolatilityResearchBatch.Direction.LONG),p.supports(IntradayVolumeVolatilityResearchBatch.Direction.SHORT));
-            add(m,new Definition(p.strategyId(),p.minimumCandles(),dirs),(d,c)->
-                    volume.evaluate(p,IntradayVolumeVolatilityResearchBatch.Direction.valueOf(d.name()),c).map(o->
-                            signal(o.pattern().strategyId(),Direction.valueOf(o.direction().name()),c,o.instrumentId(),o.tradingSymbol(),
+            addPrepared(m,new Definition(p.strategyId(),p.minimumCandles(),dirs),(d,prepared)->
+                    volume.evaluatePrepared(p,IntradayVolumeVolatilityResearchBatch.Direction.valueOf(d.name()),prepared).map(o->
+                            signal(o.pattern().strategyId(),Direction.valueOf(o.direction().name()),prepared.context(),o.instrumentId(),o.tradingSymbol(),
                                     o.candleTime(),o.referencePrice(),o.invalidationPrice(),o.hypotheticalTarget(),o.reasons())));
         }
         var finalEntry=new IntradayFinalEntryResearch();
