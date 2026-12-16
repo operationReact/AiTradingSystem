@@ -37,7 +37,8 @@ class MindFullRosterBenchmarkTest {
         // Same worker/shard geometry as the production runtime.
         try (var pipeline = new MindLiveIntradayPipeline(1500, roster, 8, 512, evaluator)) {
             long started = System.nanoTime();
-            for (int bars : new int[]{74,75}) {
+            // The 75th bar closes at 15:30 IST, outside the live entry window.
+            for (int bars : new int[]{73,74}) {
                 for (long id : roster)
                     assertEquals(MindLiveIntradayPipeline.Submission.ACCEPTED, pipeline.submit(context(id,bars)));
             }
@@ -54,7 +55,7 @@ class MindFullRosterBenchmarkTest {
             assertEquals(0,p.invalid());
             assertEquals(0,p.gaps());
             assertEquals(0,p.duplicates());
-            assertEquals(1500,pipeline.coverageAt(OPEN.plusSeconds(74*300L)).completed());
+            assertEquals(1500,pipeline.coverageAt(OPEN.plusSeconds(73*300L)).completed());
             assertEquals(3000,receipts.get());
             assertEquals(3000L*rules.size(),evaluated.get()+warming.get());
             assertTrue(evaluated.get()>0);
