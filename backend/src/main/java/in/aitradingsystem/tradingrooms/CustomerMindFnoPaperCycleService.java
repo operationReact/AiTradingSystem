@@ -111,6 +111,7 @@ public class CustomerMindFnoPaperCycleService {
         }
         var decision=worker ? research.inspectForOwnedPaperWorker()
             : research.inspect(auth); // same verified provider source as Mind UI
+        now=clock.instant(); // Validate quotes as observed AFTER the research request.
         if (decision==null) {
             return abstain(now,room,"BLOCKED","FNO_RESEARCH_RESPONSE_MISSING",
                 null,null,books.status(),audit.status());
@@ -132,6 +133,13 @@ public class CustomerMindFnoPaperCycleService {
                     "FNO_SIGNAL_PROVENANCE_INVALID" : decision.reasonCode(),
                 decision.strategyId(),decision.instrumentKey(),books.status(),audit.status());
         }
+        boolean experimental=FnoIntradayOptionResearchV1.CONTRACT.equals(decision.contractVersion());
+        if(!now.atZone(IST).toLocalTime().isBefore(ENTRY_CUTOFF)
+                || (experimental && (!worker || !FnoIntradayOptionResearchV1.SOURCE.equals(decision.candleSource())
+                    || !FnoIntradayOptionResearchV1.freshClose(decision.latestCompletedCloseAt(),now)))) {
+            return abstain(now,room,"NO_TRADE","FNO_EXPERIMENTAL_SIGNAL_OR_WINDOW_INVALID",
+                decision.strategyId(),decision.instrumentKey(),books.status(),audit.status());
+        }
         String expectedSide="strategy.STR-181".equals(decision.strategyId())
             ? "BUY_CALL_RESEARCH" : "BUY_PUT_RESEARCH";
         if (!expectedSide.equals(decision.signal())
@@ -145,7 +153,7 @@ public class CustomerMindFnoPaperCycleService {
             return abstain(now,room,"BLOCKED","FNO_RESEARCH_QUOTE_STALE",
                 decision.strategyId(),decision.instrumentKey(),books.status(),audit.status());
         }
-        String key=entryKey(room,decision.strategyId(),decision.latestCompletedCloseAt());
+        String key=entryKey(room,experimental?decision.strategyId()+"|INTRADAY_5M_V1":decision.strategyId(),decision.latestCompletedCloseAt());
         if (alreadyUsed(owner,room,key)) {
             return abstain(now,room,"NO_TRADE","MIND_FNO_SIGNAL_ALREADY_TRADED",
                 decision.strategyId(),decision.instrumentKey(),books.status(),audit.status());
