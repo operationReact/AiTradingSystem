@@ -274,7 +274,7 @@ extension _MindSystemScreens on _MindWorkspaceState {
           color:MindStatusPill.colorFor(snap.paperStage.status)),
         _value('Execution mode','PAPER virtual only'),
         _value('LIVE broker execution','Not authorized',color:MindPalette.red),
-        _value('Automation','Owner-initiated cycles only · no scheduler'),
+        _value('Automation','Room-scoped PAPER status · inspect actual worker receipts'),
         _value('Registry','Manifest '+snap.manifestVersion),
       ])),
       const SizedBox(height:12),
@@ -288,7 +288,9 @@ extension _MindSystemScreens on _MindWorkspaceState {
         _tile('Pause a PAPER room','Real emergency stop for virtual fills (Risk Center)',
           Icons.pan_tool_outlined,route:'risk'),
         const SizedBox(height:7),
-        _tile('Enforced risk policy','Automatic limits applied to every cycle',Icons.shield_outlined,route:'risk'),
+        _tile('Enforced risk policy','Separate equity and option execution gates',Icons.shield_outlined,route:'risk'),
+        const SizedBox(height:7),
+        _tile('Options PAPER automation','Room opt-in, worker status and fill receipts',Icons.autorenew,route:'derivatives'),
       ]),
     ]);
   }

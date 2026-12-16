@@ -46,6 +46,8 @@ void main() {
     expect(find.byKey(const ValueKey('mind-engine-status')), findsOneWidget);
     expect(find.text('abc1234'), findsOneWidget);
     expect(find.text('Not authorized'), findsOneWidget);
+    expect(find.textContaining('Room-scoped PAPER status'), findsOneWidget);
+    expect(find.textContaining('no scheduler'), findsNothing);
     expect(find.byKey(const ValueKey('mind-engine-engine.paper-submit')), findsOneWidget);
     expect(find.byKey(const ValueKey('mind-status-RUNTIME_VERIFIED')), findsOneWidget);
     expect(find.textContaining('LIVE_NOT_AUTHORIZED'), findsOneWidget);

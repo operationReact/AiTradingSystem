@@ -340,7 +340,7 @@ extension _MindInvestmentScreens on _MindWorkspaceState {
           _value(p.marketValuePaise==null?'Positions at cost (marks unavailable)':'Positions at verified marks',formatPaise(base)),
           _value('Shocked value',formatPaise(stressedValue),
             color:_scenarioShock<0?MindPalette.red:MindPalette.mint),
-          const Text('Uniform linear shock on your real PAPER positions. Not a prediction or correlation stress model.',
+          const Text('Uniform shock to holding values (or cost basis when unmarked), including option premiums. Not an underlying-price or Greeks stress model.',
             style:TextStyle(color:MindPalette.muted,fontSize:11)),
         ])),
       ]),
@@ -355,17 +355,20 @@ extension _MindInvestmentScreens on _MindWorkspaceState {
     _ensurePortfolio();
     final p=_portfolio;
     if (p==null) return _portfolioPending('Risk & Capital Authority');
-    return _surface('Risk & Capital Authority','Deterministic server limits · applied automatically to every PAPER cycle',[
+    return _surface('Risk & Capital Authority','Server-enforced gates · cash equity and long-option PAPER use separate policies',[
       MindPanel(key:const ValueKey('mind-risk-policy'),highlight:true,child:Column(
         crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-        const MindSectionTitle(title:'Enforced PAPER Risk Policy',icon:Icons.verified_user_outlined),
+        const MindSectionTitle(title:'Cash-equity PAPER risk policy',icon:Icons.verified_user_outlined),
         for(final (label,value) in p.policy) _value(label,value,
           color:label=='LIVE trading'?MindPalette.red:MindPalette.mint),
         const SizedBox(height:4),
-        const Text('These limits are fixed server rules, not preferences. No slider can raise them.',
+        const Text('Cash-equity cycle limits only. Options use a separate premium and position-risk engine.',
           style:TextStyle(color:MindPalette.muted,fontSize:11)),
       ])),
       const SizedBox(height:12),
+      _section('Options PAPER risk',Icons.shield_outlined,[
+        _tile('Open option execution and risk evidence','Long-option virtual fills only · inspect worker and room controls',Icons.autorenew,route:'derivatives'),
+      ]),
       _section('Emergency Stop · PAPER Rooms',Icons.pan_tool_outlined,[
         _empty('Wallet pause is a hard stop for simulated fills, including protective exits. Check open positions before pausing.'),
         if(p.rooms.isEmpty) _empty('No funded PAPER room.'),

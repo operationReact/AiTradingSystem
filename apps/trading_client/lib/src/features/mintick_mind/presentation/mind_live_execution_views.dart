@@ -178,10 +178,11 @@ class _MindLiveExecutionViewsState extends State<MindLiveExecutionViews> with Wi
             ),
           ]),
       ] else if (widget.view == MindLiveOperationalView.risk) ...[
-        _loadSection<MindPaperPortfolio>('Enforced PAPER risk policy', _portfolio, (p) => [
+        _loadSection<MindPaperPortfolio>('Cash-equity PAPER risk policy', _portfolio, (p) => [
           _line('As of (UTC)', p.generatedAt.toUtc().toIso8601String()),
           if (p.policy.isEmpty) const Text('Risk policy values not reported', style: TextStyle(color: _amber)),
           for (final (label,value) in p.policy) _line(label,value),
+          TextButton(onPressed: () => widget.onNavigate('derivatives'), child: const Text('Options PAPER controls and risk evidence')),
           _line('Stale or missing marks', '${p.staleOrMissingMarks}'),
           _line('Gross exposure', p.grossExposurePercent == null ? 'Not reported' : '${p.grossExposurePercent!.toStringAsFixed(2)}%'),
           TextButton(onPressed: () => widget.onNavigate('risk'), child: const Text('Open existing risk controls')),
@@ -201,8 +202,9 @@ class _MindLiveExecutionViewsState extends State<MindLiveExecutionViews> with Wi
              _line('${position.instrumentKey} ${position.optionType}', '${position.quantity} · ${position.markState}'),
           TextButton(onPressed: () => widget.onNavigate('portfolio'), child: const Text('Open full portfolio')),
         ]),
-        _loadSection<MindPaperJournal>('PAPER decision and execution receipts', _journal, (j) => [
+        _loadSection<MindPaperJournal>('Cash-equity decision and execution receipts', _journal, (j) => [
           _line('As of (UTC)', j.generatedAt.toUtc().toIso8601String()),
+          TextButton(onPressed: () => widget.onNavigate('derivatives'), child: const Text('Options worker and fill receipts')),
           _line('Cycles', '${j.performance.cycles}'),
           _line('Fills', '${j.performance.fills}'),
           _line('Closed trades', '${j.performance.closedTrades}'),
