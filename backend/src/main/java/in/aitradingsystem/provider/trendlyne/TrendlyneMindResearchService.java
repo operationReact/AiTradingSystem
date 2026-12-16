@@ -28,6 +28,18 @@ public final class TrendlyneMindResearchService {
     private final TrendlynePersonalQuotaGateway gateway;
     private final ReentrantLock lock = new ReentrantLock();
     private Recent recent;
+    private long reusedBatches, deferredRecentAttempts, providerAttempts;
+    public record ReuseMetrics(long reusedBatches,long deferredRecentAttempts,long providerAttempts,
+            Instant lastAttemptAt,Instant lastAcquiredAt,String scope){}
+    /** Process-local counters, with no provider request or raw observations. */
+    public ReuseMetrics reuseMetrics(){
+        if(!lock.tryLock())return null;
+        try{
+            return new ReuseMetrics(reusedBatches,deferredRecentAttempts,providerAttempts,
+                recent==null?null:recent.attemptedAt(),
+                recent==null?null:recent.receipt().acquiredAt(),"PROCESS_LIFETIME");
+        }finally{lock.unlock();}
+    }
 
     public TrendlyneMindResearchService(TrendlynePersonalQuotaGateway gateway) {
         this.gateway = gateway;
@@ -68,13 +80,17 @@ public final class TrendlyneMindResearchService {
                         && java.util.Objects.equals(recent.plan(),status.plan())
                         && "NORMALIZED".equals(recent.receipt().state())) {
                     var values = reusableObservations(recent,batch);
-                    if (!values.isEmpty())
+                    if (!values.isEmpty()){
+                        reusedBatches++;
                         return receipt("REUSED",recent.receipt().acquiredAt(),preview,values);
+                    }
                 }
+                deferredRecentAttempts++;
                 return empty("RECENT_ATTEMPT",preview);
             }
             if (status.remainingLocalCalls() <= 0) return empty("QUOTA_EXHAUSTED",preview);
             if (!status.providerConnectivityVerified() && !verifiedCandidates) return empty("CONNECTIVITY_UNVERIFIED",preview);
+            providerAttempts++;
             var outcome = gateway.execute(TrendlyneToolRequest.stockValues(batch.stocks(),batch.parameters()));
             Receipt receipt;
             if (outcome.state() != TrendlynePersonalQuotaGateway.State.RECEIVED) {
