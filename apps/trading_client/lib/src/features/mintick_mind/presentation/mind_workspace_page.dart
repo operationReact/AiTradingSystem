@@ -465,7 +465,9 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> with WidgetsBi
     if(widget.paperPortfolioRepository!=null) {
       _portfolioTimer=Timer.periodic(const Duration(seconds:15), (_) {
         if(mounted && _portfolioVisible && _portfolioRoute && _pausing.isEmpty &&
-            ModalRoute.of(context)?.isCurrent!=false) _ensurePortfolio(force:true);
+            ModalRoute.of(context)?.isCurrent!=false) {
+          _ensurePortfolio(force:true);
+        }
       });
     }
   }

@@ -74,8 +74,8 @@ class _MindLiveExecutionViewsState extends State<MindLiveExecutionViews> with Wi
     _portfolio = widget.portfolio?.load().timeout(const Duration(seconds: 10));
     _journal = widget.view == MindLiveOperationalView.audit
         ? widget.journal?.load().timeout(const Duration(seconds: 10)) : null;
-    final reads=<Future<Object?>>[if(_routing!=null) _routing!, if(_portfolio!=null) _portfolio!, if(_journal!=null) _journal!];
-    unawaited(Future.wait<void>(reads.map((future)=>future.then<void>((_) {},onError:(Object _, StackTrace __) {}))).then((_) {
+    final reads=<Future<Object?>>[?_routing, ?_portfolio, ?_journal];
+    unawaited(Future.wait<void>(reads.map((future)=>future.then<void>((_) {},onError:(Object _, StackTrace _) {}))).then((_) {
       if(mounted && generation==_generation) _loading=false;
     }));
   }

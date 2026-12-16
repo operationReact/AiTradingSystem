@@ -56,9 +56,11 @@ class _MintTickTradingRoomsPageState extends State<MintTickTradingRoomsPage> wit
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _refreshMetrics();
-    if(widget.metricsRepository!=null) _timer=Timer.periodic(const Duration(seconds:15), (_) {
-      if(mounted && _visible && !_metricsBusy && ModalRoute.of(context)?.isCurrent!=false) setState(_refreshMetrics);
-    });
+    if(widget.metricsRepository!=null) {
+      _timer=Timer.periodic(const Duration(seconds:15), (_) {
+        if(mounted && _visible && !_metricsBusy && ModalRoute.of(context)?.isCurrent!=false) setState(_refreshMetrics);
+      });
+    }
   }
 
   @override
