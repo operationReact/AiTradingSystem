@@ -27,6 +27,7 @@ class CustomerPaperOrderServiceIT extends AbstractPostgresIT {
     private static final Instant NOW = Instant.parse("2026-11-12T04:00:00Z");
 
     @Autowired JdbcClient jdbc;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
     @Autowired UserAccountStore users;
     @Autowired InstrumentMasterService instruments;
     @Autowired MarketLastTickStore lastTicks;
@@ -183,7 +184,7 @@ class CustomerPaperOrderServiceIT extends AbstractPostgresIT {
         wallets.activate(owner,room);wallets.setPaused(owner,room,false);
         recordTick(instrument,"100.00",NOW.minusSeconds(1));
         var reservations=new MindPaperCashReservationService(
-                jdbc.getJdbcTemplate(),Clock.fixed(NOW,ZoneOffset.UTC));
+                jdbcTemplate,Clock.fixed(NOW,ZoneOffset.UTC));
         long version=wallets.get(owner,room).ledgerVersion();
         reservations.reserve(owner,room,key,instrument,12000,version,NOW.plusSeconds(60));
         var engine=engine();
