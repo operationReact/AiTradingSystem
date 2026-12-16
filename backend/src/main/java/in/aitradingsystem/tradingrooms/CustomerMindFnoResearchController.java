@@ -49,6 +49,9 @@ public final class CustomerMindFnoResearchController {
     private final UpstoxAnalyticsSource analytics;
     private final Clock clock;
     private volatile IndexHistory cachedIndexHistory;
+    private volatile IndexHistory cachedIntradayHistory;
+    @org.springframework.beans.factory.annotation.Value("${app.mind.fno-intraday-experimental.enabled:false}")
+    private boolean intradayExperimental;
 
     private record IndexHistory(Instant fetchedAt, List<UpstoxAnalyticsSource.Candle> bars) {}
 
@@ -117,6 +120,7 @@ public final class CustomerMindFnoResearchController {
             .sorted().findFirst();
         if (expiry.isEmpty()) return blocked(now, "FNO_LISTED_EXPIRIES_UNAVAILABLE", 0, null, null);
 
+        boolean experimental=worker&&intradayExperimental;
         // Exact, active NIFTY index identity. Never substitute NIFTY futures
         // or an arbitrary cash equity instrument for underlying index candles.
         Instrument index = findNiftyIndex();
@@ -133,7 +137,19 @@ public final class CustomerMindFnoResearchController {
         String candleSource = null;
         Instant latestClose = null;
         LocalDate previousSession = null;
-        if (stored.size() >= 35) for (MarketCandle row : stored) {
+        if (experimental) {
+            try {
+                var snapshot=fetchIntradayBars(now);
+                completed.addAll(FnoIntradayOptionResearchV1.completed(snapshot.bars(),snapshot.fetchedAt(),clock.instant()));
+                candleSource=FnoIntradayOptionResearchV1.SOURCE;
+                latestClose=completed.isEmpty()?null:completed.getLast().exchangeCloseAt();
+            } catch(RuntimeException unavailable) {
+                return blocked(now,"NIFTY_INTRADAY_PROVIDER_UNAVAILABLE",0,null,null);
+            }
+            if(completed.size()<35)
+                return blocked(now,"NIFTY_INTRADAY_WARMUP_OR_INCOMPLETE",completed.size(),latestClose,candleSource);
+        }
+        if (!experimental && stored.size() >= 35) for (MarketCandle row : stored) {
             if (row == null || row.candleTime() == null || row.fetchedAt() == null
                     || row.close() == null || row.close().signum() <= 0
                     || row.instrumentId() != index.id()
@@ -153,7 +169,7 @@ public final class CustomerMindFnoResearchController {
             latestClose = closeAt;
             previousSession = day;
         }
-        if (completed.isEmpty()) {
+        if (!experimental && completed.isEmpty()) {
             // Many existing Angel One archives contain NSE_EQ equities only.
             // Read NIFTY index history directly from the SAME approved Upstox
             // Analytics Token source as the option chain. No persistence.
@@ -183,8 +199,9 @@ public final class CustomerMindFnoResearchController {
         if (completed.size() < 35)
             return blocked(now, "NIFTY_INDEX_HISTORY_INSUFFICIENT",
                 completed.size(), latestClose, candleSource);
+        Instant decisionAt=experimental?clock.instant():now;
         var decision = FnoLongOptionCrossoverV1.evaluate(UNDERLYING,
-            candleSource != null, List.copyOf(completed), now);
+            candleSource != null, List.copyOf(completed), decisionAt);
         if (decision.status() == FnoLongOptionCrossoverV1.Status.BLOCKED_DATA ||
                 decision.status() == FnoLongOptionCrossoverV1.Status.BLOCKED_RIGHTS)
             return blocked(now, decision.reason(), completed.size(), latestClose, candleSource);
@@ -208,11 +225,14 @@ public final class CustomerMindFnoResearchController {
                 || market.liveOrderEnabled() || market.strikes() == null)
             return blocked(now, "FNO_FRESH_QUOTE_UNAVAILABLE", completed.size(), latestClose, candleSource);
 
+        Instant quoteAt=experimental?clock.instant():now;
+        if(experimental&&!FnoIntradayOptionResearchV1.freshClose(latestClose,quoteAt))
+            return blocked(quoteAt,"NIFTY_INTRADAY_SIGNAL_EXPIRED",completed.size(),latestClose,candleSource);
         // A small call/put mid-price gap is only an ATM estimate, not an
         // independently observed index spot or a claim of optimal strike.
         var selected = market.strikes().stream()
             .filter(s -> s != null && s.strikePrice() != null && s.strikePrice().signum() > 0
-                && fresh(s.call(), now) && fresh(s.put(), now)
+                && fresh(s.call(), quoteAt) && fresh(s.put(), quoteAt)
                 && s.call().lotSize() == s.put().lotSize())
             .min(Comparator.comparing(s -> midpoint(s.call()).subtract(midpoint(s.put())).abs()))
             .orElse(null);
@@ -221,13 +241,25 @@ public final class CustomerMindFnoResearchController {
         var leg = "CE".equals(decision.optionType()) ? selected.call() : selected.put();
         if (!decision.optionType().equals(leg.side()))
             return blocked(now, "FNO_CONTRACT_SIDE_MISMATCH", completed.size(), latestClose, candleSource);
-        return new FnoResearch("mind.fno-research.v1", now, UNDERLYING,
+        return new FnoResearch(experimental?FnoIntradayOptionResearchV1.CONTRACT:"mind.fno-research.v1", quoteAt, UNDERLYING,
             "RESEARCH_CANDIDATE", "CE".equals(leg.side()) ? "BUY_CALL_RESEARCH" : "BUY_PUT_RESEARCH",
             decision.reason(), decision.strategyId(), candleSource, completed.size(),
             latestClose, "UPSTOX_V3_EXCHANGE_TIMED", expiry.get(), selected.strikePrice(),
             leg.instrumentKey(), leg.lotSize(), leg.bid(), leg.ask(), leg.ltp(), leg.openInterest(),
             leg.iv(), leg.delta(), leg.theta(), leg.gamma(), leg.vega(),
             leg.exchangeAt(), leg.observedAt(), false, false);
+    }
+
+    /** Shared, bounded intraday request. Retry incomplete provider snapshots at most every 30s. */
+    private synchronized IndexHistory fetchIntradayBars(Instant now) {
+        var cached=cachedIntradayHistory;
+        if(cached!=null&&!now.isBefore(cached.fetchedAt())
+                &&Duration.between(cached.fetchedAt(),now).compareTo(Duration.ofSeconds(30))<0)
+            return cached;
+        var rows=analytics.intradayNiftyIndexFiveMinuteCandles(now.atZone(IST).toLocalDate());
+        var snapshot=new IndexHistory(clock.instant(),List.copyOf(rows));
+        cachedIntradayHistory=snapshot;
+        return snapshot;
     }
 
     /** One bounded index history read per five minutes, shared by all customers. */

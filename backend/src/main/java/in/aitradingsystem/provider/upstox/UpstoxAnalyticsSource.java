@@ -156,6 +156,20 @@ public final class UpstoxAnalyticsSource {
             int interval, LocalDate from, LocalDate through) {
         JsonNode root = get("/v3/historical-candle/{key}/{unit}/{interval}/{to}/{from}",
                 instrumentKey, unit, interval, through.toString(), from.toString());
+        return parseHistoricalCandleBatch(root,from,through);
+    }
+
+    /** Canonical NIFTY current-session five-minute bars; caller validates completed slots. */
+    public List<Candle> intradayNiftyIndexFiveMinuteCandles(LocalDate session) {
+        if (!enabled || session == null || !session.equals(LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"))))
+            throw new IllegalArgumentException("Invalid NIFTY intraday session");
+        var batch=parseHistoricalCandleBatch(get("/v3/historical-candle/intraday/{key}/minutes/5",
+                "NSE_INDEX|Nifty 50"),session,session);
+        if(batch.rejectedRows()!=0||batch.candles().size()>75)throw unavailable("UPSTOX_INVALID_CANDLES");
+        return batch.candles();
+    }
+
+    private HistoricalCandleBatch parseHistoricalCandleBatch(JsonNode root, LocalDate from, LocalDate through) {
         JsonNode data = root.path("data").path("candles");
         if (!data.isArray() || data.size() > MAX_CANDLES) {
             throw unavailable("UPSTOX_INVALID_CANDLES");
