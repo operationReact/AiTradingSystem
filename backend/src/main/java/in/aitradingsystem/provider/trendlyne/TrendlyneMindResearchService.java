@@ -20,7 +20,7 @@ public final class TrendlyneMindResearchService {
     public record Observation(String stockCode, String parameter, BigDecimal value) {}
     public record Receipt(String state, Instant acquiredAt, int candidateStocks,
             int mappedStocks, long requiredCalls, List<Observation> observations) {}
-    private record Recent(TrendlyneRequestPlanner.Batch batch, Instant attemptedAt, Receipt receipt) {}
+    private record Recent(String plan, TrendlyneRequestPlanner.Batch batch, Instant attemptedAt, Receipt receipt) {}
     private static final Duration REUSE_WINDOW = Duration.ofMinutes(5);
     private final TrendlynePersonalQuotaGateway gateway;
     private final ReentrantLock lock = new ReentrantLock();
@@ -44,13 +44,17 @@ public final class TrendlyneMindResearchService {
             var batch = preview.batches().get(0);
             var now = Instant.now();
             if (recent != null && now.isBefore(recent.attemptedAt().plus(REUSE_WINDOW))) {
-                // Reuse only identical successful observations while verification
-                // is current; never retry ambiguous provider failures here.
-                if (status.providerConnectivityVerified() && recent.batch().equals(batch)
-                        && "NORMALIZED".equals(recent.receipt().state()))
-                    return new Receipt("REUSED",recent.receipt().acquiredAt(),
-                        preview.candidateStocks(),preview.mappedStocks(),preview.requiredCalls(),
-                        recent.receipt().observations());
+                // Reuse a verified recent batch for identical or fully covered subset
+                // requests. Never invent a missing observation or extend the TTL.
+                // Preserve the existing cooldown on misses and ambiguous failures.
+                if (status.providerConnectivityVerified()
+                        && java.util.Objects.equals(recent.plan(),status.plan())
+                        && "NORMALIZED".equals(recent.receipt().state())) {
+                    var values = reusableObservations(recent,batch);
+                    if (!values.isEmpty())
+                        return new Receipt("REUSED",recent.receipt().acquiredAt(),
+                            preview.candidateStocks(),preview.mappedStocks(),preview.requiredCalls(),values);
+                }
                 return empty("RECENT_ATTEMPT",preview);
             }
             if (status.remainingLocalCalls() <= 0) return empty("QUOTA_EXHAUSTED",preview);
@@ -71,9 +75,27 @@ public final class TrendlyneMindResearchService {
                     receipt = empty("RESPONSE_UNVERIFIED",preview);
                 }
             }
-            recent = new Recent(batch,Instant.now(),receipt);
+            recent = new Recent(status.plan(),batch,Instant.now(),receipt);
             return receipt;
         } finally { lock.unlock(); }
+    }
+
+    private static List<Observation> reusableObservations(Recent recent,
+            TrendlyneRequestPlanner.Batch requested) {
+        if (recent.batch().equals(requested)) return recent.receipt().observations();
+        if (!recent.batch().stocks().containsAll(requested.stocks())
+                || !recent.batch().parameters().containsAll(requested.parameters())) return List.of();
+        var observations = recent.receipt().observations();
+        var result = new java.util.ArrayList<Observation>();
+        for (String stock : new java.util.LinkedHashSet<>(requested.stocks())) {
+            for (String parameter : new java.util.LinkedHashSet<>(requested.parameters())) {
+                var matches = observations.stream().filter(o -> stock.equals(o.stockCode())
+                    && parameter.equals(o.parameter())).toList();
+                if (matches.size()!=1) return List.of();
+                result.add(matches.get(0));
+            }
+        }
+        return List.copyOf(result);
     }
 
     private static Receipt empty(String state, TrendlyneMindEnrichmentPlan.Preview preview) {
