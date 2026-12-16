@@ -69,12 +69,14 @@ PY
   systemd-analyze verify /etc/systemd/system/minttick-owner-history.service /etc/systemd/system/minttick-owner-history.timer
   echo 'OWNER_HISTORY_MONITOR_SNAPSHOT: VERIFIED'
 else
-  # Only activate after the backend and proxy have passed connected health.
+  # Owner decision 2026-12-16: daily archive acquisition is on demand.
+  # A normal app release must never start the continuous history timer.
+  # Existing archive and read-only metadata are retained; do not stop a running batch.
   test -s "$root/monitor/progress.json"
   test "$(stat -c '%u:%a' "$root/monitor/progress.json")" = "0:644"
   systemctl daemon-reload
-  systemctl enable --now minttick-owner-history.timer >/dev/null
-  systemctl is-enabled --quiet minttick-owner-history.timer
-  systemctl is-active --quiet minttick-owner-history.timer
-  echo 'OWNER_HISTORY_TIMER: ENABLED'
+  systemctl disable --now minttick-owner-history.timer >/dev/null
+  test "$(systemctl show --value -p UnitFileState minttick-owner-history.timer)" = disabled
+  test "$(systemctl show --value -p ActiveState minttick-owner-history.timer)" = inactive
+  echo 'OWNER_HISTORY_TIMER: DISABLED'
 fi
