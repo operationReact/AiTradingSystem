@@ -98,6 +98,41 @@ class CustomerMarketDataControllerTest {
     }
 
     @Test
+    void unchangedOrOlderQuoteDoesNotRewriteCacheButNewTradeAndPriceCorrectionDo() {
+        var customer=principal("independent-customer");
+        var stock=equity();
+        var store=mock(MarketLastTickStore.class);
+        var at=Instant.parse("2026-11-09T04:00:00Z");
+        when(catalogue.requireActiveInstrument(42L)).thenReturn(stock);
+        when(applicationFeed.available()).thenReturn(true);
+        when(store.lastFor(List.of(42L))).thenReturn(Map.of(42L,
+                new MarketLastTickStore.LastTick(new BigDecimal("100.0000"),new BigDecimal("98"),at)));
+        var duplicate=new CustomerAngelOneLiveQuoteService.LiveQuote(42L,"NSE","TEST-EQ",
+                new BigDecimal("100.00"),at,at.plusMillis(5),"LIVE","ANGEL_ONE_SMARTAPI_WS_V2");
+        var older=new CustomerAngelOneLiveQuoteService.LiveQuote(42L,"NSE","TEST-EQ",
+                new BigDecimal("99.00"),at.minusSeconds(1),at,"LIVE","ANGEL_ONE_SMARTAPI_WS_V2");
+        var newer=new CustomerAngelOneLiveQuoteService.LiveQuote(42L,"NSE","TEST-EQ",
+                new BigDecimal("100.00"),at.plusSeconds(1),at.plusSeconds(2),"LIVE","ANGEL_ONE_SMARTAPI_WS_V2");
+        var changed=new CustomerAngelOneLiveQuoteService.LiveQuote(42L,"NSE","TEST-EQ",
+                new BigDecimal("100.05"),at,at.plusMillis(10),"LIVE","ANGEL_ONE_SMARTAPI_WS_V2");
+        when(applicationFeed.snapshot(List.of(stock))).thenReturn(List.of(duplicate),List.of(older),
+                List.of(newer),List.of(changed));
+        var controller=new CustomerMarketDataController(identities,catalogue,provider,
+                "unrelated-owner-sub","ANGEL_ONE",customerBroker,personalSockets,applicationFeed,null,store);
+        var row=controller.snapshot(customer,List.of(42L)).getBody().rows().getFirst();
+        assertThat(row.status()).isEqualTo("LIVE");
+        assertThat(row.exchangeAt()).isEqualTo(at);
+        assertThat(row.ltp()).isEqualByComparingTo("100");
+        controller.snapshot(customer,List.of(42L));
+        verify(store,never()).recordLive(any());
+        controller.snapshot(customer,List.of(42L));
+        controller.snapshot(customer,List.of(42L));
+        verify(store).recordLive(List.of(newer));
+        verify(store).recordLive(List.of(changed));
+        verifyNoInteractions(customerBroker,personalSockets,provider);
+    }
+
+    @Test
     void snapshotRejectsDuplicatesOversizeAndNonCashInstruments() {
         var customer = principal("independent-customer");
         var controller = controller();
