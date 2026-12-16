@@ -607,7 +607,7 @@ class CustomerPaperFnoOrderServiceIT extends AbstractPostgresIT {
             """).param("room",room).param("owner",owner).update();
         var reserved=audit.inspect(owner,room);
         assertThat(reserved.status()).isEqualTo("INCONSISTENT");
-        assertThat(reserved.blockerCodes()).contains("RESERVED_CASH_NOT_SUPPORTED_BY_AUDIT");
+        assertThat(reserved.blockerCodes()).contains("RESERVATION_LEDGER_MISMATCH");
         assertThat(reserved.cashAndRealizedPnlReconciled()).isFalse();
         assertThat(reserved.tradingApproved()).isFalse();
     }

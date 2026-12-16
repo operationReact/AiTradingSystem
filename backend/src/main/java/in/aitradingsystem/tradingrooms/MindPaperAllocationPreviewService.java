@@ -70,7 +70,7 @@ public class MindPaperAllocationPreviewService {
               WHERE room_id=:room AND user_id=:owner AND quantity>0)
             """).param("room",room).param("owner",owner).query(Boolean.class).single();
         if(!Boolean.FALSE.equals(derivatives))blockers.add("DERIVATIVE_EXPOSURE_UNSUPPORTED");
-        if(wallet.reservedCashPaise()!=0)blockers.add("RESERVATION_RECONCILIATION_UNAVAILABLE");
+        if(wallet.reservedCashPaise()!=0)blockers.add("OUTSTANDING_RESERVATIONS_REQUIRE_RECONCILIATION");
         var holdings=jdbc.sql("""
             SELECT instrument_id,quantity,avg_cost_paise FROM customer_paper_manual_position
             WHERE room_id=:room AND user_id=:owner AND quantity>0
@@ -82,6 +82,24 @@ public class MindPaperAllocationPreviewService {
         var account=new Account(wallet,clock.instant(),holdings,blockers);
         if(!blockers.isEmpty())return new Preview(account,0,List.of(),wallet.availableCashPaise());
         var policy=policies.requireActive();
+        var zone=java.time.ZoneId.of("Asia/Kolkata");
+        var date=account.checkedAt().atZone(zone).toLocalDate();
+        var start=java.sql.Timestamp.from(date.atStartOfDay(zone).toInstant());
+        var end=java.sql.Timestamp.from(date.plusDays(1).atStartOfDay(zone).toInstant());
+        var day=jdbc.sql("""
+            SELECT COALESCE(SUM(pnl),0)::bigint AS pnl,COUNT(*) AS fills
+            FROM (
+              SELECT realized_pnl_delta_paise AS pnl FROM customer_paper_manual_order
+              WHERE user_id=:owner AND room_id=:room AND created_at>=:start AND created_at<:end
+              UNION ALL
+              SELECT realized_pnl_delta_paise AS pnl FROM customer_paper_fno_order
+              WHERE user_id=:owner AND room_id=:room AND created_at>=:start AND created_at<:end
+            ) f
+            """).param("owner",owner).param("room",room).param("start",start).param("end",end)
+            .query((rs,n)->new DayRisk(rs.getLong(1),rs.getLong(2))).single();
+        blockers.addAll(entryRiskBlockers(wallet.initialCashPaise(),day,policy));
+        account=new Account(wallet,account.checkedAt(),holdings,blockers);
+        if(!blockers.isEmpty())return new Preview(account,policy.version(),List.of(),wallet.availableCashPaise());
         var lots=new HashMap<Long,Integer>();
         for(var r:requests){
             if(r.tradingStyle()!=TradingStyle.INTRADAY)continue;
@@ -153,6 +171,20 @@ public class MindPaperAllocationPreviewService {
             result.add(new Allocation(r.instrumentId(),qty,debit,reason));
         }
         return new Preview(a,policy.version(),result,cash);
+    }
+    record DayRisk(long realizedPnlPaise,long fills){}
+    /** Realized session loss and actual fill count; not mark-to-market drawdown. */
+    static List<String> entryRiskBlockers(long initialCash,DayRisk day,RiskPolicySnapshot policy){
+        var reasons=new ArrayList<String>();
+        if(initialCash<=0||day==null||day.fills()<0||policy.maxDailyDrawdownPercent()==null
+                ||policy.maxDailyDrawdownPercent().signum()<=0||policy.maxTradesPerDay()<1)
+            return List.of("DAILY_RISK_STATE_UNAVAILABLE");
+        var lossLimit=BigDecimal.valueOf(initialCash).multiply(policy.maxDailyDrawdownPercent())
+                .divide(BigDecimal.valueOf(100));
+        if(BigDecimal.valueOf(day.realizedPnlPaise()).negate().compareTo(lossLimit)>=0)
+            reasons.add("DAILY_REALIZED_LOSS_LIMIT");
+        if(day.fills()>=policy.maxTradesPerDay())reasons.add("DAILY_FILL_LIMIT");
+        return List.copyOf(reasons);
     }
     private static BigDecimal rupees(long paise){return BigDecimal.valueOf(paise,2);}
 }

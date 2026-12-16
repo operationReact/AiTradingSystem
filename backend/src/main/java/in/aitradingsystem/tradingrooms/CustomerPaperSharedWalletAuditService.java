@@ -89,8 +89,12 @@ public class CustomerPaperSharedWalletAuditService {
             issues.add("INITIAL_ALLOCATION_COUNT_NOT_ONE");
         if(equity.size()>MAX_ROWS || options.size()>MAX_ROWS)
             issues.add("AUDIT_ROW_LIMIT");
-        if(wallet.reserved()!=0)
-            issues.add("RESERVED_CASH_NOT_SUPPORTED_BY_AUDIT");
+        Long activeReservations=jdbc.sql("""
+            SELECT COALESCE(SUM(amount_paise),0)::bigint FROM mind_paper_cash_reservation
+            WHERE room_id=:room AND user_id=:owner AND released_at IS NULL
+            """).param("room",room).param("owner",owner).query(Long.class).single();
+        if(activeReservations==null||activeReservations!=wallet.reserved())
+            issues.add("RESERVATION_LEDGER_MISMATCH");
         Long expectedCash=null, expectedRealized=null;
         if(!issues.contains("AUDIT_ROW_LIMIT")&&events.size()==1) {
             Allocation initial=events.getFirst();
@@ -123,9 +127,9 @@ public class CustomerPaperSharedWalletAuditService {
                         cash=Math.addExact(cash,flow);
                         realized=Math.addExact(realized,fill.realized());
                     }
-                    expectedCash=cash;
+                    expectedCash=Math.subtractExact(cash,wallet.reserved());
                     expectedRealized=realized;
-                    if(cash!=wallet.cash())
+                    if(expectedCash!=wallet.cash())
                         issues.add("SHARED_WALLET_CASH_MISMATCH");
                     if(realized!=wallet.realized())
                         issues.add("SHARED_WALLET_REALIZED_PNL_MISMATCH");
