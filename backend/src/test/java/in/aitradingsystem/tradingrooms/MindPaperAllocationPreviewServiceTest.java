@@ -60,6 +60,12 @@ class MindPaperAllocationPreviewServiceTest {
         assertEquals("UNSUPPORTED_OR_INVALID_INSTRUMENT",unsupported.allocations().getFirst().reason());
         assertEquals(0,unsupported.allocations().getFirst().plannedDebitPaise());
     }
+    @Test void dailyRealizedLossAndFillLimitsBlockAtExactThreshold(){
+        assertTrue(entryRiskBlockers(1000000,new DayRisk(-29999,19),policy).isEmpty());
+        assertEquals(List.of("DAILY_REALIZED_LOSS_LIMIT","DAILY_FILL_LIMIT"),
+                entryRiskBlockers(1000000,new DayRisk(-30000,20),policy));
+        assertEquals(List.of("DAILY_RISK_STATE_UNAVAILABLE"),entryRiskBlockers(0,new DayRisk(0,0),policy));
+    }
     @Test void invalidProtectionDoesNotConsumeBudget(){
         var p=allocate(account(100000,List.of(),List.of()),policy,sizing,
                 List.of(setup(1,"40","41"),setup(2,"40","39")),Map.of(1L,1,2L,1));
