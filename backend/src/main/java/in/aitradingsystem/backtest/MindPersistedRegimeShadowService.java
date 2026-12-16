@@ -2,6 +2,8 @@ package in.aitradingsystem.backtest;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import in.aitradingsystem.instrument.InstrumentMasterService;
+import in.aitradingsystem.mind.MindResearchOpportunity;
+import java.util.List;
 import in.aitradingsystem.marketdata.MindHistoryIngestionService;
 import in.aitradingsystem.scanner.MindRegimeShadowSelection;
 import in.aitradingsystem.scanner.ScanContext;
@@ -31,7 +33,9 @@ public class MindPersistedRegimeShadowService {
     }
     record Stored(String revision,Instant availableAt,String json){}
     public record Comparison(String historicalRevision,Instant evidenceAvailableAt,
-                             MindRegimeShadowSelection.Reading reading){}
+                             MindRegimeShadowSelection.Reading reading,List<MindResearchOpportunity> opportunities){
+        public Comparison{opportunities=List.copyOf(opportunities);}
+    }
 
     @Transactional(readOnly=true,timeout=10)
     public Optional<Comparison> compare(String subject,UUID run,ScanContext context){
@@ -73,10 +77,30 @@ public class MindPersistedRegimeShadowService {
                     ||!LocalDate.of(2025,10,7).equals(batch.from())||!LocalDate.of(2026,7,31).equals(batch.to())
                     ||batch.evaluations().size()!=100||!context.tradingSymbol().equals(batch.symbol()))
                 return Optional.empty();
-            return Optional.of(new Comparison(row.revision(),row.availableAt(),
-                    shadow.compare(context,batch,row.availableAt())));
+            var reading=shadow.compare(context,batch,row.availableAt());
+            return Optional.of(new Comparison(row.revision(),row.availableAt(),reading,
+                    normalize(context,reading,row.revision(),row.availableAt())));
         }catch(com.fasterxml.jackson.core.JsonProcessingException malformed){
             return Optional.empty();
         }
     }
+    /** Existing owner-private comparison is the only adapter for now. Conflicts,
+     * missing evidence and unconfirmed candidates never enter the opportunity list.
+     * Do not convert to RankedOpportunityV2 or fabricate calibrated probabilities. */
+    static List<MindResearchOpportunity> normalize(ScanContext context,MindRegimeShadowSelection.Reading reading,
+            String revision,Instant evidenceAvailableAt){
+        if(reading.status()!=MindRegimeShadowSelection.Status.COMPLETE_UNCERTIFIED
+                ||reading.posture()!=MindRegimeShadowSelection.Posture.RESEARCH_ONLY_MATCH)return List.of();
+        var expiry=context.candles().getLast().candleTime().plusSeconds(600);
+        return reading.candidates().stream()
+                .filter(c->c.match()==MindRegimeShadowSelection.Match.SHADOW_MATCH_UNCERTIFIED)
+                .map(c->new MindResearchOpportunity(MindResearchOpportunity.Product.EQUITY,
+                        MindResearchOpportunity.Horizon.INTRADAY,
+                        MindResearchOpportunity.Direction.valueOf(c.direction().name()),
+                        context.instrumentId(),context.tradingSymbol(),c.strategyId(),context.evaluatedAt(),expiry,
+                        reading.regime(),reading.methodology(),revision,evidenceAvailableAt,
+                        c.developmentRank(),c.developmentTrades(),c.developmentMeanNetBps(),
+                        c.holdoutTrades(),c.holdoutMeanNetBps())).toList();
+    }
+
 }
