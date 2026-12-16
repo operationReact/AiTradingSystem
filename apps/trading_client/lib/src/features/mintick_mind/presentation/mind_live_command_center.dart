@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'mind_live_stock_scanner.dart';
 import 'mind_trendlyne_panel.dart';
+import 'mind_research_runtime_evidence_panel.dart';
 import 'mind_history_ingestion_panel.dart';
 import 'mind_live_execution_views.dart';
 import '../data/mind_broker_preference_repository.dart';
@@ -55,6 +56,14 @@ class MindLiveSnapshot {
     return age >= const Duration(seconds: -5) && age <= const Duration(seconds: 12);
   }
 
+  double? rateSince(MindLiveSnapshot? previous,String name,[String? group]) {
+    if(previous==null||!sameRun(previous)||!streaming||!previous.streaming)return null;
+    final a=count(name,group),b=previous.count(name,group);
+    final elapsed=asOf.difference(previous.asOf).inMilliseconds;
+    if(a==null||b==null||a<b||elapsed<=0||elapsed>12000)return null;
+    return (a-b)*1000/elapsed;
+  }
+
   bool get streaming => state == 'STREAMING' && provider != null;
   bool sameRun(MindLiveSnapshot previous) => provider == previous.provider &&
       raw['startedAt'] is String && raw['startedAt'] == previous.raw['startedAt'] &&
@@ -80,7 +89,7 @@ class MindLiveSnapshot {
 class MindLiveCommandCenter extends StatefulWidget {
   const MindLiveCommandCenter({required this.load, required this.onNavigate,
     required this.onDesignLab, this.loadStocks, this.loadStockResearch, this.broker, this.portfolio, this.journal, this.ingestionEvents, this.startIngestion, this.loadResearchResult,
-    this.loadTrendlyneStatus, this.verifyTrendlyne,
+    this.loadTrendlyneStatus, this.verifyTrendlyne, this.loadResearchEvidence,
     this.refreshInterval = const Duration(seconds: 2),
     super.key});
   final Future<Object?> Function() load;
@@ -88,6 +97,7 @@ class MindLiveCommandCenter extends StatefulWidget {
   final VoidCallback onDesignLab;
   final Future<Object?> Function()? loadStocks;
   final Future<Object?> Function()? loadTrendlyneStatus;
+  final Future<Object?> Function()? loadResearchEvidence;
   final Future<Object?> Function()? verifyTrendlyne;
   final Future<Object?> Function(int)? loadStockResearch;
   final HttpMindBrokerPreferenceRepository? broker;
@@ -319,6 +329,8 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
     _heading('Processing monitor'), const SizedBox(height: 10),
     _metrics([
       _metric('Frames received', _n('frames','feed')),
+      _metric('Frames/sec · interval', _number(_fresh ? _current?.rateSince(_previous,'frames','feed') : null,decimals:1)),
+      _metric('Bars/sec · interval', _number(_fresh ? _current?.rateSince(_previous,'completed','processing') : null,decimals:1)),
       _metric('Completed bars', _n('completed','processing')),
       _metric('Queue pending', _n('pending','processing')),
       _metric('P99 compute bound', '${_n('p99UpperBoundMs','performance')} ms'),
@@ -447,7 +459,10 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
         ])),
         const SizedBox(height:14),
         switch(_view) {
-          1 => _processing(), 2 => _coverage(), 3 => _health(),
+          1 => _processing(), 2 => Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+            _coverage(),
+            if(widget.loadResearchEvidence!=null) MindResearchRuntimeEvidencePanel(load:widget.loadResearchEvidence!),
+          ]), 3 => _health(),
           4 => widget.loadStocks == null
               ? _panel(_label('Stock telemetry source not connected'))
               : MindLiveStockScanner(load: widget.loadStocks!, loadResearch: widget.loadStockResearch, onNavigate: widget.onNavigate),

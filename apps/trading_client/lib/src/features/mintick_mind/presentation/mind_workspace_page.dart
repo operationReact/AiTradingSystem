@@ -664,6 +664,7 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> {
             Expanded(child: _liveOverview
                 ? MindLiveCommandCenter(
                     load: () => (widget.progressRepository as HttpMindProgressRepository).api.getJson('/api/customer/mind/v1/live-processing'),
+                    loadResearchEvidence: () => (widget.progressRepository as HttpMindProgressRepository).api.getJson('/api/customer/mind/v1/research-runtime-evidence'),
                     loadStocks: () => (widget.progressRepository as HttpMindProgressRepository).api.getJson('/api/customer/mind/v1/live-processing/stocks'),
                     loadTrendlyneStatus: () {
                       final api = (widget.progressRepository as HttpMindProgressRepository).api;

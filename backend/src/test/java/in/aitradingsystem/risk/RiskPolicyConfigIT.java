@@ -235,6 +235,7 @@ class RiskPolicyConfigIT extends AbstractPostgresIT {
                     SELECT id FROM risk_decision WHERE policy_config_id IS NOT NULL)
                 """);
         jdbc.update("DELETE FROM risk_decision WHERE policy_config_id IS NOT NULL");
+        jdbc.update("DELETE FROM mind_owner_paper_capital_policy");
         jdbc.update("DELETE FROM risk_policy_config");
     }
 

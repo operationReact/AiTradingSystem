@@ -3,6 +3,7 @@ import '../data/mind_broker_preference_repository.dart';
 import '../data/mind_paper_portfolio_repository.dart';
 import '../data/mind_paper_journal_repository.dart';
 import 'mind_live_qualification_panel.dart';
+import 'mind_paper_runtime_evidence_panel.dart';
 
 enum MindLiveOperationalView { execution, risk, audit }
 
@@ -97,6 +98,11 @@ class _MindLiveExecutionViewsState extends State<MindLiveExecutionViews> {
       const Text('Virtual PAPER records only. Automated research-to-order dispatch is not certified by this view.',
         style: TextStyle(color: _amber)),
       const SizedBox(height: 12),
+      if (widget.broker != null) MindPaperRuntimeEvidencePanel(
+        key: const ValueKey('mind-automatic-paper-evidence'),
+        load: (room) => widget.broker!.api.getJson('/api/customer/mind/v1/paper-runtime-evidence',
+          query: room == null ? const <String,String>{} : {'roomId':room}),
+      ),
       if (widget.view == MindLiveOperationalView.execution) ...[
         _loadSection<MindExecutionRouting>('Server execution routing', _routing, (r) => [
           _line('Selected broker', r.selectedBroker),
