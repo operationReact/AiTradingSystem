@@ -19,7 +19,10 @@ import org.springframework.stereotype.Service;
 public final class TrendlyneMindResearchService {
     public record Observation(String stockCode, String parameter, BigDecimal value) {}
     public record Receipt(String state, Instant acquiredAt, int candidateStocks,
-            int mappedStocks, long requiredCalls, List<Observation> observations) {}
+            int mappedStocks, long requiredCalls, List<Observation> observations,
+            int requestedObservations, int missingObservations, long deferredCalls) {
+        public Receipt { observations=List.copyOf(observations); }
+    }
     private record Recent(String plan, TrendlyneRequestPlanner.Batch batch, Instant attemptedAt, Receipt receipt) {}
     private static final Duration REUSE_WINDOW = Duration.ofMinutes(5);
     private final TrendlynePersonalQuotaGateway gateway;
@@ -52,8 +55,7 @@ public final class TrendlyneMindResearchService {
                         && "NORMALIZED".equals(recent.receipt().state())) {
                     var values = reusableObservations(recent,batch);
                     if (!values.isEmpty())
-                        return new Receipt("REUSED",recent.receipt().acquiredAt(),
-                            preview.candidateStocks(),preview.mappedStocks(),preview.requiredCalls(),values);
+                        return receipt("REUSED",recent.receipt().acquiredAt(),preview,values);
                 }
                 return empty("RECENT_ATTEMPT",preview);
             }
@@ -69,8 +71,7 @@ public final class TrendlyneMindResearchService {
                         TrendlyneAcceptanceEvidence.payload(outcome.data()),batch).stream()
                         .map(v -> new Observation(v.stockCode(),v.parameter(),v.value())).toList();
                     receipt = values.isEmpty() ? empty("RESPONSE_UNVERIFIED",preview)
-                        : new Receipt("NORMALIZED",Instant.now(),preview.candidateStocks(),
-                            preview.mappedStocks(),preview.requiredCalls(),values);
+                        : receipt("NORMALIZED",Instant.now(),preview,values);
                 } catch (RuntimeException ex) {
                     receipt = empty("RESPONSE_UNVERIFIED",preview);
                 }
@@ -99,7 +100,18 @@ public final class TrendlyneMindResearchService {
     }
 
     private static Receipt empty(String state, TrendlyneMindEnrichmentPlan.Preview preview) {
-        return new Receipt(state,null,preview.candidateStocks(),preview.mappedStocks(),
-            preview.requiredCalls(),List.of());
+        return receipt(state,null,preview,List.of());
+    }
+
+    private static Receipt receipt(String state,Instant acquiredAt,TrendlyneMindEnrichmentPlan.Preview preview,
+            List<Observation> observations) {
+        // Coverage is for the selected batch only, not the whole roster or all planned calls.
+        // Acquisition time is still not a provider market-data timestamp.
+        int requested=preview.batches().isEmpty()?0:
+            preview.batches().getFirst().stocks().size()*preview.batches().getFirst().parameters().size();
+        if(observations.size()>requested)throw new IllegalStateException("Unexpected normalized coverage");
+        long deferred=Math.max(0,preview.requiredCalls()-(acquiredAt==null?0:1));
+        return new Receipt(state,acquiredAt,preview.candidateStocks(),preview.mappedStocks(),
+            preview.requiredCalls(),observations,requested,requested-observations.size(),deferred);
     }
 }
