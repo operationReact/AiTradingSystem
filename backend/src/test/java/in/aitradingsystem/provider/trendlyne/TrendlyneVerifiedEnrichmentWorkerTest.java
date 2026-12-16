@@ -116,6 +116,33 @@ class TrendlyneVerifiedEnrichmentWorkerTest {
         assertTrue(worker.researchSnapshot().observations().isEmpty());
         verify(research,times(1)).researchVerifiedCandidates(s,Map.of(1L,"TEST"),TrendlyneVerifiedEnrichmentWorker.RESEARCH_METRICS);
     }
+    @Test void rotatesVerifiedListingsWithoutChangingBatchSizeOrCoverageCounts(){
+        var candidates=java.util.stream.IntStream.rangeClosed(1,25)
+            .mapToObj(i->new MindEnrichmentPriority.Candidate(i,"TEST"+i+"-EQ",26-i)).toList();
+        var s=snapshot(BAR,candidates.toArray(MindEnrichmentPriority.Candidate[]::new));
+        var bindings=new java.util.HashMap<Long,UUID>();
+        var codes=new java.util.HashMap<Long,String>();
+        for(long id=1;id<=25;id++){bindings.put(id,UUID.randomUUID());codes.put(id,"TEST"+id);}
+        var attempts=new java.util.HashMap<UUID,Instant>();
+        var all=new java.util.HashSet<String>();
+        for(int step=0;step<3;step++){
+            var p=TrendlyneVerifiedEnrichmentWorker.prioritize(s,bindings,attempts);
+            assertEquals(s.candidates().size(),p.candidates().size());
+            assertEquals(s.eligibleStocks(),p.eligibleStocks());
+            var batch=TrendlyneMindEnrichmentPlan.preview(p,codes,
+                TrendlyneVerifiedEnrichmentWorker.RESEARCH_METRICS,List.of(),
+                new TrendlyneRequestPlanner.Budget(1,1,0)).batches().getFirst();
+            assertEquals(10,batch.stocks().size());
+            if(step<2)assertTrue(batch.stocks().stream().noneMatch(all::contains));
+            if(step==2)assertEquals(5,batch.stocks().stream().filter(x->!all.contains(x)).count());
+            all.addAll(batch.stocks());
+            for(var entry:codes.entrySet())if(batch.stocks().contains(entry.getValue()))
+                attempts.put(bindings.get(entry.getKey()),BAR.plusSeconds(step*300L));
+        }
+        assertEquals(25,all.size());
+        assertEquals(s.candidates(),TrendlyneVerifiedEnrichmentWorker.prioritize(s,Map.of(),Map.of()).candidates());
+    }
+
     @Test void metricProfileFitsOneProviderRequestAndExcludesLivePrice(){
         var metrics=TrendlyneVerifiedEnrichmentWorker.RESEARCH_METRICS;
         assertEquals(List.of("roea","pettm","pbva","tldurabilitymetric","sra","rsi","macd","macdsignal"),metrics);

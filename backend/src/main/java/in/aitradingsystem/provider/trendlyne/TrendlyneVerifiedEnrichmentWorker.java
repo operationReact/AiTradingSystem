@@ -43,6 +43,11 @@ public final class TrendlyneVerifiedEnrichmentWorker {
     private final ExecutorService executor;
     private volatile Status latest;
     private Instant lastAttemptedBar;
+    // Only attempted batch identities, not provider values. Bound by the maximum
+    // roster size; reset on each new IST trading date. No added quota or storage.
+    private final java.util.LinkedHashMap<java.util.UUID,Instant> attempted=new java.util.LinkedHashMap<>();
+    private java.time.LocalDate attemptDate;
+
     /** One bounded research batch, not a live quote or an execution signal.
      * Acquisition is the time of the provider read, not the observation's market timestamp.
      */
@@ -145,8 +150,27 @@ public final class TrendlyneVerifiedEnrichmentWorker {
         // One attempt per completed bar. The existing service further limits one batch
         // per five-minute window and preserves original acquisition time on reuse.
         // Batch the previously observed research tokens in the same quota slot.
+        var day=bar.atZone(java.time.ZoneId.of("Asia/Kolkata")).toLocalDate();
+        if(!day.equals(attemptDate)){attempted.clear();attemptDate=day;}
+        var prioritized=prioritize(snapshot,bindings,attempted);
+        var plan=TrendlyneMindEnrichmentPlan.preview(prioritized,codes,RESEARCH_METRICS,
+                List.of(),new TrendlyneRequestPlanner.Budget(1,1,0));
+        if(plan.batches().isEmpty()){record("NO_MAPPED_BATCH",bar,count,codes.size());return;}
         lastAttemptedBar=bar;
-        var receipt=research.researchVerifiedCandidates(snapshot,codes,RESEARCH_METRICS);
+        var receipt=research.researchVerifiedCandidates(prioritized,codes,RESEARCH_METRICS);
+        // Only calls that acquired data or may have reached the provider count
+        // as attempted. A cooldown/disabled/exhausted receipt does not advance coverage.
+        if(java.util.Set.of("NORMALIZED","REUSED","PROVIDER_FAILED","RESPONSE_UNVERIFIED").contains(receipt.state())){
+            var selected=new HashSet<>(plan.batches().getFirst().stocks());
+            codes.forEach((id,code)->{
+                if(selected.contains(code)){
+                    var listing=bindings.get(id);
+                    attempted.remove(listing);
+                    attempted.put(listing,bar);
+                }
+            });
+            while(attempted.size()>1500)attempted.remove(attempted.keySet().iterator().next());
+        }
         Instant completed=clock.instant();
         var observations=new ArrayList<ResearchObservation>();
         if(("NORMALIZED".equals(receipt.state())||"REUSED".equals(receipt.state()))
@@ -172,6 +196,22 @@ public final class TrendlyneVerifiedEnrichmentWorker {
         latest=new Status(true,receipt.state(),completed,bar,count,codes.size(),
                 observations.size(),Math.max(0,receipt.requestedObservations()-observations.size()),receipt.deferredCalls());
     }
+    /** Prefer unattempted, then least recently attempted verified listings.
+     * Stable ties preserve the scanner's existing signal priority. Unmapped
+     * candidates remain in the snapshot for accurate coverage accounting. */
+    static in.aitradingsystem.scanner.MindEnrichmentPriority.Snapshot prioritize(
+            in.aitradingsystem.scanner.MindEnrichmentPriority.Snapshot snapshot,
+            java.util.Map<Long,java.util.UUID> bindings,java.util.Map<java.util.UUID,Instant> attempted){
+        var candidates=new ArrayList<>(snapshot.candidates());
+        candidates.sort(java.util.Comparator.comparing(
+            (in.aitradingsystem.scanner.MindEnrichmentPriority.Candidate candidate)->
+                {var id=bindings.get(candidate.instrumentId());return id==null?Instant.MIN:attempted.getOrDefault(id,Instant.MIN);}));
+        return new in.aitradingsystem.scanner.MindEnrichmentPriority.Snapshot(
+            snapshot.asOf(),snapshot.candleAt(),snapshot.rosterSize(),snapshot.freshStocks(),
+            snapshot.staleOrMissingStocks(),snapshot.eligibleStocks(),snapshot.deferredStocks(),
+            List.copyOf(candidates));
+    }
+
     private boolean permitted(Instant now){
         return rights.isPermitted("TRENDLYNE",DOMAIN,GoldenSourceRightsRepository.Use.MODEL_INFERENCE,now)
             &&rights.isPermitted("TRENDLYNE",DOMAIN,GoldenSourceRightsRepository.Use.RAW_RETENTION,now);
