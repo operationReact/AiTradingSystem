@@ -183,7 +183,10 @@ def safe_paper_activation_failure_stage(output: str) -> str | None:
 def completed_delivery_tail(output: str) -> bool:
     """Fixed markers only; SSM Success alone cannot prove the tail executed."""
     lines=set(output.splitlines())
-    return ("OWNER_HISTORY_TIMER: ENABLED" in lines and
+    # Accept historical release receipts as well as the new on-demand policy;
+    # reject conflicting timer states.
+    timer_states = lines & {"OWNER_HISTORY_TIMER: ENABLED", "OWNER_HISTORY_TIMER: DISABLED"}
+    return (len(timer_states) == 1 and
             bool(lines & {"DELIVERY_RELEASE_PROGRESS_RECORDED", "DELIVERY_EXISTING_RECEIPT_PRESERVED"}))
 
 
