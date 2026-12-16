@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.locks.ReentrantLock;
 import org.springframework.stereotype.Service;
@@ -75,6 +76,28 @@ public final class TrendlyneCategoryResearchService {
             cache.put(key,new Entry(Instant.now(),copy(receipt,false)));
             while(cache.size()>MAX_ENTRIES) cache.remove(cache.keySet().iterator().next());
             return receipt;
+        } finally { lock.unlock(); }
+    }
+
+    /**
+     * Existing server-owned entity search receipts only. No provider call, quota
+     * reservation or TTL extension. Never wait behind network I/O.
+     * These are discovery hints, not canonical issuer identity attestations.
+     */
+    List<Receipt> cachedEntitySearches() {
+        if(!lock.tryLock()) return List.of();
+        try {
+            var status=gateway.status();
+            if(!status.enabled() || !status.providerConnectivityVerified()
+                    || status.remainingLocalCalls()==null) return List.of();
+            var now=Instant.now();
+            return cache.entrySet().stream()
+                .filter(e -> e.getKey().category()==Category.ENTITY_SEARCH
+                    && java.util.Objects.equals(status.plan(),e.getKey().plan())
+                    && now.isBefore(e.getValue().attemptedAt().plus(REUSE))
+                    && "CATEGORY_DATA_RECEIVED".equals(e.getValue().receipt().state())
+                    && !e.getValue().receipt().partial())
+                .map(e -> copy(e.getValue().receipt(),true)).toList();
         } finally { lock.unlock(); }
     }
 
