@@ -26,6 +26,11 @@ import org.springframework.stereotype.Service;
 @Service
 public final class TrendlyneVerifiedEnrichmentWorker {
     static final String DOMAIN="stock_parameters";
+    // Exact tokens from the previously observed nine-metric provider contract.
+    // Exclude currentprice: the broker feed is authoritative for intraday quotes.
+    // Daily RSI/MACD are reference research, not local five-minute features.
+    static final List<String> RESEARCH_METRICS=List.of("roea","pettm","pbva",
+            "tldurabilitymetric","sra","rsi","macd","macdsignal");
     private final boolean enabled;
     private final MindLiveRuntime runtime;
     private final InstrumentMasterService instruments;
@@ -139,9 +144,9 @@ public final class TrendlyneVerifiedEnrichmentWorker {
                 ||!permitted(before)){record("EVIDENCE_EXPIRED",bar,count,codes.size());return;}
         // One attempt per completed bar. The existing service further limits one batch
         // per five-minute window and preserves original acquisition time on reuse.
-        // ROEA is the already verified documented token; additional metrics need acceptance.
+        // Batch the previously observed research tokens in the same quota slot.
         lastAttemptedBar=bar;
-        var receipt=research.research(snapshot,codes,List.of("roea"));
+        var receipt=research.research(snapshot,codes,RESEARCH_METRICS);
         Instant completed=clock.instant();
         var observations=new ArrayList<ResearchObservation>();
         if(("NORMALIZED".equals(receipt.state())||"REUSED".equals(receipt.state()))
@@ -154,7 +159,7 @@ public final class TrendlyneVerifiedEnrichmentWorker {
             var currentActive=instruments.activeInstrumentsByIds(codes.keySet());
             for(var value:receipt.observations()){
                 Long id=byCode.get(value.stockCode());
-                if(id==null||!"roea".equals(value.parameter())||value.value()==null)continue;
+                if(id==null||!RESEARCH_METRICS.contains(value.parameter())||value.value()==null)continue;
                 var original=active.get(id);var current=currentActive.get(id);
                 if(current==null||!original.catalogueVersion().equals(current.catalogueVersion())
                         ||!original.tradingSymbol().equals(current.tradingSymbol()))continue;
@@ -165,7 +170,7 @@ public final class TrendlyneVerifiedEnrichmentWorker {
         }
         evidence=new ResearchSnapshot(receipt.acquiredAt(),bar,observations);
         latest=new Status(true,receipt.state(),completed,bar,count,codes.size(),
-                observations.size(),receipt.missingObservations(),receipt.deferredCalls());
+                observations.size(),Math.max(0,receipt.requestedObservations()-observations.size()),receipt.deferredCalls());
     }
     private boolean permitted(Instant now){
         return rights.isPermitted("TRENDLYNE",DOMAIN,GoldenSourceRightsRepository.Use.MODEL_INFERENCE,now)
