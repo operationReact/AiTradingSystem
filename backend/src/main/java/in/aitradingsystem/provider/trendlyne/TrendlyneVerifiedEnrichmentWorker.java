@@ -38,6 +38,27 @@ public final class TrendlyneVerifiedEnrichmentWorker {
     private final ExecutorService executor;
     private volatile Status latest;
     private Instant lastAttemptedBar;
+    /** One bounded research batch, not a live quote or an execution signal.
+     * Acquisition is the time of the provider read, not the observation's market timestamp.
+     */
+    public record ResearchObservation(long instrumentId,java.util.UUID catalogueVersion,
+            java.util.UUID listingId,String providerCode,String parameter,java.math.BigDecimal value,
+            Instant acquiredAt,Instant candidateBarAt){}
+    public record ResearchSnapshot(Instant acquiredAt,Instant candidateBarAt,List<ResearchObservation> observations){
+        public ResearchSnapshot{observations=List.copyOf(observations);}
+    }
+    private volatile ResearchSnapshot evidence=new ResearchSnapshot(null,null,List.of());
+    /** No provider call, new scan or retained raw payload. Fail closed on stale or revoked data. */
+    public ResearchSnapshot researchSnapshot(){
+        var current=evidence;
+        Instant now=clock.instant();
+        if(!enabled||current.acquiredAt()==null||current.acquiredAt().isAfter(now)
+                ||!now.isBefore(current.acquiredAt().plusSeconds(300))
+                ||current.candidateBarAt()==null||!now.isBefore(current.candidateBarAt().plusSeconds(600))
+                ||!calendar.isInsideCashSession(now)||!permitted(now))
+            return new ResearchSnapshot(null,null,List.of());
+        return current;
+    }
     public record Status(boolean enabled,String state,Instant checkedAt,Instant candleAt,
             int candidates,int mapped,int receivedMetrics,int missingMetrics,long deferredCalls){}
     @Autowired
@@ -121,8 +142,30 @@ public final class TrendlyneVerifiedEnrichmentWorker {
         // ROEA is the already verified documented token; additional metrics need acceptance.
         lastAttemptedBar=bar;
         var receipt=research.research(snapshot,codes,List.of("roea"));
-        latest=new Status(true,receipt.state(),clock.instant(),bar,count,codes.size(),
-                receipt.observations().size(),receipt.missingObservations(),receipt.deferredCalls());
+        Instant completed=clock.instant();
+        var observations=new ArrayList<ResearchObservation>();
+        if(("NORMALIZED".equals(receipt.state())||"REUSED".equals(receipt.state()))
+                &&receipt.acquiredAt()!=null&&!receipt.acquiredAt().isAfter(completed)
+                &&completed.isBefore(receipt.acquiredAt().plusSeconds(300))
+                &&completed.isBefore(bar.plusSeconds(600))&&permitted(completed)){
+            var byCode=new HashMap<String,Long>();
+            codes.forEach((id,code)->byCode.put(code,id));
+            var unique=new HashSet<String>();
+            var currentActive=instruments.activeInstrumentsByIds(codes.keySet());
+            for(var value:receipt.observations()){
+                Long id=byCode.get(value.stockCode());
+                if(id==null||!"roea".equals(value.parameter())||value.value()==null)continue;
+                var original=active.get(id);var current=currentActive.get(id);
+                if(current==null||!original.catalogueVersion().equals(current.catalogueVersion())
+                        ||!original.tradingSymbol().equals(current.tradingSymbol()))continue;
+                if(unique.add(value.stockCode()+":"+value.parameter()))
+                    observations.add(new ResearchObservation(id,original.catalogueVersion(),bindings.get(id),
+                        value.stockCode(),value.parameter(),value.value(),receipt.acquiredAt(),bar));
+            }
+        }
+        evidence=new ResearchSnapshot(receipt.acquiredAt(),bar,observations);
+        latest=new Status(true,receipt.state(),completed,bar,count,codes.size(),
+                observations.size(),receipt.missingObservations(),receipt.deferredCalls());
     }
     private boolean permitted(Instant now){
         return rights.isPermitted("TRENDLYNE",DOMAIN,GoldenSourceRightsRepository.Use.MODEL_INFERENCE,now)
