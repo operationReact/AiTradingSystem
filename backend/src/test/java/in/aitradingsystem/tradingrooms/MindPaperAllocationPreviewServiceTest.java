@@ -66,6 +66,21 @@ class MindPaperAllocationPreviewServiceTest {
                 entryRiskBlockers(1000000,new DayRisk(-30000,20),policy));
         assertEquals(List.of("DAILY_RISK_STATE_UNAVAILABLE"),entryRiskBlockers(0,new DayRisk(0,0),policy));
     }
+    @Test void freshMarksAndRemainingFillBudgetAreExplicit(){
+        var h=new Holding(1,2,8000);
+        var tick=new in.aitradingsystem.marketdata.MarketLastTickStore.LastTick(bd("50"),null,NOW.minusSeconds(2));
+        var marks=MindPaperExposureMarks.mark(List.of(h),Map.of(1L,tick),NOW,15);
+        assertEquals(0,marks.grossInr().compareTo(bd("100")));
+        assertTrue(marks.blockers().isEmpty());
+        var stale=MindPaperExposureMarks.mark(List.of(h),Map.of(1L,tick),NOW.plusSeconds(16),15);
+        assertNull(stale.grossInr());
+        assertEquals(List.of("MARK_UNAVAILABLE:1"),stale.blockers());
+        var a=account(100000,List.of(),List.of());
+        var p=allocate(a,policy,sizing,List.of(setup(2,"40","39"),setup(3,"40","39")),
+                Map.of(2L,1,3L,1),1);
+        assertTrue(p.allocations().getFirst().quantity()>0);
+        assertEquals("DAILY_FILL_LIMIT",p.allocations().get(1).reason());
+    }
     @Test void invalidProtectionDoesNotConsumeBudget(){
         var p=allocate(account(100000,List.of(),List.of()),policy,sizing,
                 List.of(setup(1,"40","41"),setup(2,"40","39")),Map.of(1L,1,2L,1));
