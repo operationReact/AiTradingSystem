@@ -54,6 +54,33 @@ class TrendlyneMindResearchServiceTest {
         verify(gateway,times(1)).execute(any());
     }
 
+    @Test void reusesOnlyFullyCoveredSubsetsAndKeepsOriginalAcquisitionTime() throws Exception {
+        status(true,10,true,"CONNECTIVITY_VERIFIED");
+        var envelope=new ObjectMapper().readTree("""
+            {"structuredContent":{"data":[{"stock_code":"INFY","roea":12.5,"pettm":18},
+             {"stock_code":"TCS","roea":20}]}}
+            """);
+        when(gateway.execute(any())).thenReturn(new TrendlynePersonalQuotaGateway.Outcome(
+            TrendlynePersonalQuotaGateway.State.RECEIVED,envelope));
+        var batch=service.research(SNAPSHOT,CODES,List.of("roea","pettm"));
+        assertEquals("NORMALIZED",batch.state());
+        assertEquals(3,batch.observations().size());
+        var subset=service.research(SNAPSHOT,Map.of(1L,"INFY"),List.of("pettm"));
+        assertEquals("REUSED",subset.state());
+        assertEquals(batch.acquiredAt(),subset.acquiredAt());
+        assertEquals(1,subset.observations().size());
+        assertEquals("INFY",subset.observations().get(0).stockCode());
+        assertEquals("pettm",subset.observations().get(0).parameter());
+        var missing=service.research(SNAPSHOT,Map.of(2L,"TCS"),List.of("pettm"));
+        assertEquals("RECENT_ATTEMPT",missing.state());
+        var reordered=service.research(SNAPSHOT,CODES,List.of("roea"));
+        assertEquals("REUSED",reordered.state());
+        assertEquals(2,reordered.observations().size());
+        status(true,10,false,"CONNECTIVITY_UNVERIFIED");
+        assertEquals("RECENT_ATTEMPT",service.research(SNAPSHOT,CODES,List.of("roea")).state());
+        verify(gateway,times(1)).execute(any());
+    }
+
     @Test void neverRetriesAmbiguousFailureDuringReuseWindow() {
         status(true,10,true,"CONNECTIVITY_VERIFIED");
         when(gateway.execute(any())).thenReturn(new TrendlynePersonalQuotaGateway.Outcome(
