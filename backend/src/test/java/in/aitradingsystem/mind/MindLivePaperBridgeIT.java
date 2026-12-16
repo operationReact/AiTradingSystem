@@ -16,7 +16,14 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.UUID;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
+import in.aitradingsystem.tradingrooms.MindPaperAllocationPreviewService;
+import in.aitradingsystem.tradingrooms.MindPaperCashReservationService;
+import in.aitradingsystem.tradingrooms.MindPaperEntryCapitalService;
+import in.aitradingsystem.tradingrooms.CustomerPaperSharedWalletAuditService;
+import in.aitradingsystem.risk.RiskPolicyConfigRepository;
+import in.aitradingsystem.risk.RiskPolicySnapshot;
+import in.aitradingsystem.risk.PositionSizingService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -42,8 +49,8 @@ class MindLivePaperBridgeIT extends AbstractPostgresIT {
     @Autowired MindBrokerPreferenceService preferences;
 
     @ParameterizedTest
-    @ValueSource(strings={"94.00","111.00"})
-    void exactContractGateThenOneEntryAndProtectiveExit(String exitPrice){
+    @CsvSource({"94.00,false","111.00,false","94.00,true","111.00,true"})
+    void exactContractGateThenOneEntryAndProtectiveExit(String exitPrice,boolean reservedEntry){
         UUID catalogue=UUID.randomUUID();
         jdbc.update("""
             INSERT INTO instrument_import_run(id,status,source_url,started_at,completed_at,
@@ -66,6 +73,7 @@ class MindLivePaperBridgeIT extends AbstractPostgresIT {
             VALUES (?,?,'Mind IT','INTRADAY','EQUITY',20000,'BALANCED','PAPER','DRAFT')
             """,room,owner);
         wallets.activate(owner,room);wallets.setPaused(owner,room,false);
+        jdbc.update("UPDATE customer_paper_account SET updated_at=? WHERE room_id=?",Timestamp.from(NOW.minusSeconds(1)),room);
         jdbc.update("UPDATE trading_execution_mode SET active_mode='PAPER',order_execution_mode='AUTOMATED' WHERE id=1");
         jdbc.update("UPDATE trading_control SET new_orders_halted=FALSE,reason=NULL WHERE id=1");
         eligibility.seedFromClassification();
@@ -88,8 +96,16 @@ class MindLivePaperBridgeIT extends AbstractPostgresIT {
         when(rights.isPermitted(eq("UPSTOX"),eq("live_equity"),any(),eq(NOW))).thenReturn(true);
         Clock clock=Clock.fixed(NOW,ZoneOffset.UTC);
         var engine=new CustomerPaperOrderService(client,instruments,ticks,calendar,clock);
+        var policies=mock(RiskPolicyConfigRepository.class);
+        when(policies.requireActive()).thenReturn(new RiskPolicySnapshot(UUID.randomUUID(),1,
+                new BigDecimal("1"),new BigDecimal("3"),20,BigDecimal.ONE,new BigDecimal("5000"),
+                new BigDecimal("90"),new BigDecimal("20"),20,5,15,true,true,true,
+                new BigDecimal("0.0005"),BigDecimal.ZERO,"IT_ONLY"));
+        var allocator=new MindPaperAllocationPreviewService(new MindPaperCapitalSnapshotService(wallets,clock),
+                client,instruments,policies,new PositionSizingService(),clock,ticks);
+        var capital=new MindPaperEntryCapitalService(allocator,new MindPaperCashReservationService(jdbc,clock),engine,clock);
         var bridge=new MindLivePaperBridge(jdbc,engine,instruments,ticks,calendar,rights,eligibility,
-                preferences,clock,true,subject,owner.toString(),room.toString());
+                preferences,clock,true,subject,owner.toString(),room.toString(),capital,reservedEntry);
         tick(instrument,"100.00");
         assertTrue(bridge.candidates().isEmpty());
         assertEquals("EXACT_PAPER_CONTRACT_NOT_CERTIFIED",bridge.enter(signal).state());
@@ -108,6 +124,11 @@ class MindLivePaperBridgeIT extends AbstractPostgresIT {
         var entry=bridge.enter(signal);
         assertEquals("ENTRY_FILLED",entry.state());
         assertNotNull(entry.orderId());
+        assertEquals(0L,wallets.get(owner,room).reservedCashPaise());
+        if(reservedEntry)assertEquals(entry.orderId(),jdbc.queryForObject("""
+            SELECT consumed_order_id FROM mind_paper_cash_reservation WHERE user_id=? AND room_id=? AND request_id=? AND release_reason='CONSUMED'
+            """,UUID.class,owner,room,signal));
+        assertTrue(new CustomerPaperSharedWalletAuditService(client).inspect(owner,room).cashAndRealizedPnlReconciled());
         assertEquals("ALREADY_PROCESSED",bridge.enter(signal).state());
         assertEquals(1,engine.orders(owner,room).size());
         assertEquals(1,engine.positions(owner,room).size());
@@ -128,6 +149,7 @@ class MindLivePaperBridgeIT extends AbstractPostgresIT {
         long realized=wallets.get(owner,room).realizedPnlPaise();
         assertTrue(stop?realized<0:realized>0);
         assertEquals(2_000_000L+realized,wallets.get(owner,room).availableCashPaise());
+        assertTrue(new CustomerPaperSharedWalletAuditService(client).inspect(owner,room).cashAndRealizedPnlReconciled());
         assertEquals(exit.orderId(),jdbc.queryForObject("""
             SELECT exit_order_id FROM mind_live_paper_trade WHERE user_id=? AND room_id=? AND signal_id=?
             """,UUID.class,owner,room,signal));
