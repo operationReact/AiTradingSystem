@@ -77,6 +77,27 @@ class PaperAppRuntimeContract(unittest.TestCase):
             self.assertIn(expected, source.split("  backend:",1)[1].split("  web:",1)[0])
         self.assertNotIn("MINTTICK_TRENDLYNE_MCP_URL", source)
 
+    def test_mind_paper_and_enrichment_opt_ins_default_off_and_backend_only(self):
+        source=COMPOSE.read_text(encoding="utf-8")
+        backend=source.split("  backend:",1)[1].split("  web:",1)[0]
+        for key,default in (
+            ("MINTTICK_MIND_LIVE_PAPER_ENABLED","false"),
+            ("MINTTICK_MIND_LIVE_PAPER_OWNER_ID",""),
+            ("MINTTICK_MIND_LIVE_PAPER_ROOM_ID",""),
+            ("MINTTICK_TRENDLYNE_AUTO_ENRICHMENT_ENABLED","false"),
+        ):
+            expected=key + ': "' + '${' + key + ':-' + default + '}"'
+            self.assertEqual(1,source.count(expected))
+            self.assertIn(expected,backend)
+        config=(ROOT/"backend/src/main/resources/application.yml").read_text(encoding="utf-8")
+        for property_name,key,default in (
+            ("enabled","MINTTICK_MIND_LIVE_PAPER_ENABLED","false"),
+            ("owner-id","MINTTICK_MIND_LIVE_PAPER_OWNER_ID",""),
+            ("room-id","MINTTICK_MIND_LIVE_PAPER_ROOM_ID",""),
+        ):
+            self.assertIn(property_name + ': ${' + key + ':' + default + '}',config)
+        self.assertIn("TRADING_MODE: PAPER",backend)
+
     def test_idempotent_script_requires_exact_reviewed_arm64_and_host_secrets(self):
         script=RUN.read_text(encoding="utf-8")
         for required in (
