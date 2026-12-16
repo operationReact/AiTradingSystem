@@ -17,10 +17,18 @@ import org.springframework.web.server.ResponseStatusException;
 public class TrendlyneMindResearchController {
     private final MindLiveRuntime runtime;
     private final TrendlyneMindResearchService service;
+    private final TrendlyneVerifiedEnrichmentWorker worker;
 
-    public TrendlyneMindResearchController(MindLiveRuntime runtime, TrendlyneMindResearchService service) {
-        this.runtime=runtime;
+    public TrendlyneMindResearchController(MindLiveRuntime runtime, TrendlyneMindResearchService service,
+            TrendlyneVerifiedEnrichmentWorker worker) {
+        this.runtime=runtime;this.worker=worker;
         this.service=service;
+    }
+
+    @org.springframework.web.bind.annotation.GetMapping("/api/admin/mind/research-enrichment/trendlyne-status")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<TrendlyneVerifiedEnrichmentWorker.Status> status(){
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(worker.status());
     }
 
     public record Request(int limit, Map<Long,String> resolvedCodes, List<String> parameters) {}
