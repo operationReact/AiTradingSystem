@@ -8,6 +8,8 @@ on:
   push:
     branches:
       - finalize/p09-w09-acceptance
+      # Isolated one-shot UI release-candidate validation; do not merge this branch.
+      - verify/minttick-ui-d432bdf
   workflow_dispatch:
     inputs:
       validation_scope:
@@ -44,7 +46,7 @@ env:
 
 jobs:
   connected-repository:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # Playwright does not support Ubuntu 26.04 on this pinned toolchain
     timeout-minutes: 30
     services:
       postgres:
