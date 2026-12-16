@@ -145,7 +145,8 @@ public class MindPaperAllocationPreviewService {
                     if(qty>0){
                         long notional=CustomerPaperOrderService.toPaise(r.entryPrice().multiply(BigDecimal.valueOf(qty)));
                         debit=Math.addExact(notional,CustomerPaperOrderService.simulatedFees(notional));
-                        cash=Math.subtractExact(cash,debit);gross=Math.addExact(gross,debit);occupied.add(r.instrumentId());
+                        long nextCash=Math.subtractExact(cash,debit), nextGross=Math.addExact(gross,debit);
+                        cash=nextCash;gross=nextGross;occupied.add(r.instrumentId());
                     }else reason="RISK_OR_CASH_LIMIT";
                 }catch(IllegalArgumentException|ArithmeticException ex){reason="INVALID_SETUP_OR_ARITHMETIC";qty=0;debit=0;}
             }
