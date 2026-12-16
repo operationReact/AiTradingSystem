@@ -72,6 +72,61 @@ class EmaCrossResearchStrategyTest {
         assertTrue(strategy.evaluate(context(bars, OPEN.plusSeconds(35 * 300L))).isEmpty());
     }
 
+    @Test void fixedCoefficientsPreserveLegacyCandidateAcrossAllEligiblePrefixes() {
+        int observations=0;
+        for(int regime=0;regime<6;regime++) {
+            var series=new ArrayList<MarketCandle>();
+            for(int i=0;i<74;i++) {
+                String price=switch(regime) {
+                    case 0 -> i%12<6?"100.0001":"102.0001";
+                    case 1 -> BigDecimal.valueOf(10000L+i*13L,2).toPlainString();
+                    case 2 -> BigDecimal.valueOf(10000L-i*13L,2).toPlainString();
+                    case 3 -> i==34?"102":"100";
+                    case 4 -> i%9==0?"99999.99999999999999999":"99999.99999999999999998";
+                    default -> i%5==0?"3.140000000001":"3.14";
+                };
+                series.add(candle(i,price));
+                if(i<34)continue;
+                var ctx=context(series,OPEN.plusSeconds((i+1)*300L));
+                var expected=legacyCandidate(ctx);
+                assertEquals(expected,strategy.evaluate(ctx),"regime="+regime+" prefix="+(i+1));
+                if(expected.isPresent())observations++;
+            }
+        }
+        assertTrue(observations>0,"fixtures must include positive crossings");
+    }
+
+    // Frozen original recurrence; independently calculates alpha each step.
+    private static java.util.Optional<ScanCandidate> legacyCandidate(ScanContext ctx) {
+        var mc=java.math.MathContext.DECIMAL128;
+        var bars=ctx.candles();
+        var fast=bars.getFirst().close(); var slow=fast;
+        var priorFast=fast; var priorSlow=slow;
+        for(int i=1;i<bars.size();i++){
+            priorFast=fast; priorSlow=slow;
+            fast=legacyEma(fast,bars.get(i).close(),8);
+            slow=legacyEma(slow,bars.get(i).close(),21);
+        }
+        if(priorFast.compareTo(priorSlow)>0||fast.compareTo(slow)<=0)return java.util.Optional.empty();
+        var latest=bars.getLast();
+        var stop=latest.low().min(bars.get(bars.size()-2).low()).setScale(2,java.math.RoundingMode.DOWN);
+        var risk=latest.close().subtract(stop);
+        if(stop.signum()<=0||risk.signum()<=0)return java.util.Optional.empty();
+        var target=latest.close().add(risk.multiply(BigDecimal.TWO)).setScale(2,java.math.RoundingMode.HALF_UP);
+        if(target.compareTo(latest.close())<=0)return java.util.Optional.empty();
+        double separation=fast.subtract(slow).divide(slow,mc).doubleValue();
+        double score=IndicatorMath.clamp01(0.55+Math.min(0.35,separation*20));
+        return java.util.Optional.of(new ScanCandidate(ctx.instrumentId(),ctx.tradingSymbol(),ctx.exchange(),
+                ctx.interval(),EmaCrossResearchStrategy.NAME,score,latest.close(),stop,target,latest.candleTime(),
+                List.of("FRESH_EMA_8_ABOVE_21_CROSS","COMPLETE_SESSION_PREFIX","RESEARCH_CANDIDATE_ONLY")));
+    }
+
+    private static BigDecimal legacyEma(BigDecimal prior,BigDecimal price,int period) {
+        var mc=java.math.MathContext.DECIMAL128;
+        var alpha=BigDecimal.TWO.divide(BigDecimal.valueOf(period+1L),mc);
+        return prior.add(price.subtract(prior,mc).multiply(alpha,mc),mc);
+    }
+
     private static ScanContext context(List<MarketCandle> bars, Instant cutoff) {
         return new ScanContext(1L, "RELIANCE-EQ", "NSE", "FIVE_MINUTE", cutoff, bars);
     }
