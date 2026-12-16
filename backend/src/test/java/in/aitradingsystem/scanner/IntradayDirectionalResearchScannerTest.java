@@ -149,6 +149,12 @@ class IntradayDirectionalResearchScannerTest {
                         assertEquals(raw,structure.evaluatePrepared(pattern,direction,prepared),pattern+" "+direction);
                         if(raw.isPresent())observations++;
                     }
+                var volume=new IntradayVolumeVolatilityResearchBatch();
+                for(var pattern:IntradayVolumeVolatilityResearchBatch.Pattern.values())
+                    for(var direction:IntradayVolumeVolatilityResearchBatch.Direction.values()){
+                        var raw=volume.evaluate(pattern,direction,c);
+                        assertEquals(raw,volume.evaluatePrepared(pattern,direction,prepared),pattern+" "+direction);
+                    }
                 assertNotSame(longBars,IntradayDirectionalResearchScanner.prepare(c).geometry(true));
             }
         }
