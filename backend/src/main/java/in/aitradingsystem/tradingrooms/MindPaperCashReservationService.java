@@ -104,6 +104,19 @@ public class MindPaperCashReservationService {
         change(owner,room,h.amountPaise(),-h.amountPaise());
         return find(owner,room,request).getFirst();
     }
+    /** Explicit, bounded restart recovery for an owned room. Expired holds
+     * remain reserved until this transaction releases them; no silent reuse. */
+    @Transactional
+    public int releaseExpired(UUID owner,UUID room){
+        Wallet w=lock(owner,room);requirePartition(owner,room,w);
+        var expired=jdbc.query("""
+            SELECT request_id FROM mind_paper_cash_reservation
+            WHERE user_id=? AND room_id=? AND released_at IS NULL AND expires_at<=?
+            ORDER BY expires_at,request_id LIMIT 100
+            """,(rs,n)->rs.getObject(1,UUID.class),owner,room,Timestamp.from(clock.instant()));
+        for(UUID request:expired)release(owner,room,request);
+        return expired.size();
+    }
     private void change(UUID owner,UUID room,long availableDelta,long reservedDelta){
         int changed=jdbc.update("""
             UPDATE customer_paper_account SET available_cash_paise=available_cash_paise+?,
