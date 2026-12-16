@@ -127,6 +127,7 @@ abstract final class MintickMindScreens {
 class MintickMindWorkspacePage extends StatefulWidget {
   const MintickMindWorkspacePage({
     this.embeddedInProductShell = false,
+    this.onOpenPaperRoom,
     this.readinessRepository,
     this.brokerPreferenceRepository,
     this.fnoResearchRepository,
@@ -160,6 +161,7 @@ class MintickMindWorkspacePage extends StatefulWidget {
 
   /// Keep the app's navigation visible instead of stacking two bottom bars.
   final bool embeddedInProductShell;
+  final Future<void> Function(String roomId)? onOpenPaperRoom;
 
   /// A production app injects authenticated evidence, never fake balances.
   final MindReadinessRepository? readinessRepository;

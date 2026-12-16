@@ -127,7 +127,14 @@ extension _MindSystemScreens on _MindWorkspaceState {
               formatPaise(r.realizedPnlPaise),
             Icons.meeting_room_outlined,trailing:r.paused?'PAUSED':'PAPER',
             color:r.paused?MindPalette.yellow:MindPalette.mint,
-            tap:()=>_go('room-detail'))),
+            tap:() {
+              final open = widget.onOpenPaperRoom;
+              if (open != null) {
+                unawaited(open(r.roomId));
+              } else {
+                _notice('Open this funded PAPER room in the product Trading Rooms workspace.');
+              }
+            })),
       ]),
       _section('Trading Room Safety',Icons.shield_outlined,[
         _value('Mode','PAPER virtual only'),
@@ -168,6 +175,17 @@ extension _MindSystemScreens on _MindWorkspaceState {
   ]);
 
   Widget roomDetailScreen() {
+    if (widget.paperPortfolioRepository != null) {
+      return _surface('Manual PAPER strategy cycle',
+        'Owner-initiated simulation · select the funded room in the form', [
+        if (widget.paperCycleRepository != null)
+          MindPaperCyclePanel(repository: widget.paperCycleRepository!)
+        else
+          _empty('Manual PAPER strategy cycle unavailable.'),
+        TextButton(onPressed: () => _go('trading-rooms'),
+          child: const Text('Back to funded PAPER rooms')),
+      ]);
+    }
     final room=_rooms.firstWhere((r)=>r.$1==_selectedRoom,orElse:()=>_rooms.first);
     return _surface(room.$1,room.$4,[
       if (widget.paperCycleRepository != null) ...[

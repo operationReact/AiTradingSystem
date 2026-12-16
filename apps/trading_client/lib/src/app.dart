@@ -248,6 +248,7 @@ class _TradingAppState extends State<TradingApp> {
         '/mind': (_) => widget.session.isCustomerAuthenticated
             ? MintickMindWorkspacePage(
                 embeddedInProductShell: true,
+                onOpenPaperRoom: _openMindPaperRoom,
                 brokerPreferenceRepository: HttpMindBrokerPreferenceRepository(_api),
                 readinessRepository: HttpMindReadinessRepository(_api),
                 fnoResearchRepository: HttpMindFnoResearchRepository(_api),
@@ -776,6 +777,32 @@ class _TradingAppState extends State<TradingApp> {
           )),
         );
       }
+    }
+  }
+
+  bool _openingMindPaperRoom = false;
+
+  Future<void> _openMindPaperRoom(String id) async {
+    if (_openingMindPaperRoom) return;
+    _openingMindPaperRoom = true;
+    try {
+      final rooms = await HttpCustomerRoomRepository(_api).list();
+      if (!mounted || !widget.session.isCustomerAuthenticated || _selectedRoute != '/mind') return;
+      for (final room in rooms) {
+        if (room.id == id && room.mode == 'PAPER' && room.status == 'PAPER_FUNDED') {
+          _openRoom(room);
+          return;
+        }
+      }
+    } catch (_) {
+      // A failed read is not permission to open a different room.
+    } finally {
+      _openingMindPaperRoom = false;
+    }
+    final current = _navigatorKey.currentContext;
+    if (mounted && current != null && current.mounted && _selectedRoute == '/mind') {
+      ScaffoldMessenger.of(current).showSnackBar(const SnackBar(
+        content: Text('Unable to verify this PAPER room. Refresh and try again.')));
     }
   }
 

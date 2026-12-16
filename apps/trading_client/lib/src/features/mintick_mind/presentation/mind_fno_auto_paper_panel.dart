@@ -44,7 +44,7 @@ class _MindFnoAutoPaperPanelState extends State<MindFnoAutoPaperPanel> {
         await _load(id);
       }
     } catch(_) {
-      if(mounted) { setState((){_loading=false;_error=
+      if(mounted && id==_selected) { setState((){_loading=false;_status=null;_error=
         'Control outcome not confirmed. Refresh status before retrying.';}); }
     }
   }
@@ -83,7 +83,7 @@ class _MindFnoAutoPaperPanelState extends State<MindFnoAutoPaperPanel> {
             decoration:const InputDecoration(labelText:'F&O PAPER room',isDense:true),
             items:[for(final r in rooms)DropdownMenuItem(
               value:r.id,child:Text(r.name,overflow:TextOverflow.ellipsis))],
-            onChanged:(id){if(id!=null)_load(id);},
+            onChanged:_loading?null:(id){if(id!=null)_load(id);},
           );
         },
       ),
@@ -110,6 +110,12 @@ class _MindFnoAutoPaperPanelState extends State<MindFnoAutoPaperPanel> {
           child:Text(_loading?'Checking…':_status?.enabled==true?
               'Stop PAPER automation':'Enable PAPER automation'),
         ),
+        if(_status?.lastRunAt!=null)
+          Text('Last server check (UTC): ${_status!.lastRunAt!.toUtc().toIso8601String()}',
+            style:const TextStyle(color:MindPalette.muted,fontSize:10)),
+        if(_status?.nextRunAt!=null)
+          Text('Scheduled eligibility (UTC): ${_status!.nextRunAt!.toUtc().toIso8601String()}',
+            style:const TextStyle(color:MindPalette.muted,fontSize:10)),
         if(_status?.lastStatus!=null)
           Text('Last: ${_status!.lastStatus!} · ${_status!.lastReason??''}',
             style:const TextStyle(color:MindPalette.muted,fontSize:10)),

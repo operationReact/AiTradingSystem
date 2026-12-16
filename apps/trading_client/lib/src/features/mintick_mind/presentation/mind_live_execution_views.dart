@@ -104,6 +104,8 @@ class _MindLiveExecutionViewsState extends State<MindLiveExecutionViews> {
           query: room == null ? const <String,String>{} : {'roomId':room}),
       ),
       if (widget.view == MindLiveOperationalView.execution) ...[
+        TextButton.icon(onPressed: () => widget.onNavigate('derivatives'),
+          icon: const Icon(Icons.autorenew), label: const Text('Options PAPER automation')),
         _loadSection<MindExecutionRouting>('Server execution routing', _routing, (r) => [
           _line('Selected broker', r.selectedBroker),
           _line('Trading mode', r.tradingMode),
