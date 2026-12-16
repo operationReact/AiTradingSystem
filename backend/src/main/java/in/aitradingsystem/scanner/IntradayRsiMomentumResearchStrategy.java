@@ -58,8 +58,9 @@ public final class IntradayRsiMomentumResearchStrategy implements ScannerStrateg
                     || b.volume() <= 0 || !validPrices(b)) return Optional.empty();
         }
         int last = bars.size() - 1;
-        double previousRsi = SwingIndicators.rsi(bars, last - 1, RSI_PERIOD);
-        double currentRsi = SwingIndicators.rsi(bars, last, RSI_PERIOD);
+        var pair = SwingIndicators.rsiPair(bars, last, RSI_PERIOD);
+        double previousRsi = pair.previous();
+        double currentRsi = pair.current();
         double trendSma = SwingIndicators.sma(bars, last, TREND_PERIOD);
         if (!Double.isFinite(previousRsi) || !Double.isFinite(currentRsi)
                 || !Double.isFinite(trendSma)

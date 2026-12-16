@@ -55,8 +55,9 @@ public final class IntradayRsiOverboughtFadeResearch {
                     || b.volume() <= 0 || !validPrices(b)) return Optional.empty();
         }
         int last = bars.size() - 1;
-        double previousRsi = SwingIndicators.rsi(bars, last - 1, RSI_PERIOD);
-        double currentRsi = SwingIndicators.rsi(bars, last, RSI_PERIOD);
+        var pair = SwingIndicators.rsiPair(bars, last, RSI_PERIOD);
+        double previousRsi = pair.previous();
+        double currentRsi = pair.current();
         if (!Double.isFinite(previousRsi) || !Double.isFinite(currentRsi)
                 || !(previousRsi >= 70.0 && currentRsi < 70.0 && currentRsi >= 50.0)
                 || latest.close().compareTo(bars.get(last - 1).close()) >= 0

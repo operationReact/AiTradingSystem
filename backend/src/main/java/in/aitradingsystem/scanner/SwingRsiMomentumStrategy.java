@@ -37,8 +37,9 @@ public final class SwingRsiMomentumStrategy implements ScannerStrategy {
         if (bars.size() < minimumCandles()) return Optional.empty();
         int last = bars.size() - 1;
         MarketCandle latest = bars.get(last);
-        double rsiNow = SwingIndicators.rsi(bars, last, RSI_PERIOD);
-        double rsiPrev = SwingIndicators.rsi(bars, last - 1, RSI_PERIOD);
+        var pair = SwingIndicators.rsiPair(bars, last, RSI_PERIOD);
+        double rsiNow = pair.current();
+        double rsiPrev = pair.previous();
         if (!(rsiPrev <= MIDLINE && rsiNow > MIDLINE)) return Optional.empty();
         double sma = SwingIndicators.sma(bars, last, TREND_SMA);
         if (latest.close().doubleValue() <= sma) return Optional.empty();
