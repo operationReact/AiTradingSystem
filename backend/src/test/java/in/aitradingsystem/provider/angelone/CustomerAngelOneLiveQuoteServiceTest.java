@@ -129,6 +129,19 @@ class CustomerAngelOneLiveQuoteServiceTest {
             assertThat(actual.ltp()).isEqualByComparingTo("1254.55");
             assertThat(actual.exchangeAt()).isEqualTo(NOW);
 
+            // The push reader reuses only the subscribed application watch,
+            // not a separate socket or new symbol subscription.
+            clearInvocations(client,socket);
+            var cached=feed.cachedApplicationSnapshot(user,List.of(NSE,BSE));
+            assertThat(cached.getFirst()).isEqualTo(actual);
+            assertThat(cached.getLast().status()).isEqualTo("UNAVAILABLE");
+            assertThat(cached.getLast().ltp()).isNull();
+            var changedCatalogue=new Instrument(NSE.id(),NSE.exchangeSegment(),NSE.exchange(),
+                    NSE.symbolToken(),NSE.tradingSymbol(),NSE.name(),NSE.instrumentType(),
+                    NSE.expiry(),NSE.strike(),NSE.lotSize(),NSE.tickSize(),UUID.randomUUID());
+            assertThat(feed.cachedApplicationSnapshot(user,List.of(changedCatalogue)).getFirst().ltp()).isNull();
+            verifyNoInteractions(client,socket);
+
             feed.heartbeat();
             verify(socket).sendPing(any(ByteBuffer.class));
             verify(socket).sendText("ping", true);
@@ -329,9 +342,29 @@ class CustomerAngelOneLiveQuoteServiceTest {
             assertThat(rows).extracting(q -> q.status())
                 .containsOnly("MARKET_CLOSED");
             assertThat(rows).allMatch(q -> q.ltp() == null);
+            assertThat(feed.cachedApplicationSnapshot(UUID.randomUUID(),List.of(NSE,BSE)))
+                    .allMatch(q->"MARKET_CLOSED".equals(q.status())&&q.ltp()==null);
             verifyNoInteractions(client, sessions);
         } finally {
             feed.close();
+        }
+    }
+
+    @Test
+    void cachedSnapshotWithoutExistingFeedNeverStartsSocket() {
+        var sessions=mock(CustomerAngelOneSessionService.class);
+        var calendar=mock(MarketSessionCalendar.class);
+        var client=mock(HttpClient.class);
+        var user=UUID.randomUUID();
+        when(calendar.isInsideCashSession(NOW)).thenReturn(true);
+        when(sessions.credentialsForStream(user)).thenReturn(
+                new CustomerAngelOneSessionService.StreamCredentials(
+                    "test-key","TESTCODE","test-jwt","test-feed",NOW.plusSeconds(60)));
+        try(var feed=new CustomerAngelOneLiveQuoteService(sessions,calendar,client,Clock.fixed(NOW,ZoneOffset.UTC))){
+            var rows=feed.cachedApplicationSnapshot(user,List.of(NSE,BSE));
+            assertThat(rows).extracting(q->q.instrumentId()).containsExactly(42L,43L);
+            assertThat(rows).allMatch(q->"UNAVAILABLE".equals(q.status())&&q.ltp()==null);
+            verifyNoInteractions(client);
         }
     }
 
