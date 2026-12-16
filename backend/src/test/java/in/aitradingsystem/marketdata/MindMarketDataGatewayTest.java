@@ -41,6 +41,30 @@ class MindMarketDataGatewayTest {
         when(rights.isPermitted("UPSTOX","live_equity",GoldenSourceRightsRepository.Use.MODEL_INFERENCE,NOW)).thenReturn(true);
         assertEquals(up,withFallback.select());
     }
+    @Test void policyReadinessDistinguishesMissingDisabledDeniedAndFallback(){
+        var rights=mock(GoldenSourceRightsRepository.class);
+        var up=adapter(UPSTOX);
+        var angel=adapter(ANGEL_ONE);
+        var registry=new BrokerCapabilityRegistry(new MockEnvironment());
+        var missing=new MindMarketDataGateway(registry,rights,CLOCK,List.of(up));
+        var first=missing.readiness();
+        assertEquals(MindMarketDataGateway.ReadinessState.INFERENCE_NOT_PERMITTED,first.sources().getFirst().state());
+        assertEquals(MindMarketDataGateway.ReadinessState.ADAPTER_MISSING,first.sources().getLast().state());
+        assertNull(first.preferredPolicyReadySource());
+        when(up.enabled()).thenReturn(false);
+        when(rights.isPermitted("ANGEL_ONE","live_equity",GoldenSourceRightsRepository.Use.MODEL_INFERENCE,NOW)).thenReturn(true);
+        var both=new MindMarketDataGateway(registry,rights,CLOCK,List.of(up,angel));
+        var fallback=both.readiness();
+        assertEquals(MindMarketDataGateway.ReadinessState.SOURCE_DISABLED,fallback.sources().getFirst().state());
+        assertEquals(MindMarketDataGateway.ReadinessState.POLICY_READY,fallback.sources().getLast().state());
+        assertEquals("ANGEL_ONE",fallback.preferredPolicyReadySource());
+        when(up.enabled()).thenReturn(true);
+        when(rights.isPermitted("UPSTOX","live_equity",GoldenSourceRightsRepository.Use.MODEL_INFERENCE,NOW))
+            .thenThrow(new IllegalStateException("database unavailable"));
+        assertEquals(MindMarketDataGateway.ReadinessState.RIGHTS_UNAVAILABLE,both.readiness().sources().getFirst().state());
+        verify(up,never()).currentRoster();
+        verify(angel,never()).currentRoster();
+    }
     @Test void capabilityRoutesMustAgreeForSessionAndReadsMustRemainAuthorized(){
         var rights=mock(GoldenSourceRightsRepository.class);
         var up=adapter(UPSTOX);
