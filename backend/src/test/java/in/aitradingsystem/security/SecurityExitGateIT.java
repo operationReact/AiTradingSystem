@@ -34,6 +34,20 @@ class SecurityExitGateIT extends AbstractPostgresIT {
     }
 
     @Test
+    void legacyOperatorCannotAccessAdminOnlyMindPreflightOrActivation() throws Exception {
+        for (String route : java.util.List.of("current-preflight", "source-preflight", "enrichment-priority")) {
+            mvc.perform(get("/api/admin/mind/live-processing/" + route)
+                    .header(ApiKeyAuthenticationFilter.HEADER, AbstractPostgresIT.API_KEY))
+                .andExpect(status().isForbidden());
+        }
+        mvc.perform(post("/api/admin/mind/live-processing/stop")
+                .header(ApiKeyAuthenticationFilter.HEADER, AbstractPostgresIT.API_KEY))
+            .andExpect(status().isForbidden());
+        mvc.perform(get("/api/admin/mind/live-processing/source-preflight"))
+            .andExpect(status().isUnauthorized());
+    }
+
+    @Test
     void allowedCorsPreflightSucceedsAndUnknownOriginFailsClosed() throws Exception {
         mvc.perform(options("/api/operations/health")
                 .header(HttpHeaders.ORIGIN, "http://localhost:5173")
