@@ -89,7 +89,7 @@ class TrendlyneVerifiedEnrichmentWorkerTest {
         UUID listing=UUID.randomUUID();
         when(identities.resolveTrendlyneAliasesAsOf(anyList(),eq(NOW))).thenReturn(Map.of(1L,listing));
         when(instruments.activeInstrumentsByIds(Set.of(1L))).thenReturn(Map.of(1L,instrument(1,"TEST-EQ")));
-        when(research.research(s,Map.of(1L,"TEST"),TrendlyneVerifiedEnrichmentWorker.RESEARCH_METRICS)).thenReturn(
+        when(research.researchVerifiedCandidates(s,Map.of(1L,"TEST"),TrendlyneVerifiedEnrichmentWorker.RESEARCH_METRICS)).thenReturn(
             new TrendlyneMindResearchService.Receipt("NORMALIZED",NOW,2,1,1,
                 List.of(new TrendlyneMindResearchService.Observation("TEST","roea",BigDecimal.TEN),
                     new TrendlyneMindResearchService.Observation("TEST","pettm",BigDecimal.ONE),
@@ -114,7 +114,7 @@ class TrendlyneVerifiedEnrichmentWorkerTest {
         assertEquals(BigDecimal.TEN,observation.value());
         when(rights.isPermitted("TRENDLYNE","stock_parameters",GoldenSourceRightsRepository.Use.MODEL_INFERENCE,NOW)).thenReturn(false);
         assertTrue(worker.researchSnapshot().observations().isEmpty());
-        verify(research,times(1)).research(s,Map.of(1L,"TEST"),TrendlyneVerifiedEnrichmentWorker.RESEARCH_METRICS);
+        verify(research,times(1)).researchVerifiedCandidates(s,Map.of(1L,"TEST"),TrendlyneVerifiedEnrichmentWorker.RESEARCH_METRICS);
     }
     @Test void metricProfileFitsOneProviderRequestAndExcludesLivePrice(){
         var metrics=TrendlyneVerifiedEnrichmentWorker.RESEARCH_METRICS;

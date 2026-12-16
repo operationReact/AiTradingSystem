@@ -94,6 +94,13 @@ public final class TrendlynePersonalQuotaGateway {
         } finally { acceptanceLock.unlock(); }
     }
 
+    /** Called only after the internal worker's genuine batch has been normalized
+     * to at least one requested numeric observation. No extra provider call,
+     * permission, retention or freshness claim. */
+    void recordNormalizedBatchAcceptance() {
+        if(enabled)latestAcceptance=new Acceptance(java.time.Instant.now(),"NUMERIC_RESPONSE_VERIFIED",true);
+    }
+
     private boolean recentConnectivity() {
         var receipt = latestAcceptance;
         return enabled && receipt != null && receipt.numericResponseVerified()

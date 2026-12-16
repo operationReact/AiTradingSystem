@@ -35,6 +35,20 @@ public final class TrendlyneMindResearchService {
 
     public Receipt research(MindEnrichmentPriority.Snapshot snapshot,
             Map<Long,String> resolvedCodes, List<String> parameters) {
+        return researchInternal(snapshot,resolvedCodes,parameters,false);
+    }
+
+    /** Only the automatic worker calls this after its explicit opt-in, fresh-bar,
+     * canonical identity and source-use checks. The real quota-reserved batch
+     * doubles as a connectivity check; no separate paid probe is necessary.
+     * Not exposed as an API or an authorization bypass. */
+    Receipt researchVerifiedCandidates(MindEnrichmentPriority.Snapshot snapshot,
+            Map<Long,String> resolvedCodes,List<String> parameters) {
+        return researchInternal(snapshot,resolvedCodes,parameters,true);
+    }
+
+    private Receipt researchInternal(MindEnrichmentPriority.Snapshot snapshot,
+            Map<Long,String> resolvedCodes,List<String> parameters,boolean verifiedCandidates) {
         // No externally supplied quota or freshness evidence can authorize a call.
         var preview = TrendlyneMindEnrichmentPlan.preview(snapshot,resolvedCodes,parameters,
                 List.of(),new TrendlyneRequestPlanner.Budget(1,1,0));
@@ -60,7 +74,7 @@ public final class TrendlyneMindResearchService {
                 return empty("RECENT_ATTEMPT",preview);
             }
             if (status.remainingLocalCalls() <= 0) return empty("QUOTA_EXHAUSTED",preview);
-            if (!status.providerConnectivityVerified()) return empty("CONNECTIVITY_UNVERIFIED",preview);
+            if (!status.providerConnectivityVerified() && !verifiedCandidates) return empty("CONNECTIVITY_UNVERIFIED",preview);
             var outcome = gateway.execute(TrendlyneToolRequest.stockValues(batch.stocks(),batch.parameters()));
             Receipt receipt;
             if (outcome.state() != TrendlynePersonalQuotaGateway.State.RECEIVED) {
@@ -76,6 +90,8 @@ public final class TrendlyneMindResearchService {
                     receipt = empty("RESPONSE_UNVERIFIED",preview);
                 }
             }
+            if(verifiedCandidates && "NORMALIZED".equals(receipt.state()))
+                gateway.recordNormalizedBatchAcceptance();
             recent = new Recent(status.plan(),batch,Instant.now(),receipt);
             return receipt;
         } finally { lock.unlock(); }

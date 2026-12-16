@@ -146,7 +146,7 @@ public final class TrendlyneVerifiedEnrichmentWorker {
         // per five-minute window and preserves original acquisition time on reuse.
         // Batch the previously observed research tokens in the same quota slot.
         lastAttemptedBar=bar;
-        var receipt=research.research(snapshot,codes,RESEARCH_METRICS);
+        var receipt=research.researchVerifiedCandidates(snapshot,codes,RESEARCH_METRICS);
         Instant completed=clock.instant();
         var observations=new ArrayList<ResearchObservation>();
         if(("NORMALIZED".equals(receipt.state())||"REUSED".equals(receipt.state()))

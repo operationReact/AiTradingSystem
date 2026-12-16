@@ -32,6 +32,43 @@ class TrendlyneMindResearchServiceTest {
         verify(gateway,never()).execute(any());
     }
 
+    @Test void authorizedWorkerBatchEstablishesConnectivityWithoutExtraProbe() throws Exception {
+        status(true,10,false,"CONNECTIVITY_UNVERIFIED");
+        var envelope=new ObjectMapper().readTree("""
+            {"structuredContent":{"data":[{"stock_code":"INFY","roea":12.5}]}}
+            """);
+        when(gateway.execute(any())).thenReturn(new TrendlynePersonalQuotaGateway.Outcome(
+            TrendlynePersonalQuotaGateway.State.RECEIVED,envelope));
+        assertEquals("CONNECTIVITY_UNVERIFIED",service.research(SNAPSHOT,CODES,List.of("roea")).state());
+        var result=service.researchVerifiedCandidates(SNAPSHOT,CODES,List.of("roea"));
+        assertEquals("NORMALIZED",result.state());
+        assertEquals(1,result.observations().size());
+        verify(gateway,times(1)).execute(any());
+        verify(gateway,times(1)).recordNormalizedBatchAcceptance();
+        verify(gateway,never()).verifyConnectivity();
+        status(true,9,true,"CONNECTIVITY_VERIFIED");
+        assertEquals("REUSED",service.researchVerifiedCandidates(SNAPSHOT,CODES,List.of("roea")).state());
+        verify(gateway,times(1)).execute(any());
+    }
+
+    @Test void automaticFailureDoesNotVerifyConnectivityOrBypassCooldown() {
+        status(true,10,false,"CONNECTIVITY_UNVERIFIED");
+        when(gateway.execute(any())).thenReturn(new TrendlynePersonalQuotaGateway.Outcome(
+            TrendlynePersonalQuotaGateway.State.PROVIDER_FAILED,null));
+        assertEquals("PROVIDER_FAILED",service.researchVerifiedCandidates(SNAPSHOT,CODES,List.of("roea")).state());
+        assertEquals("RECENT_ATTEMPT",service.researchVerifiedCandidates(SNAPSHOT,CODES,List.of("roea")).state());
+        verify(gateway,times(1)).execute(any());
+        verify(gateway,never()).recordNormalizedBatchAcceptance();
+    }
+
+    @Test void automaticPathStillRequiresEnabledGatewayAndLocalQuota() {
+        status(false,0,false,"DISABLED");
+        assertEquals("DISABLED",service.researchVerifiedCandidates(SNAPSHOT,CODES,List.of("roea")).state());
+        status(true,0,false,"QUOTA_EXHAUSTED");
+        assertEquals("QUOTA_EXHAUSTED",service.researchVerifiedCandidates(SNAPSHOT,CODES,List.of("roea")).state());
+        verify(gateway,never()).execute(any());
+    }
+
     @Test void normalizesOnlyPlannedMetricsAndReusesIdenticalRequest() throws Exception {
         status(true,10,true,"CONNECTIVITY_VERIFIED");
         var envelope=new ObjectMapper().readTree("""
