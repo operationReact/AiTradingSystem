@@ -1011,7 +1011,7 @@ Resources:
     Type: AWS::IAM::Role
     Properties:
       RoleName: minttick-account-github-code-deploy
-      Description: Dev-only GitHub OIDC update to account Lambda code; no network IAM or DNS edits
+      Description: Dev-only GitHub OIDC read and existing local CORS maintenance; no Lambda code publication
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -1030,7 +1030,6 @@ Resources:
             Statement:
               - Effect: Allow
                 Action:
-                  - lambda:UpdateFunctionCode
                   - lambda:GetFunction
                   - lambda:GetFunctionConfiguration
                 Resource: arn:aws:lambda:ap-south-1:098859530205:function:minttick-dev-account-proxy
@@ -1046,6 +1045,36 @@ Resources:
                   - apigateway:PATCH
                 Resource: !Sub 'arn:aws:apigateway:${AWS::Region}::/apis/${AccountHttpApi}'
 
+  AccountGithubMainCodeDeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: minttick-account-github-main-code-deploy
+      Description: Exact main-branch GitHub OIDC code-only publisher for the existing private account proxy
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: sts:AssumeRoleWithWebIdentity
+            Principal:
+              Federated: arn:aws:iam::098859530205:oidc-provider/token.actions.githubusercontent.com
+            Condition:
+              StringEquals:
+                'token.actions.githubusercontent.com:aud': sts.amazonaws.com
+                'token.actions.githubusercontent.com:sub': 'repo:operationReact@215111824/AiTradingSystem@1433875172:ref:refs/heads/main'
+      Policies:
+        - PolicyName: only-reviewed-account-proxy-code
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - lambda:UpdateFunctionCode
+                  - lambda:GetFunctionConfiguration
+                Resource: arn:aws:lambda:ap-south-1:098859530205:function:minttick-dev-account-proxy
+              - Effect: Allow
+                Action: cloudformation:DescribeStacks
+                Resource: !Sub 'arn:aws:cloudformation:ap-south-1:${AWS::AccountId}:stack/minttick-account-api/*'
+
 Outputs:
   AccountApi:
     Value: https://api.minttick.com
@@ -1055,3 +1084,5 @@ Outputs:
     Value: !Ref AccountProxyFunction
   DomainGithubCodeDeployRoleArn:
     Value: !GetAtt AccountGithubCodeDeployRole.Arn
+  MainAccountGithubCodeDeployRoleArn:
+    Value: !GetAtt AccountGithubMainCodeDeployRole.Arn
