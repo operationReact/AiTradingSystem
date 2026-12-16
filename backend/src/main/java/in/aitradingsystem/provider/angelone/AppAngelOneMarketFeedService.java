@@ -92,6 +92,11 @@ public final class AppAngelOneMarketFeedService {
             .map(AppAngelOneMarketFeedService::withoutPersonalBrokerPrompt).toList();
     }
 
+    /** Private display pilot: read the existing socket cache without ensureSession or subscriptions. */
+    public List<CustomerAngelOneLiveQuoteService.LiveQuote> cachedSnapshot(List<Instrument> instruments) {
+        return liveQuotes.cachedApplicationSnapshot(APPLICATION_FEED_ID,instruments);
+    }
+
     // An expired backend feed is a provider outage, not a customer's
     // responsibility to enter their personal broker credentials.
     private static CustomerAngelOneLiveQuoteService.LiveQuote withoutPersonalBrokerPrompt(

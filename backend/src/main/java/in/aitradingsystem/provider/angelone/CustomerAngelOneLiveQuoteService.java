@@ -174,6 +174,42 @@ public class CustomerAngelOneLiveQuoteService {
         return ordered(instruments, results);
     }
 
+    /**
+     * Read only already subscribed application watches. Never authenticates,
+     * creates a socket, adds a watch, or substitutes a stored historical price.
+     * Existing session identity, catalogue version and feed freshness still apply.
+     */
+    List<LiveQuote> cachedApplicationSnapshot(UUID user,List<Instrument> instruments) {
+        if(instruments==null || instruments.isEmpty() || instruments.size()>30)
+            throw new IllegalArgumentException("invalid cached quote batch");
+        Instant now=clock.instant();
+        if(!calendar.isInsideCashSession(now))
+            return instruments.stream().map(i->empty(i,"MARKET_CLOSED")).toList();
+        var credentials=sessions.credentialsForStream(user);
+        if(credentials==null || !credentials.expiresAt().isAfter(now))
+            return instruments.stream().map(i->empty(i,"UNAVAILABLE")).toList();
+        Instant[] sessionOpenMemo=new Instant[1];
+        var results=new java.util.ArrayList<LiveQuote>(instruments.size());
+        for(var instrument:instruments){
+            LiveQuote quote=empty(instrument,"UNAVAILABLE");
+            if(eligible(instrument)){
+                for(int shard=0;shard<MAX_WEBSOCKETS_PER_CLIENT;shard++){
+                    var feedKey=new FeedKey(user,shard);
+                    Feed feed=feeds.get(feedKey);
+                    if(feed==null || !credentials.equals(feed.credentials))continue;
+                    Watch existing=feed.watches.get(key(venue(instrument),instrument.symbolToken()));
+                    if(existing==null || !instrument.equals(existing.instrument))continue;
+                    quote=read(feed,instrument,now,sessionOpenMemo);
+                    if(feeds.get(feedKey)!=feed || feed.state==State.CLOSED)
+                        quote=empty(instrument,"RECONNECTING");
+                    break;
+                }
+            }
+            results.add(quote);
+        }
+        return List.copyOf(results);
+    }
+
     private List<LiveQuote> snapshotShard(UUID user, int shard,
             List<Instrument> instruments, boolean allowPersonalOwnerSharing) {
         Instant now = clock.instant();
