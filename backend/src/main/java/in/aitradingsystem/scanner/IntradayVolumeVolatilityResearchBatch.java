@@ -69,7 +69,20 @@ public final class IntradayVolumeVolatilityResearchBatch {
         if(pattern==null || direction==null || !pattern.supports(direction)) return Optional.empty();
         var bars=validated(context,pattern.minimumCandles());
         if(bars.isEmpty()) return Optional.empty();
-        var oriented=bars.stream().map(b->Bar.of(b,direction)).toList();
+        return evaluateValidated(pattern,direction,context,bars,
+                bars.stream().map(b->OrientedResearchBar.of(b,direction==Direction.LONG)).toList());
+    }
+
+    Optional<Observation> evaluatePrepared(Pattern pattern,Direction direction,
+            IntradayDirectionalResearchScanner.PreparedSession prepared) {
+        if(pattern==null||direction==null||!pattern.supports(direction)||prepared==null
+                ||prepared.size()<pattern.minimumCandles())return Optional.empty();
+        return evaluateValidated(pattern,direction,prepared.context(),prepared.context().candles(),
+                prepared.geometry(direction==Direction.LONG));
+    }
+
+    private Optional<Observation> evaluateValidated(Pattern pattern,Direction direction,ScanContext context,
+            List<MarketCandle> bars,List<OrientedResearchBar> oriented) {
         int n=bars.size()-1;
         int stopIndex=switch(pattern) {
             case MONEY_FLOW_INDEX -> mfiRecovery(oriented,n);
@@ -134,46 +147,33 @@ public final class IntradayVolumeVolatilityResearchBatch {
 
     // Reflect bearish OHLC to the same bullish geometry, preserving high >= low.
     // Geometry uses finite doubles; output risk prices come from original BigDecimal candles.
-    private record Bar(double open,double high,double low,double close,long volume) {
-        static Bar of(MarketCandle b,Direction d) {
-            return d==Direction.LONG
-                    ?new Bar(b.open().doubleValue(),b.high().doubleValue(),b.low().doubleValue(),b.close().doubleValue(),b.volume())
-                    :new Bar(-b.open().doubleValue(),-b.low().doubleValue(),-b.high().doubleValue(),-b.close().doubleValue(),b.volume());
-        }
-        double range() { return high-low; }
-        double body() { return Math.abs(close-open); }
-        double lowerWick() { return Math.min(open,close)-low; }
-        double upperWick() { return high-Math.max(open,close); }
-        boolean bullish() { return close>open; }
-        boolean bearish() { return close<open; }
-    }
 
-    private static int lowIndex(List<Bar> b,int start,int end) {
+    private static int lowIndex(List<OrientedResearchBar> b,int start,int end) {
         int at=start;
         for(int i=start+1;i<end;i++) if(b.get(i).low()<b.get(at).low()) at=i;
         return at;
     }
-    private static double high(List<Bar> b,int start,int end) {
+    private static double high(List<OrientedResearchBar> b,int start,int end) {
         double h=b.get(start).high();
         for(int i=start+1;i<end;i++) h=Math.max(h,b.get(i).high());
         return h;
     }
-    private static double low(List<Bar> b,int start,int end) { return b.get(lowIndex(b,start,end)).low(); }
-    private static boolean pivotLow(List<Bar> b,int i) {
+    private static double low(List<OrientedResearchBar> b,int start,int end) { return b.get(lowIndex(b,start,end)).low(); }
+    private static boolean pivotLow(List<OrientedResearchBar> b,int i) {
         return b.get(i).low()<b.get(i-1).low() && b.get(i).low()<b.get(i+1).low();
     }
-    private static boolean pivotHigh(List<Bar> b,int i) {
+    private static boolean pivotHigh(List<OrientedResearchBar> b,int i) {
         return b.get(i).high()>b.get(i-1).high() && b.get(i).high()>b.get(i+1).high();
     }
-    private static boolean baselineVolume(List<Bar> b,int n,int count,double multiple) {
+    private static boolean baselineVolume(List<OrientedResearchBar> b,int n,int count,double multiple) {
         BigDecimal sum=BigDecimal.ZERO;
         for(int i=n-count;i<n;i++) sum=sum.add(BigDecimal.valueOf(b.get(i).volume()));
         return BigDecimal.valueOf(b.get(n).volume()).multiply(BigDecimal.valueOf(count))
                 .compareTo(sum.multiply(BigDecimal.valueOf(multiple)))>=0;
     }
 
-    private static double typical(Bar b) { return b.high()/3+b.low()/3+b.close()/3; }
-    private static double mfi(List<Bar> b,int n) {
+    private static double typical(OrientedResearchBar b) { return b.high()/3+b.low()/3+b.close()/3; }
+    private static double mfi(List<OrientedResearchBar> b,int n) {
         double up=0,down=0;
         for(int i=n-13;i<=n;i++) {
             double t=typical(b.get(i)),p=typical(b.get(i-1));
@@ -183,7 +183,7 @@ public final class IntradayVolumeVolatilityResearchBatch {
         if(!Double.isFinite(up)||!Double.isFinite(down)) return Double.NaN;
         return up+down==0?50:100*(up/(up+down));
     }
-    private static int mfiRecovery(List<Bar> b,int n) {
+    private static int mfiRecovery(List<OrientedResearchBar> b,int n) {
         double prev=mfi(b,n-1),now=mfi(b,n);
         return Double.isFinite(prev)&&Double.isFinite(now)&&prev<=20&&now>20&&now<=50
                 &&b.get(n).bullish()&&b.get(n).close()>b.get(n-1).close()?lowIndex(b,n-1,n+1):-1;
@@ -203,28 +203,28 @@ public final class IntradayVolumeVolatilityResearchBatch {
         for(var e:bins.entrySet()) if(e.getValue().compareTo(max)>0) {best=e.getKey();max=e.getValue();}
         return best.add(new BigDecimal("0.5")).multiply(width);
     }
-    private static int profileReversion(List<MarketCandle> bars,List<Bar> b,int n) {
+    private static int profileReversion(List<MarketCandle> bars,List<OrientedResearchBar> b,int n) {
         double poc=profilePoc(bars,n).doubleValue();
-        Bar p=b.get(n-1),s=b.get(n);
+        OrientedResearchBar p=b.get(n-1),s=b.get(n);
         return p.close()<=poc*0.99&&s.bullish()&&s.close()>p.high()&&s.close()<poc
                 &&s.low()>p.low()?n:-1;
     }
 
     private record Band(double mean,double deviation) {}
-    private static Band weighted(List<Bar> b,int from,int to) {
+    private static Band weighted(List<OrientedResearchBar> b,int from,int to) {
         double total=0,weight=0;
         for(int i=from;i<=to;i++) {var x=b.get(i); total+=typical(x)*x.volume();weight+=x.volume();}
         double mean=total/weight,variance=0;
         for(int i=from;i<=to;i++) {var x=b.get(i);double d=typical(x)-mean;variance+=d*d*x.volume();}
         return new Band(mean,Math.sqrt(variance/weight));
     }
-    private static int vwapBreakout(List<Bar> b,int n) {
+    private static int vwapBreakout(List<OrientedResearchBar> b,int n) {
         Band p=weighted(b,0,n-1),s=weighted(b,0,n);
-        Bar x=b.get(n);
+        OrientedResearchBar x=b.get(n);
         return p.deviation()>0&&s.deviation()>0&&b.get(n-1).close()<=p.mean()+2*p.deviation()
                 &&x.close()>s.mean()+2*s.deviation()&&x.bullish()&&baselineVolume(b,n,10,1.25)?n:-1;
     }
-    private static int anchoredReclaim(List<Bar> b,int n) {
+    private static int anchoredReclaim(List<OrientedResearchBar> b,int n) {
         int anchor=-1;
         for(int i=n-4;i>=Math.max(2,n-20);i--) {
             double l=b.get(i).low();
@@ -233,73 +233,73 @@ public final class IntradayVolumeVolatilityResearchBatch {
         if(anchor<0) return -1;
         for(int i=anchor+1;i<=n;i++) if(b.get(i).low()<=b.get(anchor).low()) return -1;
         for(int i=n-3;i<n;i++) if(b.get(i).close()>=weighted(b,anchor,i).mean()) return -1;
-        Bar x=b.get(n);double v=weighted(b,anchor,n).mean();
+        OrientedResearchBar x=b.get(n);double v=weighted(b,anchor,n).mean();
         return x.bullish()&&x.close()>v&&x.low()<=v&&baselineVolume(b,n,5,1.0)?lowIndex(b,n-3,n+1):-1;
     }
 
     // OHLC sweep proxy only; no claim of order-book liquidity or stop orders.
-    private static int sweep(List<Bar> b,int n) {
+    private static int sweep(List<OrientedResearchBar> b,int n) {
         double floor=low(b,n-11,n-1);
-        Bar p=b.get(n-1),s=b.get(n);
+        OrientedResearchBar p=b.get(n-1),s=b.get(n);
         return p.low()<floor&&p.close()>floor&&p.range()>0&&p.lowerWick()>=p.range()*0.50
                 &&s.bullish()&&s.close()>p.high()&&s.low()>p.low()?n-1:-1;
     }
 
-    private static int atrBreakout(List<MarketCandle> raw,List<Bar> b,int n) {
+    private static int atrBreakout(List<MarketCandle> raw,List<OrientedResearchBar> b,int n) {
         double atr=SwingIndicators.atr(raw,n-1,14),h=high(b,n-20,n);
-        Bar s=b.get(n);
+        OrientedResearchBar s=b.get(n);
         return Double.isFinite(atr)&&atr>0&&b.get(n-1).close()<=high(b,n-21,n-1)
                 &&s.bullish()&&s.close()>h+0.25*atr?n:-1;
     }
 
-    private static Band simple(List<Bar> b,int n,int period) {
+    private static Band simple(List<OrientedResearchBar> b,int n,int period) {
         double mean=0;
         for(int i=n-period+1;i<=n;i++) mean+=b.get(i).close()/period;
         double variance=0;
         for(int i=n-period+1;i<=n;i++) {double d=b.get(i).close()-mean;variance+=d*d/period;}
         return new Band(mean,Math.sqrt(variance));
     }
-    private static int bollinger(List<Bar> b,int n) {
+    private static int bollinger(List<OrientedResearchBar> b,int n) {
         Band p=simple(b,n-1,20),s=simple(b,n,20);
-        Bar x=b.get(n);
+        OrientedResearchBar x=b.get(n);
         return p.deviation()>0&&4*p.deviation()<=Math.abs(p.mean())*0.01
                 &&s.deviation()>=1.2*p.deviation()&&x.bullish()&&x.close()>p.mean()+2*p.deviation()
                 &&b.get(n-1).close()<=p.mean()+2*p.deviation()?n:-1;
     }
-    private static double ema(List<Bar> b,int n) {
+    private static double ema(List<OrientedResearchBar> b,int n) {
         double value=simple(b,19,20).mean();
         for(int i=20;i<=n;i++) value+=2.0/21*(b.get(i).close()-value);
         return value;
     }
-    private static int keltner(List<MarketCandle> raw,List<Bar> b,int n) {
+    private static int keltner(List<MarketCandle> raw,List<OrientedResearchBar> b,int n) {
         Band p=simple(b,n-1,20),s=simple(b,n,20);
         double pe=ema(b,n-1),e=ema(b,n),pa=SwingIndicators.atr(raw,n-1,10),a=SwingIndicators.atr(raw,n,10);
-        Bar x=b.get(n);
+        OrientedResearchBar x=b.get(n);
         return pa>0&&a>0&&Double.isFinite(a)&&p.deviation()>0
                 &&p.mean()+2*p.deviation()<=pe+1.5*pa&&p.mean()-2*p.deviation()>=pe-1.5*pa
                 &&s.mean()+2*s.deviation()>e+1.5*a&&x.bullish()&&x.close()>e+1.5*a?n:-1;
     }
-    private static double volume(List<Bar> b,int from,int to) {
+    private static double volume(List<OrientedResearchBar> b,int from,int to) {
         double total=0;for(int i=from;i<to;i++) total+=b.get(i).volume();return total;
     }
-    private static int contraction(List<Bar> b,int n) {
+    private static int contraction(List<OrientedResearchBar> b,int n) {
         int a=n-15,m=n-10,z=n-5;
         double l1=low(b,a,m),l2=low(b,m,z),l3=low(b,z,n);
         double w1=high(b,a,m)-l1,w2=high(b,m,z)-l2,w3=high(b,z,n)-l3;
         double v1=volume(b,a,m),v2=volume(b,m,z),v3=volume(b,z,n);
-        Bar x=b.get(n);
+        OrientedResearchBar x=b.get(n);
         return l1<l2&&l2<l3&&w3>0&&w2<=0.75*w1&&w3<=0.75*w2
                 &&v1>v2&&v2>v3&&x.bullish()&&x.close()>high(b,a,n)
                 &&baselineVolume(b,n,5,1.5)?lowIndex(b,z,n):-1;
     }
-    private static int expansion(List<MarketCandle> raw,List<Bar> b,int n) {
+    private static int expansion(List<MarketCandle> raw,List<OrientedResearchBar> b,int n) {
         double p=SwingIndicators.atr(raw,n-1,20),s=SwingIndicators.atr(raw,n,20);
         double pf=SwingIndicators.atr(raw,n-1,5),sf=SwingIndicators.atr(raw,n,5);
-        Bar x=b.get(n);
+        OrientedResearchBar x=b.get(n);
         return p>0&&s>0&&pf/p<1.5&&sf/s>=1.5&&x.bullish()&&x.close()>high(b,n-5,n)?n:-1;
     }
-    private static int compression(List<Bar> b,int n) {
-        Bar mother=b.get(n-4),s=b.get(n);
+    private static int compression(List<OrientedResearchBar> b,int n) {
+        OrientedResearchBar mother=b.get(n-4),s=b.get(n);
         for(int i=n-3;i<n;i++) if(b.get(i).high()>=mother.high()||b.get(i).low()<=mother.low()) return -1;
         double h=high(b,n-3,n),l=low(b,n-3,n);
         return mother.range()>0&&h-l>0&&h-l<=mother.range()*0.50&&s.bullish()
@@ -361,7 +361,7 @@ public final class IntradayVolumeVolatilityResearchBatch {
                 ||delivery.multiply(BigDecimal.TWO).compareTo(BigDecimal.valueOf(last.tradedQuantity()))<0) return Optional.empty();
         int n=b.size()-1;var latest=b.getLast();
         for(int i=0;i<n;i++) if(b.get(i).close().compareTo(last.high())>0) return Optional.empty();
-        var oriented=b.stream().map(x->Bar.of(x,Direction.LONG)).toList();
+        var oriented=b.stream().map(x->OrientedResearchBar.of(x,true)).toList();
         if(latest.close().compareTo(last.high())<=0||latest.close().compareTo(latest.open())<=0||!baselineVolume(oriented,n,10,1)) return Optional.empty();
         return observation(Pattern.DELIVERY_VOLUME_BREAKOUT,Direction.LONG,context,b,lowIndex(oriented,n-4,n+1),null);
     }
