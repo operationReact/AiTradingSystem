@@ -86,9 +86,38 @@ class MindPersistedRegimeShadowServiceTest {
         assertEquals(MindRegimeShadowSelection.Status.COMPLETE_UNCERTIFIED,result.reading().status());
         assertEquals("UP_UNKNOWN",result.reading().regime());
         assertTrue(result.reading().candidates().isEmpty());
+        assertTrue(result.opportunities().isEmpty());
         verify(jdbc).query(contains("e.state='COMPLETE_UNCERTIFIED'"),
                 org.mockito.ArgumentMatchers.<RowMapper<MindPersistedRegimeShadowService.Stored>>any(),
                 eq("owner"),eq(run),eq(1L),eq("TEST-EQ"),eq(catalogue),
                 eq(java.sql.Timestamp.from(c.evaluatedAt())));
     }
+    @Test void onlyNonConflictingPositiveMatchesNormalizeWithBoundedValidity(){
+        var c=context(catalogue);
+        var candidate=new MindRegimeShadowSelection.Candidate("STR-048",
+                in.aitradingsystem.scanner.IntradayDirectionalResearchScanner.Direction.LONG,1,
+                IntradayRegimeResearchShortlist.HoldoutStatus.POSITIVE_NET_UNCERTIFIED,
+                BigDecimal.TEN,40,BigDecimal.ONE,20,
+                in.aitradingsystem.scanner.IntradayDirectionalResearchScanner.Status.OBSERVATION,
+                MindRegimeShadowSelection.Match.SHADOW_MATCH_UNCERTIFIED);
+        var reading=new MindRegimeShadowSelection.Reading(MindRegimeShadowSelection.Status.COMPLETE_UNCERTIFIED,
+                "UP_UNKNOWN",IntradayEntryRegimeAttribution.VERSION,List.of(candidate),
+                MindRegimeShadowSelection.Posture.RESEARCH_ONLY_MATCH);
+        var items=MindPersistedRegimeShadowService.normalize(c,reading,"a".repeat(40),AVAILABLE);
+        assertEquals(1,items.size());
+        var o=items.getFirst();
+        assertEquals(in.aitradingsystem.mind.MindResearchOpportunity.Product.EQUITY,o.product());
+        assertEquals(in.aitradingsystem.mind.MindResearchOpportunity.Horizon.INTRADAY,o.horizon());
+        assertEquals(c.candles().getLast().candleTime().plusSeconds(600),o.validUntil());
+        assertEquals(BigDecimal.ONE,o.holdoutMeanNetBps());
+        assertTrue(o.validAt(c.evaluatedAt()));
+        assertFalse(o.validAt(o.validUntil()));
+        assertFalse(o.validAt(c.evaluatedAt().minusSeconds(1)));
+        assertFalse(o.orderDispatchAuthorized());
+        assertFalse(o.canAuthorizeCapital());
+        var conflict=new MindRegimeShadowSelection.Reading(reading.status(),reading.regime(),reading.methodology(),
+                reading.candidates(),MindRegimeShadowSelection.Posture.CONFLICTING_DIRECTIONS);
+        assertTrue(MindPersistedRegimeShadowService.normalize(c,conflict,"a".repeat(40),AVAILABLE).isEmpty());
+    }
+
 }
