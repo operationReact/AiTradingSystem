@@ -161,9 +161,44 @@ class IntradayStructureVolumeResearchBatchTest {
         assertTrue(evaluator.evaluate(null,LONG,context(fixture(VOLUME_SPIKE),12)).isEmpty());
     }
 
+    @Test void preparedPathMatchesPublicValidationForEveryPatternDirectionAndPrefix() {
+        for(var pattern:Pattern.values()) {
+            var raw=fixture(pattern);
+            for(var bars:List.of(raw,reflect(raw))) {
+                for(int count=1;count<=bars.size();count++) {
+                    var ctx=context(bars.subList(0,count),count);
+                    var prepared=IntradayDirectionalResearchScanner.prepare(ctx);
+                    assertNotNull(prepared);
+                    for(var direction:Direction.values()) {
+                        assertEquals(evaluator.evaluate(pattern,direction,ctx),
+                                evaluator.evaluatePrepared(pattern,direction,prepared),
+                                pattern+" "+direction+" prefix="+count);
+                    }
+                }
+            }
+        }
+    }
+
+    @Test void preparedPathRejectsInvalidIdentityGapsAndStaleCandles() {
+        for(var pattern:Pattern.values()) {
+            var raw=fixture(pattern);
+            var direction=pattern.supports(LONG)?LONG:SHORT;
+            var bars=direction==LONG?raw:reflect(raw);
+            var wrong=new ScanContext(2L,"RELIANCE-EQ","NSE","FIVE_MINUTE",
+                    OPEN.plusSeconds(bars.size()*300L),bars);
+            var gap=new ArrayList<>(bars); gap.removeFirst();
+            for(var invalid:List.of(wrong,context(gap,bars.size()),context(bars,bars.size()+1))) {
+                assertNull(IntradayDirectionalResearchScanner.prepare(invalid));
+                assertTrue(evaluator.evaluatePrepared(pattern,direction,
+                        IntradayDirectionalResearchScanner.prepare(invalid)).isEmpty());
+            }
+        }
+    }
+
     private void positive(Pattern p,Direction d,double entry,double stop,double target) {
         var raw=fixture(p); var b=d==LONG?raw:reflect(raw); var ctx=context(b,b.size());
         var o=evaluator.evaluate(p,d,ctx).orElseThrow();
+        assertEquals(o,evaluator.evaluatePrepared(p,d,IntradayDirectionalResearchScanner.prepare(ctx)).orElseThrow());
         assertEquals(o,evaluator.evaluate(p,d,ctx).orElseThrow());
         assertEquals(p,o.pattern()); assertEquals(d,o.direction());
         assertEquals(0,BigDecimal.valueOf(entry).compareTo(o.referencePrice()));
