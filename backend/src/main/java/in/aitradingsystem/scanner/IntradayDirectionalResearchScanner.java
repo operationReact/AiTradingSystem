@@ -43,7 +43,7 @@ public final class IntradayDirectionalResearchScanner {
                 throw new IllegalArgumentException("inconsistent research result");
         }
     }
-    private record Entry(Definition definition,BiFunction<Direction,ScanContext,Optional<Signal>> evaluator) {}
+    private record Entry(Definition definition,BiFunction<Direction,PreparedSession,Optional<Signal>> evaluator) {}
     private final Map<String,Entry> entries;
     public IntradayDirectionalResearchScanner(){
         Map<String,Entry> m=new LinkedHashMap<>();
@@ -91,17 +91,17 @@ public final class IntradayDirectionalResearchScanner {
         var price=new IntradayPriceActionResearchBatch();
         for(var p:IntradayPriceActionResearchBatch.Pattern.values()){
             var dirs=directions(p.supports(IntradayPriceActionResearchBatch.Direction.LONG),p.supports(IntradayPriceActionResearchBatch.Direction.SHORT));
-            add(m,new Definition(p.strategyId(),p.minimumCandles(),dirs),(d,c)->
-                    price.evaluate(p,IntradayPriceActionResearchBatch.Direction.valueOf(d.name()),c).map(o->
-                            signal(o.pattern().strategyId(),Direction.valueOf(o.direction().name()),c,o.instrumentId(),o.tradingSymbol(),
+            addPrepared(m,new Definition(p.strategyId(),p.minimumCandles(),dirs),(d,prepared)->
+                    price.evaluatePrepared(p,IntradayPriceActionResearchBatch.Direction.valueOf(d.name()),prepared).map(o->
+                            signal(o.pattern().strategyId(),Direction.valueOf(o.direction().name()),prepared.context(),o.instrumentId(),o.tradingSymbol(),
                                     o.candleTime(),o.referencePrice(),o.invalidationPrice(),o.hypotheticalTarget(),o.reasons())));
         }
         var structure=new IntradayStructureVolumeResearchBatch();
         for(var p:IntradayStructureVolumeResearchBatch.Pattern.values()){
             var dirs=directions(p.supports(IntradayStructureVolumeResearchBatch.Direction.LONG),p.supports(IntradayStructureVolumeResearchBatch.Direction.SHORT));
-            add(m,new Definition(p.strategyId(),p.minimumCandles(),dirs),(d,c)->
-                    structure.evaluate(p,IntradayStructureVolumeResearchBatch.Direction.valueOf(d.name()),c).map(o->
-                            signal(o.pattern().strategyId(),Direction.valueOf(o.direction().name()),c,o.instrumentId(),o.tradingSymbol(),
+            addPrepared(m,new Definition(p.strategyId(),p.minimumCandles(),dirs),(d,prepared)->
+                    structure.evaluatePrepared(p,IntradayStructureVolumeResearchBatch.Direction.valueOf(d.name()),prepared).map(o->
+                            signal(o.pattern().strategyId(),Direction.valueOf(o.direction().name()),prepared.context(),o.instrumentId(),o.tradingSymbol(),
                                     o.candleTime(),o.referencePrice(),o.invalidationPrice(),o.hypotheticalTarget(),o.reasons())));
         }
         var volume=new IntradayVolumeVolatilityResearchBatch();
@@ -136,6 +136,7 @@ public final class IntradayDirectionalResearchScanner {
     static final class PreparedSession {
         private final ScanContext context;
         private PreparedSession(ScanContext context){this.context=context;}
+        ScanContext context(){return context;}
         int size(){return context.candles().size();}
         Instant candleTime(){return context.candles().getLast().candleTime();}
     }
@@ -157,7 +158,7 @@ public final class IntradayDirectionalResearchScanner {
         var b=context.candles();
         if(b.size()<entry.definition().minimumCandles())return empty(Status.NO_OBSERVATION);
         try{
-            var result=entry.evaluator().apply(direction,context);
+            var result=entry.evaluator().apply(direction,prepared);
             if(result.isEmpty())return empty(Status.NO_OBSERVATION);
             var s=result.orElseThrow();
             if(!strategyId.equals(s.strategyId())||s.direction()!=direction
@@ -174,6 +175,9 @@ public final class IntradayDirectionalResearchScanner {
         return l&&s?Set.of(Direction.LONG,Direction.SHORT):l?Set.of(Direction.LONG):s?Set.of(Direction.SHORT):Set.of();
     }
     private static void add(Map<String,Entry> m,Definition def,BiFunction<Direction,ScanContext,Optional<Signal>> fn){
+        addPrepared(m,def,(d,p)->fn.apply(d,p.context()));
+    }
+    private static void addPrepared(Map<String,Entry> m,Definition def,BiFunction<Direction,PreparedSession,Optional<Signal>> fn){
         if(def.directions().isEmpty()||m.putIfAbsent(def.strategyId(),new Entry(def,fn))!=null)
             throw new IllegalStateException("invalid or duplicate strategy "+def.strategyId());
     }
