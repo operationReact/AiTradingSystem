@@ -106,6 +106,68 @@ public class GoldenListingIdentityRepository {
         return Optional.of(listing);
     }
 
+    public record TrendlyneAliasRequest(long instrumentId,String angelToken,String tradingSymbol,String providerCode) {}
+
+    /**
+     * Bounded read-only batch resolution against independently attested V77
+     * aliases. Both exact symbols must bind the same currently valid NSE EQ
+     * listing. Missing or competing aliases are not resolved. No inference,
+     * import, rights grant or trading authority.
+     */
+    public java.util.Map<Long,UUID> resolveTrendlyneAliasesAsOf(
+            List<TrendlyneAliasRequest> requests, Instant decisionAt) {
+        if(requests==null||requests.size()>200||decisionAt==null)
+            throw new IllegalArgumentException("Bounded alias requests and decision time required");
+        if(requests.isEmpty())return java.util.Map.of();
+        var ids=new java.util.HashSet<Long>();
+        var codes=new java.util.HashSet<String>();
+        var args=new java.util.ArrayList<Object>();
+        var tuples=new java.util.ArrayList<String>();
+        for(var r:requests){
+            if(r==null||r.instrumentId()<1||!ids.add(r.instrumentId())||r.angelToken()==null
+                    ||r.angelToken().isBlank()||r.angelToken().length()>80||r.providerCode()==null
+                    ||!r.providerCode().matches("[A-Za-z0-9_.&-]{1,80}")||!codes.add(r.providerCode())
+                    ||!(r.providerCode()+"-EQ").equals(r.tradingSymbol()))
+                throw new IllegalArgumentException("Invalid or duplicate alias request");
+            tuples.add("(CAST(? AS bigint),CAST(? AS text),CAST(? AS text),CAST(? AS text))");
+            args.add(r.instrumentId());args.add(r.angelToken());args.add(r.tradingSymbol());args.add(r.providerCode());
+        }
+        var at=OffsetDateTime.ofInstant(decisionAt,ZoneOffset.UTC);
+        var day=Date.valueOf(decisionAt.atZone(IST).toLocalDate());
+        args.add(at);args.add(at);args.add(at);args.add(day);args.add(day);
+        record Match(long id,String provider,UUID listing,boolean symbolMatches,boolean eligibleSeries) {}
+        String sql="WITH requested(id,angel_token,symbol,code) AS (VALUES "+String.join(",",tuples)+") "+
+                """
+                SELECT r.id,a.provider,a.listing_id,
+                       bool_or(a.trading_symbol=CASE WHEN a.provider='ANGEL_ONE' THEN r.symbol ELSE r.code END) symbol_matches,
+                       bool_and(l.listing_series='EQ') eligible_series
+                  FROM requested r JOIN golden_provider_symbol_alias a
+                    ON a.exchange='NSE' AND ((a.provider='ANGEL_ONE' AND a.provider_token=r.angel_token)
+                        OR (a.provider='TRENDLYNE' AND a.provider_token=r.code))
+                  JOIN golden_listing_identity l ON l.listing_id=a.listing_id AND l.exchange='NSE'
+                 WHERE a.valid_from<=? AND (a.valid_to IS NULL OR a.valid_to>?)
+                   AND a.first_available_at<=? AND l.listed_from<=?
+                   AND (l.delisted_on IS NULL OR l.delisted_on>?)
+                 GROUP BY r.id,a.provider,a.listing_id
+                 LIMIT 1001
+                """;
+        var rows=jdbc.query(sql,(rs,n)->new Match(rs.getLong("id"),rs.getString("provider"),
+                rs.getObject("listing_id",UUID.class),rs.getBoolean("symbol_matches"),rs.getBoolean("eligible_series")),args.toArray());
+        if(rows.size()>1000)return java.util.Map.of();
+        var grouped=new java.util.HashMap<Long,List<Match>>();
+        for(var row:rows)grouped.computeIfAbsent(row.id(),k->new java.util.ArrayList<>()).add(row);
+        var resolved=new java.util.HashMap<Long,UUID>();
+        for(var entry:grouped.entrySet()){
+            var group=entry.getValue();
+            if(group.size()!=2)continue;
+            var first=group.getFirst();var second=group.getLast();
+            if(!first.provider().equals(second.provider())&&first.symbolMatches()&&second.symbolMatches()
+                    &&first.eligibleSeries()&&second.eligibleSeries()&&first.listing().equals(second.listing()))
+                resolved.put(entry.getKey(),first.listing());
+        }
+        return java.util.Map.copyOf(resolved);
+    }
+
     private final JdbcTemplate jdbc;
 
     public GoldenListingIdentityRepository(JdbcTemplate jdbc) {
