@@ -84,6 +84,36 @@ public class MindPersistedRegimeShadowService {
             return Optional.empty();
         }
     }
+    public record BatchRanking(int requested, int unavailable, int noMatch,
+            in.aitradingsystem.mind.MindResearchOpportunityRanker.Report ranking) {}
+
+    /** Explicit owner-private bounded research request. Not a tick callback or a
+     * scheduler. Reuse existing validated candle contexts and persisted replay;
+     * no new provider calls, downloads, account reads or execution.
+     */
+    @Transactional(readOnly=true,timeout=10)
+    public BatchRanking compareRanked(String subject, UUID run, Instant cutoff, List<ScanContext> contexts) {
+        if (!ingestion.authorizes(subject)) throw new SecurityException("Owner authorization required");
+        if (run == null || cutoff == null || contexts == null || contexts.size() > 50)
+            throw new IllegalArgumentException("Bounded research batch required");
+        var snapshot = List.copyOf(contexts);
+        var ids = new java.util.HashSet<Long>();
+        for (var c : snapshot) {
+            if (!cutoff.equals(c.evaluatedAt()) || !ids.add(c.instrumentId()))
+                throw new IllegalArgumentException("Unique instruments and identical evaluation cutoff required");
+        }
+        int unavailable = 0, noMatch = 0;
+        var items = new java.util.ArrayList<MindResearchOpportunity>();
+        for (var c : snapshot) {
+            var comparison = compare(subject, run, c);
+            if (comparison.isEmpty()) unavailable++;
+            else if (comparison.get().opportunities().isEmpty()) noMatch++;
+            else items.addAll(comparison.get().opportunities());
+        }
+        return new BatchRanking(snapshot.size(), unavailable, noMatch,
+                in.aitradingsystem.mind.MindResearchOpportunityRanker.rank(cutoff, items));
+    }
+
     /** Existing owner-private comparison is the only adapter for now. Conflicts,
      * missing evidence and unconfirmed candidates never enter the opportunity list.
      * Do not convert to RankedOpportunityV2 or fabricate calibrated probabilities. */
