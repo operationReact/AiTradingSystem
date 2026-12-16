@@ -81,8 +81,8 @@ public class MindAdaptiveOutcomeService {
             """,(rs,n)->{
                 long total=rs.getLong(5),matched=rs.getLong(6);
                 return new PaperWindow(rs.getString(1),rs.getString(2),rs.getString(3),rs.getString(4),
-                    total,matched,matched==total?rs.getObject(7,Long.class):null,
-                    matched==total?rs.getObject(8,Long.class):null,matched==total?rs.getBigDecimal(9):null);
+                    total,matched,matched==total?exactPaise(rs.getBigDecimal(7)):null,
+                    matched==total?exactPaise(rs.getBigDecimal(8)):null,matched==total?rs.getBigDecimal(9):null);
             },owner,split,at);
         boolean rt=research.size()>200,pt=paper.size()>100;
         var bounded=List.copyOf(research.subList(0,Math.min(200,research.size())));
@@ -92,6 +92,9 @@ public class MindAdaptiveOutcomeService {
                 "PAPER returns use recorded simulator fees, not real broker charges.",
                 "Only same-cohort/version/protocol research windows are compared; no expected-return calibration.",
                 "Regime attribution, model drift, causal significance and champion/challenger promotion are not certified."));
+    }
+    static Long exactPaise(BigDecimal value){
+        return value==null?null:value.longValueExact();
     }
     static List<Comparison> comparisons(List<ResearchWindow> windows){
         record Key(UUID cohort,String strategy,String version,String protocol){}
