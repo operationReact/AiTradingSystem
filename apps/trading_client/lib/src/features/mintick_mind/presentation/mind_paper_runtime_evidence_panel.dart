@@ -1,0 +1,117 @@
+import 'package:flutter/material.dart';
+import '../data/mind_paper_portfolio_repository.dart';
+
+/// Read-only evidence, deliberately separate from legacy manual PAPER cycles.
+/// Loads on view open, room selection or explicit refresh; no broker polling.
+class MindPaperRuntimeEvidencePanel extends StatefulWidget {
+  const MindPaperRuntimeEvidencePanel({required this.load, super.key});
+  final Future<Object?> Function(String? roomId) load;
+  @override
+  State<MindPaperRuntimeEvidencePanel> createState() => _MindPaperRuntimeEvidencePanelState();
+}
+
+class _MindPaperRuntimeEvidencePanelState extends State<MindPaperRuntimeEvidencePanel> {
+  String? _room;
+  late Future<Map<String, dynamic>> _request;
+  static const _text = Color(0xFFEAF4F8), _muted = Color(0xFF8EA7B8), _amber = Color(0xFFFFB547);
+
+  @override
+  void initState() { super.initState(); _reload(); }
+  void _reload() {
+    _request = widget.load(_room).timeout(const Duration(seconds: 10)).then((raw) {
+      if (raw is! Map<String, dynamic> ||
+          raw['contractVersion'] != 'mind.paper-runtime-evidence.v1' ||
+          raw['liveMoney'] != false || raw['orderDispatchAuthorized'] != false ||
+          DateTime.tryParse('${raw['asOf']}') == null ||
+          raw['rooms'] is! List || raw['risk'] is! Map<String, dynamic> ||
+          raw['selectedRoomId'] != _room ||
+          (_room != null && raw['lifecycle'] is! Map<String, dynamic>)) {
+        throw const FormatException('Invalid PAPER evidence');
+      }
+      return raw;
+    });
+  }
+  String _value(Object? v) => v is num || v is String ? '$v' : 'Not reported';
+  String _cash(Object? v) => v is int ? formatPaise(v) : 'Not reported';
+  Widget _line(String title, String value) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 4),
+    child: Row(children: [
+      Expanded(child: Text(title, style: const TextStyle(color: _muted))),
+      Flexible(child: Text(value, textAlign: TextAlign.end, style: const TextStyle(color: _text))),
+    ]),
+  );
+  Widget _notice(String text) => Text(text, style: const TextStyle(color: _amber));
+  @override
+  Widget build(BuildContext context) => Container(
+    margin: const EdgeInsets.only(bottom: 10), padding: const EdgeInsets.all(14),
+    decoration: BoxDecoration(color: const Color(0xFF102330), borderRadius: BorderRadius.circular(12)),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [
+        const Expanded(child: Text('Automated PAPER evidence', style: TextStyle(color: _text, fontSize: 16, fontWeight: FontWeight.w800))),
+        IconButton(onPressed: () => setState(_reload), tooltip: 'Refresh automated PAPER evidence',
+          icon: const Icon(Icons.refresh, color: _text)),
+      ]),
+      FutureBuilder<Map<String, dynamic>>(future: _request, builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) return _notice('Loading persisted evidence');
+        if (snapshot.hasError || snapshot.data == null) return _notice('Automated PAPER evidence unavailable');
+        final data = snapshot.data!;
+        final risk = data['risk'] as Map<String, dynamic>;
+        final rooms = (data['rooms'] as List).whereType<Map<String, dynamic>>().toList();
+        final blockers = risk['blockers'];
+        final approval = risk['approval'];
+        final lifecycle = data['lifecycle'];
+        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          _line('Snapshot (UTC)', _value(data['asOf'])),
+          _line('Risk policy version', _value(risk['policyVersion'])),
+          _line('Owner approval record', approval is Map ? 'Present · see blockers' : 'Not recorded'),
+          _line('Reserved virtual cash', _cash(risk['reservedPaise'])),
+          _line('Conservative gross exposure (INR)', _value(risk['markedGrossInr'])),
+          if (approval is Map) ...[
+            _line('Approved gross cap', _cash(approval['maxAccountGrossPaise'])),
+            _line('Approved sector cap (%)', _value(approval['maxSectorPercent'])),
+          ],
+          if (blockers is List && blockers.isNotEmpty)
+            _notice(blockers.whereType<String>().take(10).join(' · ')),
+          if (risk['sectorExposureInr'] is Map)
+            for (final entry in (risk['sectorExposureInr'] as Map).entries.take(10))
+              _line('Sector: ${entry.key} (INR)', _value(entry.value)),
+          if (rooms.isEmpty) _notice('No funded PAPER rooms reported'),
+          if (data['roomsTruncated'] == true) _notice('Room coverage is incomplete'),
+          for (final room in rooms.take(10)) ...[
+            _line(_value(room['name']), room['paused'] == true ? 'Paused' : 'Not paused'),
+            _line('Automatic trades · open / closed', '${_value(room['openTrades'])} / ${_value(room['closedTrades'])}'),
+            _line('Available / reserved', '${_cash(room['availablePaise'])} / ${_cash(room['reservedPaise'])}'),
+          ],
+          if (rooms.isNotEmpty) DropdownButton<String>(
+            isExpanded: true,
+            dropdownColor: const Color(0xFF102330),
+            style: const TextStyle(color: _text),
+            value: rooms.any((r) => r['roomId'] == _room) ? _room : null,
+            hint: const Text('Select room for trade receipts', style: TextStyle(color: _muted)),
+            items: [for (final room in rooms)
+              if (room['roomId'] is String) DropdownMenuItem<String>(
+                value: room['roomId'] as String, child: Text(_value(room['name']), overflow: TextOverflow.ellipsis))],
+            onChanged: (room) { setState(() { _room = room; _reload(); }); },
+          ),
+          if (lifecycle is Map) ...[
+            _line('Wallet cash & realized P&L audit', lifecycle['walletCashAndPnlMatched'] == true ? 'Matched' : 'Not matched'),
+            _line('Recorded automatic trades', _value(lifecycle['totalTrades'])),
+            if (lifecycle['truncated'] == true) _notice('Showing latest receipts only'),
+            if (lifecycle['receipts'] is List)
+              for (final receipt in (lifecycle['receipts'] as List).whereType<Map>()) ...[
+                const Divider(color: Color(0xFF284553)),
+                _line('Instrument ${_value(receipt['instrumentId'])}', '${_value(receipt['state'])} · qty ${_value(receipt['quantity'])}'),
+                _line('Entry / exit price', '${_value(receipt['entryPrice'])} / ${_value(receipt['exitPrice'])}'),
+                _line('Exit reason', _value(receipt['exitReason'])),
+                _line('Simulated / expected fees', '${_cash(receipt['simulatedFeesPaise'])} / ${_cash(receipt['expectedSimulatorFeesPaise'])}'),
+                _line('Realized PAPER P&L', _cash(receipt['realizedPnlPaise'])),
+                if (receipt['blockers'] is List && (receipt['blockers'] as List).isNotEmpty)
+                  _notice((receipt['blockers'] as List).whereType<String>().join(' · ')),
+              ],
+          ],
+          _notice('Observation only. No order authorization or LIVE money.'),
+        ]);
+      }),
+    ]),
+  );
+}
