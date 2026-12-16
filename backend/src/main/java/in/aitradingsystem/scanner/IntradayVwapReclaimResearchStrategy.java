@@ -57,10 +57,11 @@ public final class IntradayVwapReclaimResearchStrategy implements ScannerStrateg
                     || b.volume() <= 0 || !validPrices(b)) return Optional.empty();
         }
         int last = bars.size() - 1;
+        var vwap = SessionVwapFeatures.range(bars, last - 3, last);
         for (int i = last - 3; i < last; i++) {
-            if (bars.get(i).close().compareTo(anchoredVwap(bars, i)) >= 0) return Optional.empty();
+            if (bars.get(i).close().compareTo(vwap.get(i - (last - 3))) >= 0) return Optional.empty();
         }
-        BigDecimal currentVwap = anchoredVwap(bars, last);
+        BigDecimal currentVwap = vwap.getLast();
         BigDecimal extension = latest.close().subtract(currentVwap);
         if (extension.signum() <= 0 || extension.compareTo(currentVwap.multiply(MAX_EXTENSION)) > 0
                 || latest.close().compareTo(latest.open()) <= 0
@@ -82,15 +83,7 @@ public final class IntradayVwapReclaimResearchStrategy implements ScannerStrateg
 
     /** Candle typical-price VWAP from session open through the inclusive index. */
     static BigDecimal anchoredVwap(List<MarketCandle> bars, int endInclusive) {
-        BigDecimal weightedSum = BigDecimal.ZERO;
-        BigDecimal volumeSum = BigDecimal.ZERO;
-        for (int i = 0; i <= endInclusive; i++) {
-            MarketCandle b = bars.get(i);
-            BigDecimal volume = BigDecimal.valueOf(b.volume());
-            weightedSum = weightedSum.add(b.high().add(b.low()).add(b.close()).multiply(volume));
-            volumeSum = volumeSum.add(volume);
-        }
-        return weightedSum.divide(volumeSum.multiply(BigDecimal.valueOf(3)), 12, RoundingMode.HALF_UP);
+        return SessionVwapFeatures.at(bars, endInclusive);
     }
 
     private static boolean validPrices(MarketCandle b) {
