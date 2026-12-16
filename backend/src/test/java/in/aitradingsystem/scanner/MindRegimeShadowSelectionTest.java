@@ -105,19 +105,21 @@ class MindRegimeShadowSelectionTest {
         assertEquals(1,candidate.developmentRank());
         assertEquals(bd(8),candidate.developmentMeanNetBps());
         assertEquals(40,candidate.developmentTrades());
+        assertEquals(bd(4),candidate.holdoutMeanNetBps());
+        assertEquals(20,candidate.holdoutTrades());
         assertEquals(IntradayDirectionalResearchScanner.Status.OBSERVATION,candidate.currentStatus());
         assertEquals(MindRegimeShadowSelection.Match.SHADOW_MATCH_UNCERTIFIED,candidate.match());
         assertEquals(MindRegimeShadowSelection.Posture.NO_OPPORTUNITY,shadow.compare(context(13,1,false),evidence,AVAILABLE).posture());
     }
     @Test void conflictingDirectionsAndWeakEvidenceNeverConferOrderAuthority(){
         var longMatch=new MindRegimeShadowSelection.Candidate("STR-048",IntradayDirectionalResearchScanner.Direction.LONG,
-                1,HoldoutStatus.POSITIVE_NET_UNCERTIFIED,bd(8),40,IntradayDirectionalResearchScanner.Status.OBSERVATION,
+                1,HoldoutStatus.POSITIVE_NET_UNCERTIFIED,bd(8),40,bd(4),20,IntradayDirectionalResearchScanner.Status.OBSERVATION,
                 MindRegimeShadowSelection.Match.SHADOW_MATCH_UNCERTIFIED);
         var shortMatch=new MindRegimeShadowSelection.Candidate("STR-048",IntradayDirectionalResearchScanner.Direction.SHORT,
-                2,HoldoutStatus.POSITIVE_NET_UNCERTIFIED,bd(4),40,IntradayDirectionalResearchScanner.Status.OBSERVATION,
+                2,HoldoutStatus.POSITIVE_NET_UNCERTIFIED,bd(4),40,bd(3),20,IntradayDirectionalResearchScanner.Status.OBSERVATION,
                 MindRegimeShadowSelection.Match.SHADOW_MATCH_UNCERTIFIED);
         var weak=new MindRegimeShadowSelection.Candidate("STR-002",IntradayDirectionalResearchScanner.Direction.LONG,
-                1,HoldoutStatus.NON_POSITIVE_NET,bd(8),40,IntradayDirectionalResearchScanner.Status.OBSERVATION,
+                1,HoldoutStatus.NON_POSITIVE_NET,bd(8),40,bd(-1),20,IntradayDirectionalResearchScanner.Status.OBSERVATION,
                 MindRegimeShadowSelection.Match.HOLDOUT_NOT_POSITIVE);
         assertEquals(MindRegimeShadowSelection.Posture.CONFLICTING_DIRECTIONS,
                 MindRegimeShadowSelection.posture(List.of(longMatch,shortMatch)));
