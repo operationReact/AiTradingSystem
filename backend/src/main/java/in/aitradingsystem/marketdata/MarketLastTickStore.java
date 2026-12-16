@@ -32,7 +32,9 @@ public class MarketLastTickStore {
         this.jdbc = jdbc;
     }
 
-    /** Records only verified LIVE quotes; a newer session date moves the prior last tick into prev_close. */
+    /** Records verified LIVE quote changes; newer session dates move the prior tick into prev_close.
+     * Exact duplicates are database no-ops even when multiple readers race. A newer
+     * exchange timestamp is material even if price is unchanged. */
     public void recordLive(Collection<LiveQuote> quotes) {
         for (LiveQuote quote : quotes) {
             if (!"LIVE".equals(quote.status()) || quote.ltp() == null || quote.ltp().signum() <= 0
@@ -50,7 +52,10 @@ public class MarketLastTickStore {
                         ltp = EXCLUDED.ltp,
                         exchange_at = EXCLUDED.exchange_at,
                         updated_at = now()
-                    WHERE market_last_tick.exchange_at <= EXCLUDED.exchange_at
+                    WHERE market_last_tick.exchange_at < EXCLUDED.exchange_at
+                       OR (market_last_tick.exchange_at = EXCLUDED.exchange_at
+                           AND (market_last_tick.ltp IS DISTINCT FROM EXCLUDED.ltp
+                               OR market_last_tick.session_date IS DISTINCT FROM EXCLUDED.session_date))
                     """, quote.instrumentId(), session, quote.ltp(), Timestamp.from(quote.exchangeAt()));
         }
     }
