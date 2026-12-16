@@ -54,7 +54,16 @@ void main() {
 
     await tester.tap(find.byTooltip('All MintTick Mind screens'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Decision Intelligence').last);
+    final researchGroup=find.byKey(const ValueKey('mind-mobile-more-research-routes'));
+    final sheetScroll=find.descendant(
+      of:find.byKey(const ValueKey('mind-route-sheet-list')),
+      matching:find.byType(Scrollable));
+    await tester.scrollUntilVisible(researchGroup,150,scrollable:sheetScroll);
+    await tester.tap(researchGroup);
+    await tester.pumpAndSettle();
+    final decision=find.byKey(const ValueKey('mind-sheet-route-intelligence-hub'));
+    await tester.ensureVisible(decision);
+    await tester.tap(decision);
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('mind-screen-intelligence-hub')), findsOneWidget);

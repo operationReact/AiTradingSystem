@@ -901,7 +901,7 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> with WidgetsBi
     context:context, isScrollControlled:true, showDragHandle:true,
     backgroundColor:MindPalette.panel,
     builder:(sheetContext)=>SafeArea(child:FractionallySizedBox(heightFactor:.82,
-      child:ListView(children:[
+      child:ListView(key:const ValueKey('mind-route-sheet-list'),children:[
         if(_productNavigation) ...[
           for(final id in _operationalRoutes)
             _routeSheetTile(sheetContext,MintickMindScreens.all.firstWhere((screen)=>screen.id==id)),
@@ -918,6 +918,7 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> with WidgetsBi
   );
 
   Widget _routeSheetTile(BuildContext sheetContext,MindScreenDescriptor screen) => ListTile(
+    key:ValueKey('mind-sheet-route-'+screen.id),
     leading:Icon(screen.icon,color:MindPalette.mint),
     title:Text(screen.label,style:const TextStyle(color:MindPalette.text)),
     onTap:(){ Navigator.pop(sheetContext);_go(screen.id); },
