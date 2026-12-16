@@ -3,7 +3,6 @@ package in.aitradingsystem.tradingrooms;
 import in.aitradingsystem.marketdata.MarketLastTickStore;
 import in.aitradingsystem.risk.RiskPolicyConfigRepository;
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -44,7 +43,7 @@ public class MindOwnerCapitalRiskService {
         public Report {sectorExposureInr=Map.copyOf(sectorExposureInr);blockers=List.copyOf(blockers);}
         public boolean orderDispatchAuthorized(){return false;}
     }
-    record Wallet(UUID room,boolean halted,long reserved){}
+    record Wallet(UUID room,boolean halted,long reserved,long initial){}
     record Holding(long id,long quantity,BigDecimal costInr){}
     @Transactional
     public Approval approve(UUID owner,ApprovalRequest request){
@@ -72,11 +71,12 @@ public class MindOwnerCapitalRiskService {
         Objects.requireNonNull(owner);
         jdbc.update("UPDATE mind_owner_paper_capital_policy SET revoked_at=clock_timestamp() WHERE owner_id=? AND revoked_at IS NULL",owner);
     }
-    private Approval approval(UUID owner){
+    private Approval approval(UUID owner){return approval(owner,false);}
+    private Approval approval(UUID owner,boolean lock){
         return jdbc.query("""
             SELECT risk_policy_id,risk_policy_version,max_account_gross_paise,max_sector_percent,approved_at
             FROM mind_owner_paper_capital_policy WHERE owner_id=? AND revoked_at IS NULL
-            """,(rs,n)->new Approval(rs.getObject(1,UUID.class),rs.getInt(2),rs.getLong(3),
+            """+(lock?" FOR SHARE":""),(rs,n)->new Approval(rs.getObject(1,UUID.class),rs.getInt(2),rs.getLong(3),
                     rs.getBigDecimal(4),rs.getTimestamp(5).toInstant()),owner).stream().findFirst().orElse(null);
     }
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ,timeout=10)
@@ -87,30 +87,54 @@ public class MindOwnerCapitalRiskService {
      * as certified. No new order capability is introduced.
      */
     @Transactional(propagation=Propagation.MANDATORY)
-    public boolean entryAllowed(UUID owner,UUID room,long instrument,long debitPaise){
-        return withinLimits(collect(owner,room,instrument,true),debitPaise);
+    public boolean entryAllowed(UUID owner,UUID room,long instrument,long debitPaise,int expectedPolicyVersion){
+        Report report=collect(owner,room,instrument,true);
+        return report.policyVersion()==expectedPolicyVersion&&withinLimits(report,debitPaise);
     }
     private Report collect(UUID owner,UUID room,Long candidate,boolean lock){
         Objects.requireNonNull(owner);
         var p=policies.requireActive();
-        var a=approval(owner);
+        var a=approval(owner,lock);
         Instant now=clock.instant();
         var blockers=new ArrayList<String>();
+        if(lock&&!jdbc.query("""
+            SELECT id FROM risk_policy_config WHERE id=? AND active=TRUE
+              AND effective_from<=statement_timestamp()
+              AND (effective_to IS NULL OR effective_to>statement_timestamp()) FOR SHARE
+            """,(rs,n)->rs.getObject(1,UUID.class),p.id()).equals(List.of(p.id())))
+            blockers.add("ACTIVE_POLICY_CHANGED");
         if(a==null||!p.id().equals(a.policyId())||p.version()!=a.policyVersion()||a.approvedAt().isAfter(now))
             blockers.add("OWNER_POLICY_APPROVAL_REQUIRED");
         var wallets=jdbc.query("""
-            SELECT w.room_id,w.halted,w.reserved_cash_paise
+            SELECT w.room_id,w.halted,w.reserved_cash_paise,w.initial_cash_paise
             FROM customer_paper_account w JOIN customer_trading_room r ON r.id=w.room_id AND r.user_id=w.user_id
             WHERE w.user_id=? AND r.mode='PAPER' AND r.status='PAPER_FUNDED'
             ORDER BY w.room_id LIMIT 101
-            """+(lock?" FOR UPDATE OF w":""),(rs,n)->new Wallet(rs.getObject(1,UUID.class),rs.getBoolean(2),rs.getLong(3)),owner);
+            """+(lock?" FOR UPDATE OF w":""),(rs,n)->new Wallet(rs.getObject(1,UUID.class),rs.getBoolean(2),rs.getLong(3),rs.getLong(4)),owner);
         if(wallets.size()>100)blockers.add("WALLET_COVERAGE_LIMIT");
         if(room!=null){
             if(wallets.stream().noneMatch(w->w.room().equals(room)&&!w.halted()))blockers.add("TARGET_WALLET_UNAVAILABLE");
             if(wallets.stream().anyMatch(w->!w.room().equals(room)&&!w.halted()))blockers.add("MULTIPLE_ACTIVE_PAPER_WALLETS");
         }
-        long reserved=0;
-        for(var w:wallets)reserved=Math.addExact(reserved,w.reserved());
+        long reserved=0,initial=0;
+        for(var w:wallets){reserved=Math.addExact(reserved,w.reserved());initial=Math.addExact(initial,w.initial());}
+        if(a!=null){
+            var date=now.atZone(IST).toLocalDate();
+            var start=java.sql.Timestamp.from(date.atStartOfDay(IST).toInstant());
+            var end=java.sql.Timestamp.from(date.plusDays(1).atStartOfDay(IST).toInstant());
+            var day=jdbc.queryForObject("""
+                SELECT COALESCE(SUM(pnl),0)::bigint,COUNT(*) FROM (
+                    SELECT realized_pnl_delta_paise AS pnl FROM customer_paper_manual_order
+                    WHERE user_id=? AND created_at>=? AND created_at<?
+                    UNION ALL
+                    SELECT realized_pnl_delta_paise AS pnl FROM customer_paper_fno_order
+                    WHERE user_id=? AND created_at>=? AND created_at<?
+                ) f
+                """,(rs,n)->new MindPaperAllocationPreviewService.DayRisk(rs.getLong(1),rs.getLong(2)),
+                owner,start,end,owner,start,end);
+            blockers.addAll(MindPaperAllocationPreviewService.entryRiskBlockers(
+                    Math.min(initial,a.maxAccountGrossPaise()),day,p));
+        }
         if(reserved!=0)blockers.add("OUTSTANDING_ACCOUNT_RESERVATIONS");
         Long options=jdbc.queryForObject("""
             SELECT COUNT(*) FROM customer_paper_fno_position p JOIN customer_paper_account w
@@ -127,6 +151,9 @@ public class MindOwnerCapitalRiskService {
             ORDER BY p.instrument_id LIMIT 1001
             """,(rs,n)->new Holding(rs.getLong(1),rs.getLong(2),rs.getBigDecimal(3)),owner);
         if(holdings.size()>MAX_POSITIONS)blockers.add("POSITION_COVERAGE_LIMIT");
+        if(holdings.size()>=p.maxOpenPositions())blockers.add("ACCOUNT_POSITION_LIMIT");
+        if(candidate!=null&&holdings.stream().anyMatch(h->h.id()==candidate))
+            blockers.add("ACCOUNT_SYMBOL_ALREADY_HELD");
         var ids=new TreeSet<Long>();
         holdings.forEach(h->ids.add(h.id()));
         if(candidate!=null)ids.add(candidate);
