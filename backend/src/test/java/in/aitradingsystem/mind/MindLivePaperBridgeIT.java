@@ -21,6 +21,7 @@ import in.aitradingsystem.tradingrooms.MindPaperAllocationPreviewService;
 import in.aitradingsystem.tradingrooms.MindPaperCashReservationService;
 import in.aitradingsystem.tradingrooms.MindPaperEntryCapitalService;
 import in.aitradingsystem.tradingrooms.MindOwnerCapitalRiskService;
+import in.aitradingsystem.tradingrooms.MindPaperLifecycleEvidenceService;
 import in.aitradingsystem.tradingrooms.CustomerPaperSharedWalletAuditService;
 import in.aitradingsystem.risk.RiskPolicyConfigRepository;
 import in.aitradingsystem.risk.RiskPolicySnapshot;
@@ -151,6 +152,12 @@ class MindLivePaperBridgeIT extends AbstractPostgresIT {
         assertEquals("ALREADY_PROCESSED",bridge.enter(signal).state());
         assertEquals(1,engine.orders(owner,room).size());
         assertEquals(1,engine.positions(owner,room).size());
+        var lifecycle=new MindPaperLifecycleEvidenceService(jdbc,new CustomerPaperSharedWalletAuditService(client),clock);
+        var openEvidence=lifecycle.inspect(owner,room,10);
+        assertEquals(1L,openEvidence.openTrades());
+        assertEquals(0L,openEvidence.closedTrades());
+        assertTrue(openEvidence.walletCashAndPnlMatched());
+        assertTrue(openEvidence.receipts().getFirst().blockers().isEmpty());
         assertEquals("HOLD",bridge.exit(signal).state());
 
         // Certificate revocation prevents new entries, not protective exits.
@@ -173,6 +180,15 @@ class MindLivePaperBridgeIT extends AbstractPostgresIT {
         assertTrue(stop?realized<0:realized>0);
         assertEquals(2_000_000L+realized,wallets.get(owner,room).availableCashPaise());
         assertTrue(new CustomerPaperSharedWalletAuditService(client).inspect(owner,room).cashAndRealizedPnlReconciled());
+        var closedEvidence=lifecycle.inspect(owner,room,10);
+        assertEquals(1L,closedEvidence.closedTrades());
+        assertEquals(0L,closedEvidence.openTrades());
+        assertTrue(closedEvidence.walletCashAndPnlMatched());
+        assertFalse(closedEvidence.liveMoney());
+        var recorded=closedEvidence.receipts().getFirst();
+        assertEquals(realized,recorded.realizedPnlPaise().longValue());
+        assertEquals(recorded.expectedSimulatorFeesPaise(),recorded.simulatedFeesPaise());
+        assertTrue(recorded.blockers().isEmpty());
         assertEquals(exit.orderId(),jdbc.queryForObject("""
             SELECT exit_order_id FROM mind_live_paper_trade WHERE user_id=? AND room_id=? AND signal_id=?
             """,UUID.class,owner,room,signal));
