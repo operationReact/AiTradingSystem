@@ -49,15 +49,16 @@ public final class MindLiveResearchEvaluator implements Consumer<ScanContext> {
     }
 
     @Override public void accept(ScanContext context) {
-        var bars = IntradayFinalEntryResearch.validated(context, 1);
-        if (bars.isEmpty()) throw new IllegalArgumentException("invalid research context");
+        // Share one validated immutable prefix across every allowed rule/direction.
+        var prepared = IntradayDirectionalResearchScanner.prepare(context);
+        if (prepared == null) throw new IllegalArgumentException("invalid research context");
         var results = new ArrayList<Result>(rules.size());
         for (Rule rule : rules) {
-            if (bars.size() < definitions.get(rule.strategyId()).minimumCandles()) {
+            if (prepared.size() < definitions.get(rule.strategyId()).minimumCandles()) {
                 results.add(new Result(rule, Outcome.WARMING_UP, null));
                 continue;
             }
-            var reading = scanner.evaluate(rule.strategyId(), rule.direction(), context);
+            var reading = scanner.evaluatePrepared(rule.strategyId(), rule.direction(), prepared);
             switch (reading.status()) {
                 case OBSERVATION -> results.add(new Result(rule, Outcome.OBSERVATION, reading.signal().orElseThrow()));
                 case NO_OBSERVATION -> results.add(new Result(rule, Outcome.NO_OBSERVATION, null));
@@ -65,6 +66,6 @@ public final class MindLiveResearchEvaluator implements Consumer<ScanContext> {
             }
         }
         // No partial batch is published when a rule fails. The sink must be thread-safe.
-        sink.accept(context,new Batch(context.instrumentId(), bars.getLast().candleTime(), results));
+        sink.accept(context,new Batch(context.instrumentId(), prepared.candleTime(), results));
     }
 }
