@@ -35,6 +35,24 @@ void main() {
     expect(s(30,2,run:'b').rateSince(a,'frames','feed'),isNull);
     expect(s(30,2,state:'STOPPED').rateSince(a,'frames','feed'),isNull);
   });
+  testWidgets('compact product navigation prioritises execution and keeps diagnostics accessible',(tester) async {
+    await tester.pumpWidget(MaterialApp(home:Scaffold(body:MindLiveCommandCenter(
+      compactNavigation:true,
+      load:()async=>{'state':'STOPPED','asOf':DateTime.now().toUtc().toIso8601String()},
+      onNavigate:(_){},onDesignLab:(){},
+    ))));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('mind-live-view-5')),findsOneWidget);
+    expect(find.byKey(const ValueKey('mind-live-view-2')),findsNothing);
+    final more=find.byKey(const ValueKey('mind-live-more-views'));
+    await tester.ensureVisible(more);
+    await tester.tap(more);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Coverage').last);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('mind-live-closed-bar')),findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
   testWidgets('stopped server displays evidence and no fabricated coverage',(tester) async {
     await tester.pumpWidget(MaterialApp(home:Scaffold(body:MindLiveCommandCenter(
       load:() async=>{'state':'STOPPED','asOf':DateTime.now().toUtc().toIso8601String(),'target':1500},

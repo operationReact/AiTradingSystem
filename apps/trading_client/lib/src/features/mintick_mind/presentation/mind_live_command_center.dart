@@ -90,7 +90,7 @@ class MindLiveCommandCenter extends StatefulWidget {
   const MindLiveCommandCenter({required this.load, required this.onNavigate,
     required this.onDesignLab, this.loadStocks, this.loadStockResearch, this.broker, this.portfolio, this.journal, this.ingestionEvents, this.startIngestion, this.loadResearchResult,
     this.loadTrendlyneStatus, this.verifyTrendlyne, this.loadResearchEvidence,
-    this.refreshInterval = const Duration(seconds: 2),
+    this.refreshInterval = const Duration(seconds: 2), this.compactNavigation = false,
     super.key});
   final Future<Object?> Function() load;
   final ValueChanged<String> onNavigate;
@@ -104,6 +104,7 @@ class MindLiveCommandCenter extends StatefulWidget {
   final MindPaperPortfolioRepository? portfolio;
   final MindPaperJournalRepository? journal;
   final Duration refreshInterval;
+  final bool compactNavigation;
   final Stream<Map<String, dynamic>> Function()? ingestionEvents;
   final Future<Object?> Function()? startIngestion;
   final Future<Object?> Function(int)? loadResearchResult;
@@ -137,7 +138,7 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
         _motion.stop();
         setState(() { _previous = null; });
       }
-      unawaited(_refresh());
+      if (mounted && ModalRoute.of(context)?.isCurrent!=false) unawaited(_refresh());
     });
   }
 
@@ -410,6 +411,42 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
     _link('Decision journal','Existing journal and audit','journal',Icons.history),
   ]);
 
+  void _selectView(int index) {
+    setState(() => _view=index);
+    if (index == 8) {
+      _timer?.cancel();
+      _motion.stop();
+    } else {
+      _start();
+    }
+  }
+
+  Widget _navigation() {
+    final labels=['Live','Processing','Coverage','Health','Scanner','Execution','Risk','Audit',
+      if(widget.ingestionEvents!=null) 'Data Ingestion', if(widget.ingestionEvents!=null) 'Research & AI'];
+    const primary=[0,5,6,7];
+    return SingleChildScrollView(scrollDirection:Axis.horizontal,child:Row(children:[
+      for(final (index,label) in labels.indexed)
+        if(!widget.compactNavigation || primary.contains(index))
+          Padding(padding:const EdgeInsets.only(right:8),child:ChoiceChip(
+            key:ValueKey('mind-live-view-$index'),label:Text(label),selected:_view==index,
+            labelStyle:TextStyle(color:_view==index?MindLivePalette.background:MindLivePalette.text),
+            selectedColor:MindLivePalette.mint,backgroundColor:MindLivePalette.panel,
+            onSelected:(_)=>_selectView(index))),
+      if(widget.compactNavigation)
+        PopupMenuButton<int>(
+          key:const ValueKey('mind-live-more-views'),tooltip:'Research and system diagnostics',
+          color:MindLivePalette.panel,onSelected:_selectView,
+          itemBuilder:(_)=>[for(final (index,label) in labels.indexed)
+            if(!primary.contains(index)) PopupMenuItem(value:index,child:Text(label,
+              style:const TextStyle(color:MindLivePalette.text)))],
+          child:Chip(label:Text(primary.contains(_view)?'Details':labels[_view],
+            style:const TextStyle(color:MindLivePalette.text)),avatar:const Icon(Icons.expand_more,color:MindLivePalette.cyan),
+            backgroundColor:MindLivePalette.panel),
+        ),
+    ]));
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = _error ? 'Runtime unavailable' : !_fresh
@@ -441,22 +478,7 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
           ])),
         ])),
         const SizedBox(height:12),
-        SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
-          for (final (i,label) in ['Live','Processing','Coverage','Health','Scanner','Execution','Risk','Audit', if (widget.ingestionEvents != null) 'Data Ingestion', if (widget.ingestionEvents != null) 'Research & AI'].indexed)
-            Padding(padding:const EdgeInsets.only(right:8),child: ChoiceChip(
-              key:ValueKey('mind-live-view-$i'),label:Text(label),selected:_view==i,
-              labelStyle:TextStyle(color:_view==i?MindLivePalette.background:MindLivePalette.text),
-              selectedColor:MindLivePalette.mint,backgroundColor:MindLivePalette.panel,
-              onSelected: (_) {
-                setState(() => _view=i);
-                if (i == 8) {
-                  _timer?.cancel();
-                  _motion.stop();
-                } else {
-                  _start();
-                }
-              })),
-        ])),
+        _navigation(),
         const SizedBox(height:14),
         switch(_view) {
           1 => _processing(), 2 => Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
@@ -474,7 +496,7 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
               _ => MindLiveOperationalView.audit,
             },
             broker: widget.broker, portfolio: widget.portfolio, journal: widget.journal,
-            onNavigate: widget.onNavigate),
+            onNavigate: widget.onNavigate, onEquityEvidence: widget.loadResearchEvidence==null?null:()=>_selectView(2)),
           8 => MindHistoryIngestionPanel(key: const ValueKey('ingestion'), events: widget.ingestionEvents!, start: widget.startIngestion),
           9 => MindHistoryIngestionPanel(key: const ValueKey('research-live'), events: widget.ingestionEvents!,
               researchOnly: true, loadResearchResult: widget.loadResearchResult),

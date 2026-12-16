@@ -2,6 +2,7 @@ package in.aitradingsystem.tradingrooms;
 
 import in.aitradingsystem.user.CustomerIdentityStore;
 import java.util.List;
+import java.time.Instant;
 import java.util.UUID;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
@@ -33,7 +34,8 @@ public class CustomerRoomDashboardController {
     public record RoomMetric(
         UUID roomId, String mode, String status, long plannedBudgetInr,
         Long availableCashPaise, Boolean paperHalted,
-        long positionCount, long paperFillCount, long blockedIntentCount
+        long positionCount, long paperFillCount, long blockedIntentCount,
+        Boolean fnoAutomationEnabled, String fnoLastStatus, String fnoLastReason, Instant fnoLastRunAt
     ) {}
 
     @GetMapping
@@ -42,10 +44,18 @@ public class CustomerRoomDashboardController {
         List<RoomMetric> rows = jdbc.sql("""
             SELECT r.id, r.mode, r.status, r.planned_budget_inr,
                 a.available_cash_paise, a.halted,
+                w.enabled AS fno_enabled,w.last_status AS fno_last_status,
+                w.last_reason AS fno_last_reason,w.last_run_at AS fno_last_run,
                 (SELECT COUNT(*) FROM customer_paper_manual_position p
+                    WHERE p.user_id = :user AND p.room_id = r.id
+                      AND r.mode = 'PAPER' AND p.quantity > 0) +
+                (SELECT COUNT(*) FROM customer_paper_fno_position p
                     WHERE p.user_id = :user AND p.room_id = r.id
                       AND r.mode = 'PAPER' AND p.quantity > 0) AS position_count,
                 (SELECT COUNT(*) FROM customer_paper_manual_order o
+                    WHERE o.user_id = :user AND o.room_id = r.id
+                      AND r.mode = 'PAPER') +
+                (SELECT COUNT(*) FROM customer_paper_fno_order o
                     WHERE o.user_id = :user AND o.room_id = r.id
                       AND r.mode = 'PAPER') AS paper_fill_count,
                 (SELECT COUNT(*) FROM customer_trade_intent i
@@ -53,6 +63,8 @@ public class CustomerRoomDashboardController {
             FROM customer_trading_room r
             LEFT JOIN customer_paper_account a
                 ON r.mode = 'PAPER' AND a.room_id = r.id AND a.user_id = :user
+            LEFT JOIN mind_fno_paper_automation w
+                ON r.mode='PAPER' AND r.market_scope='FNO' AND w.room_id=r.id AND w.user_id=:user
             WHERE r.user_id = :user
             ORDER BY r.created_at DESC, r.id DESC
             LIMIT 100
@@ -65,7 +77,9 @@ public class CustomerRoomDashboardController {
                 (Long) rs.getObject("available_cash_paise"),
                 (Boolean) rs.getObject("halted"),
                 rs.getLong("position_count"), rs.getLong("paper_fill_count"),
-                rs.getLong("intent_count")
+                rs.getLong("intent_count"), (Boolean)rs.getObject("fno_enabled"),
+                rs.getString("fno_last_status"), rs.getString("fno_last_reason"),
+                rs.getTimestamp("fno_last_run")==null?null:rs.getTimestamp("fno_last_run").toInstant()
             )).list();
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(rows);
     }

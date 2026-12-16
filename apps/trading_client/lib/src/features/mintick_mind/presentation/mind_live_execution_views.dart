@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../data/mind_broker_preference_repository.dart';
 import '../data/mind_paper_portfolio_repository.dart';
@@ -11,40 +12,72 @@ enum MindLiveOperationalView { execution, risk, audit }
 /// authorization is inferred from a configured broker or research receipt.
 class MindLiveExecutionViews extends StatefulWidget {
   const MindLiveExecutionViews({required this.view, required this.onNavigate,
-    this.broker, this.portfolio, this.journal, super.key});
+    this.broker, this.portfolio, this.journal, this.onEquityEvidence, super.key});
   final MindLiveOperationalView view;
   final HttpMindBrokerPreferenceRepository? broker;
   final MindPaperPortfolioRepository? portfolio;
   final MindPaperJournalRepository? journal;
   final ValueChanged<String> onNavigate;
+  final VoidCallback? onEquityEvidence;
   @override
   State<MindLiveExecutionViews> createState() => _MindLiveExecutionViewsState();
 }
 
-class _MindLiveExecutionViewsState extends State<MindLiveExecutionViews> {
+class _MindLiveExecutionViewsState extends State<MindLiveExecutionViews> with WidgetsBindingObserver {
   static const _panel = Color(0xFF102330), _text = Color(0xFFEAF4F8),
       _muted = Color(0xFF8EA7B8), _amber = Color(0xFFFFB547);
   Future<MindExecutionRouting>? _routing;
   Future<MindPaperPortfolio>? _portfolio;
   Future<MindPaperJournal>? _journal;
+  Timer? _timer;
+  bool _visible=true, _loading=false;
+  int _generation=0;
   @override
-  void initState() { super.initState(); _load(); }
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _load();
+    _timer=Timer.periodic(const Duration(seconds:15), (_) {
+      if(mounted && _visible && !_loading && ModalRoute.of(context)?.isCurrent!=false) setState(_load);
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _visible=state==AppLifecycleState.resumed;
+    if(mounted) setState(() { if(_visible && !_loading) _load(); });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
 
   @override
   void didUpdateWidget(covariant MindLiveExecutionViews oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.view != widget.view || oldWidget.broker != widget.broker ||
         oldWidget.portfolio != widget.portfolio || oldWidget.journal != widget.journal) {
+      _loading=false;
       _load();
     }
   }
 
   void _load() {
+    if(!_visible || _loading) return;
+    _loading=true;
+    final generation=++_generation;
     _routing = widget.view == MindLiveOperationalView.execution
         ? widget.broker?.routing().timeout(const Duration(seconds: 10)) : null;
     _portfolio = widget.portfolio?.load().timeout(const Duration(seconds: 10));
     _journal = widget.view == MindLiveOperationalView.audit
         ? widget.journal?.load().timeout(const Duration(seconds: 10)) : null;
+    final reads=<Future<Object?>>[if(_routing!=null) _routing!, if(_portfolio!=null) _portfolio!, if(_journal!=null) _journal!];
+    unawaited(Future.wait<void>(reads.map((future)=>future.then<void>((_) {},onError:(Object _, StackTrace __) {}))).then((_) {
+      if(mounted && generation==_generation) _loading=false;
+    }));
   }
   Widget _line(String label, String value) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 5),
@@ -69,7 +102,8 @@ class _MindLiveExecutionViewsState extends State<MindLiveExecutionViews> {
       ]);
     }
     return FutureBuilder<T>(future: future, builder: (context, snapshot) {
-      if (snapshot.connectionState != ConnectionState.done) {
+      if (!_visible) return _section(title, const [Text('Evidence paused while app is inactive', style: TextStyle(color: _muted))]);
+      if (snapshot.connectionState != ConnectionState.done && snapshot.data == null) {
         return _section(title, const [Text('Loading server evidence', style: TextStyle(color: _muted))]);
       }
       final data = snapshot.data;
@@ -78,7 +112,11 @@ class _MindLiveExecutionViewsState extends State<MindLiveExecutionViews> {
           Text('Server evidence unavailable', style: TextStyle(color: _amber)),
         ]);
       }
-      return _section(title, rows(data));
+      return _section(title, [
+        if(snapshot.connectionState != ConnectionState.done)
+          const Text('Refreshing previous server evidence…',style:TextStyle(color:_amber)),
+        ...rows(data),
+      ]);
     });
   }
 
@@ -98,14 +136,19 @@ class _MindLiveExecutionViewsState extends State<MindLiveExecutionViews> {
       const Text('Virtual PAPER records only. Automated research-to-order dispatch is not certified by this view.',
         style: TextStyle(color: _amber)),
       const SizedBox(height: 12),
+      if(widget.view == MindLiveOperationalView.execution) ...[
+        TextButton.icon(onPressed: () => widget.onNavigate('derivatives'),
+          icon: const Icon(Icons.autorenew), label: const Text('Options PAPER automation')),
+        if(widget.onEquityEvidence!=null) TextButton.icon(onPressed: widget.onEquityEvidence,
+          icon:const Icon(Icons.insights_outlined),label:const Text('Equity experimental PAPER results')),
+        const Text('Positional automation: separate multi-session execution not verified.',style:TextStyle(color:_amber)),
+      ],
       if (widget.broker != null) MindPaperRuntimeEvidencePanel(
         key: const ValueKey('mind-automatic-paper-evidence'),
         load: (room) => widget.broker!.api.getJson('/api/customer/mind/v1/paper-runtime-evidence',
           query: room == null ? const <String,String>{} : {'roomId':room}),
       ),
       if (widget.view == MindLiveOperationalView.execution) ...[
-        TextButton.icon(onPressed: () => widget.onNavigate('derivatives'),
-          icon: const Icon(Icons.autorenew), label: const Text('Options PAPER automation')),
         _loadSection<MindExecutionRouting>('Server execution routing', _routing, (r) => [
           _line('Selected broker', r.selectedBroker),
           _line('Trading mode', r.tradingMode),
@@ -123,7 +166,7 @@ class _MindLiveExecutionViewsState extends State<MindLiveExecutionViews> {
           for (final room in p.rooms) ...[
             _line(room.name, room.paused ? 'PAUSED' : 'NOT PAUSED'),
             _line('Available virtual cash', formatPaise(room.availableCashPaise)),
-            _line('Open positions', '${room.openPositions}'),
+            _line('Open positions', '${p.roomPositionCount(room)}'),
           ],
         ]),
         if (widget.broker != null)
@@ -149,9 +192,13 @@ class _MindLiveExecutionViewsState extends State<MindLiveExecutionViews> {
           _line('Available cash', formatPaise(p.availableCashPaise)),
           _line('Realized P&L', formatPaise(p.realizedPnlPaise)),
           _line('Unrealized P&L', p.unrealizedPnlPaise == null ? 'Not reported' : formatPaise(p.unrealizedPnlPaise!)),
-          _line('Positions', '${p.positions.length}'),
+          _line('Positions', '${p.positionCount}'),
+           if (!p.optionsCoverageReported) const Text('Equity inventory only; option coverage not reported.', style: TextStyle(color: _amber)),
+           if (!p.inventoryComplete) const Text('Inventory incomplete; valuation withheld.', style: TextStyle(color: _amber)),
           for (final position in p.positions.take(20))
             _line(position.tradingSymbol, '${position.quantity} · ${position.markState}'),
+           for (final position in p.optionPositions.take(20))
+             _line('${position.instrumentKey} ${position.optionType}', '${position.quantity} · ${position.markState}'),
           TextButton(onPressed: () => widget.onNavigate('portfolio'), child: const Text('Open full portfolio')),
         ]),
         _loadSection<MindPaperJournal>('PAPER decision and execution receipts', _journal, (j) => [

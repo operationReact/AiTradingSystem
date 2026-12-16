@@ -116,14 +116,14 @@ extension _MindSystemScreens on _MindWorkspaceState {
         ('PAPER rooms',p.fundedRooms.toString(),'Funded virtual wallets'),
         ('Paused',paused.toString(),'New fills rejected'),
         ('Virtual cash',formatPaise(p.availableCashPaise),'Across rooms'),
-        ('Open positions',p.positions.length.toString(),'Marked with verified ticks'),
+        ('Open positions',p.positionCount.toString(),p.optionsCoverageReported?'Equities and options':'Equities only reported'),
       ]),
       const SizedBox(height:13),
       _section('Your Trading Rooms',Icons.meeting_room_outlined,[
         if(p.rooms.isEmpty) _empty('No funded PAPER room yet. Create and activate one in Trading Rooms.'),
         for(final r in p.rooms)
           Padding(padding:const EdgeInsets.only(bottom:9),child:_tile(r.name,
-            formatPaise(r.availableCashPaise)+' cash · '+r.openPositions.toString()+' position(s) · realized '+
+            formatPaise(r.availableCashPaise)+' cash · '+p.roomPositionCount(r).toString()+' position(s) · realized '+
               formatPaise(r.realizedPnlPaise),
             Icons.meeting_room_outlined,trailing:r.paused?'PAUSED':'PAPER',
             color:r.paused?MindPalette.yellow:MindPalette.mint,

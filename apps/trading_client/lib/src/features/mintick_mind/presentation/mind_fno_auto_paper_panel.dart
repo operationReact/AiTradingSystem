@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../data/mind_fno_auto_paper_repository.dart';
 import 'mind_widgets.dart';
@@ -10,41 +11,82 @@ class MindFnoAutoPaperPanel extends StatefulWidget {
   State<MindFnoAutoPaperPanel> createState()=>_MindFnoAutoPaperPanelState();
 }
 
-class _MindFnoAutoPaperPanelState extends State<MindFnoAutoPaperPanel> {
+class _MindFnoAutoPaperPanelState extends State<MindFnoAutoPaperPanel> with WidgetsBindingObserver {
   late final Future<List<FnoPaperRoom>> _rooms=widget.repository.rooms();
   String? _selected;
   FnoPaperAutomationState? _status;
   List<FnoPaperCycleEvent> _events=const [];
   bool _loading=false;
   String? _error;
+  Timer? _timer;
+  bool _visible=true;
+  int _generation=0;
+  DateTime? _verifiedAt;
 
-  Future<void> _load(String id) async {
-    setState((){_selected=id;_loading=true;_error=null;_status=null;_events=const [];});
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _timer=Timer.periodic(const Duration(seconds:12), (_) {
+      final id=_selected;
+      if (mounted && _visible && !_loading && id!=null && ModalRoute.of(context)?.isCurrent!=false) {
+        unawaited(_load(id,quiet:true));
+      }
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _visible=state==AppLifecycleState.resumed;
+    if(!_visible && mounted) {
+      _generation++;
+      setState((){_status=null;_verifiedAt=null;_events=const [];});
+    } else if(_visible && _selected!=null && !_loading) {
+      unawaited(_load(_selected!));
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  Future<void> _load(String id,{bool quiet=false}) async {
+    if(_loading || !_visible) return;
+    final generation=++_generation;
+    setState((){_selected=id;_loading=true;_error=null;
+      if(!quiet) {_status=null;_events=const [];_verifiedAt=null;}
+    });
     try {
-      final state=await widget.repository.state(id);
-      final events=await widget.repository.history(id);
+      final state=await widget.repository.state(id).timeout(const Duration(seconds:8));
+      final events=await widget.repository.history(id).timeout(const Duration(seconds:8));
       if(mounted && _selected==id) { setState((){
-        _status=state;_events=events;_loading=false;
+        final valid=_visible && generation==_generation;
+        _status=valid?state:null;_events=valid?events:const [];_loading=false;
+        _verifiedAt=valid?DateTime.now():null;
       }); }
     } catch(_) {
       if(mounted && _selected==id) { setState((){
-        _loading=false;_error='Cannot verify PAPER automation status. No changes made.';
+        _loading=false;_status=null;_verifiedAt=null;_events=const [];
+        _error='Cannot verify PAPER automation status.';
       }); }
     }
   }
 
   Future<void> _setEnabled(bool value) async {
     final id=_selected;
-    if(id==null || _loading || _status==null) { return; }
+    if(id==null || _loading || _status==null || !_visible || _verifiedAt==null || DateTime.now().difference(_verifiedAt!)>const Duration(seconds:30)) { return; }
     setState((){_loading=true;_error=null;});
     try {
-      final actual=await widget.repository.setEnabled(id,value);
+      final actual=await widget.repository.setEnabled(id,value).timeout(const Duration(seconds:10));
       if(mounted && id==_selected) {
-        setState((){_status=actual;_loading=false;});
+        setState((){_status=_visible?actual:null;_loading=false;_verifiedAt=null;});
         await _load(id);
       }
     } catch(_) {
-      if(mounted && id==_selected) { setState((){_loading=false;_status=null;_error=
+      if(mounted && id==_selected) { setState((){_loading=false;_status=null;_verifiedAt=null;_events=const [];_error=
         'Control outcome not confirmed. Refresh status before retrying.';}); }
     }
   }
@@ -63,7 +105,7 @@ class _MindFnoAutoPaperPanelState extends State<MindFnoAutoPaperPanel> {
       const SizedBox(height:5),
       const Text('Automated one-lot NIFTY CE/PE research, virtual orders, exits and verified P&L. '
         'Runs server-side only after you enable a funded F&O PAPER room. '
-        'No LIVE broker orders.',
+        'No LIVE broker orders. Enabled is not proof of a running cycle. Intraday and Swing rooms share this worker; a separate multi-session positional engine is not verified.',
         style:TextStyle(color:MindPalette.muted,fontSize:11)),
       const SizedBox(height:10),
       FutureBuilder<List<FnoPaperRoom>>(
@@ -101,9 +143,12 @@ class _MindFnoAutoPaperPanelState extends State<MindFnoAutoPaperPanel> {
             onPressed:_loading?null:()=>_load(_selected!),
             icon:const Icon(Icons.refresh,color:MindPalette.muted)),
         ]),
+        if(_status?.enabled==true) const Text(
+          'Stopping automation stops automated exits too. Check open options positions before stopping; use the dedicated PAPER room to manage them.',
+          style:TextStyle(color:MindPalette.yellow,fontSize:11)),
         FilledButton(
           key:const ValueKey('mind-fno-auto-toggle'),
-          onPressed:_loading||_status==null?null:()=>_setEnabled(!_status!.enabled),
+          onPressed:_loading||_status==null||!_visible||_verifiedAt==null||DateTime.now().difference(_verifiedAt!)>const Duration(seconds:30)?null:()=>_setEnabled(!_status!.enabled),
           style:FilledButton.styleFrom(
             backgroundColor:_status?.enabled==true?MindPalette.red:MindPalette.mint,
             foregroundColor:Colors.black),
@@ -116,6 +161,8 @@ class _MindFnoAutoPaperPanelState extends State<MindFnoAutoPaperPanel> {
         if(_status?.nextRunAt!=null)
           Text('Scheduled eligibility (UTC): ${_status!.nextRunAt!.toUtc().toIso8601String()}',
             style:const TextStyle(color:MindPalette.muted,fontSize:10)),
+        if(_status?.enabled==true && _status?.lastRunAt==null)
+          const Text('Enabled · no recorded worker cycle yet.',style:TextStyle(color:MindPalette.yellow,fontSize:11)),
         if(_status?.lastStatus!=null)
           Text('Last: ${_status!.lastStatus!} · ${_status!.lastReason??''}',
             style:const TextStyle(color:MindPalette.muted,fontSize:10)),
@@ -123,8 +170,8 @@ class _MindFnoAutoPaperPanelState extends State<MindFnoAutoPaperPanel> {
         const SizedBox(height:8),
         const Text('RECENT VERIFIED SERVER CYCLES',style:
             TextStyle(color:MindPalette.muted,fontSize:10,fontWeight:FontWeight.w800)),
-        if(_events.isEmpty)const Text('No recorded F&O PAPER cycles yet.',
-          style:TextStyle(color:MindPalette.muted,fontSize:11)),
+        if(_events.isEmpty)Text(_status==null?'Cycle history not verified.':'No recorded F&O PAPER cycles yet.',
+          style:const TextStyle(color:MindPalette.muted,fontSize:11)),
         for(final e in _events.take(8))Padding(
           padding:const EdgeInsets.only(top:5),
           child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[

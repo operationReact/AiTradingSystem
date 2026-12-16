@@ -298,9 +298,11 @@ extension _MindInvestmentScreens on _MindWorkspaceState {
     String pnl(int? v)=>v==null?'Mark unavailable':formatPaise(v);
     return _surface('Portfolio Digital Twin','Virtual PAPER capital across '+p.fundedRooms.toString()+' funded room(s) · no real money',[
       const MindTag('PAPER · VIRTUAL MONEY',color:MindPalette.yellow),
+      if(!p.optionsCoverageReported) _empty('Legacy equity-only valuation · option inventory not reported.'),
+      if(!p.inventoryComplete) _empty('Inventory is incomplete; total valuations are withheld.'),
       const SizedBox(height:10),
       _metricGrid([
-        ('Virtual equity',equity==null?'Mark unavailable':formatPaise(equity),'Cash + marked positions'),
+        ('Virtual equity',equity==null?'Mark unavailable':formatPaise(equity),'Cash + reserved cash + marked value'),
         ('Realized P&L',formatPaise(p.realizedPnlPaise),'Closed PAPER trades'),
         ('Unrealized P&L',pnl(p.unrealizedPnlPaise),p.staleOrMissingMarks==0?'Fresh verified marks':p.staleOrMissingMarks.toString()+' stale/missing mark(s)'),
         ('Gross exposure',p.grossExposurePercent==null?'Not verified':p.grossExposurePercent!.toStringAsFixed(1)+'%','Of starting virtual cash'),
@@ -317,12 +319,16 @@ extension _MindInvestmentScreens on _MindWorkspaceState {
           ],
         ]),
         _block('Open Positions',Icons.shield_outlined,[
-          if(p.positions.isEmpty) _empty('No open PAPER positions.'),
+          if(p.positionCount==0) _empty(p.optionsCoverageReported?'No open PAPER positions.':'No open equity positions reported.'),
           for(final pos in p.positions)
             _value(pos.tradingSymbol+' × '+pos.quantity.toString()+' · '+pos.markState,
               pnl(pos.unrealizedPnlPaise),
               color:pos.markState!='FRESH'?MindPalette.yellow:
                 (pos.unrealizedPnlPaise??0)<0?MindPalette.red:MindPalette.mint),
+          for(final pos in p.optionPositions)
+            _value('${pos.instrumentKey} ${pos.optionType} · ${pos.expiry} × ${pos.quantity} · ${pos.markState}',
+              pnl(pos.indicativeUnrealizedPnlPaise), color:pos.markState!='FRESH'?MindPalette.yellow:MindPalette.mint),
+          if(p.optionPositions.isNotEmpty) _empty('Option marks estimate net exit proceeds after modeled exit fees.'),
         ]),
       ),
       const SizedBox(height:13),
@@ -361,6 +367,7 @@ extension _MindInvestmentScreens on _MindWorkspaceState {
       ])),
       const SizedBox(height:12),
       _section('Emergency Stop · PAPER Rooms',Icons.pan_tool_outlined,[
+        _empty('Wallet pause is a hard stop for simulated fills, including protective exits. Check open positions before pausing.'),
         if(p.rooms.isEmpty) _empty('No funded PAPER room.'),
         for(final r in p.rooms)
           Padding(padding:const EdgeInsets.only(bottom:7),child:MindPanel(child:Row(children:[
@@ -380,16 +387,16 @@ extension _MindInvestmentScreens on _MindWorkspaceState {
       _split(
         _block('Current Exposure',Icons.pie_chart_outline,[
           _value('Gross exposure',p.grossExposurePercent==null?'Not verified':p.grossExposurePercent!.toStringAsFixed(1)+'%'),
-          _value('Open positions',p.positions.length.toString()),
+          _value('Open positions',p.positionCount.toString()),
           _value('Stale/missing marks',p.staleOrMissingMarks.toString(),
             color:p.staleOrMissingMarks>0?MindPalette.yellow:MindPalette.mint),
           _value('Realized P&L',formatPaise(p.realizedPnlPaise)),
         ]),
         _block('Position & Short Rules',Icons.rule_outlined,[
-          _value('Instruments','NSE/BSE cash equity only'),
+          _value('Equity instruments','NSE/BSE cash equity'),
           _value('Short selling','Not available in PAPER cycle'),
-          _value('Futures / options','Not enabled'),
-          _value('Leverage','None'),
+          _value('Options','Separate long-option PAPER engine; inspect its room status'),
+          _value('Equity PAPER leverage','None'),
         ]),
       ),
     ]);
