@@ -152,7 +152,8 @@ class _MindResearchRuntimeEvidencePanelState extends State<MindResearchRuntimeEv
               _line('Entries / open / closed', '${total('entries')} / ${total('open')} / ${total('closed')}'),
               _line('Closed wins', '${total('wins')}'),
               _line('Net simulated P&L',_pnl(net)),
-              ExpansionTile(
+              Material(color:Colors.transparent,child:ExpansionTile(
+                key:const ValueKey('mind-experimental-detail-groups'),
                 initiallyExpanded:false,
                 title:Text('${(data['experimentalPaper'] as List).length} strategy / direction / source groups',
                   style:const TextStyle(color:_text,fontSize:13)),
@@ -167,7 +168,7 @@ class _MindResearchRuntimeEvidencePanelState extends State<MindResearchRuntimeEv
                   ],
                   if((data['experimentalPaper'] as List).length>50) _notice('Showing first 50 groups; the report has additional groups.'),
                 ],
-              ),
+              )),
             ],
           ],
           const Divider(color:Color(0xFF284553)),

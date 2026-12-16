@@ -790,13 +790,13 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> with WidgetsBi
         if (_productNavigation) ...[
           for (final id in _operationalRoutes)
             _menuItem(MintickMindScreens.all.firstWhere((screen)=>screen.id==id)),
-          ExpansionTile(
+          Material(color:Colors.transparent,child:ExpansionTile(
             key:const ValueKey('mind-more-research-routes'),
             initiallyExpanded:!_operationalRoutes.contains(_route),
             title:const Text('Research & references',style:TextStyle(color:MindPalette.muted,fontSize:12)),
             iconColor:MindPalette.muted,collapsedIconColor:MindPalette.muted,
             children:[for(final screen in MintickMindScreens.all.where((s)=>!_operationalRoutes.contains(s.id))) _menuItem(screen)],
-          ),
+          )),
         ] else for (final group in ['PRIMARY','AGENTS','RESEARCH','CAPITAL','SYSTEM']) ...[
           Padding(padding: const EdgeInsets.fromLTRB(11, 14, 11, 6),
             child: Text(group, style: const TextStyle(color: MindPalette.muted, fontSize: 10, letterSpacing: 1.3))),
@@ -897,25 +897,44 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> with WidgetsBi
     return id;
   }
 
-  void _showRouteSheet() => showModalBottomSheet<void>(
-    context:context, isScrollControlled:true, showDragHandle:true,
-    backgroundColor:MindPalette.panel,
-    builder:(sheetContext)=>SafeArea(child:FractionallySizedBox(heightFactor:.82,
-      child:ListView(key:const ValueKey('mind-route-sheet-list'),children:[
-        if(_productNavigation) ...[
-          for(final id in _operationalRoutes)
-            _routeSheetTile(sheetContext,MintickMindScreens.all.firstWhere((screen)=>screen.id==id)),
-          ExpansionTile(
-            key:const ValueKey('mind-mobile-more-research-routes'),
-            title:const Text('Research & references',style:TextStyle(color:MindPalette.text)),
-            iconColor:MindPalette.muted,collapsedIconColor:MindPalette.muted,
-            children:[for(final screen in MintickMindScreens.all.where((s)=>!_operationalRoutes.contains(s.id)))
-              _routeSheetTile(sheetContext,screen)],
-          ),
-        ] else for(final screen in MintickMindScreens.all) _routeSheetTile(sheetContext,screen),
-      ]),
-    )),
-  );
+  void _showRouteSheet() {
+    var research=false;
+    showModalBottomSheet<void>(
+      context:context,isScrollControlled:true,showDragHandle:true,
+      backgroundColor:MindPalette.panel,
+      builder:(sheetContext)=>StatefulBuilder(builder:(context,setSheetState)=>
+        SafeArea(child:FractionallySizedBox(heightFactor:.82,
+          child:Column(children:[
+            Expanded(child:ListView(
+              key:ValueKey(research?'mind-research-sheet-list':'mind-route-sheet-list'),
+              children:[
+                if(_productNavigation) ...[
+                  if(research)
+                    for(final screen in MintickMindScreens.all.where((s)=>!_operationalRoutes.contains(s.id)))
+                      _routeSheetTile(sheetContext,screen)
+                  else
+                    for(final id in _operationalRoutes)
+                      _routeSheetTile(sheetContext,MintickMindScreens.all.firstWhere((screen)=>screen.id==id)),
+                ] else
+                  for(final screen in MintickMindScreens.all) _routeSheetTile(sheetContext,screen),
+              ],
+            )),
+            if(_productNavigation) ...[
+              const Divider(color:MindPalette.border,height:1),
+              ListTile(
+                key:const ValueKey('mind-mobile-more-research-routes'),
+                leading:Icon(research?Icons.arrow_back:Icons.science_outlined,color:MindPalette.mint),
+                title:Text(research?'Back to PAPER screens':'Research & references',
+                  style:const TextStyle(color:MindPalette.text)),
+                trailing:Icon(research?Icons.chevron_left:Icons.chevron_right,color:MindPalette.muted),
+                onTap:()=>setSheetState(()=>research=!research),
+              ),
+            ],
+          ]),
+        )),
+      ),
+    );
+  }
 
   Widget _routeSheetTile(BuildContext sheetContext,MindScreenDescriptor screen) => ListTile(
     key:ValueKey('mind-sheet-route-'+screen.id),

@@ -33,6 +33,14 @@ void main(){
     expect(find.text('Experimental equity PAPER · separate simulation'),findsOneWidget);
     expect(find.text('2 / 1 / 1'),findsOneWidget);
     expect(find.text('₹12.50'),findsOneWidget);
+    final groups=find.byKey(const ValueKey('mind-experimental-detail-groups'));
+    await tester.ensureVisible(groups);
+    await tester.pumpAndSettle();
+    expect(groups.hitTestable(),findsOneWidget);
+    await tester.tap(groups);
+    await tester.pumpAndSettle();
+    expect(find.text('STR-001 · LONG'),findsOneWidget);
+    expect(tester.takeException(),isNull);
     await tester.pumpWidget(const SizedBox());
   });
   testWidgets('stale evidence and dispatch claims fail closed',(tester) async{

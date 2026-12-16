@@ -361,11 +361,11 @@ extension _MindResearchScreens on _MindWorkspaceState {
       _tile('Portfolio & risk','Virtual capital and server policy',Icons.pie_chart_outline,route:'risk'),
     ]),
     if(widget.fnoLiveProposalRepository!=null)
-      MindPanel(child:ExpansionTile(
+      MindPanel(child:Material(color:Colors.transparent,child:ExpansionTile(
         title:const Text('LIVE read-only risk preflight',style:TextStyle(color:MindPalette.text)),
         subtitle:const Text('No dispatch authority',style:TextStyle(color:MindPalette.muted)),
         children:[MindFnoLiveProposalPanel(repository:widget.fnoLiveProposalRepository!)],
-      )),
+      ))),
   ]);
 
   Widget derivativesScreen()=>widget.fnoAutoPaperRepository!=null ||
