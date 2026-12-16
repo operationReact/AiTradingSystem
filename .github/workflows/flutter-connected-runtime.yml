@@ -8,6 +8,8 @@ on:
   push:
     branches:
       - finalize/p09-w09-acceptance
+      # Isolated, one-shot UI release-candidate test branch; not merged to main.
+      - verify/minttick-ui-2f07a89
   workflow_dispatch:
     inputs:
       validation_scope:
