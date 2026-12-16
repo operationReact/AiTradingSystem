@@ -695,6 +695,12 @@ class MindPaperCycleServiceIT extends AbstractPostgresIT {
      * break other integration tests' imports.
      */
     private long instrument(String symbol, String token) {
+        // Each test needs isolated candle/position IDs. The shared CI
+        // database intentionally retains other test rooms, including open
+        // synthetic positions. Detach only the test catalogue pointer,
+        // never bypass the production publication guard or delete receipts.
+        jdbc.sql("UPDATE instrument_catalogue_state SET active_version=NULL, activated_at=NULL WHERE singleton_id=1")
+            .update();
         String data = """
                 [
                   {"token":"2885","symbol":"RELIANCE-EQ","name":"RELIANCE",
