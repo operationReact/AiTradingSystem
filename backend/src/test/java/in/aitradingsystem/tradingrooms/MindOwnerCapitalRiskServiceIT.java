@@ -29,8 +29,8 @@ class MindOwnerCapitalRiskServiceIT extends AbstractPostgresIT {
         UUID room=UUID.randomUUID();
         jdbc.update("""
             INSERT INTO customer_trading_room(id,user_id,name,focus,planned_budget_inr,risk_preference,mode,status,market_scope)
-            VALUES(?,?,'Owner Risk IT','INTRADAY',10000,'BALANCED','PAPER','DRAFT','EQUITY')
-            """,room,owner);
+            VALUES(?,?,?,'INTRADAY',10000,'BALANCED','PAPER','DRAFT','EQUITY')
+            """,room,owner,"Owner Risk IT "+room);
         wallets.activate(owner,room);
         return room;
     }
