@@ -129,16 +129,35 @@ public final class IntradayDirectionalResearchScanner {
         Entry entry=entries.get(strategyId);
         if(entry==null)return empty(Status.UNSUPPORTED_RULE);
         if(direction==null||!entry.definition().directions().contains(direction))return empty(Status.UNSUPPORTED_DIRECTION);
-        if(context==null||!"NSE".equals(context.exchange())||!"FIVE_MINUTE".equals(context.interval())
-                ||context.candles().isEmpty())return empty(Status.INVALID_CONTEXT);
-        // Validate session identity, chronology, freshness and price integrity even for legacy adapters.
-        // Insufficient valid warm-up is a no-observation, not malformed data.
-        var b=IntradayFinalEntryResearch.validated(context,1);
-        if(b.isEmpty())return empty(Status.INVALID_CONTEXT);
+        return evaluatePrepared(strategyId,direction,prepare(context));
+    }
+
+    /** Immutable session prefix, constructible only after full validation. Scope: one input batch. */
+    static final class PreparedSession {
+        private final ScanContext context;
+        private PreparedSession(ScanContext context){this.context=context;}
+        int size(){return context.candles().size();}
+        Instant candleTime(){return context.candles().getLast().candleTime();}
+    }
+
+    static PreparedSession prepare(ScanContext context){
+        // No validation bypass: all identity, chronology, freshness and price checks are retained.
+        var bars=IntradayFinalEntryResearch.validated(context,1);
+        if(bars.isEmpty())return null;
+        return new PreparedSession(new ScanContext(context.instrumentId(),context.tradingSymbol(),
+                context.exchange(),context.interval(),context.evaluatedAt(),bars));
+    }
+
+    Reading evaluatePrepared(String strategyId,Direction direction,PreparedSession prepared){
+        Entry entry=entries.get(strategyId);
+        if(entry==null)return empty(Status.UNSUPPORTED_RULE);
+        if(direction==null||!entry.definition().directions().contains(direction))return empty(Status.UNSUPPORTED_DIRECTION);
+        if(prepared==null)return empty(Status.INVALID_CONTEXT);
+        var context=prepared.context;
+        var b=context.candles();
         if(b.size()<entry.definition().minimumCandles())return empty(Status.NO_OBSERVATION);
         try{
-            var session=new ScanContext(context.instrumentId(),context.tradingSymbol(),context.exchange(),context.interval(),context.evaluatedAt(),b);
-            var result=entry.evaluator().apply(direction,session);
+            var result=entry.evaluator().apply(direction,context);
             if(result.isEmpty())return empty(Status.NO_OBSERVATION);
             var s=result.orElseThrow();
             if(!strategyId.equals(s.strategyId())||s.direction()!=direction
