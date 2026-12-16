@@ -360,11 +360,14 @@ class CustomerAngelOneLiveQuoteServiceTest {
         when(sessions.credentialsForStream(user)).thenReturn(
                 new CustomerAngelOneSessionService.StreamCredentials(
                     "test-key","TESTCODE","test-jwt","test-feed",NOW.plusSeconds(60)));
-        try(var feed=new CustomerAngelOneLiveQuoteService(sessions,calendar,client,Clock.fixed(NOW,ZoneOffset.UTC))){
+        var feed=new CustomerAngelOneLiveQuoteService(sessions,calendar,client,Clock.fixed(NOW,ZoneOffset.UTC));
+        try {
             var rows=feed.cachedApplicationSnapshot(user,List.of(NSE,BSE));
             assertThat(rows).extracting(q->q.instrumentId()).containsExactly(42L,43L);
             assertThat(rows).allMatch(q->"UNAVAILABLE".equals(q.status())&&q.ltp()==null);
             verifyNoInteractions(client);
+        } finally {
+            feed.close();
         }
     }
 
