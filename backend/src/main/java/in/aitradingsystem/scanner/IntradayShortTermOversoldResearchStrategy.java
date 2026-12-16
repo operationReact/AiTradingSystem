@@ -52,8 +52,9 @@ public final class IntradayShortTermOversoldResearchStrategy implements ScannerS
         }
         int last = bars.size() - 1;
 
-        double previousRsi = SwingIndicators.rsi(bars, last - 1, 2);
-        double currentRsi = SwingIndicators.rsi(bars, last, 2);
+        var pair = SwingIndicators.rsiPair(bars, last, 2);
+        double previousRsi = pair.previous();
+        double currentRsi = pair.current();
         if (!Double.isFinite(previousRsi) || !Double.isFinite(currentRsi)
                 || previousRsi > 10.0 || currentRsi <= 10.0 || currentRsi > 50.0
                 || latest.close().compareTo(bars.get(last - 1).close()) <= 0
