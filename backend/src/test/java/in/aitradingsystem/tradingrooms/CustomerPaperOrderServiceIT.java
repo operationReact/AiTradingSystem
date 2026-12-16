@@ -27,6 +27,7 @@ class CustomerPaperOrderServiceIT extends AbstractPostgresIT {
     private static final Instant NOW = Instant.parse("2026-11-12T04:00:00Z");
 
     @Autowired JdbcClient jdbc;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
     @Autowired UserAccountStore users;
     @Autowired InstrumentMasterService instruments;
     @Autowired MarketLastTickStore lastTicks;
@@ -171,6 +172,35 @@ class CustomerPaperOrderServiceIT extends AbstractPostgresIT {
         assertThat(instruments.importSource(catalogueBytes()).status()).isEqualTo("SUCCEEDED");
         assertThat(engine.orders(owner,room)).hasSize(2);
         assertThat(engine.orders(owner,room)).allMatch(r -> r.instrumentId()==instrument);
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void reservedBuyConsumesOnlyOwnHoldAndReturnsExactReceipt() {
+        long instrument=instrument();
+        UUID owner=customer(),room=room(owner,"PAPER"),key=UUID.randomUUID();
+        jdbc.sql("UPDATE customer_trading_room SET market_scope='EQUITY' WHERE id=:id").param("id",room).update();
+        jdbc.sql("UPDATE trading_control SET new_orders_halted=FALSE WHERE id=1").update();
+        wallets.activate(owner,room);wallets.setPaused(owner,room,false);
+        recordTick(instrument,"100.00",NOW.minusSeconds(1));
+        var reservations=new MindPaperCashReservationService(
+                jdbcTemplate,Clock.fixed(NOW,ZoneOffset.UTC));
+        long version=wallets.get(owner,room).ledgerVersion();
+        reservations.reserve(owner,room,key,instrument,12000,version,NOW.plusSeconds(60));
+        var engine=engine();
+        assertThatThrownBy(()->engine.submitReservedBuy(owner,room,key,instrument,2,new BigDecimal("100.00")))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThat(wallets.get(owner,room).reservedCashPaise()).isEqualTo(12000);
+        assertThatThrownBy(()->engine.submit(owner,room,"mm06-hold-"+key,instrument,"BUY",1,new BigDecimal("100.00")))
+                .isInstanceOf(ResponseStatusException.class);
+        var fill=engine.submitReservedBuy(owner,room,key,instrument,1,new BigDecimal("100.00"));
+        assertThat(fill.id()).isEqualTo(engine.submitReservedBuy(owner,room,key,instrument,1,new BigDecimal("100.00")).id());
+        assertThat(wallets.get(owner,room).reservedCashPaise()).isZero();
+        assertThat(wallets.get(owner,room).availableCashPaise()).isEqualTo(1989900);
+        assertThat(engine.orders(owner,room)).hasSize(1);
+        assertThat(reservations.release(owner,room,key).releaseReason()).isEqualTo("CONSUMED");
+        assertThat(wallets.get(owner,room).availableCashPaise()).isEqualTo(1989900);
+        assertThat(new CustomerPaperSharedWalletAuditService(jdbc).inspect(owner,room).cashAndRealizedPnlReconciled()).isTrue();
     }
 
     private CustomerPaperOrderService engine() {
