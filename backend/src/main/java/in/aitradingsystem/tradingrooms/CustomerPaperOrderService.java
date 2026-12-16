@@ -61,8 +61,93 @@ public class CustomerPaperOrderService {
     public record Position(long instrumentId, int quantity, long avgCostPaise) {}
     private record Wallet(long initialCash, long cash, long realizedPnl, boolean halted) {}
 
+    private static final String HOLD_KEY_PREFIX = "mm06-hold-";
+
     @Transactional
     public Receipt submit(UUID owner, UUID roomId, String key, long instrumentId,
+            String side, int qty, BigDecimal limit) {
+        if(key!=null&&key.startsWith(HOLD_KEY_PREFIX))
+            throw reject(HttpStatus.BAD_REQUEST,"Reserved internal idempotency namespace");
+        return submitCore(owner,roomId,key,instrumentId,side,qty,limit);
+    }
+
+    private record ReservedWallet(long cash,long reserved,boolean halted) {}
+    private record CashHold(long instrument,long amount,Instant expires,Instant released,UUID consumed) {}
+
+    /** Internal PAPER-only buy. The caller still needs all strategy, consent and
+     * execution gates. Holding cash does not authorize an order. The hold,
+     * existing immediate-fill ledger and cash debit commit or roll back together.
+     * No controller or scheduler invokes this method implicitly.
+     */
+    @Transactional
+    public Receipt submitReservedBuy(UUID owner,UUID roomId,UUID request,long instrumentId,
+            int qty,BigDecimal limit) {
+        if(owner==null||roomId==null||request==null||instrumentId<1||qty<1||qty>10000
+                ||limit==null||limit.signum()<=0||limit.scale()>4
+                ||limit.compareTo(new BigDecimal("1000000"))>0)
+            throw reject(HttpStatus.BAD_REQUEST,"Invalid reserved PAPER buy");
+        String key=HOLD_KEY_PREFIX+request;
+        // Match normal simulator lock ordering: catalogue before wallet.
+        var stop=jdbc.sql("SELECT new_orders_halted FROM trading_control WHERE id=1 FOR SHARE")
+                .query(Boolean.class).optional().orElse(true);
+        jdbc.sql("SELECT singleton_id FROM instrument_catalogue_state WHERE singleton_id=1 FOR SHARE")
+                .query(Integer.class).single();
+        var wallet=jdbc.sql("""
+            SELECT a.available_cash_paise,a.reserved_cash_paise,a.halted
+            FROM customer_paper_account a JOIN customer_trading_room r
+              ON r.id=a.room_id AND r.user_id=a.user_id
+            WHERE a.user_id=:owner AND a.room_id=:room AND r.mode='PAPER'
+              AND r.status='PAPER_FUNDED' AND r.focus='INTRADAY' AND r.market_scope='EQUITY'
+            FOR UPDATE OF a
+            """).param("owner",owner).param("room",roomId)
+            .query((rs,n)->new ReservedWallet(rs.getLong(1),rs.getLong(2),rs.getBoolean(3)))
+            .optional().orElseThrow(()->reject(HttpStatus.NOT_FOUND,"Owned PAPER wallet unavailable"));
+        var hold=jdbc.sql("""
+            SELECT instrument_id,amount_paise,expires_at,released_at,consumed_order_id
+            FROM mind_paper_cash_reservation WHERE user_id=:owner AND room_id=:room AND request_id=:request
+            """).param("owner",owner).param("room",roomId).param("request",request)
+            .query((rs,n)->new CashHold(rs.getLong(1),rs.getLong(2),rs.getTimestamp(3).toInstant(),
+                rs.getTimestamp(4)==null?null:rs.getTimestamp(4).toInstant(),rs.getObject(5,UUID.class)))
+            .optional().orElseThrow(()->reject(HttpStatus.NOT_FOUND,"Reservation unavailable"));
+        if(hold.instrument()!=instrumentId)throw reject(HttpStatus.CONFLICT,"Reservation instrument mismatch");
+        Receipt prior=getByKey(owner,roomId,key);
+        if(hold.consumed()!=null){
+            if(prior==null||!hold.consumed().equals(prior.id())||prior.instrumentId()!=instrumentId
+                    ||!"BUY".equals(prior.side())||prior.quantity()!=qty||prior.limitPrice().compareTo(limit)!=0)
+                throw reject(HttpStatus.CONFLICT,"Consumed reservation payload mismatch");
+            return prior;
+        }
+        Instant now=clock.instant();
+        if(prior!=null||hold.released()!=null||!now.isBefore(hold.expires())||stop||wallet.halted())
+            throw reject(HttpStatus.CONFLICT,"Reservation or entry control unavailable");
+        Long active=jdbc.sql("""
+            SELECT COALESCE(SUM(amount_paise),0)::bigint FROM mind_paper_cash_reservation
+            WHERE user_id=:owner AND room_id=:room AND released_at IS NULL
+            """).param("owner",owner).param("room",roomId).query(Long.class).single();
+        long worst=toPaise(limit.multiply(BigDecimal.valueOf(qty)));
+        long debit=Math.addExact(worst,simulatedFees(worst));
+        if(worst<=0||active==null||active!=wallet.reserved()||hold.amount()<debit)
+            throw reject(HttpStatus.CONFLICT,"Reservation cash partition or amount invalid");
+        int moved=jdbc.sql("""
+            UPDATE customer_paper_account SET available_cash_paise=available_cash_paise+:amount,
+              reserved_cash_paise=reserved_cash_paise-:amount,ledger_version=ledger_version+1,updated_at=clock_timestamp()
+            WHERE user_id=:owner AND room_id=:room AND reserved_cash_paise>=:amount AND halted=FALSE
+            """).param("amount",hold.amount()).param("owner",owner).param("room",roomId).update();
+        if(moved!=1)throw new IllegalStateException("Reservation cash transfer failed");
+        Receipt fill=submitCore(owner,roomId,key,instrumentId,"BUY",qty,limit);
+        if(fill==null||Math.addExact(fill.notionalPaise(),fill.feesPaise())>hold.amount()
+                ||!clock.instant().isBefore(hold.expires()))
+            throw new IllegalStateException("Reserved fill outside approved cash or validity");
+        int marked=jdbc.sql("""
+            UPDATE mind_paper_cash_reservation SET released_at=:at,release_reason='CONSUMED',consumed_order_id=:order
+            WHERE user_id=:owner AND room_id=:room AND request_id=:request AND released_at IS NULL
+            """).param("at",java.sql.Timestamp.from(clock.instant())).param("order",fill.id())
+            .param("owner",owner).param("room",roomId).param("request",request).update();
+        if(marked!=1)throw new IllegalStateException("Reservation receipt update failed");
+        return fill;
+    }
+
+    private Receipt submitCore(UUID owner, UUID roomId, String key, long instrumentId,
             String side, int qty, BigDecimal limit) {
         if (owner == null || roomId == null || key == null
                 || !key.matches("[A-Za-z0-9_-]{8,64}") || instrumentId <= 0
