@@ -70,19 +70,26 @@ public final class MindLiveIntradayPipeline implements AutoCloseable {
     }
 
     /** Accept only complete, contiguous, fresh NSE five-minute contexts. No tick is fabricated. */
-    public synchronized Submission submit(ScanContext context) {
+    public Submission submit(ScanContext context) {
         return submit(context,false);
     }
 
     /** Resume a verified full prefix; stale missed bars are never evaluated as live signals. */
-    synchronized Submission resumeAfterRecovery(ScanContext context) {
+    Submission resumeAfterRecovery(ScanContext context) {
         return submit(context,true);
     }
 
     private Submission submit(ScanContext context,boolean recoveredPrefix) {
+        // Pure validation of immutable input need not hold the admission/completion monitor.
+        var prepared = context == null || !roster.contains(context.instrumentId()) ? null
+                : IntradayDirectionalResearchScanner.prepare(context);
+        return admit(context, prepared, recoveredPrefix);
+    }
+
+    private synchronized Submission admit(ScanContext context,
+            IntradayDirectionalResearchScanner.PreparedSession prepared,boolean recoveredPrefix) {
         if (closed) return Submission.CLOSED;
-        if (context == null || !roster.contains(context.instrumentId())
-                || IntradayFinalEntryResearch.validated(context, 1).isEmpty()) {
+        if (prepared == null) {
             invalid++;
             return Submission.INVALID;
         }
@@ -102,7 +109,7 @@ public final class MindLiveIntradayPipeline implements AutoCloseable {
         }
         try {
             long enqueued=System.nanoTime();
-            shards.get(Math.floorMod(Long.hashCode(id), shards.size())).execute(() -> evaluate(context,time,enqueued));
+            shards.get(Math.floorMod(Long.hashCode(id), shards.size())).execute(() -> evaluate(context,prepared,time,enqueued));
         } catch (java.util.concurrent.RejectedExecutionException ex) {
             overloaded++;
             return Submission.OVERLOADED;
@@ -112,12 +119,17 @@ public final class MindLiveIntradayPipeline implements AutoCloseable {
         return Submission.ACCEPTED;
     }
 
-    private void evaluate(ScanContext context, Instant time,long enqueued) {
+    private void evaluate(ScanContext context, IntradayDirectionalResearchScanner.PreparedSession prepared,
+            Instant time,long enqueued) {
         long start = System.nanoTime();
         queueWait.recordNanos(start-enqueued);
         boolean success = false;
         try {
-            evaluator.accept(context);
+            if (evaluator instanceof MindLiveResearchEvaluator research) {
+                research.acceptPrepared(context,prepared);
+            } else {
+                evaluator.accept(context);
+            }
             success = true;
         } finally {
             Instant finishedAt=clock.instant();
