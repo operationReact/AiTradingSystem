@@ -391,7 +391,11 @@ public class CustomerMarketDataController {
             rows.add(row);
             // Persist ONLY source- and instrument-verified LIVE rows; missing, closed,
             // stale and spoofed ticks must never seed the historical price cache.
-            if ("LIVE".equals(row.status())) verifiedTicks.add(replies.get(i));
+            // A visible quote can be returned without rewriting an identical
+            // previously persisted exchange event. Keep newer events even when
+            // the price did not change, and same-timestamp price changes.
+            if ("LIVE".equals(row.status()) && needsTickWrite(replies.get(i),lastTicks.get(stock.id())))
+                verifiedTicks.add(replies.get(i));
         }
         if (lastTickStore != null && !verifiedTicks.isEmpty()) {
             try {
@@ -401,6 +405,13 @@ public class CustomerMarketDataController {
             }
         }
         return noStore(new Snapshot(Instant.now(), rows));
+    }
+
+    private static boolean needsTickWrite(CustomerAngelOneLiveQuoteService.LiveQuote quote,
+            MarketLastTickStore.LastTick stored) {
+        if (stored == null || stored.exchangeAt() == null || stored.ltp() == null) return true;
+        int order=quote.exchangeAt().compareTo(stored.exchangeAt());
+        return order>0 || (order==0 && quote.ltp().compareTo(stored.ltp())!=0);
     }
 
     /**

@@ -20,6 +20,7 @@ class MarketSnapshotMigrationIT extends AbstractPostgresIT {
     @Autowired JdbcTemplate jdbc;
     @Autowired MarketOverviewSnapshotStore overviewStore;
     @Autowired MarketDetailSnapshotStore detailStore;
+    @Autowired MarketLastTickStore tickStore;
 
     private static final long TEST_INSTRUMENT = 900009999L;
     private static final Instant TICK = Instant.parse("2026-11-09T04:00:00Z");
@@ -27,7 +28,41 @@ class MarketSnapshotMigrationIT extends AbstractPostgresIT {
     @AfterEach
     void cleanup() {
         jdbc.update("DELETE FROM market_detail_snapshot WHERE instrument_id = ?", TEST_INSTRUMENT);
+        jdbc.update("DELETE FROM market_last_tick WHERE instrument_id = ?", TEST_INSTRUMENT);
         jdbc.update("DELETE FROM market_overview_snapshot WHERE universe_code = 'NIFTY50'");
+    }
+
+    private in.aitradingsystem.provider.angelone.CustomerAngelOneLiveQuoteService.LiveQuote liveTick(
+            String price,Instant at) {
+        return new in.aitradingsystem.provider.angelone.CustomerAngelOneLiveQuoteService.LiveQuote(
+                TEST_INSTRUMENT,"NSE","RELIANCE-EQ",new BigDecimal(price),at,at,
+                "LIVE","ANGEL_ONE_SMARTAPI_WS_V2");
+    }
+
+    @Test
+    void identicalExchangeEventIsNoOpButFreshnessAndPriceChangesArePersisted() {
+        tickStore.recordLive(List.of(liveTick("100.00",TICK)));
+        var sentinel=Instant.parse("2020-01-01T00:00:00Z");
+        jdbc.update("UPDATE market_last_tick SET updated_at=? WHERE instrument_id=?",
+                java.sql.Timestamp.from(sentinel),TEST_INSTRUMENT);
+        tickStore.recordLive(List.of(liveTick("100.0000",TICK),liveTick("99",TICK.minusSeconds(1))));
+        assertThat(jdbc.queryForObject("SELECT updated_at FROM market_last_tick WHERE instrument_id=?",
+                java.sql.Timestamp.class,TEST_INSTRUMENT).toInstant()).isEqualTo(sentinel);
+        var first=tickStore.lastFor(List.of(TEST_INSTRUMENT)).get(TEST_INSTRUMENT);
+        assertThat(first.exchangeAt()).isEqualTo(TICK);
+        assertThat(first.ltp()).isEqualByComparingTo("100");
+        tickStore.recordLive(List.of(liveTick("100.05",TICK)));
+        assertThat(tickStore.lastFor(List.of(TEST_INSTRUMENT)).get(TEST_INSTRUMENT).ltp())
+                .isEqualByComparingTo("100.05");
+        var newer=TICK.plusSeconds(1);
+        tickStore.recordLive(List.of(liveTick("100.05",newer)));
+        var current=tickStore.lastFor(List.of(TEST_INSTRUMENT)).get(TEST_INSTRUMENT);
+        assertThat(current.exchangeAt()).isEqualTo(newer);
+        assertThat(current.previousClose()).isNull();
+        tickStore.recordLive(List.of(liveTick("102",TICK.plusSeconds(86400))));
+        var next=tickStore.lastFor(List.of(TEST_INSTRUMENT)).get(TEST_INSTRUMENT);
+        assertThat(next.previousClose()).isEqualByComparingTo("100.05");
+        assertThat(next.ltp()).isEqualByComparingTo("102");
     }
 
     @Test
