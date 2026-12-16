@@ -142,6 +142,37 @@ class CustomerPaperOrderServiceIT extends AbstractPostgresIT {
         assertThat(wallets.get(owner,room).availableCashPaise()).isEqualTo(2_000_000L);
     }
 
+    @Test
+    void refreshWithOpenPaperPositionIsRejectedAndExistingPositionCanStillBeSold() {
+        long instrument = instrument();
+        UUID owner = customer();
+        UUID room = room(owner,"PAPER");
+        wallets.activate(owner,room);
+        wallets.setPaused(owner,room,false);
+        recordTick(instrument,"100.00",NOW.minusSeconds(2));
+        var engine = engine();
+        var bought = engine.submit(owner,room,"catalogue_guard_buy",instrument,
+            "BUY",1,new BigDecimal("100.00"));
+        var oldVersion = instruments.requireActiveInstrument(instrument).catalogueVersion();
+        long cash = wallets.get(owner,room).availableCashPaise();
+
+        var rejected = instruments.importSource(catalogueBytes());
+        assertThat(rejected.status()).isEqualTo("FAILED");
+        assertThat(rejected.errorCode()).isEqualTo("OPEN_PAPER_POSITION_CATALOGUE_TRANSITION");
+        assertThat(instruments.requireActiveInstrument(instrument).catalogueVersion()).isEqualTo(oldVersion);
+        assertThat(engine.positions(owner,room).getFirst().instrumentId()).isEqualTo(instrument);
+        assertThat(engine.positions(owner,room).getFirst().quantity()).isEqualTo(1);
+        assertThat(wallets.get(owner,room).availableCashPaise()).isEqualTo(cash);
+        assertThat(engine.orders(owner,room).getFirst().id()).isEqualTo(bought.id());
+
+        recordTick(instrument,"101.00",NOW.minusSeconds(1));
+        engine.submit(owner,room,"catalogue_guard_sell",instrument,"SELL",1,new BigDecimal("101.00"));
+        assertThat(engine.positions(owner,room)).isEmpty();
+        assertThat(instruments.importSource(catalogueBytes()).status()).isEqualTo("SUCCEEDED");
+        assertThat(engine.orders(owner,room)).hasSize(2);
+        assertThat(engine.orders(owner,room)).allMatch(r -> r.instrumentId()==instrument);
+    }
+
     private CustomerPaperOrderService engine() {
         return new CustomerPaperOrderService(jdbc,instruments,lastTicks,
             marketCalendar,Clock.fixed(NOW,ZoneOffset.UTC));
@@ -168,7 +199,7 @@ class CustomerPaperOrderServiceIT extends AbstractPostgresIT {
         return room;
     }
 
-    private long instrument() {
+    private byte[] catalogueBytes() {
         String data = """
                 [
                   {"token":"2885","symbol":"RELIANCE-EQ","name":"RELIANCE",
@@ -182,7 +213,11 @@ class CustomerPaperOrderServiceIT extends AbstractPostgresIT {
                    "exch_seg":"nse_cm","tick_size":"5"}
                 ]
                 """;
-        var imported = instruments.importSource(data.getBytes(StandardCharsets.UTF_8));
+        return data.getBytes(StandardCharsets.UTF_8);
+    }
+
+    private long instrument() {
+        var imported = instruments.importSource(catalogueBytes());
         assertThat(imported.status()).isEqualTo("SUCCEEDED");
         return instruments.activeInstrumentBySymbol("NSE","RELIANCE-EQ")
             .orElseThrow().id();
