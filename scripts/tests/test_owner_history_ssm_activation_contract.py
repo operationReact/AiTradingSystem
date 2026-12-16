@@ -29,13 +29,16 @@ class SsmHistoryActivationContract(unittest.TestCase):
         for must in ('"$#" -eq 2', '"$mode" == prepare',
                      '"$mode" == activate', 'verify_instance_identity()',
                      'publish(status="IDLE"', 'load_state(STATE)',
-                     'systemctl enable --now minttick-owner-history.timer',
-                     'systemctl is-active --quiet',
-                     "0:600", "0:700", "0:644", "OWNER_HISTORY_TIMER: ENABLED"):
+                     'systemctl disable --now minttick-owner-history.timer',
+                     'systemctl show --value -p UnitFileState minttick-owner-history.timer',
+                     'systemctl show --value -p ActiveState minttick-owner-history.timer',
+                     "0:600", "0:700", "0:644", "OWNER_HISTORY_TIMER: DISABLED"):
             self.assertIn(must, installer)
         for forbid in ("curl ", "wget ", "aws ssm", "aws ec2 start-instances",
                        "pip install", "systemctl start minttick-owner-history.service",
-                       "OWNER_HISTORY_BACKFILL_ENABLED=true"):
+                       "OWNER_HISTORY_BACKFILL_ENABLED=true",
+                       "systemctl enable --now minttick-owner-history.timer",
+                       "systemctl stop minttick-owner-history.service"):
             self.assertNotIn(forbid, installer)
 
     def test_release_contains_only_approved_runtime_metadata_and_units(self):
