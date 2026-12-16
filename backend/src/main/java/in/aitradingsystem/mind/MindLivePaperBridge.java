@@ -256,7 +256,7 @@ public class MindLivePaperBridge {
         if(!calendar.isInsideCashSession(now))return result("MARKET_CLOSED",signalId);
         BigDecimal quote=quote(trade.instrument(),now);
         if(quote==null)return result("FRESH_QUOTE_UNAVAILABLE",signalId);
-        String reason=exitReason(quote,trade.stop(),trade.target(),!now.isBefore(sessionClose(now).minusSeconds(900)));
+        String reason=exitReason(quote,trade.stop(),trade.target(),sessionExitRequired(now,trade.enteredAt(),sessionClose(now)));
         if(reason==null)return result("HOLD",signalId);
         var instrument=instruments.requireActiveInstrument(trade.instrument());
         var limit=aligned(quote,instrument.tickSize(),RoundingMode.UNNECESSARY);
@@ -316,6 +316,14 @@ public class MindLivePaperBridge {
         var exposureQty=initial.multiply(new BigDecimal("0.20")).divide(price,0,RoundingMode.DOWN);
         var cashQty=cash.divide(price.add(feeReserve),0,RoundingMode.DOWN);
         return riskQty.min(exposureQty).min(cashQty).min(BigDecimal.valueOf(10000)).intValueExact();
+    }
+    /** Restart catch-up: an intraday position that survived an earlier session
+     * is due for square-off on the first fresh, marketable quote in the next
+     * open cash session, without waiting for that session's closing window. */
+    static boolean sessionExitRequired(Instant now,Instant entered,Instant close){
+        if(now==null||entered==null||close==null)throw new IllegalArgumentException("Session evidence required");
+        return entered.atZone(INDIA).toLocalDate().isBefore(now.atZone(INDIA).toLocalDate())
+                ||!now.isBefore(close.minusSeconds(900));
     }
     static String exitReason(BigDecimal quote,BigDecimal stop,BigDecimal target,boolean closeWindow){
         if(quote.compareTo(stop)<=0)return "STOP_LOSS";
