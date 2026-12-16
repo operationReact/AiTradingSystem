@@ -78,6 +78,12 @@ public class ApiExceptionHandler {
         return response(status, message, List.of(), request);
     }
 
+    @ExceptionHandler(org.springframework.security.access.AccessDeniedException.class)
+    ResponseEntity<ApiError> accessDenied(org.springframework.security.access.AccessDeniedException ex,
+            HttpServletRequest request) {
+        return response(HttpStatus.FORBIDDEN, "Access denied", List.of(), request);
+    }
+
     @ExceptionHandler(Exception.class)
     ResponseEntity<ApiError> unexpected(Exception ex, HttpServletRequest request) {
         log.error("Unhandled API error", ex);
