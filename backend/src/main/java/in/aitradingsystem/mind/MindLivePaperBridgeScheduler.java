@@ -35,6 +35,15 @@ public class MindLivePaperBridgeScheduler {
                 log.warn("Mind PAPER exit transaction failed signal={} type={}",signal,ex.getClass().getSimpleName());
             }
         }
+        // Recover expired cash even if entries are blocked by a protective exit.
+        // Never treat a failed reconciliation as permission for new entries.
+        try{
+            int released=bridge.recoverExpiredReservations();
+            if(released>0)log.info("Mind PAPER expired cash holds released count={}",released);
+        }catch(RuntimeException ex){
+            log.warn("Mind PAPER reservation recovery failed type={}",ex.getClass().getSimpleName());
+            return;
+        }
         if(!exitsHealthy)return;
         for(UUID signal:bridge.candidates()){
             try{
