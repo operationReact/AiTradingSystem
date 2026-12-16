@@ -27,14 +27,15 @@ public final class IntradayEntryRegimeAttribution {
     public enum Trend { UP, DOWN, SIDEWAYS, UNKNOWN }
     public enum Volatility { HIGH, NORMAL, LOW, UNKNOWN }
     public record Regime(Trend trend,Volatility volatility) {
-        String key(){return trend.name()+"_"+volatility.name();}
+        public String key(){return trend.name()+"_"+volatility.name();}
     }
     private static final Regime UNKNOWN=new Regime(Trend.UNKNOWN,Volatility.UNKNOWN);
     public record Bucket(int trades,int wins,BigDecimal netPerShare,BigDecimal meanNetBps){}
     public record Report(String methodology,Map<String,Bucket> buckets) {
         public Report { buckets=Map.copyOf(buckets); }
     }
-    static Regime classify(List<MarketCandle> candles,Instant entry){
+    /** Caller must supply a validated chronological, same-session candle prefix. */
+    public static Regime classify(List<MarketCandle> candles,Instant entry){
         if(candles==null||entry==null)throw new IllegalArgumentException("session and entry required");
         // Session input is already strictly checked by the replay engine.
         // A candle stamped at the entry itself is not complete.
