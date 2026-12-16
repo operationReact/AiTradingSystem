@@ -41,16 +41,19 @@ public class CustomerMindResearchRuntimeEvidenceController {
             long evaluationCompleted,long currentCertified,long paperReadyFlags,long liveReadyFlags){}
     public record SignalCoverage(long observations,long distinctInstruments,long distinctStrategies,long unexpired){}
     public record DeliveryCoverage(long definitions,long mmDefinitions){}
+    public record ForwardResult(String strategy,String direction,String provider,String evaluatorRevision,
+            long entries,long closed,long wins,long open,java.math.BigDecimal netPnlPerShareSum){}
     public record Snapshot(String contractVersion,Instant asOf,Instant windowStart,
             List<StrategyCoverage> strategies,SignalCoverage signals,long activePaperContracts,
             DeliveryCoverage delivery,TrendlyneMindResearchService.ReuseMetrics reuse,
-            TrendlyneVerifiedEnrichmentWorker.Status enrichment,boolean orderDispatchAuthorized){
-        public Snapshot{strategies=List.copyOf(strategies);}
+            TrendlyneVerifiedEnrichmentWorker.Status enrichment,boolean orderDispatchAuthorized,
+            String experimentalPaperModel,List<ForwardResult> experimentalPaper){
+        public Snapshot{strategies=List.copyOf(strategies);experimentalPaper=List.copyOf(experimentalPaper);}
     }
     @GetMapping("/research-runtime-evidence")
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ,timeout=10)
     public ResponseEntity<Snapshot> evidence(Authentication auth){
-        requireOwner(auth);
+        UUID owner=requireOwner(auth);
         Instant now=clock.instant(),start=now.minusSeconds(86400);
         Timestamp at=Timestamp.from(now);
         var strategies=jdbc.query("""
@@ -77,9 +80,22 @@ public class CustomerMindResearchRuntimeEvidenceController {
         var delivery=jdbc.queryForObject("""
             SELECT count(*),count(*) FILTER(WHERE ticket_id LIKE 'MM-%') FROM trading_delivery_ticket
             """,(rs,n)->new DeliveryCoverage(rs.getLong(1),rs.getLong(2)));
+        var forward=jdbc.query("""
+            SELECT strategy_id,direction,provider,evaluator_revision,count(*),
+                count(*) FILTER(WHERE exit_at IS NOT NULL),
+                count(*) FILTER(WHERE net_pnl>0),
+                count(*) FILTER(WHERE exit_at IS NULL),sum(net_pnl)
+            FROM mind_equity_forward_paper
+            WHERE owner_id=? AND entry_at>=? AND entry_at<=?
+            GROUP BY strategy_id,direction,provider,evaluator_revision
+            ORDER BY strategy_id,direction,provider,evaluator_revision LIMIT 501
+            """,(rs,n)->new ForwardResult(rs.getString(1),rs.getString(2),rs.getString(3),rs.getString(4),
+                rs.getLong(5),rs.getLong(6),rs.getLong(7),rs.getLong(8),rs.getBigDecimal(9)),
+                owner,Timestamp.from(now.minusSeconds(30L*86400)),at);
+        if(forward.size()>500)throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"Experimental PAPER report exceeds bounded groups");
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new Snapshot(
             "mind.research-runtime-evidence.v1",now,start,strategies,signals,contracts,delivery,
-            research.reuseMetrics(),enrichment.status(),false));
+            research.reuseMetrics(),enrichment.status(),false,"FORWARD_ONE_SHARE_V1_30D_ESTIMATED_COSTS",forward));
     }
     @GetMapping("/adaptive-outcomes")
     public ResponseEntity<MindAdaptiveOutcomeService.Report> adaptive(Authentication auth){
