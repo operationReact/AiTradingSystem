@@ -38,6 +38,7 @@ class RiskDecisionPersistenceIT extends AbstractPostgresIT {
         jdbc.update("DELETE FROM paper_cash_entry WHERE order_id IS NOT NULL");
         jdbc.update("DELETE FROM paper_order");
         jdbc.update("DELETE FROM audit_event WHERE entity_type = 'RISK_POLICY_CONFIG'");
+        jdbc.update("DELETE FROM mind_owner_paper_capital_policy");
         jdbc.update("DELETE FROM risk_policy_config");
 
         policy = policy();
