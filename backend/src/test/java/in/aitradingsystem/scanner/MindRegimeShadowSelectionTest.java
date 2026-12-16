@@ -76,6 +76,56 @@ class MindRegimeShadowSelectionTest {
         assertEquals(EVIDENCE_UNAVAILABLE,shadow.compare(c,batch(),c.evaluatedAt().plusSeconds(1)).status());
         assertEquals(EVIDENCE_UNAVAILABLE,shadow.compare(c,null,AVAILABLE).status());
     }
+    @Test void actualBreakoutMustAgreeWithFrozenPositiveEvidenceBeforeResearchMatch(){
+        var flat=context(13,0,false);
+        var bars=new ArrayList<>(flat.candles());
+        var last=bars.getLast();
+        bars.set(12,new MarketCandle(last.id(),last.instrumentId(),last.exchange(),last.tradingSymbol(),
+                last.symbolToken(),last.catalogueVersion(),last.interval(),last.candleTime(),
+                bd(100),bd(105),bd(100),bd(104),200,last.source(),last.fetchedAt()));
+        var current=new ScanContext(flat.instrumentId(),flat.tradingSymbol(),flat.exchange(),flat.interval(),
+                flat.evaluatedAt(),bars);
+        var original=batch();
+        var evaluations=new ArrayList<Evaluation>();
+        for(var e:original.evaluations()){
+            boolean match=e.strategyId().equals("STR-048")&&e.direction()==IntradayDirectionalResearchScanner.Direction.LONG;
+            var dev=match?new Bucket(40,20,bd(20),bd(8)):null;
+            var hold=match?new Bucket(20,12,bd(10),bd(4)):null;
+            evaluations.add(new Evaluation(e.strategyId(),e.direction(),metrics(dev),metrics(hold),
+                    dev==null?0:dev.trades(),hold==null?0:hold.trades(),diagnostics(dev),diagnostics(hold)));
+        }
+        var evidence=new Batch(original.status(),original.symbol(),original.from(),original.to(),original.sessions(),
+                original.developmentSessions(),original.holdoutSessions(),evaluations,original.reason());
+        var result=shadow.compare(current,evidence,AVAILABLE);
+        assertEquals("UP_UNKNOWN",result.regime());
+        assertEquals(MindRegimeShadowSelection.Posture.RESEARCH_ONLY_MATCH,result.posture());
+        assertFalse(result.orderDispatchAuthorized());
+        var candidate=result.candidates().getFirst();
+        assertEquals("STR-048",candidate.strategyId());
+        assertEquals(1,candidate.developmentRank());
+        assertEquals(bd(8),candidate.developmentMeanNetBps());
+        assertEquals(40,candidate.developmentTrades());
+        assertEquals(IntradayDirectionalResearchScanner.Status.OBSERVATION,candidate.currentStatus());
+        assertEquals(MindRegimeShadowSelection.Match.SHADOW_MATCH_UNCERTIFIED,candidate.match());
+        assertEquals(MindRegimeShadowSelection.Posture.NO_OPPORTUNITY,shadow.compare(context(13,1,false),evidence,AVAILABLE).posture());
+    }
+    @Test void conflictingDirectionsAndWeakEvidenceNeverConferOrderAuthority(){
+        var longMatch=new MindRegimeShadowSelection.Candidate("STR-048",IntradayDirectionalResearchScanner.Direction.LONG,
+                1,HoldoutStatus.POSITIVE_NET_UNCERTIFIED,bd(8),40,IntradayDirectionalResearchScanner.Status.OBSERVATION,
+                MindRegimeShadowSelection.Match.SHADOW_MATCH_UNCERTIFIED);
+        var shortMatch=new MindRegimeShadowSelection.Candidate("STR-048",IntradayDirectionalResearchScanner.Direction.SHORT,
+                2,HoldoutStatus.POSITIVE_NET_UNCERTIFIED,bd(4),40,IntradayDirectionalResearchScanner.Status.OBSERVATION,
+                MindRegimeShadowSelection.Match.SHADOW_MATCH_UNCERTIFIED);
+        var weak=new MindRegimeShadowSelection.Candidate("STR-002",IntradayDirectionalResearchScanner.Direction.LONG,
+                1,HoldoutStatus.NON_POSITIVE_NET,bd(8),40,IntradayDirectionalResearchScanner.Status.OBSERVATION,
+                MindRegimeShadowSelection.Match.HOLDOUT_NOT_POSITIVE);
+        assertEquals(MindRegimeShadowSelection.Posture.CONFLICTING_DIRECTIONS,
+                MindRegimeShadowSelection.posture(List.of(longMatch,shortMatch)));
+        assertEquals(MindRegimeShadowSelection.Posture.NO_OPPORTUNITY,MindRegimeShadowSelection.posture(List.of(weak)));
+        assertFalse(new MindRegimeShadowSelection.Reading(COMPLETE_UNCERTIFIED,"UP_UNKNOWN",
+                IntradayEntryRegimeAttribution.VERSION,List.of(longMatch,shortMatch),
+                MindRegimeShadowSelection.Posture.CONFLICTING_DIRECTIONS).orderDispatchAuthorized());
+    }
     @Test void rejectsIncompleteAndWrongSymbolBatches(){
         var b=batch();
         var incomplete=new Batch(b.status(),b.symbol(),b.from(),b.to(),b.sessions(),b.developmentSessions(),b.holdoutSessions(),

@@ -18,10 +18,18 @@ import java.util.Objects;
 public final class MindRegimeShadowSelection {
     private static final ZoneId INDIA=ZoneId.of("Asia/Kolkata");
     public enum Status { INVALID_CONTEXT, UNKNOWN_TREND, EVIDENCE_UNAVAILABLE, COMPLETE_UNCERTIFIED }
+    private final IntradayDirectionalResearchScanner scanner=new IntradayDirectionalResearchScanner();
+    private final List<IntradayDirectionalResearchScanner.Definition> definitions=scanner.definitions();
+    public enum Match { CURRENT_SIGNAL_UNAVAILABLE, HOLDOUT_NOT_POSITIVE, SHADOW_MATCH_UNCERTIFIED }
+    public enum Posture { NO_OPPORTUNITY, CONFLICTING_DIRECTIONS, RESEARCH_ONLY_MATCH }
     public record Candidate(String strategyId, IntradayDirectionalResearchScanner.Direction direction,
-                            int developmentRank, IntradayRegimeResearchShortlist.HoldoutStatus holdoutStatus){}
-    public record Reading(Status status,String regime,String methodology,List<Candidate> candidates){
+                            int developmentRank, IntradayRegimeResearchShortlist.HoldoutStatus holdoutStatus,
+                            java.math.BigDecimal developmentMeanNetBps,int developmentTrades,
+                            IntradayDirectionalResearchScanner.Status currentStatus,Match match){}
+    public record Reading(Status status,String regime,String methodology,List<Candidate> candidates,Posture posture){
         public Reading{candidates=List.copyOf(candidates);}
+        // Even a research match never grants order authority.
+        public boolean orderDispatchAuthorized(){return false;}
     }
 
     public Reading compare(ScanContext context,IntradayResearchBatchBacktestService.Batch batch,
@@ -46,7 +54,7 @@ public final class MindRegimeShadowSelection {
                 ||!evidenceAvailableAt.atZone(INDIA).toLocalDate().isAfter(batch.to()))
             return empty(Status.EVIDENCE_UNAVAILABLE,key);
         try{
-            var known=new IntradayDirectionalResearchScanner().definitions();
+            var known=definitions;
             var seen=new HashSet<String>();
             for(var e:batch.evaluations()){
                 if(e.strategyId()==null||e.direction()==null||!seen.add(e.strategyId()+":"+e.direction())
@@ -60,14 +68,29 @@ public final class MindRegimeShadowSelection {
             var report=IntradayRegimeResearchShortlist.select(batch,3,30,10);
             if(report.status()!=IntradayRegimeResearchShortlist.ReportStatus.COMPLETE_UNCERTIFIED)
                 return empty(Status.EVIDENCE_UNAVAILABLE,key);
+            // Evaluate only the frozen regime shortlist against this exact validated
+            // prefix. Holdout is a diagnostic gate, never a reranking input.
             var candidates=report.candidates().stream().filter(c->key.equals(c.regime()))
-                    .map(c->new Candidate(c.strategyId(),c.direction(),c.developmentRank(),c.holdoutStatus())).toList();
-            return new Reading(Status.COMPLETE_UNCERTIFIED,key,IntradayEntryRegimeAttribution.VERSION,candidates);
+                    .map(c->{
+                        var reading=scanner.evaluatePrepared(c.strategyId(),c.direction(),prepared);
+                        var match=reading.status()!=IntradayDirectionalResearchScanner.Status.OBSERVATION
+                                ?Match.CURRENT_SIGNAL_UNAVAILABLE
+                                :c.holdoutStatus()!=IntradayRegimeResearchShortlist.HoldoutStatus.POSITIVE_NET_UNCERTIFIED
+                                    ?Match.HOLDOUT_NOT_POSITIVE:Match.SHADOW_MATCH_UNCERTIFIED;
+                        return new Candidate(c.strategyId(),c.direction(),c.developmentRank(),c.holdoutStatus(),
+                                c.development().meanNetBps(),c.development().trades(),reading.status(),match);
+                    }).toList();
+            return new Reading(Status.COMPLETE_UNCERTIFIED,key,IntradayEntryRegimeAttribution.VERSION,candidates,posture(candidates));
         }catch(RuntimeException malformed){
             return empty(Status.EVIDENCE_UNAVAILABLE,key);
         }
     }
+    static Posture posture(List<Candidate> candidates){
+        long directions=candidates.stream().filter(c->c.match()==Match.SHADOW_MATCH_UNCERTIFIED)
+                .map(Candidate::direction).distinct().count();
+        return directions==0?Posture.NO_OPPORTUNITY:directions>1?Posture.CONFLICTING_DIRECTIONS:Posture.RESEARCH_ONLY_MATCH;
+    }
     private static Reading empty(Status status,String regime){
-        return new Reading(status,regime,IntradayEntryRegimeAttribution.VERSION,List.of());
+        return new Reading(status,regime,IntradayEntryRegimeAttribution.VERSION,List.of(),Posture.NO_OPPORTUNITY);
     }
 }
