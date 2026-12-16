@@ -53,6 +53,20 @@ final class SwingIndicators {
     /** Wilder RSI at {@code endIndexInclusive}. Returns 50 when there is no movement at all. */
     static double rsi(List<MarketCandle> bars, int endIndexInclusive, int period) {
         if (period <= 0 || endIndexInclusive - period < 0) throw new IllegalArgumentException("insufficient bars for rsi");
+        return computeRsi(bars,endIndexInclusive,period,null);
+    }
+
+    /** Adjacent Wilder RSI values from the same original SMA gain/loss seed. */
+    record RsiPair(double previous,double current) {}
+
+    static RsiPair rsiPair(List<MarketCandle> bars,int endIndexInclusive,int period){
+        if(period<=0 || endIndexInclusive<=period) throw new IllegalArgumentException("insufficient bars for rsi pair");
+        double[] previous=new double[1];
+        double current=computeRsi(bars,endIndexInclusive,period,previous);
+        return new RsiPair(previous[0],current);
+    }
+
+    private static double computeRsi(List<MarketCandle> bars,int endIndexInclusive,int period,double[] previous){
         // Seed average gain/loss over the first `period` changes (indices 1..period).
         double gain = 0.0;
         double loss = 0.0;
@@ -62,13 +76,19 @@ final class SwingIndicators {
         }
         double avgGain = gain / period;
         double avgLoss = loss / period;
+        if(previous!=null && period==endIndexInclusive-1) previous[0]=rsiValue(avgGain,avgLoss);
         for (int i = period + 1; i <= endIndexInclusive; i++) {
             double change = bars.get(i).close().doubleValue() - bars.get(i - 1).close().doubleValue();
             double g = change >= 0 ? change : 0.0;
             double l = change < 0 ? -change : 0.0;
             avgGain = (avgGain * (period - 1) + g) / period;
             avgLoss = (avgLoss * (period - 1) + l) / period;
+            if(previous!=null && i==endIndexInclusive-1) previous[0]=rsiValue(avgGain,avgLoss);
         }
+        return rsiValue(avgGain,avgLoss);
+    }
+
+    private static double rsiValue(double avgGain,double avgLoss){
         if (avgLoss == 0.0) return avgGain == 0.0 ? 50.0 : 100.0;
         double rs = avgGain / avgLoss;
         return 100.0 - (100.0 / (1.0 + rs));
