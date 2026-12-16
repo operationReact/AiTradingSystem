@@ -72,6 +72,11 @@ public class CustomerPaperOrderService {
                 || limit.compareTo(new BigDecimal("1000000")) > 0) {
             throw reject(HttpStatus.BAD_REQUEST, "Invalid Paper order");
         }
+        // Hold the catalogue version stable throughout the transactional fill.
+        // Publication acquires FOR UPDATE on this same singleton first.
+        // A stale order after publication still fails active-ID validation.
+        jdbc.sql("SELECT singleton_id FROM instrument_catalogue_state WHERE singleton_id=1 FOR SHARE")
+            .query(Integer.class).single();
         Instrument instrument = instruments.requireActiveInstrument(instrumentId);
         if (!(("NSE".equals(instrument.exchange()) || "BSE".equals(instrument.exchange()))
                 && ("EQ".equalsIgnoreCase(instrument.instrumentType())
