@@ -21,6 +21,8 @@ public final class EmaCrossResearchStrategy implements ScannerStrategy {
     public static final String NAME = "EMA_CROSS_RESEARCH_V1";
     private static final int WARMUP = 35;
     private static final MathContext MC = MathContext.DECIMAL128;
+    private static final BigDecimal FAST_ALPHA = BigDecimal.TWO.divide(BigDecimal.valueOf(9), MC);
+    private static final BigDecimal SLOW_ALPHA = BigDecimal.TWO.divide(BigDecimal.valueOf(22), MC);
     private static final ZoneId INDIA = ZoneId.of("Asia/Kolkata");
     private static final LocalTime OPEN = LocalTime.of(9, 15);
     private static final LocalTime CLOSE = LocalTime.of(15, 30);
@@ -66,8 +68,9 @@ public final class EmaCrossResearchStrategy implements ScannerStrategy {
         for (int i = 1; i < bars.size(); i++) {
             priorFast = fast;
             priorSlow = slow;
-            fast = ema(fast, bars.get(i).close(), 8);
-            slow = ema(slow, bars.get(i).close(), 21);
+            var price = bars.get(i).close();
+            fast = ema(fast, price, FAST_ALPHA);
+            slow = ema(slow, price, SLOW_ALPHA);
         }
         if (priorFast.compareTo(priorSlow) > 0 || fast.compareTo(slow) <= 0) return Optional.empty();
         BigDecimal stop = latest.low().min(bars.get(bars.size() - 2).low()).setScale(2, RoundingMode.DOWN);
@@ -82,8 +85,7 @@ public final class EmaCrossResearchStrategy implements ScannerStrategy {
                 List.of("FRESH_EMA_8_ABOVE_21_CROSS", "COMPLETE_SESSION_PREFIX", "RESEARCH_CANDIDATE_ONLY")));
     }
 
-    private static BigDecimal ema(BigDecimal prior, BigDecimal price, int period) {
-        BigDecimal alpha = BigDecimal.TWO.divide(BigDecimal.valueOf(period + 1L), MC);
+    private static BigDecimal ema(BigDecimal prior, BigDecimal price, BigDecimal alpha) {
         return prior.add(price.subtract(prior, MC).multiply(alpha, MC), MC);
     }
 
