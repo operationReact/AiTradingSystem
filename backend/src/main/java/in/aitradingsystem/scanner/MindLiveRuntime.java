@@ -24,6 +24,8 @@ public final class MindLiveRuntime {
     private final MarketSessionCalendar calendar;
     private final Clock clock;
     private final boolean enabled;
+    @Value("${app.mind.equity-forward-paper.enabled:false}")
+    private boolean forwardPaperEnabled;
     private final in.aitradingsystem.mind.MindLiveResearchSignalStore signals;
     private final in.aitradingsystem.marketdata.MindCanonicalCandleStore canonical;
     private final AtomicLong canonicalInserted=new AtomicLong(),canonicalWithheld=new AtomicLong(),canonicalErrors=new AtomicLong();
@@ -36,6 +38,8 @@ public final class MindLiveRuntime {
     private int activeTarget=1500;
     private Map<Long,String> activeSymbols=Map.of();
     private Map<Long,RuleBatch> activeResearch=Map.of();
+    private Map<Long,MindEquityDataSource.Tick> activeTicks=Map.of();
+    private Map<Long,java.util.UUID> activeCatalogue=Map.of();
     private final AtomicLong evaluations=new AtomicLong(), observations=new AtomicLong();
     public record Status(String state, Instant asOf, Instant startedAt, int target,
         MindEquityDataSource.FeedProgress feed, MindLiveCandleBridge.Progress candles,
@@ -84,6 +88,30 @@ public final class MindLiveRuntime {
         requireStartWindow();
         var roster=selected.currentRoster().listings();
         return startVerified(selected,target==null?roster:exactCohort(roster,target),rules,target==null?1500:target);
+    }
+    /** Use actual verified capacity, never represent a smaller cohort as 1500. */
+    public synchronized Status startAvailable(Set<MindLiveResearchEvaluator.Rule> rules,int maximum){
+        if(maximum<1||maximum>1500)throw new IllegalArgumentException("invalid cohort cap");
+        requireStartWindow();
+        var selected=gateway.select();
+        var roster=selected.currentRoster().listings();
+        int count=Math.min(maximum,roster.size());
+        if(count<1)throw new IllegalStateException("no verified equities");
+        return startVerified(selected,exactCohort(roster,count),rules,count);
+    }
+    public record ForwardQuotes(String provider,Instant startedAt,
+            Map<Long,MindEquityDataSource.Tick> ticks,Map<Long,java.util.UUID> catalogue) {}
+    /** Bounded in-memory quote snapshot from the existing authorized feed, not another subscription. */
+    public synchronized ForwardQuotes forwardQuotes(){
+        return new ForwardQuotes(source==null?null:source.broker().name(),startedAt,
+                Map.copyOf(activeTicks),activeCatalogue);
+    }
+    static boolean validForwardTick(MindEquityDataSource.Tick tick,Map<String,Long> keys,Instant now){
+        return tick!=null&&tick.instrumentKey()!=null&&keys.containsKey(tick.instrumentKey())
+            &&keys.get(tick.instrumentKey())==tick.instrumentId()&&tick.price()!=null&&tick.price().signum()>0
+            &&tick.tradedAt()!=null&&tick.feedAt()!=null&&tick.receivedAt()!=null
+            &&!tick.tradedAt().isAfter(tick.feedAt())&&!tick.feedAt().isAfter(tick.receivedAt())
+            &&!tick.receivedAt().isAfter(now)&&!tick.tradedAt().isBefore(now.minusSeconds(15));
     }
     static Map<String,MindEquityDataSource.Listing> exactCohort(
             Map<String,MindEquityDataSource.Listing> roster,int target){
@@ -137,6 +165,10 @@ public final class MindLiveRuntime {
         verified.values().forEach(i->symbols.put(i.instrumentId(),i.symbol()));
         activeSymbols=Map.copyOf(symbols);
         activeResearch=research;
+        var quotes=new java.util.concurrent.ConcurrentHashMap<Long,MindEquityDataSource.Tick>();
+        var catalogue=new HashMap<Long,java.util.UUID>();
+        verified.values().forEach(i->catalogue.put(i.instrumentId(),i.catalogueVersion()));
+        activeTicks=quotes;activeCatalogue=Map.copyOf(catalogue);
         var session=calendar.session(clock.instant().atZone(INDIA).toLocalDate());
         sessionOpen=session.open().toInstant();sessionClose=session.close().toInstant();
         try{
@@ -146,7 +178,15 @@ public final class MindLiveRuntime {
                 ()->gateway.permitted(selected),selected.minuteBatchLimit());
             var currentBridge=bridge;
             source=selected;
-            feed=selected.feed(keys,currentBridge::onTick);
+            feed=selected.feed(keys,tick->{
+                Instant now=clock.instant();
+                if(forwardPaperEnabled&&validForwardTick(tick,keys,now))
+                    quotes.compute(tick.instrumentId(),(id,previous)->previous==null
+                        ||tick.tradedAt().isAfter(previous.tradedAt())
+                        ||(tick.tradedAt().equals(previous.tradedAt())&&tick.receivedAt().isAfter(previous.receivedAt()))
+                        ?tick:previous);
+                currentBridge.onTick(tick);
+            });
             startedAt=clock.instant();feed.start();return status();
         }catch(RuntimeException ex){stop();throw ex;}
     }
@@ -208,6 +248,6 @@ public final class MindLiveRuntime {
         if(feed!=null){feed.close();feed=null;}
         if(bridge!=null){bridge.close();bridge=null;}
         if(pipeline!=null){pipeline.close();pipeline=null;}
-        source=null;startedAt=null;sessionOpen=null;sessionClose=null;activeTarget=1500;activeSymbols=Map.of();activeResearch=Map.of();
+        source=null;startedAt=null;sessionOpen=null;sessionClose=null;activeTarget=1500;activeSymbols=Map.of();activeResearch=Map.of();activeTicks=Map.of();activeCatalogue=Map.of();
     }
 }
