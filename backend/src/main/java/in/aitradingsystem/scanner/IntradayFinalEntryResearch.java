@@ -85,14 +85,10 @@ public final class IntradayFinalEntryResearch {
                 &&p.high().subtract(p.open().max(p.close())).multiply(BigDecimal.TWO).compareTo(p.high().subtract(p.low()))>=0
                 &&bear(x)&&x.close().compareTo(p.low())<0&&x.high().compareTo(p.high())<0;
     }
-    private static BigDecimal vwap(List<MarketCandle>b,int end){
-        BigDecimal weighted=BigDecimal.ZERO,volume=BigDecimal.ZERO;
-        for(int i=0;i<=end;i++){var x=b.get(i);var v=BigDecimal.valueOf(x.volume());
-            weighted=weighted.add(x.high().add(x.low()).add(x.close()).multiply(v));volume=volume.add(v);}
-        return weighted.divide(volume.multiply(BigDecimal.valueOf(3)),12,RoundingMode.HALF_UP);
-    }
     private static boolean vwapReject(List<MarketCandle>b,int n){
-        var p=b.get(n-1);var x=b.get(n);var pv=vwap(b,n-1);var cv=vwap(b,n);
+        var p=b.get(n-1);var x=b.get(n);
+        var values=SessionVwapFeatures.range(b,n-1,n);
+        var pv=values.getFirst();var cv=values.getLast();
         return p.close().compareTo(pv)<0&&p.high().compareTo(pv)>=0&&cv.compareTo(pv)<=0
                 &&bear(x)&&x.close().compareTo(p.low())<0&&x.close().compareTo(cv)<0
                 &&x.high().compareTo(p.high())<0&&volumeAtLeast(b,n,5,"1");
