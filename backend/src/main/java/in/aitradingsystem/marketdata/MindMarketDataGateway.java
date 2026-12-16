@@ -43,6 +43,37 @@ public final class MindMarketDataGateway {
                 &&rights.isPermitted(adapter.broker().name(),"live_equity",
                     GoldenSourceRightsRepository.Use.MODEL_INFERENCE,clock.instant());
     }
+    public enum ReadinessState { ADAPTER_MISSING, INCOMPATIBLE_ROUTES, SOURCE_DISABLED, RIGHTS_UNAVAILABLE, INFERENCE_NOT_PERMITTED, POLICY_READY }
+    public record SourceReadiness(String broker,ReadinessState state) {}
+    public record Readiness(Instant asOf,List<SourceReadiness> sources,String preferredPolicyReadySource) {
+        public Readiness { sources=List.copyOf(sources); }
+    }
+    /**
+     * Inspect the actual configured source order without downloading a roster,
+     * opening a feed or placing an order. POLICY_READY is not live connectivity
+     * or roster acceptance. Runtime authorization remains independently checked.
+     */
+    public Readiness readiness(){
+        Instant now=clock.instant();
+        var sources=new java.util.ArrayList<SourceReadiness>();
+        String preferred=null;
+        for(var broker:registry.route(LIVE_EQUITY).candidates()){
+            var adapter=adapters.get(broker);
+            ReadinessState state;
+            if(adapter==null)state=ReadinessState.ADAPTER_MISSING;
+            else if(!compatible(broker))state=ReadinessState.INCOMPATIBLE_ROUTES;
+            else if(!adapter.enabled())state=ReadinessState.SOURCE_DISABLED;
+            else {
+                try{
+                    state=rights.isPermitted(broker.name(),"live_equity",GoldenSourceRightsRepository.Use.MODEL_INFERENCE,now)
+                            ?ReadinessState.POLICY_READY:ReadinessState.INFERENCE_NOT_PERMITTED;
+                }catch(RuntimeException ex){state=ReadinessState.RIGHTS_UNAVAILABLE;}
+            }
+            if(preferred==null&&state==ReadinessState.POLICY_READY)preferred=broker.name();
+            sources.add(new SourceReadiness(broker.name(),state));
+        }
+        return new Readiness(now,sources,preferred);
+    }
     /** Public catalogue preflight is separate from permission to consume live prices. */
     public MindEquityDataSource preflightSource(){
         return registry.route(LIVE_EQUITY).candidates().stream().filter(this::compatible)
