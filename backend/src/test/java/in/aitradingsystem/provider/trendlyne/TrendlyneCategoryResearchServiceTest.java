@@ -115,6 +115,25 @@ class TrendlyneCategoryResearchServiceTest {
         verify(gateway,times(1)).execute(any());
     }
 
+    @Test void existingEntityCachePreviewDoesNotReserveAnotherCall(){
+        var gateway=mock(TrendlynePersonalQuotaGateway.class);
+        when(gateway.status()).thenReturn(status("PRO",10,true));
+        when(gateway.execute(any())).thenReturn(new TrendlynePersonalQuotaGateway.Outcome(
+            TrendlynePersonalQuotaGateway.State.RECEIVED,
+            envelope("status: success\\ndata:\\n  name | nse_code | bse_code\\n  Sample | INFY | 500209")));
+        var service=new TrendlyneCategoryResearchService(gateway);
+        assertTrue(service.cachedEntitySearches().isEmpty());
+        var first=service.research(ENTITY_SEARCH,"INFY");
+        assertEquals("CATEGORY_DATA_RECEIVED",first.state());
+        var cached=service.cachedEntitySearches();
+        assertEquals(1,cached.size());
+        assertTrue(cached.getFirst().cached());
+        assertEquals(first.acquiredAt(),cached.getFirst().acquiredAt());
+        when(gateway.status()).thenReturn(status("PRO",10,false));
+        assertTrue(service.cachedEntitySearches().isEmpty());
+        verify(gateway,times(1)).execute(any());
+    }
+
     private static TrendlynePersonalQuotaGateway.Status status(String plan,int remaining,boolean verified) {
         return new TrendlynePersonalQuotaGateway.Status(true,plan,60,1200,32,32,remaining,
             verified?"CONNECTIVITY_VERIFIED":"CONNECTIVITY_UNVERIFIED",verified,"MINTTICK_LOCAL_ROLLING");
