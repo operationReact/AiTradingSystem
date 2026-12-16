@@ -11,7 +11,7 @@ import java.util.Objects;
 public record MindResearchOpportunity(
         Product product,Horizon horizon,Direction direction,long instrumentId,String symbol,
         String strategyId,Instant evaluatedAt,Instant validUntil,String regime,
-        String methodology,String evidenceRevision,Instant evidenceAvailableAt,
+        String methodology,String costCohort,String evidenceRevision,Instant evidenceAvailableAt,
         int developmentRank,int developmentTrades,BigDecimal developmentMeanNetBps,
         int holdoutTrades,BigDecimal holdoutMeanNetBps) {
     public static final String VERSION="mind-research-opportunity.v1";
@@ -23,6 +23,7 @@ public record MindResearchOpportunity(
         if(instrumentId<1||symbol==null||symbol.isBlank()||strategyId==null||!strategyId.matches("STR-[0-9]{3}")
                 ||evaluatedAt==null||validUntil==null||!validUntil.isAfter(evaluatedAt)
                 ||regime==null||regime.isBlank()||methodology==null||methodology.isBlank()
+                ||costCohort==null||costCohort.isBlank()
                 ||evidenceRevision==null||!evidenceRevision.matches("[a-f0-9]{40}")
                 ||evidenceAvailableAt==null||evidenceAvailableAt.isAfter(evaluatedAt)
                 ||developmentRank<1||developmentTrades<30||holdoutTrades<10

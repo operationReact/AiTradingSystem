@@ -98,7 +98,8 @@ public class MindPersistedRegimeShadowService {
                         MindResearchOpportunity.Horizon.INTRADAY,
                         MindResearchOpportunity.Direction.valueOf(c.direction().name()),
                         context.instrumentId(),context.tradingSymbol(),c.strategyId(),context.evaluatedAt(),expiry,
-                        reading.regime(),reading.methodology(),revision,evidenceAvailableAt,
+                        reading.regime(),reading.methodology(),
+                        "PRE_CAS_200_V1_20251007_20260731_FEE5_SLIPPAGE5_PER_SIDE",revision,evidenceAvailableAt,
                         c.developmentRank(),c.developmentTrades(),c.developmentMeanNetBps(),
                         c.holdoutTrades(),c.holdoutMeanNetBps())).toList();
     }
