@@ -2,6 +2,7 @@ package in.aitradingsystem.tradingrooms;
 
 import in.aitradingsystem.instrument.InstrumentMasterService;
 import in.aitradingsystem.mind.MindPaperCapitalSnapshotService;
+import in.aitradingsystem.marketdata.MarketLastTickStore;
 import in.aitradingsystem.risk.*;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -25,16 +26,19 @@ public class MindPaperAllocationPreviewService {
     private final RiskPolicyConfigRepository policies;
     private final PositionSizingService sizing;
     private final Clock clock;
+    private final MarketLastTickStore ticks;
     public MindPaperAllocationPreviewService(MindPaperCapitalSnapshotService capital, JdbcClient jdbc,
             InstrumentMasterService instruments, RiskPolicyConfigRepository policies,
-            PositionSizingService sizing, Clock clock) {
+            PositionSizingService sizing, Clock clock, MarketLastTickStore ticks) {
         this.capital=capital;this.jdbc=jdbc;this.instruments=instruments;
-        this.policies=policies;this.sizing=sizing;this.clock=clock;
+        this.policies=policies;this.sizing=sizing;this.clock=clock;this.ticks=ticks;
     }
     public record Holding(long instrumentId, int quantity, long costPaise) {}
     public record Account(MindPaperCapitalSnapshotService.Snapshot wallet, Instant checkedAt,
-            List<Holding> holdings, List<String> blockers) {
+            List<Holding> holdings, List<String> blockers, MindPaperExposureMarks.Report exposure) {
         public Account { holdings=List.copyOf(holdings); blockers=List.copyOf(blockers); }
+        public Account(MindPaperCapitalSnapshotService.Snapshot wallet,Instant checkedAt,
+                List<Holding> holdings,List<String> blockers){this(wallet,checkedAt,holdings,blockers,null);}
     }
     public record Allocation(long instrumentId, int quantity, long plannedDebitPaise, String reason) {}
     public record Preview(Account account, int policyVersion, List<Allocation> allocations,
@@ -45,7 +49,7 @@ public class MindPaperAllocationPreviewService {
     }
 
     /** Repeatable-read binds wallet and positions to one database snapshot.
-     * Cost basis is explicitly NOT marked-to-market exposure.
+     * Fresh marks supplement cost basis; stale marks fail closed.
      * Only the immediate-fill equity room is in scope; options and reserved
      * balances are blocked rather than assumed to have zero exposure.
      */
@@ -112,7 +116,13 @@ public class MindPaperAllocationPreviewService {
                     &&r.entryPrice().remainder(i.tickSize()).signum()==0)
                 lots.put(r.instrumentId(),i.lotSize());
         }
-        return allocate(account,policy,sizing,requests,lots);
+        var marks=MindPaperExposureMarks.mark(holdings,
+                ticks.lastFor(holdings.stream().map(Holding::instrumentId).toList()),
+                account.checkedAt(),policy.marketStateMaxAgeSeconds());
+        blockers.addAll(marks.blockers());
+        account=new Account(wallet,account.checkedAt(),holdings,blockers,marks);
+        return allocate(account,policy,sizing,requests,lots,
+                (int)Math.max(0,policy.maxTradesPerDay()-day.fills()));
     }
 
     /** Ordered by the caller within a comparable research cohort. This is
@@ -122,13 +132,30 @@ public class MindPaperAllocationPreviewService {
      */
     static Preview allocate(Account a,RiskPolicySnapshot policy,PositionSizingService sizing,
             List<PositionSizeRequest> ordered,Map<Long,Integer> lots){
+        return allocate(a,policy,sizing,ordered,lots,policy.maxTradesPerDay());
+    }
+    static Preview allocate(Account a,RiskPolicySnapshot policy,PositionSizingService sizing,
+            List<PositionSizeRequest> ordered,Map<Long,Integer> lots,int remainingFills){
         long cash=a.wallet().availableCashPaise();
         if(!a.blockers().isEmpty())return new Preview(a,0,List.of(),cash);
         long base=Math.addExact(a.wallet().initialCashPaise(),Math.min(0L,a.wallet().realizedPnlPaise()));
+        if(a.exposure()!=null){
+            if(a.exposure().grossInr()==null||!a.exposure().blockers().isEmpty())
+                return new Preview(a,policy.version(),List.of(),cash);
+            for(var m:a.exposure().positions()){
+                long loss=m.costInr().subtract(m.valueInr()).max(BigDecimal.ZERO)
+                        .movePointRight(2).setScale(0,RoundingMode.CEILING).longValueExact();
+                base=Math.subtractExact(base,loss);
+            }
+        }
         if(base<=0)return new Preview(a,policy.version(),List.of(),cash);
+        var markedById=new HashMap<Long,Long>();
+        if(a.exposure()!=null)for(var m:a.exposure().positions())
+            markedById.put(m.instrumentId(),m.valueInr().movePointRight(2)
+                    .setScale(0,RoundingMode.CEILING).longValueExact());
         long gross=0;
         var occupied=new HashSet<Long>();
-        for(var h:a.holdings()){gross=Math.addExact(gross,h.costPaise());occupied.add(h.instrumentId());}
+        for(var h:a.holdings()){gross=Math.addExact(gross,Math.max(h.costPaise(),markedById.getOrDefault(h.instrumentId(),0L)));occupied.add(h.instrumentId());}
         var seen=new HashSet<Long>();
         var result=new ArrayList<Allocation>();
         for(var r:ordered){
@@ -137,6 +164,7 @@ public class MindPaperAllocationPreviewService {
             if(!seen.add(r.instrumentId()))reason="DUPLICATE_INSTRUMENT";
             else if(lot==null||lot<1||r.tradingStyle()!=TradingStyle.INTRADAY)reason="UNSUPPORTED_OR_INVALID_INSTRUMENT";
             else if(occupied.contains(r.instrumentId()))reason="EXISTING_POSITION";
+            else if(remainingFills<=0)reason="DAILY_FILL_LIMIT";
             else if(occupied.size()>=policy.maxOpenPositions())reason="POSITION_LIMIT";
             else {
                 try {
@@ -164,7 +192,7 @@ public class MindPaperAllocationPreviewService {
                         long notional=CustomerPaperOrderService.toPaise(r.entryPrice().multiply(BigDecimal.valueOf(qty)));
                         debit=Math.addExact(notional,CustomerPaperOrderService.simulatedFees(notional));
                         long nextCash=Math.subtractExact(cash,debit), nextGross=Math.addExact(gross,debit);
-                        cash=nextCash;gross=nextGross;occupied.add(r.instrumentId());
+                        cash=nextCash;gross=nextGross;occupied.add(r.instrumentId());remainingFills--;
                     }else reason="RISK_OR_CASH_LIMIT";
                 }catch(IllegalArgumentException|ArithmeticException ex){reason="INVALID_SETUP_OR_ARITHMETIC";qty=0;debit=0;}
             }
