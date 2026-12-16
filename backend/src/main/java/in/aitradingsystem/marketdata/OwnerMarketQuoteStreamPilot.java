@@ -86,9 +86,10 @@ public final class OwnerMarketQuoteStreamPilot implements AutoCloseable {
     }
 
     private List<Instrument> resolve(List<Long> ids){
+        var active=instruments.activeInstrumentsByIds(ids);
         return ids.stream().map(id->{
-            var instrument=instruments.requireActiveInstrument(id);
-            if(instrument.id()!=id||!"NSE".equals(instrument.exchange())
+            var instrument=active.get(id);
+            if(instrument==null||instrument.id()!=id||!"NSE".equals(instrument.exchange())
                     ||!"NSE_CM".equals(instrument.exchangeSegment())
                     ||!"EQ".equalsIgnoreCase(instrument.instrumentType())
                     ||!instrument.tradingSymbol().endsWith("-EQ"))
