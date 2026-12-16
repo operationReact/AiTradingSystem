@@ -24,6 +24,8 @@ public final class MindLiveRuntime {
     private final MarketSessionCalendar calendar;
     private final Clock clock;
     private final boolean enabled;
+    @Value("${app.mind.equity-forward-paper.enabled:false}")
+    private boolean forwardPaperEnabled;
     private final in.aitradingsystem.mind.MindLiveResearchSignalStore signals;
     private final in.aitradingsystem.marketdata.MindCanonicalCandleStore canonical;
     private final AtomicLong canonicalInserted=new AtomicLong(),canonicalWithheld=new AtomicLong(),canonicalErrors=new AtomicLong();
@@ -178,7 +180,7 @@ public final class MindLiveRuntime {
             source=selected;
             feed=selected.feed(keys,tick->{
                 Instant now=clock.instant();
-                if(validForwardTick(tick,keys,now))
+                if(forwardPaperEnabled&&validForwardTick(tick,keys,now))
                     quotes.compute(tick.instrumentId(),(id,previous)->previous==null
                         ||tick.tradedAt().isAfter(previous.tradedAt())
                         ||(tick.tradedAt().equals(previous.tradedAt())&&tick.receivedAt().isAfter(previous.receivedAt()))
