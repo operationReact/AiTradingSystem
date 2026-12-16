@@ -178,6 +178,29 @@ class GoldenListingIdentityIT extends AbstractPostgresIT {
         assertThat(resolver.resolveSharedFiveMinuteSession(token,"WINDOW-EQ",key,date)).isEmpty();
     }
 
+    @Test
+    void trendlyneBatchRequiresSameListingAndRejectsFutureOrConflictingAlias() {
+        String code="TL"+UUID.randomUUID().toString().substring(0,8);
+        String token="TOKEN-"+UUID.randomUUID();
+        UUID one=listing(security("Trendlyne identity fixture"),"NSE","2020-01-01",null);
+        UUID other=listing(security("Other listing"),"NSE","2020-01-01",null);
+        var request=new GoldenListingIdentityRepository.TrendlyneAliasRequest(1,token,code+"-EQ",code);
+        alias(one,"ANGEL_ONE","NSE",token,code+"-EQ","2020-01-01T00:00:00Z",null,
+                "2020-01-01T00:00:00Z","2020-01-01T00:00:00Z");
+        assertThat(resolver.resolveTrendlyneAliasesAsOf(java.util.List.of(request),AFTER_REUSE)).isEmpty();
+        alias(one,"TRENDLYNE","NSE",code,code,"2020-01-01T00:00:00Z",null,
+                "2021-04-02T00:00:00Z","2021-04-02T00:00:00Z");
+        assertThat(resolver.resolveTrendlyneAliasesAsOf(java.util.List.of(request),AFTER_REUSE)).isEmpty();
+        var later=Instant.parse("2021-04-03T10:00:00Z");
+        assertThat(resolver.resolveTrendlyneAliasesAsOf(java.util.List.of(request),later)).containsEntry(1L,one);
+        alias(other,"TRENDLYNE","NSE",code,"OTHER","2020-01-01T00:00:00Z",null,
+                "2021-04-04T00:00:00Z","2021-04-04T00:00:00Z");
+        assertThat(resolver.resolveTrendlyneAliasesAsOf(java.util.List.of(request),
+                Instant.parse("2021-04-05T10:00:00Z"))).isEmpty();
+        assertThatThrownBy(()->resolver.resolveTrendlyneAliasesAsOf(java.util.List.of(request,request),later))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
     private UUID security(String name) {
         UUID id = UUID.randomUUID();
         jdbc.update("""
