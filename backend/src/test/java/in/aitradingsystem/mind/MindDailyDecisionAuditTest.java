@@ -66,7 +66,8 @@ class MindDailyDecisionAuditTest {
     }
     @Test void lateOrExpiredReceiptsCannotClaimAnOpportunity(){
         assertEquals(INVALID_RECEIPT,audit.assess(receipt(Direction.LONG,1,300),DAY,bars(),CLOSE).status());
-        assertEquals(NO_LATER_MARK,audit.assess(receipt(Direction.LONG,72,1),DAY,bars(),CLOSE).status());
+        assertEquals(MEASURED,audit.assess(receipt(Direction.LONG,72,1),DAY,bars(),CLOSE).status());
+        assertEquals(NO_LATER_MARK,audit.assess(receipt(Direction.LONG,73,1),DAY,bars(),CLOSE).status());
         assertEquals(INVALID_RECEIPT,audit.assess(receipt(Direction.LONG,74,0),DAY,bars(),CLOSE).status());
     }
 }
