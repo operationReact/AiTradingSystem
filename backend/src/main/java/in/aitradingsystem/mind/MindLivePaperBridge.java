@@ -6,6 +6,10 @@ import in.aitradingsystem.marketdata.GoldenSourceRightsRepository;
 import in.aitradingsystem.marketdata.MarketLastTickStore;
 import in.aitradingsystem.marketdata.MarketSessionCalendar;
 import in.aitradingsystem.tradingrooms.CustomerPaperOrderService;
+import in.aitradingsystem.tradingrooms.MindPaperEntryCapitalService;
+import in.aitradingsystem.risk.PositionSizeRequest;
+import in.aitradingsystem.risk.TradingStyle;
+import org.springframework.beans.factory.annotation.Autowired;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.sql.Timestamp;
@@ -37,7 +41,20 @@ public class MindLivePaperBridge {
     private final boolean enabled;
     private final String ownerSubject;
     private final UUID owner,room;
+    private final MindPaperEntryCapitalService capital;
+    private final boolean reservedEntry;
 
+    // Retain deterministic fixture constructor; production injects the adapter below.
+    public MindLivePaperBridge(JdbcTemplate jdbc,CustomerPaperOrderService orders,
+            InstrumentMasterService instruments,MarketLastTickStore ticks,MarketSessionCalendar calendar,
+            GoldenSourceRightsRepository rights,IntradayStrategyEligibilityService eligibility,
+            MindBrokerPreferenceService preferences,Clock clock,boolean enabled,String ownerSubject,
+            String ownerId,String roomId){
+        this(jdbc,orders,instruments,ticks,calendar,rights,eligibility,preferences,clock,
+                enabled,ownerSubject,ownerId,roomId,null,false);
+    }
+
+    @Autowired
     public MindLivePaperBridge(JdbcTemplate jdbc,CustomerPaperOrderService orders,
             InstrumentMasterService instruments,MarketLastTickStore ticks,MarketSessionCalendar calendar,
             GoldenSourceRightsRepository rights,IntradayStrategyEligibilityService eligibility,
@@ -45,11 +62,14 @@ public class MindLivePaperBridge {
             @Value("${app.mind.live-paper.enabled:false}") boolean enabled,
             @Value("${MINTTICK_FLATTRADE_OWNER_SUB:${MINTTICK_ANGEL_ONE_OWNER_SUB:}}") String ownerSubject,
             @Value("${app.mind.live-paper.owner-id:}") String ownerId,
-            @Value("${app.mind.live-paper.room-id:}") String roomId){
+            @Value("${app.mind.live-paper.room-id:}") String roomId,
+            MindPaperEntryCapitalService capital,
+            @Value("${app.mind.live-paper.reserved-entry:false}") boolean reservedEntry){
         this.jdbc=jdbc;this.orders=orders;this.instruments=instruments;this.ticks=ticks;
         this.calendar=calendar;this.rights=rights;this.eligibility=eligibility;
         this.preferences=preferences;this.clock=clock;this.enabled=enabled;
         this.ownerSubject=ownerSubject;
+        this.capital=capital;this.reservedEntry=reservedEntry;
         this.owner=ownerId.isBlank()?null:UUID.fromString(ownerId);
         this.room=roomId.isBlank()?null:UUID.fromString(roomId);
     }
@@ -64,6 +84,24 @@ public class MindLivePaperBridge {
     private static Outcome result(String state,UUID signal){return new Outcome(state,signal,null);}
 
     public boolean configured(){return enabled&&owner!=null&&room!=null&&!ownerSubject.isBlank();}
+
+    /** Only the existing configured owner's room is eligible for recovery.
+     * Recovery is independent of the entry kill switch: it returns virtual cash,
+     * never creates an order, and does not need the reservation entry flag.
+     */
+    public int recoverExpiredReservations(){
+        if(!configured()||capital==null)return 0;
+        Boolean authorized=jdbc.queryForObject("""
+            SELECT EXISTS(SELECT 1 FROM customer_trading_room r JOIN app_user u ON u.id=r.user_id
+            WHERE r.id=? AND r.user_id=? AND r.mode='PAPER' AND r.focus='INTRADAY'
+              AND r.market_scope='EQUITY' AND r.status='PAPER_FUNDED'
+              AND u.status='ACTIVE' AND u.role='CUSTOMER'
+              AND EXISTS(SELECT 1 FROM app_auth_identity i WHERE i.user_id=u.id
+                AND i.provider='cognito' AND i.subject=?))
+            """,Boolean.class,room,owner,ownerSubject);
+        if(!Boolean.TRUE.equals(authorized))return 0;
+        return capital.recoverExpired(owner,room);
+    }
 
     public List<UUID> candidates(){
         if(!configured())return List.of();
@@ -100,6 +138,9 @@ public class MindLivePaperBridge {
         var halt=jdbc.query("SELECT new_orders_halted FROM trading_control WHERE id=1 FOR SHARE",
             (rs,n)->rs.getBoolean(1));
         if(!halt.equals(List.of(false)))return null;
+        // Match the immediate-fill catalogue-before-wallet lock order.
+        if(!jdbc.query("SELECT singleton_id FROM instrument_catalogue_state WHERE singleton_id=1 FOR SHARE",
+                (rs,n)->rs.getInt(1)).equals(List.of(1)))return null;
         var wallets=jdbc.query("""
             SELECT w.initial_cash_paise,w.available_cash_paise,w.realized_pnl_paise
             FROM customer_paper_account w JOIN customer_trading_room r
@@ -162,7 +203,20 @@ public class MindLivePaperBridge {
         BigDecimal limit=aligned(quote,instrument.tickSize(),RoundingMode.UNNECESSARY);
         int qty=quantity(wallet,limit,s.stop());
         if(qty<1)return result("RISK_OR_CASH_LIMIT",signalId);
-        var fill=orders.submit(owner,room,"mind-entry-"+signalId,s.instrument(),"BUY",qty,limit);
+        CustomerPaperOrderService.Receipt fill;
+        if(reservedEntry){
+            if(capital==null)return result("RESERVATION_GATE_UNAVAILABLE",signalId);
+            var setup=new PositionSizeRequest(s.instrument(),"NSE",s.symbol(),limit,s.stop(),s.target(),
+                    s.strategy(),TradingStyle.INTRADAY);
+            var reserved=capital.reserveAndFill(owner,room,signalId,setup,qty,instrument.lotSize(),s.expires());
+            if(reserved.isEmpty())return result("PORTFOLIO_OR_RESERVATION_BLOCKED",signalId);
+            fill=reserved.get();
+            int planned=fill.quantity();
+            if(planned<1||planned>qty)throw new IllegalStateException("Reserved fill quantity mismatch");
+            qty=planned;
+        }else{
+            fill=orders.submit(owner,room,"mind-entry-"+signalId,s.instrument(),"BUY",qty,limit);
+        }
         // A concurrently updated quote can improve the limit but cannot cross the protective stop.
         // Throw to roll back BOTH the fill and bridge state atomically.
         Instant filledAt=clock.instant();
