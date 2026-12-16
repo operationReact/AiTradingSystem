@@ -49,3 +49,5 @@ Latest directly observed production aggregate (prior MM08 check): Flyway 174; PA
 4. Validate deployed schema, health, authenticated owner evidence, zero-data and stale states, and signed APK/web if UI changed.
 5. Collect independent matched benchmark and restore evidence; record genuine provider and market-session results only when available. Record failures and skipped tests explicitly.
 6. Close individual roadmap acceptance only after required receipts exist. LIVE execution remains a separate owner-authorized decision.
+
+MM08 prerequisite #2571 merged as `a804947bb6eed7de7699f50acb024021381a1680` after five green checks. MM09/MM10 PR now targets main; require its own full exact-head checks.
