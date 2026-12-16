@@ -55,6 +55,15 @@ public final class MindLiveRuntime {
         requireStartWindow();
         return startVerified(selected,selected.verifyRoster(verifiedKeys,clock.instant()),rules,1500);
     }
+    public record SourcePreflight(boolean runtimeEnabled,boolean running,boolean startWindowOpen,
+            MindMarketDataGateway.Readiness sourceReadiness) {}
+    public synchronized SourcePreflight sourcePreflight(){
+        Instant now=clock.instant();
+        var session=calendar.session(now.atZone(INDIA).toLocalDate());
+        boolean window=session.tradingDay()&&!now.isBefore(session.open().toInstant().minusSeconds(900))
+                &&!now.isAfter(session.open().toInstant().plusSeconds(60));
+        return new SourcePreflight(enabled,feed!=null,window,gateway.readiness());
+    }
     public record CurrentPreflight(boolean enabled,boolean sourceEnabled,boolean inferencePermitted,
             int eligible,int matched,int unmatched,Instant publishedAt,Instant checkedAt,String sourceSha256,
             String dataProvider){}
