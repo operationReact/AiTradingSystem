@@ -54,7 +54,7 @@ class OwnerMarketQuoteStreamPilotTest {
         allow();
         var auth=auth("owner",NOW.plusSeconds(60));
         var instrument=new Instrument(1L,"NSE_CM","NSE","123","TEST-EQ","Test","EQ",null,null,1,new BigDecimal(".05"),UUID.randomUUID());
-        when(instruments.requireActiveInstrument(1L)).thenReturn(instrument);
+        when(instruments.activeInstrumentsByIds(List.of(1L))).thenReturn(java.util.Map.of(1L,instrument));
         when(feed.cachedSnapshot(List.of(instrument))).thenReturn(List.of(
                 new LiveQuote(1L,"NSE","TEST-EQ",null,null,null,"UNAVAILABLE",null)));
         try(var pilot=pilot()){
