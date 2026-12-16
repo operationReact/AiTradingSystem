@@ -191,7 +191,11 @@ class MindLivePaperBridgeIT extends AbstractPostgresIT {
         assertTrue(recorded.blockers().isEmpty());
         // MM09 uses the actual versioned private PAPER receipts, not research
         // outcome estimates. A different owner must not see this trade.
-        var adaptive=new MindAdaptiveOutcomeService(jdbc,clock);
+        // Simulator receipts use the database creation timestamp, not the
+        // fixture's historical market clock. Preserve the causal cutoff.
+        assertTrue(new MindAdaptiveOutcomeService(jdbc,clock).inspect(owner).privatePaper().isEmpty());
+        Instant receiptAt=recorded.exitAt();
+        var adaptive=new MindAdaptiveOutcomeService(jdbc,Clock.fixed(receiptAt.plusSeconds(1),ZoneOffset.UTC));
         var report=adaptive.inspect(owner);
         assertFalse(report.promotionAuthorized());
         assertFalse(report.orderDispatchAuthorized());
