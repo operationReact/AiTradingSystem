@@ -86,7 +86,9 @@ class TrendlyneVerifiedEnrichmentWorkerTest {
             new MindEnrichmentPriority.Candidate(2,"OTHER-EQ",1));
         when(runtime.enrichmentPriority(200)).thenReturn(s);
         when(instruments.activeInstrumentsByIds(Set.of(1L,2L))).thenReturn(Map.of(1L,instrument(1,"TEST-EQ"),2L,instrument(2,"OTHER-EQ")));
-        when(identities.resolveTrendlyneAliasesAsOf(anyList(),eq(NOW))).thenReturn(Map.of(1L,UUID.randomUUID()));
+        UUID listing=UUID.randomUUID();
+        when(identities.resolveTrendlyneAliasesAsOf(anyList(),eq(NOW))).thenReturn(Map.of(1L,listing));
+        when(instruments.activeInstrumentsByIds(Set.of(1L))).thenReturn(Map.of(1L,instrument(1,"TEST-EQ")));
         when(research.research(s,Map.of(1L,"TEST"),List.of("roea"))).thenReturn(
             new TrendlyneMindResearchService.Receipt("NORMALIZED",NOW,2,1,1,
                 List.of(new TrendlyneMindResearchService.Observation("TEST","roea",BigDecimal.TEN)),1,0,0));
@@ -96,6 +98,17 @@ class TrendlyneVerifiedEnrichmentWorkerTest {
         assertEquals(2,worker.status().candidates());
         assertEquals(1,worker.status().mapped());
         assertEquals(1,worker.status().receivedMetrics());
+        var evidence=worker.researchSnapshot();
+        assertEquals(NOW,evidence.acquiredAt());
+        assertEquals(BAR,evidence.candidateBarAt());
+        assertEquals(1,evidence.observations().size());
+        var observation=evidence.observations().getFirst();
+        assertEquals(1L,observation.instrumentId());
+        assertEquals(version,observation.catalogueVersion());
+        assertEquals(listing,observation.listingId());
+        assertEquals(BigDecimal.TEN,observation.value());
+        when(rights.isPermitted("TRENDLYNE","stock_parameters",GoldenSourceRightsRepository.Use.MODEL_INFERENCE,NOW)).thenReturn(false);
+        assertTrue(worker.researchSnapshot().observations().isEmpty());
         verify(research,times(1)).research(s,Map.of(1L,"TEST"),List.of("roea"));
     }
     @Test void duplicateCodesAreNotAssignedToTwoCandidates(){
