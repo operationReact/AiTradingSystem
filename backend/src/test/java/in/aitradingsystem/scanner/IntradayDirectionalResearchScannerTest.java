@@ -103,6 +103,65 @@ class IntradayDirectionalResearchScannerTest {
                         definition.strategyId()+" "+direction);
         }
     }
+    @Test void sharedGeometryMatchesIndependentRawEvaluationAcrossBothFamiliesAndPrefixes(){
+        // Deterministic varied prices, positive volume, and deliberate boundary breaks.
+        var random=new java.util.Random(16122026);
+        int observations=0;
+        for(int fixture=0;fixture<4;fixture++){
+            var bars=flat(11);
+            int prior=100;
+            for(int i=11;i<74;i++){
+                int close=Math.max(25,prior+random.nextInt(9)-4);
+                bars.add(candle(i,prior,Math.max(prior,close)+1,Math.min(prior,close)-1,close,
+                    1000+random.nextInt(4000)));
+                prior=close;
+            }
+            for(int size:new int[]{5,10,11,12,21,40,74}){
+                var c=ctx(new java.util.ArrayList<>(bars.subList(0,size)));
+                var prepared=IntradayDirectionalResearchScanner.prepare(c);
+                assertNotNull(prepared);
+                var longBars=prepared.geometry(true);
+                var shortBars=prepared.geometry(false);
+                assertSame(longBars,prepared.geometry(true));
+                assertSame(shortBars,prepared.geometry(false));
+                assertNotSame(longBars,shortBars);
+                assertThrows(UnsupportedOperationException.class,()->longBars.clear());
+                for(int i=0;i<size;i++){
+                    var original=c.candles().get(i);
+                    var a=longBars.get(i);var b=shortBars.get(i);
+                    assertEquals(Double.doubleToRawLongBits(original.open().doubleValue()),Double.doubleToRawLongBits(a.open()));
+                    assertEquals(Double.doubleToRawLongBits(-original.low().doubleValue()),Double.doubleToRawLongBits(b.high()));
+                    assertEquals(Double.doubleToRawLongBits(-original.high().doubleValue()),Double.doubleToRawLongBits(b.low()));
+                    assertEquals(original.volume(),a.volume());
+                    assertEquals(original.volume(),b.volume());
+                }
+                var price=new IntradayPriceActionResearchBatch();
+                for(var pattern:IntradayPriceActionResearchBatch.Pattern.values())
+                    for(var direction:IntradayPriceActionResearchBatch.Direction.values()){
+                        var raw=price.evaluate(pattern,direction,c);
+                        assertEquals(raw,price.evaluatePrepared(pattern,direction,prepared),pattern+" "+direction);
+                        if(raw.isPresent())observations++;
+                    }
+                var structure=new IntradayStructureVolumeResearchBatch();
+                for(var pattern:IntradayStructureVolumeResearchBatch.Pattern.values())
+                    for(var direction:IntradayStructureVolumeResearchBatch.Direction.values()){
+                        var raw=structure.evaluate(pattern,direction,c);
+                        assertEquals(raw,structure.evaluatePrepared(pattern,direction,prepared),pattern+" "+direction);
+                        if(raw.isPresent())observations++;
+                    }
+                assertNotSame(longBars,IntradayDirectionalResearchScanner.prepare(c).geometry(true));
+            }
+        }
+        // Ensure parity covers actual observations, not just empty results.
+        var rising=flat(11);rising.add(candle(11,100,105,100,104,1500));
+        var c=ctx(rising);
+        var price=new IntradayPriceActionResearchBatch();
+        var raw=price.evaluate(IntradayPriceActionResearchBatch.Pattern.SUPPORT_RESISTANCE_BREAK,
+                IntradayPriceActionResearchBatch.Direction.LONG,c);
+        assertTrue(raw.isPresent());
+        assertEquals(raw,price.evaluatePrepared(IntradayPriceActionResearchBatch.Pattern.SUPPORT_RESISTANCE_BREAK,
+                IntradayPriceActionResearchBatch.Direction.LONG,IntradayDirectionalResearchScanner.prepare(c)));
+    }
     @Test void preparedPrefixRejectsInvalidAndStaleInputs(){
         var duplicate=flat(21);duplicate.set(1,duplicate.getFirst());
         assertNull(IntradayDirectionalResearchScanner.prepare(ctx(duplicate)));
