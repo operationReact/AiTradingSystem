@@ -22,6 +22,19 @@ void main() {
     expect(s(11,now.add(const Duration(seconds:2)),'session-b').increased(a,'frames','feed'),isFalse);
     expect(s(10,now.add(const Duration(seconds:2)),'session-a').increased(a,'frames','feed'),isFalse);
   });
+  test('interval rates reject resets, stale windows and non-streaming snapshots', () {
+    final now=DateTime.utc(2026,12,16,4);
+    MindLiveSnapshot s(int frames, int seconds, {String state='STREAMING',String run='a'}) =>
+      MindLiveSnapshot.parse({'state':state,'asOf':now.add(Duration(seconds:seconds)).toIso8601String(),
+        'startedAt':run,'activeDataProvider':'UPSTOX','feed':{'frames':frames}});
+    final a=s(10,0);
+    expect(s(30,2).rateSince(a,'frames','feed'),10);
+    expect(s(10,2).rateSince(a,'frames','feed'),0);
+    expect(s(9,2).rateSince(a,'frames','feed'),isNull);
+    expect(s(30,13).rateSince(a,'frames','feed'),isNull);
+    expect(s(30,2,run:'b').rateSince(a,'frames','feed'),isNull);
+    expect(s(30,2,state:'STOPPED').rateSince(a,'frames','feed'),isNull);
+  });
   testWidgets('stopped server displays evidence and no fabricated coverage',(tester) async {
     await tester.pumpWidget(MaterialApp(home:Scaffold(body:MindLiveCommandCenter(
       load:() async=>{'state':'STOPPED','asOf':DateTime.now().toUtc().toIso8601String(),'target':1500},
