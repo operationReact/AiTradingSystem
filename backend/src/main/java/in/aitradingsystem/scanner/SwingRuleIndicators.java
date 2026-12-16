@@ -72,6 +72,21 @@ final class SwingRuleIndicators {
      */
     static double[] superTrend(List<MarketCandle> bars, int endIndexInclusive, int period, double multiplier) {
         requireBars(endIndexInclusive, period + 1, "supertrend");
+        return computeSuperTrend(bars,endIndexInclusive,period,multiplier,null);
+    }
+
+    /** Adjacent completed-bar values, computed from one identical ATR/band prefix. */
+    record SuperTrendPair(double[] previous,double[] current) {}
+
+    static SuperTrendPair superTrendPair(List<MarketCandle> bars,int endIndexInclusive,int period,double multiplier){
+        requireBars(endIndexInclusive-1,period+1,"supertrend");
+        double[] previous=new double[2];
+        double[] current=computeSuperTrend(bars,endIndexInclusive,period,multiplier,previous);
+        return new SuperTrendPair(previous,current);
+    }
+
+    private static double[] computeSuperTrend(List<MarketCandle> bars,int endIndexInclusive,int period,
+            double multiplier,double[] previous){
         double atr = 0.0;
         for (int i = 1; i <= period; i++) atr += trueRange(bars, i);
         atr /= period;
@@ -97,6 +112,10 @@ final class SwingRuleIndicators {
             else if (close < finalLower) trend = -1;
             finalUpper = newUpper;
             finalLower = newLower;
+            if(previous!=null && i==endIndexInclusive-1){
+                previous[0]=trend==1?finalLower:finalUpper;
+                previous[1]=trend;
+            }
         }
         return new double[] {trend == 1 ? finalLower : finalUpper, trend};
     }

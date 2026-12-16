@@ -57,8 +57,9 @@ public final class IntradaySupertrendResearchStrategy implements ScannerStrategy
                     || b.volume() <= 0 || !validPrices(b)) return Optional.empty();
         }
         int last = bars.size() - 1;
-        double[] previous = SwingRuleIndicators.superTrend(bars, last - 1, ATR_PERIOD, MULTIPLIER);
-        double[] current = SwingRuleIndicators.superTrend(bars, last, ATR_PERIOD, MULTIPLIER);
+        var pair = SwingRuleIndicators.superTrendPair(bars, last, ATR_PERIOD, MULTIPLIER);
+        double[] previous = pair.previous();
+        double[] current = pair.current();
         if (!(previous[1] < 0 && current[1] > 0) || !Double.isFinite(current[0])) return Optional.empty();
         BigDecimal stop = BigDecimal.valueOf(current[0]).setScale(2, RoundingMode.DOWN);
         BigDecimal risk = latest.close().subtract(stop);
