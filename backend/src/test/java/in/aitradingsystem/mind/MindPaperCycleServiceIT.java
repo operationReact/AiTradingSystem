@@ -237,6 +237,50 @@ class MindPaperCycleServiceIT extends AbstractPostgresIT {
     }
 
     @Test
+    void consolidatedInventoryIncludesOwnedOptionsEvenWhenQuoteServiceDisabled() throws Exception {
+        String issuer="https://cognito-idp.ap-south-1.amazonaws.com/ap-south-1_mindtest";
+        String subject="mind-combined-"+UUID.randomUUID();
+        UUID owner=identities.provisionVerifiedIdentity("cognito",issuer,subject,subject,subject+"@example.test").id();
+        jdbc.sql("UPDATE app_user SET role='CUSTOMER' WHERE id=:id").param("id",owner).update();
+        UUID room = fundedRoom(owner);
+        UUID other = customer();
+        UUID otherRoom = fundedRoom(other);
+        for (var pair : List.of(List.of(owner,room),List.of(other,otherRoom))) {
+            jdbc.sql("""
+                UPDATE customer_trading_room SET market_scope='FNO' WHERE id=:room
+                """).param("room",pair.get(1)).update();
+            jdbc.sql("""
+                INSERT INTO customer_paper_fno_position
+                    (room_id,user_id,instrument_key,expiry,strike_price,option_type,lot_size,quantity,cost_basis_paise)
+                VALUES(:room,:owner,'NSE_FO|TEST123',DATE '2026-12-22',25000,'CE',65,65,100000)
+                """).param("room",pair.get(1)).param("owner",pair.get(0)).update();
+        }
+        var snapshot = portfolio().inspect(owner);
+        assertThat(snapshot.positions()).isEmpty(); // legacy equity-only contract unchanged
+        var combined = snapshot.combinedPaper();
+        assertThat(combined.positionCount()).isEqualTo(1);
+        assertThat(combined.costBasisPaise()).isEqualTo(100000);
+        assertThat(combined.staleOrMissingMarks()).isEqualTo(1);
+        assertThat(combined.marketValuePaise()).isNull();
+        assertThat(combined.equityPaise()).isNull();
+        assertThat(combined.optionPositions()).singleElement().satisfies(p -> {
+            assertThat(p.roomId()).isEqualTo(room);
+            assertThat(p.markState()).isEqualTo("MISSING");
+            assertThat(p.indicativeUnrealizedPnlPaise()).isNull();
+        });
+        var jwt=org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors
+            .jwt().jwt(j->j.issuer(issuer).subject(subject))
+            .authorities(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_CUSTOMER"));
+        var response=mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+            .get("/api/customer/trading-rooms/dashboard").with(jwt)).andReturn().getResponse();
+        assertThat(response.getStatus()).isEqualTo(200);
+        var dashboard=new com.fasterxml.jackson.databind.ObjectMapper().readTree(response.getContentAsString());
+        assertThat(dashboard.size()).isEqualTo(1);
+        assertThat(dashboard.get(0).get("positionCount").asInt()).isEqualTo(1);
+        assertThat(dashboard.get(0).get("roomId").asText()).isEqualTo(room.toString());
+    }
+
+    @Test
     void strategyCandidateBecomesOneVirtualFillWithPositionsPnlAndRuntimeEvidence() {
         long instrument = instrument("RELIANCE-EQ", "2885");
         seedRisingCandles(instrument, "RELIANCE-EQ", "2885", SOURCE);

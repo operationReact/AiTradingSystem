@@ -60,6 +60,9 @@ void main() {
     await open(tester, 'derivatives', MintickMindWorkspacePage(progressRepository: _Progress()));
     expect(find.byKey(const ValueKey('mind-fno-data-blocked')), findsOneWidget);
     expect(find.textContaining('DATA BLOCKED (NO_PERMITTED_SOURCE)'), findsOneWidget);
+    expect(find.text('ORDER EXECUTION DISABLED'), findsNothing);
+    expect(find.textContaining('All prices, strikes'), findsNothing);
+    expect(find.text('Options PAPER automation status unavailable.'), findsOneWidget);
   });
 
   testWidgets('without the registry the F&O banner says Not verified', (tester) async {

@@ -57,6 +57,16 @@ class _MindResearchRuntimeEvidencePanelState extends State<MindResearchRuntimeEv
           DateTime.tryParse('${raw['asOf']}')==null) {
         throw const FormatException('Invalid research evidence');
       }
+      if(raw['experimentalPaperModel']=='FORWARD_ONE_SHARE_V1_30D_ESTIMATED_COSTS') {
+        final entries=raw['experimentalPaper'];
+        if(entries is! List || entries.any((r)=>r is! Map || r['strategy'] is! String || r['direction'] is! String ||
+          r['provider'] is! String || r['evaluatorRevision'] is! String ||
+          ['entries','open','closed','wins'].any((k)=>r[k] is! int || (r[k] as int)<0) ||
+          (r['entries'] as int)!=(r['open'] as int)+(r['closed'] as int) || (r['wins'] as int)>(r['closed'] as int) ||
+          ((r['closed'] as int)>0 && (r['netPnlPerShareSum'] is! num || !(r['netPnlPerShareSum'] as num).isFinite)))) {
+          throw const FormatException('Invalid forward PAPER evidence');
+        }
+      }
       setState(() {_data=raw;_error=false;});
     } catch (_) {
       if(mounted&&generation==_generation&&_visible) {
@@ -88,6 +98,7 @@ class _MindResearchRuntimeEvidencePanelState extends State<MindResearchRuntimeEv
     ]),
   );
   Widget _notice(String text)=>Text(text,style:const TextStyle(color:_amber));
+  String _pnl(Object? v) => v is num && v.isFinite ? '₹${v.toStringAsFixed(2)}' : 'Not reported';
   @override
   Widget build(BuildContext context) {
     final raw=_data;
@@ -96,6 +107,9 @@ class _MindResearchRuntimeEvidencePanelState extends State<MindResearchRuntimeEv
     final delivery=data?['delivery'] as Map?;
     final reuse=data?['reuse'] as Map?;
     final enrichment=data?['enrichment'] as Map?;
+    final forwardRows=(data?['experimentalPaper'] is List ? (data!['experimentalPaper'] as List).whereType<Map>().toList():<Map>[]);
+    int total(String field)=>forwardRows.fold<int>(0,(sum,r)=>sum+(r[field] is int?r[field] as int:0));
+    final net=total('closed')==0?null:forwardRows.fold<num>(0,(sum,r)=>sum+(r['netPnlPerShareSum'] is num?r['netPnlPerShareSum'] as num:0));
     return Container(
       margin:const EdgeInsets.only(top:10,bottom:10),padding:const EdgeInsets.all(14),
       decoration:BoxDecoration(color:const Color(0xFF102330),borderRadius:BorderRadius.circular(12)),
@@ -125,6 +139,38 @@ class _MindResearchRuntimeEvidencePanelState extends State<MindResearchRuntimeEv
           _line('Unexpired observations',_count(signals?['unexpired'])),
           _line('Active exact PAPER contract records',_count(data['activePaperContracts'])),
           _notice('Registry flags and contract records are not execution permission.'),
+          const Divider(color: Color(0xFF284553)),
+          const Text('Experimental equity PAPER · separate simulation', style: TextStyle(color:_text,fontWeight:FontWeight.w800)),
+          if(data['experimentalPaperModel']!='FORWARD_ONE_SHARE_V1_30D_ESTIMATED_COSTS' ||
+              data['experimentalPaper'] is! List)
+            _notice('Forward simulation evidence not reported')
+          else ...[
+            _notice('30-day entry window · one share per simulated signal · modeled costs · no funded-room or broker orders.'),
+            if((data['experimentalPaper'] as List).isEmpty)
+              _notice('No experimental entries recorded in this window.'),
+            if(forwardRows.isNotEmpty) ...[
+              _line('Entries / open / closed', '${total('entries')} / ${total('open')} / ${total('closed')}'),
+              _line('Closed wins', '${total('wins')}'),
+              _line('Net simulated P&L',_pnl(net)),
+              Material(color:Colors.transparent,child:ExpansionTile(
+                key:const ValueKey('mind-experimental-detail-groups'),
+                initiallyExpanded:false,
+                title:Text('${(data['experimentalPaper'] as List).length} strategy / direction / source groups',
+                  style:const TextStyle(color:_text,fontSize:13)),
+                children:[
+                  for(final row in (data['experimentalPaper'] as List).whereType<Map>().take(50)) ...[
+                    const Divider(color:Color(0xFF284553)),
+                    _line('${_value(row['strategy'])} · ${_value(row['direction'])}', _value(row['provider'])),
+                    _line('Entries / open / closed', '${_count(row['entries'])} / ${_count(row['open'])} / ${_count(row['closed'])}'),
+                    _line('Closed wins',_count(row['wins'])),
+                    _line('Net simulated P&L',_pnl(row['netPnlPerShareSum'])),
+                    _line('Evaluator revision',_value(row['evaluatorRevision'])),
+                  ],
+                  if((data['experimentalPaper'] as List).length>50) _notice('Showing first 50 groups; the report has additional groups.'),
+                ],
+              )),
+            ],
+          ],
           const Divider(color:Color(0xFF284553)),
           _line('Trendlyne enrichment worker',_value(enrichment?['state'])),
           _line('Last worker check',_value(enrichment?['checkedAt'])),

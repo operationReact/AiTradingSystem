@@ -116,18 +116,25 @@ extension _MindSystemScreens on _MindWorkspaceState {
         ('PAPER rooms',p.fundedRooms.toString(),'Funded virtual wallets'),
         ('Paused',paused.toString(),'New fills rejected'),
         ('Virtual cash',formatPaise(p.availableCashPaise),'Across rooms'),
-        ('Open positions',p.positions.length.toString(),'Marked with verified ticks'),
+        ('Open positions',p.positionCount.toString(),p.optionsCoverageReported?'Equities and options':'Equities only reported'),
       ]),
       const SizedBox(height:13),
       _section('Your Trading Rooms',Icons.meeting_room_outlined,[
         if(p.rooms.isEmpty) _empty('No funded PAPER room yet. Create and activate one in Trading Rooms.'),
         for(final r in p.rooms)
           Padding(padding:const EdgeInsets.only(bottom:9),child:_tile(r.name,
-            formatPaise(r.availableCashPaise)+' cash · '+r.openPositions.toString()+' position(s) · realized '+
+            formatPaise(r.availableCashPaise)+' cash · '+p.roomPositionCount(r).toString()+' position(s) · realized '+
               formatPaise(r.realizedPnlPaise),
             Icons.meeting_room_outlined,trailing:r.paused?'PAUSED':'PAPER',
             color:r.paused?MindPalette.yellow:MindPalette.mint,
-            tap:()=>_go('room-detail'))),
+            tap:() {
+              final open = widget.onOpenPaperRoom;
+              if (open != null) {
+                unawaited(open(r.roomId));
+              } else {
+                _notice('Open this funded PAPER room in the product Trading Rooms workspace.');
+              }
+            })),
       ]),
       _section('Trading Room Safety',Icons.shield_outlined,[
         _value('Mode','PAPER virtual only'),
@@ -168,6 +175,17 @@ extension _MindSystemScreens on _MindWorkspaceState {
   ]);
 
   Widget roomDetailScreen() {
+    if (widget.paperPortfolioRepository != null) {
+      return _surface('Manual PAPER strategy cycle',
+        'Owner-initiated simulation · select the funded room in the form', [
+        if (widget.paperCycleRepository != null)
+          MindPaperCyclePanel(repository: widget.paperCycleRepository!)
+        else
+          _empty('Manual PAPER strategy cycle unavailable.'),
+        TextButton(onPressed: () => _go('trading-rooms'),
+          child: const Text('Back to funded PAPER rooms')),
+      ]);
+    }
     final room=_rooms.firstWhere((r)=>r.$1==_selectedRoom,orElse:()=>_rooms.first);
     return _surface(room.$1,room.$4,[
       if (widget.paperCycleRepository != null) ...[
@@ -256,7 +274,7 @@ extension _MindSystemScreens on _MindWorkspaceState {
           color:MindStatusPill.colorFor(snap.paperStage.status)),
         _value('Execution mode','PAPER virtual only'),
         _value('LIVE broker execution','Not authorized',color:MindPalette.red),
-        _value('Automation','Owner-initiated cycles only · no scheduler'),
+        _value('Automation','Room-scoped PAPER status · inspect actual worker receipts'),
         _value('Registry','Manifest '+snap.manifestVersion),
       ])),
       const SizedBox(height:12),
@@ -270,7 +288,9 @@ extension _MindSystemScreens on _MindWorkspaceState {
         _tile('Pause a PAPER room','Real emergency stop for virtual fills (Risk Center)',
           Icons.pan_tool_outlined,route:'risk'),
         const SizedBox(height:7),
-        _tile('Enforced risk policy','Automatic limits applied to every cycle',Icons.shield_outlined,route:'risk'),
+        _tile('Enforced risk policy','Separate equity and option execution gates',Icons.shield_outlined,route:'risk'),
+        const SizedBox(height:7),
+        _tile('Options PAPER automation','Room opt-in, worker status and fill receipts',Icons.autorenew,route:'derivatives'),
       ]),
     ]);
   }

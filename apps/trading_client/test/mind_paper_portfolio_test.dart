@@ -69,6 +69,28 @@ void main() {
     expect(formatPaise(-1250), '-₹12.50');
   });
 
+  test('combined PAPER contract counts options but withholds missing valuations', () {
+    final raw = portfolioJson();
+    raw['combinedPaper'] = {
+      'positionCount':2, 'inventoryComplete':true, 'reservedCashPaise':0,
+      'costBasisPaise':491841, 'staleOrMissingMarks':1,
+      'marketValuePaise':null, 'unrealizedPnlPaise':null, 'grossExposurePercent':null,
+      'optionPositions':[{'roomId':_room,'instrumentKey':'NSE_FO|123','optionType':'CE',
+        'expiry':'2026-12-22','quantity':65,'costBasisPaise':100000,'markState':'MISSING',
+        'indicativeUnrealizedPnlPaise':null}],
+    };
+    final p = MindPaperPortfolio.fromJson(raw);
+    expect(p.optionsCoverageReported,isTrue);
+    expect(p.positionCount,2);
+    expect(p.roomPositionCount(p.rooms.single),2);
+    expect(p.equityPaise,isNull);
+    expect(p.unrealizedPnlPaise,isNull);
+    expect(p.optionPositions.single.instrumentKey,'NSE_FO|123');
+    expect(p.costBasisPaise,491841);
+    (raw['combinedPaper'] as Map)['marketValuePaise']=500000;
+    expect(()=>MindPaperPortfolio.fromJson(raw),throwsFormatException);
+  });
+
   testWidgets('Portfolio Digital Twin shows server PAPER values, never fixture money', (tester) async {
     await open(tester, 'portfolio', _Repo());
     expect(find.text('PAPER · VIRTUAL MONEY'), findsOneWidget);

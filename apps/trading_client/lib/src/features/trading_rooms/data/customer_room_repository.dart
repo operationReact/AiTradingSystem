@@ -320,12 +320,16 @@ class CustomerRoomMetric {
     required this.plannedBudgetInr, this.availableCashPaise,
     this.paperHalted, required this.positionCount,
     required this.paperFillCount, required this.blockedIntentCount,
+    this.fnoAutomationEnabled, this.fnoLastStatus, this.fnoLastReason, this.fnoLastRunAt,
   });
   final String roomId, mode, status;
   final int plannedBudgetInr;
   final int? availableCashPaise;
   final bool? paperHalted;
   final int positionCount, paperFillCount, blockedIntentCount;
+  final bool? fnoAutomationEnabled;
+  final String? fnoLastStatus,fnoLastReason;
+  final DateTime? fnoLastRunAt;
 
   static CustomerRoomMetric decode(Object? raw) {
     if (raw is! Map<String, dynamic> ||
@@ -335,12 +339,17 @@ class CustomerRoomMetric {
         raw['positionCount'] is! int || raw['paperFillCount'] is! int ||
         raw['blockedIntentCount'] is! int ||
         (raw['availableCashPaise'] != null && raw['availableCashPaise'] is! int) ||
-        (raw['paperHalted'] != null && raw['paperHalted'] is! bool)) {
+        (raw['paperHalted'] != null && raw['paperHalted'] is! bool) ||
+        (raw['fnoAutomationEnabled'] != null && raw['fnoAutomationEnabled'] is! bool) ||
+        (raw['fnoLastStatus'] != null && raw['fnoLastStatus'] is! String) ||
+        (raw['fnoLastReason'] != null && raw['fnoLastReason'] is! String) ||
+        (raw['fnoLastRunAt'] != null && (raw['fnoLastRunAt'] is! String || DateTime.tryParse('${raw['fnoLastRunAt']}')==null))) {
       throw const FormatException('Invalid room metrics');
     }
     if (raw['mode'] == 'LIVE' &&
         (raw['availableCashPaise'] != null || raw['paperHalted'] != null ||
-        raw['positionCount'] != 0 || raw['paperFillCount'] != 0)) {
+        raw['positionCount'] != 0 || raw['paperFillCount'] != 0 || raw['fnoAutomationEnabled'] != null ||
+          raw['fnoLastStatus'] != null || raw['fnoLastReason'] != null || raw['fnoLastRunAt'] != null)) {
       throw const FormatException('LIVE/PAPER metric isolation breached');
     }
     return CustomerRoomMetric(
@@ -352,6 +361,9 @@ class CustomerRoomMetric {
       positionCount: raw['positionCount'] as int,
       paperFillCount: raw['paperFillCount'] as int,
       blockedIntentCount: raw['blockedIntentCount'] as int,
+      fnoAutomationEnabled:raw['fnoAutomationEnabled'] as bool?, fnoLastStatus:raw['fnoLastStatus'] as String?,
+      fnoLastReason:raw['fnoLastReason'] as String?,
+      fnoLastRunAt:raw['fnoLastRunAt']==null?null:DateTime.parse(raw['fnoLastRunAt'] as String),
     );
   }
 }

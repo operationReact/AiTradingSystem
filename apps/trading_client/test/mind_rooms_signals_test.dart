@@ -27,13 +27,14 @@ class _Journal implements MindPaperJournalRepository {
   }
 }
 
-Future<void> open(WidgetTester tester, String route) async {
+Future<void> open(WidgetTester tester, String route, {Future<void> Function(String)? onOpenPaperRoom}) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = const Size(1440, 2000);
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
   await tester.pumpWidget(MaterialApp(home: MintickMindWorkspacePage(
-      paperPortfolioRepository: _Portfolio(), paperJournalRepository: _Journal())));
+      paperPortfolioRepository: _Portfolio(), paperJournalRepository: _Journal(),
+      onOpenPaperRoom: onOpenPaperRoom)));
   await tester.pumpAndSettle();
   final nav = find.byKey(ValueKey('mind-route-$route'));
   await tester.ensureVisible(nav);
@@ -48,6 +49,15 @@ void main() {
     expect(find.text('PAUSED'), findsOneWidget);
     expect(find.text('Intraday Room'), findsNothing);
     expect(find.text('Mock configuration'), findsNothing);
+  });
+
+  testWidgets('funded PAPER room opens exact server identity, not the prototype', (tester) async {
+    String? opened;
+    await open(tester, 'trading-rooms', onOpenPaperRoom: (id) async { opened = id; });
+    await tester.tap(find.text('Swing room'));
+    await tester.pumpAndSettle();
+    expect(opened, '12345678-1234-1234-1234-123456789012');
+    expect(find.text('ROOM CARDS BELOW: MOCK FIXTURES'), findsNothing);
   });
 
   testWidgets('Culprit Catcher groups real causes with unknown outcomes first', (tester) async {

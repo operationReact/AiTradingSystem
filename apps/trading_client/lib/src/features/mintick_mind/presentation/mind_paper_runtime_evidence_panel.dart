@@ -1,8 +1,9 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../data/mind_paper_portfolio_repository.dart';
 
 /// Read-only evidence, deliberately separate from legacy manual PAPER cycles.
-/// Loads on view open, room selection or explicit refresh; no broker polling.
+/// Polls persisted server evidence while visible; never polls a broker.
 class MindPaperRuntimeEvidencePanel extends StatefulWidget {
   const MindPaperRuntimeEvidencePanel({required this.load, super.key});
   final Future<Object?> Function(String? roomId) load;
@@ -10,26 +11,49 @@ class MindPaperRuntimeEvidencePanel extends StatefulWidget {
   State<MindPaperRuntimeEvidencePanel> createState() => _MindPaperRuntimeEvidencePanelState();
 }
 
-class _MindPaperRuntimeEvidencePanelState extends State<MindPaperRuntimeEvidencePanel> {
+class _MindPaperRuntimeEvidencePanelState extends State<MindPaperRuntimeEvidencePanel> with WidgetsBindingObserver {
   String? _room;
   late Future<Map<String, dynamic>> _request;
+  Timer? _timer;
+  bool _visible=true, _loading=false;
   static const _text = Color(0xFFEAF4F8), _muted = Color(0xFF8EA7B8), _amber = Color(0xFFFFB547);
 
   @override
-  void initState() { super.initState(); _reload(); }
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _reload();
+    _timer=Timer.periodic(const Duration(seconds:15), (_) {
+      if(mounted && _visible && !_loading && ModalRoute.of(context)?.isCurrent!=false) setState(_reload);
+    });
+  }
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _visible=state==AppLifecycleState.resumed;
+    if(mounted) setState(() { if(_visible && !_loading) _reload(); });
+  }
+  @override
+  void dispose() {
+    _timer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
   void _reload() {
-    _request = widget.load(_room).timeout(const Duration(seconds: 10)).then((raw) {
+    if(_loading || !_visible) return;
+    _loading=true;
+    final room=_room;
+    _request = widget.load(room).timeout(const Duration(seconds: 10)).then((raw) {
       if (raw is! Map<String, dynamic> ||
           raw['contractVersion'] != 'mind.paper-runtime-evidence.v1' ||
           raw['liveMoney'] != false || raw['orderDispatchAuthorized'] != false ||
           DateTime.tryParse('${raw['asOf']}') == null ||
           raw['rooms'] is! List || raw['risk'] is! Map<String, dynamic> ||
-          raw['selectedRoomId'] != _room ||
-          (_room != null && raw['lifecycle'] is! Map<String, dynamic>)) {
+          raw['selectedRoomId'] != room ||
+          (room != null && raw['lifecycle'] is! Map<String, dynamic>)) {
         throw const FormatException('Invalid PAPER evidence');
       }
       return raw;
-    });
+    }).whenComplete(() { if(mounted) setState(() => _loading=false); });
   }
   String _value(Object? v) => v is num || v is String ? '$v' : 'Not reported';
   String _cash(Object? v) => v is int ? formatPaise(v) : 'Not reported';
@@ -52,7 +76,8 @@ class _MindPaperRuntimeEvidencePanelState extends State<MindPaperRuntimeEvidence
           icon: const Icon(Icons.refresh, color: _text)),
       ]),
       FutureBuilder<Map<String, dynamic>>(future: _request, builder: (context, snapshot) {
-        if (snapshot.connectionState != ConnectionState.done) return _notice('Loading persisted evidence');
+        if (!_visible) return _notice('Evidence paused while app is inactive');
+        if (snapshot.connectionState != ConnectionState.done && (snapshot.data == null || snapshot.data!['selectedRoomId'] != _room)) return _notice('Loading persisted evidence');
         if (snapshot.hasError || snapshot.data == null) return _notice('Automated PAPER evidence unavailable');
         final data = snapshot.data!;
         final risk = data['risk'] as Map<String, dynamic>;
@@ -62,6 +87,9 @@ class _MindPaperRuntimeEvidencePanelState extends State<MindPaperRuntimeEvidence
         final lifecycle = data['lifecycle'];
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           _line('Snapshot (UTC)', _value(data['asOf'])),
+          if(snapshot.connectionState != ConnectionState.done) _notice('Refreshing persisted evidence…'),
+          if(DateTime.now().toUtc().difference(DateTime.parse(data['asOf'] as String).toUtc())>const Duration(seconds:45))
+            _notice('Snapshot is old; do not infer current execution state.'),
           _line('Risk policy version', _value(risk['policyVersion'])),
           _line('Owner approval record', approval is Map ? 'Present · see blockers' : 'Not recorded'),
           _line('Reserved virtual cash', _cash(risk['reservedPaise'])),
@@ -91,7 +119,7 @@ class _MindPaperRuntimeEvidencePanelState extends State<MindPaperRuntimeEvidence
             items: [for (final room in rooms)
               if (room['roomId'] is String) DropdownMenuItem<String>(
                 value: room['roomId'] as String, child: Text(_value(room['name']), overflow: TextOverflow.ellipsis))],
-            onChanged: (room) { setState(() { _room = room; _reload(); }); },
+            onChanged: _loading?null:(room) { setState(() { _room = room; _reload(); }); },
           ),
           if (lifecycle is Map) ...[
             _line('Wallet cash & realized P&L audit', lifecycle['walletCashAndPnlMatched'] == true ? 'Matched' : 'Not matched'),
