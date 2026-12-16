@@ -190,6 +190,25 @@ class OrderAffordabilityServiceTest {
     }
 
     @Test
+    void staleOrWrongProviderEvidenceCannotApproveMargin() {
+        when(upstox.funds(CUSTOMER)).thenReturn(new AccountData("UPSTOX",NOW.minusSeconds(31),
+                json("{\"equity\":{\"available_margin\":100000}}")));
+        stubMargin(25000);
+        stubCharges(CHARGES);
+        var stale=service.assess(CUSTOMER,request(100,10,null,null));
+        assertThat(stale.status()).isEqualTo(OrderAffordabilityService.Status.FUNDS_UNAVAILABLE);
+        assertThat(stale.availableMargin()).isNull();
+        stubFunds(100000);
+        when(upstox.orderMargin(any(),any())).thenReturn(new AccountData("ANGEL_ONE",NOW,
+                json("{\"required_margin\":25000}")));
+        assertThat(service.assess(CUSTOMER,request(100,10,null,null)).status())
+                .isEqualTo(OrderAffordabilityService.Status.MARGIN_UNAVAILABLE);
+        stubMargin(0);
+        assertThat(service.assess(CUSTOMER,request(100,10,null,null)).reasonCode())
+                .isEqualTo("UPSTOX_MARGIN_NONPOSITIVE");
+    }
+
+    @Test
     void invalidRequestsAreRejectedBeforeAnyBrokerCall() {
         assertInvalid(request(105, 10, null, null), "multiple of lotSize");
         assertInvalid(new OrderAffordabilityService.Request(OrderAffordabilityService.Broker.UPSTOX, "bad key",
