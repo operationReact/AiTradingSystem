@@ -89,19 +89,24 @@ class TrendlyneVerifiedEnrichmentWorkerTest {
         UUID listing=UUID.randomUUID();
         when(identities.resolveTrendlyneAliasesAsOf(anyList(),eq(NOW))).thenReturn(Map.of(1L,listing));
         when(instruments.activeInstrumentsByIds(Set.of(1L))).thenReturn(Map.of(1L,instrument(1,"TEST-EQ")));
-        when(research.research(s,Map.of(1L,"TEST"),List.of("roea"))).thenReturn(
+        when(research.research(s,Map.of(1L,"TEST"),TrendlyneVerifiedEnrichmentWorker.RESEARCH_METRICS)).thenReturn(
             new TrendlyneMindResearchService.Receipt("NORMALIZED",NOW,2,1,1,
-                List.of(new TrendlyneMindResearchService.Observation("TEST","roea",BigDecimal.TEN)),1,0,0));
+                List.of(new TrendlyneMindResearchService.Observation("TEST","roea",BigDecimal.TEN),
+                    new TrendlyneMindResearchService.Observation("TEST","pettm",BigDecimal.ONE),
+                    new TrendlyneMindResearchService.Observation("TEST","currentprice",BigDecimal.ONE)),8,5,0));
         worker.runOnce();
         worker.runOnce();
         assertEquals("NORMALIZED",worker.status().state());
         assertEquals(2,worker.status().candidates());
         assertEquals(1,worker.status().mapped());
-        assertEquals(1,worker.status().receivedMetrics());
+        assertEquals(2,worker.status().receivedMetrics());
+        assertEquals(6,worker.status().missingMetrics());
         var evidence=worker.researchSnapshot();
         assertEquals(NOW,evidence.acquiredAt());
         assertEquals(BAR,evidence.candidateBarAt());
-        assertEquals(1,evidence.observations().size());
+        assertEquals(2,evidence.observations().size());
+        assertEquals("pettm",evidence.observations().get(1).parameter());
+        assertFalse(evidence.observations().stream().anyMatch(o->"currentprice".equals(o.parameter())));
         var observation=evidence.observations().getFirst();
         assertEquals(1L,observation.instrumentId());
         assertEquals(version,observation.catalogueVersion());
@@ -109,7 +114,16 @@ class TrendlyneVerifiedEnrichmentWorkerTest {
         assertEquals(BigDecimal.TEN,observation.value());
         when(rights.isPermitted("TRENDLYNE","stock_parameters",GoldenSourceRightsRepository.Use.MODEL_INFERENCE,NOW)).thenReturn(false);
         assertTrue(worker.researchSnapshot().observations().isEmpty());
-        verify(research,times(1)).research(s,Map.of(1L,"TEST"),List.of("roea"));
+        verify(research,times(1)).research(s,Map.of(1L,"TEST"),TrendlyneVerifiedEnrichmentWorker.RESEARCH_METRICS);
+    }
+    @Test void metricProfileFitsOneProviderRequestAndExcludesLivePrice(){
+        var metrics=TrendlyneVerifiedEnrichmentWorker.RESEARCH_METRICS;
+        assertEquals(List.of("roea","pettm","pbva","tldurabilitymetric","sra","rsi","macd","macdsignal"),metrics);
+        var codes=java.util.stream.IntStream.range(0,10).mapToObj(i->"TEST"+i).toList();
+        var plan=TrendlyneRequestPlanner.plan(codes,metrics,new TrendlyneRequestPlanner.Budget(1,1,0));
+        assertEquals(1,plan.totalRequired());
+        assertEquals(1,plan.batches().size());
+        assertEquals(80,plan.batches().getFirst().stocks().size()*plan.batches().getFirst().parameters().size());
     }
     @Test void duplicateCodesAreNotAssignedToTwoCandidates(){
         permitted();
