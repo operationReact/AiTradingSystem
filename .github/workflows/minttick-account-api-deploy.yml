@@ -11,13 +11,13 @@ on:
       - 'scripts/tests/test_ec2_paper_application_runtime.py'
       - '.github/workflows/minttick-account-api-deploy.yml'
   push:
-    branches: [dev]
+    branches: [main]
     paths:
       - 'infra/minttick-domain/requests/publish-account-api.json'
 permissions:
   contents: read
 concurrency:
-  group: minttick-account-api-deploy-dev
+  group: minttick-account-api-deploy-main
   cancel-in-progress: false
 jobs:
   validate:
@@ -40,7 +40,7 @@ jobs:
           cfn-lint infra/minttick-domain/bootstrap-account-api.yml
   publish-code:
     needs: validate
-    if: github.event_name == 'push' && github.repository == 'operationReact/AiTradingSystem' && github.ref == 'refs/heads/dev'
+    if: github.event_name == 'push' && github.repository == 'operationReact/AiTradingSystem' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     permissions:
@@ -61,17 +61,17 @@ jobs:
           actual=json.loads(Path("infra/minttick-domain/requests/publish-account-api.json").read_text())
           expected={
             "application":"MintTick",
-            "environment":"dev",
+            "environment":"production",
             "aws_account":"098859530205",
             "region":"ap-south-1",
             "operation":"publish-private-account-api-lambda",
-            "authorization":"USER_APPROVED_MINTTICK_ACCOUNT_API_2026-11-07"
+            "authorization":"MAIN_REVIEWED_ACCOUNT_PROXY_RELEASE"
           }
           assert actual==expected, "Unexpected account API request"
           PY
       - uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: arn:aws:iam::098859530205:role/minttick-account-github-code-deploy
+          role-to-assume: arn:aws:iam::098859530205:role/minttick-account-github-main-code-deploy
           aws-region: ap-south-1
           role-session-name: minttick-account-${{ github.run_id }}
       - name: Confirm expected stack, AWS account and Lambda identity
@@ -100,7 +100,7 @@ jobs:
             --output json --query '{FunctionName:FunctionName,State:State}'
           aws lambda wait function-updated --function-name minttick-dev-account-proxy
           rm -f /tmp/minttick-private-account-code.zip
-          echo 'PASS: reviewed Python account proxy deployed; no CloudFormation, SG, EC2 or DNS mutation'
+          echo "PASS: reviewed main SHA ${GITHUB_SHA}; no CloudFormation, SG, EC2 or DNS mutation"
       - name: Verify public TLS and deny unauthenticated customer access
         run: |
           set -euo pipefail
