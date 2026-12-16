@@ -1,6 +1,8 @@
 package in.aitradingsystem.api;
 
 import in.aitradingsystem.provider.trendlyne.TrendlyneMindResearchService;
+import in.aitradingsystem.mind.MindAdaptiveOutcomeService;
+import java.util.UUID;
 import in.aitradingsystem.provider.trendlyne.TrendlyneVerifiedEnrichmentWorker;
 import in.aitradingsystem.user.CustomerIdentityStore;
 import java.time.Clock;
@@ -27,12 +29,13 @@ public class CustomerMindResearchRuntimeEvidenceController {
     private final TrendlyneMindResearchService research;
     private final TrendlyneVerifiedEnrichmentWorker enrichment;
     private final Clock clock;
+    private final MindAdaptiveOutcomeService adaptive;
     private final String ownerSubject;
     public CustomerMindResearchRuntimeEvidenceController(JdbcTemplate jdbc,CustomerIdentityStore identities,
-            TrendlyneMindResearchService research,TrendlyneVerifiedEnrichmentWorker enrichment,Clock clock,
+            TrendlyneMindResearchService research,TrendlyneVerifiedEnrichmentWorker enrichment,Clock clock,MindAdaptiveOutcomeService adaptive,
             @Value("${MINTTICK_FLATTRADE_OWNER_SUB:${MINTTICK_ANGEL_ONE_OWNER_SUB:}}") String ownerSubject){
         this.jdbc=jdbc;this.identities=identities;this.research=research;
-        this.enrichment=enrichment;this.clock=clock;this.ownerSubject=ownerSubject;
+        this.enrichment=enrichment;this.clock=clock;this.ownerSubject=ownerSubject;this.adaptive=adaptive;
     }
     public record StrategyCoverage(String assetClass,long registered,long intradayScope,long dataReady,
             long evaluationCompleted,long currentCertified,long paperReadyFlags,long liveReadyFlags){}
@@ -78,13 +81,18 @@ public class CustomerMindResearchRuntimeEvidenceController {
             "mind.research-runtime-evidence.v1",now,start,strategies,signals,contracts,delivery,
             research.reuseMetrics(),enrichment.status(),false));
     }
-    private void requireOwner(Authentication auth){
+    @GetMapping("/adaptive-outcomes")
+    public ResponseEntity<MindAdaptiveOutcomeService.Report> adaptive(Authentication auth){
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(adaptive.inspect(requireOwner(auth)));
+    }
+    private UUID requireOwner(Authentication auth){
         if(ownerSubject.isBlank()||!(auth instanceof JwtAuthenticationToken jwt)
                 ||!ownerSubject.equals(jwt.getToken().getSubject())||jwt.getToken().getIssuer()==null
                 ||jwt.getAuthorities().stream().noneMatch(a->"ROLE_CUSTOMER".equals(a.getAuthority())))
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Owner access required");
-        identities.find("cognito",jwt.getToken().getIssuer().toString(),jwt.getToken().getSubject())
+        return identities.find("cognito",jwt.getToken().getIssuer().toString(),jwt.getToken().getSubject())
             .filter(a->"ACTIVE".equals(a.status())&&"CUSTOMER".equals(a.role()))
+            .map(CustomerIdentityStore.CustomerAccount::id)
             .orElseThrow(()->new ResponseStatusException(HttpStatus.FORBIDDEN,"Owner access required"));
     }
 }
