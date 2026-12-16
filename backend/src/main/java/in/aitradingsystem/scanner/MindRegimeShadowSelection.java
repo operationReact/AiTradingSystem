@@ -25,6 +25,7 @@ public final class MindRegimeShadowSelection {
     public record Candidate(String strategyId, IntradayDirectionalResearchScanner.Direction direction,
                             int developmentRank, IntradayRegimeResearchShortlist.HoldoutStatus holdoutStatus,
                             java.math.BigDecimal developmentMeanNetBps,int developmentTrades,
+                            java.math.BigDecimal holdoutMeanNetBps,int holdoutTrades,
                             IntradayDirectionalResearchScanner.Status currentStatus,Match match){}
     public record Reading(Status status,String regime,String methodology,List<Candidate> candidates,Posture posture){
         public Reading{candidates=List.copyOf(candidates);}
@@ -78,7 +79,9 @@ public final class MindRegimeShadowSelection {
                                 :c.holdoutStatus()!=IntradayRegimeResearchShortlist.HoldoutStatus.POSITIVE_NET_UNCERTIFIED
                                     ?Match.HOLDOUT_NOT_POSITIVE:Match.SHADOW_MATCH_UNCERTIFIED;
                         return new Candidate(c.strategyId(),c.direction(),c.developmentRank(),c.holdoutStatus(),
-                                c.development().meanNetBps(),c.development().trades(),reading.status(),match);
+                                c.development().meanNetBps(),c.development().trades(),
+                                c.holdout()==null?null:c.holdout().meanNetBps(),
+                                c.holdout()==null?0:c.holdout().trades(),reading.status(),match);
                     }).toList();
             return new Reading(Status.COMPLETE_UNCERTIFIED,key,IntradayEntryRegimeAttribution.VERSION,candidates,posture(candidates));
         }catch(RuntimeException malformed){
