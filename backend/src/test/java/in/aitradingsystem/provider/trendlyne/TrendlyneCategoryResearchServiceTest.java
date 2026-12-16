@@ -120,7 +120,7 @@ class TrendlyneCategoryResearchServiceTest {
         when(gateway.status()).thenReturn(status("PRO",10,true));
         when(gateway.execute(any())).thenReturn(new TrendlynePersonalQuotaGateway.Outcome(
             TrendlynePersonalQuotaGateway.State.RECEIVED,
-            envelope("status: success\\ndata:\\n  name | nse_code | bse_code\\n  Sample | INFY | 500209")));
+            envelope("status: success\ndata:\n  name | nse_code | bse_code\n  Sample | INFY | 500209")));
         var service=new TrendlyneCategoryResearchService(gateway);
         assertTrue(service.cachedEntitySearches().isEmpty());
         var first=service.research(ENTITY_SEARCH,"INFY");
