@@ -24,7 +24,9 @@ public final class MindLiveCandleBridge implements AutoCloseable {
         List<MindEquityDataSource.Minute> read(String key,Instant through,Instant observedAt);
     }
     public record Progress(long rounds, long received, long missing, long failures, long busyMinutes,
-                           long retryRounds, long recovered,long sessionRecoveryRequests,long sessionRecoveries) {}
+                           long retryRounds, long recovered,long sessionRecoveryRequests,long sessionRecoveries,
+                           MindLatencyHistogram.Snapshot tradeToReceipt,MindLatencyHistogram.Snapshot receiptToMind,
+                           MindLatencyHistogram.Snapshot minuteCloseToReceipt) {}
     private final Map<String,Long> roster;
     private final List<String> keys;
     private final MinuteSource source;
@@ -33,6 +35,8 @@ public final class MindLiveCandleBridge implements AutoCloseable {
     private final java.util.Map<String,Instant> lastRecovery=new java.util.HashMap<>();
     private Instant recoveryMinute,recoveryCooldownUntil;
     private int recoveryRequestsThisMinute;
+    private final MindLatencyHistogram tradeToReceipt=new MindLatencyHistogram(),
+            receiptToMind=new MindLatencyHistogram(),minuteCloseToReceipt=new MindLatencyHistogram();
     private final AtomicLong sessionRecoveryRequests=new AtomicLong(),sessionRecoveries=new AtomicLong();
     private final MindLiveBarAggregator aggregator;
     private final Clock clock;
@@ -75,6 +79,9 @@ public final class MindLiveCandleBridge implements AutoCloseable {
                 ||roster.get(tick.instrumentKey())!=tick.instrumentId())return;
         Instant now=clock.instant();
         if(tick.feedAt()==null||tick.feedAt().isAfter(now)||tick.feedAt().isBefore(now.minusSeconds(15)))return;
+        // Measure only admitted roster events; cached samples are not exchange tick counts.
+        tradeToReceipt.recordBetween(tick.tradedAt(),tick.receivedAt());
+        receiptToMind.recordBetween(tick.receivedAt(),now);
         Instant minute=now.truncatedTo(ChronoUnit.MINUTES).minusSeconds(60);
         // Allow the provider a few seconds to publish the previous candle.
         if(now.isBefore(minute.plusSeconds(63)))return;
@@ -144,6 +151,7 @@ public final class MindLiveCandleBridge implements AutoCloseable {
                                 ||result==MindLiveBarAggregator.Result.BACKPRESSURE){
                             failures.incrementAndGet();
                         }else{
+                            minuteCloseToReceipt.recordBetween(minute.plusSeconds(60),now);
                             pending.remove(bar.key());received.incrementAndGet();succeeded++;
                         }
                     }
@@ -175,6 +183,8 @@ public final class MindLiveCandleBridge implements AutoCloseable {
                             var result=aggregator.recoverPrefix(roster.get(key),minute,prefix,receivedAt);
                             if(result==MindLiveBarAggregator.Result.SUBMITTED||result==MindLiveBarAggregator.Result.BUFFERED
                                     ||result==MindLiveBarAggregator.Result.DUPLICATE){
+                                // One sample for the requested minute, not every recovered historical bar.
+                                minuteCloseToReceipt.recordBetween(minute.plusSeconds(60),receivedAt);
                                 pending.remove(key);received.incrementAndGet();succeeded++;sessionRecoveries.incrementAndGet();
                             }else failures.incrementAndGet();
                         }catch(RuntimeException ex){
@@ -196,6 +206,7 @@ public final class MindLiveCandleBridge implements AutoCloseable {
         }
     }
     public Progress progress(){return new Progress(rounds.get(),received.get(),missing.get(),failures.get(),
-            busyMinutes.get(),retryRounds.get(),recovered.get(),sessionRecoveryRequests.get(),sessionRecoveries.get());}
+            busyMinutes.get(),retryRounds.get(),recovered.get(),sessionRecoveryRequests.get(),sessionRecoveries.get(),
+            tradeToReceipt.snapshot(),receiptToMind.snapshot(),minuteCloseToReceipt.snapshot());}
     @Override public synchronized void close(){closed=true;worker.shutdownNow();}
 }
