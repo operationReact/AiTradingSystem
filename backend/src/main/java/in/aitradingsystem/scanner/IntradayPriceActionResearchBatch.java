@@ -82,6 +82,24 @@ public final class IntradayPriceActionResearchBatch {
                     || !validPrices(b)) return Optional.empty();
             oriented.add(Bar.of(b,direction));
         }
+        return evaluateValidated(pattern,direction,context,bars,oriented);
+    }
+
+    /** Only the dispatcher's unforgeable, immutable, fully validated session may use this path. */
+    Optional<Observation> evaluatePrepared(Pattern pattern,Direction direction,
+            IntradayDirectionalResearchScanner.PreparedSession prepared) {
+        if(pattern==null || direction==null || !pattern.supports(direction)
+                || prepared==null || prepared.size()<pattern.minimumCandles()) return Optional.empty();
+        var context=prepared.context();
+        var bars=context.candles();
+        var oriented=new ArrayList<Bar>(bars.size());
+        for(var bar:bars) oriented.add(Bar.of(bar,direction));
+        return evaluateValidated(pattern,direction,context,bars,oriented);
+    }
+
+    private Optional<Observation> evaluateValidated(Pattern pattern,Direction direction,ScanContext context,
+            List<MarketCandle> bars,List<Bar> oriented) {
+        var latest=bars.getLast();
         int n=oriented.size()-1;
         int stopIndex=switch(pattern) {
             case SUPPORT_RESISTANCE_BOUNCE -> bounce(oriented,n);
