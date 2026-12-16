@@ -44,6 +44,12 @@ management:
       application: ai-trading-system
 app:
   trading-mode: ${TRADING_MODE:PAPER}
+  mind:
+    live-paper:
+      # Explicitly selected virtual room; never enables broker dispatch.
+      enabled: ${MINTTICK_MIND_LIVE_PAPER_ENABLED:false}
+      owner-id: ${MINTTICK_MIND_LIVE_PAPER_OWNER_ID:}
+      room-id: ${MINTTICK_MIND_LIVE_PAPER_ROOM_ID:}
   research:
     artifact-worker:
       # Never opt in by accident; this client has no trading/order authority.
