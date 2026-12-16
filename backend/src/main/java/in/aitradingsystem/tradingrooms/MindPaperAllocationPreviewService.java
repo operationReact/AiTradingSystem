@@ -1,0 +1,157 @@
+package in.aitradingsystem.tradingrooms;
+
+import in.aitradingsystem.instrument.InstrumentMasterService;
+import in.aitradingsystem.mind.MindPaperCapitalSnapshotService;
+import in.aitradingsystem.risk.*;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.*;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+
+/** MM-06.1/2 advisory batch for an explicitly owned intraday equity PAPER room.
+ * Existing immediate-fill order service remains the only wallet debit authority.
+ * No new reservation ledger, broker call, order, or automation is introduced.
+ */
+@Service
+public class MindPaperAllocationPreviewService {
+    private final MindPaperCapitalSnapshotService capital;
+    private final JdbcClient jdbc;
+    private final InstrumentMasterService instruments;
+    private final RiskPolicyConfigRepository policies;
+    private final PositionSizingService sizing;
+    private final Clock clock;
+    public MindPaperAllocationPreviewService(MindPaperCapitalSnapshotService capital, JdbcClient jdbc,
+            InstrumentMasterService instruments, RiskPolicyConfigRepository policies,
+            PositionSizingService sizing, Clock clock) {
+        this.capital=capital;this.jdbc=jdbc;this.instruments=instruments;
+        this.policies=policies;this.sizing=sizing;this.clock=clock;
+    }
+    public record Holding(long instrumentId, int quantity, long costPaise) {}
+    public record Account(MindPaperCapitalSnapshotService.Snapshot wallet, Instant checkedAt,
+            List<Holding> holdings, List<String> blockers) {
+        public Account { holdings=List.copyOf(holdings); blockers=List.copyOf(blockers); }
+    }
+    public record Allocation(long instrumentId, int quantity, long plannedDebitPaise, String reason) {}
+    public record Preview(Account account, int policyVersion, List<Allocation> allocations,
+            long unallocatedCashPaise) {
+        public Preview { allocations=List.copyOf(allocations); }
+        public boolean canAuthorizeCapital(){return false;}
+        public boolean orderDispatchAuthorized(){return false;}
+    }
+
+    /** Repeatable-read binds wallet and positions to one database snapshot.
+     * Cost basis is explicitly NOT marked-to-market exposure.
+     * Only the immediate-fill equity room is in scope; options and reserved
+     * balances are blocked rather than assumed to have zero exposure.
+     */
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ,timeout=10)
+    public Preview preview(UUID owner, UUID room, List<PositionSizeRequest> ordered) {
+        if(ordered==null||ordered.size()>50)throw new IllegalArgumentException("Bounded ordered preview required");
+        var requests=List.copyOf(ordered);
+        var wallet=capital.observe(owner,room);
+        var blockers=new ArrayList<String>();
+        wallet.blockers().forEach(b->blockers.add(b.name()));
+        Boolean eligible=jdbc.sql("""
+            SELECT EXISTS(SELECT 1 FROM customer_trading_room
+              WHERE id=:room AND user_id=:owner AND mode='PAPER'
+                AND status='PAPER_FUNDED' AND focus='INTRADAY' AND market_scope='EQUITY')
+            """).param("room",room).param("owner",owner).query(Boolean.class).single();
+        if(!Boolean.TRUE.equals(eligible))blockers.add("INTRADAY_EQUITY_ROOM_REQUIRED");
+        Boolean halted=jdbc.sql("SELECT new_orders_halted FROM trading_control WHERE id=1")
+                .query(Boolean.class).optional().orElse(true);
+        if(halted)blockers.add("GLOBAL_ENTRY_HALTED");
+        Boolean derivatives=jdbc.sql("""
+            SELECT EXISTS(SELECT 1 FROM customer_paper_fno_position
+              WHERE room_id=:room AND user_id=:owner AND quantity>0)
+            """).param("room",room).param("owner",owner).query(Boolean.class).single();
+        if(!Boolean.FALSE.equals(derivatives))blockers.add("DERIVATIVE_EXPOSURE_UNSUPPORTED");
+        if(wallet.reservedCashPaise()!=0)blockers.add("RESERVATION_RECONCILIATION_UNAVAILABLE");
+        var holdings=jdbc.sql("""
+            SELECT instrument_id,quantity,avg_cost_paise FROM customer_paper_manual_position
+            WHERE room_id=:room AND user_id=:owner AND quantity>0
+            ORDER BY instrument_id LIMIT 1001
+            """).param("room",room).param("owner",owner)
+            .query((rs,n)->new Holding(rs.getLong(1),rs.getInt(2),
+                    Math.multiplyExact(rs.getLong(3),rs.getInt(2)))).list();
+        if(holdings.size()>1000)blockers.add("POSITION_COVERAGE_LIMIT");
+        var account=new Account(wallet,clock.instant(),holdings,blockers);
+        if(!blockers.isEmpty())return new Preview(account,0,List.of(),wallet.availableCashPaise());
+        var policy=policies.requireActive();
+        var lots=new HashMap<Long,Integer>();
+        for(var r:requests){
+            if(r.tradingStyle()!=TradingStyle.INTRADAY)continue;
+            var i=instruments.requireActiveInstrument(r.instrumentId());
+            if(i!=null&&"NSE".equals(i.exchange())&&"NSE".equals(r.exchange())
+                    &&i.tradingSymbol().equals(r.symbol())&&"EQ".equalsIgnoreCase(i.instrumentType())
+                    &&i.lotSize()>0&&i.tickSize()!=null&&i.tickSize().signum()>0
+                    &&r.entryPrice()!=null&&r.entryPrice().signum()>0
+                    &&r.entryPrice().scale()<=4&&r.entryPrice().compareTo(new BigDecimal("1000000"))<=0
+                    &&r.entryPrice().remainder(i.tickSize()).signum()==0)
+                lots.put(r.instrumentId(),i.lotSize());
+        }
+        return allocate(account,policy,sizing,requests,lots);
+    }
+
+    /** Ordered by the caller within a comparable research cohort. This is
+     * a virtual budget plan, not a durable reservation. Reuse the current
+     * position sizer, then cap by the actual cash-equity simulator's fee,
+     * quantity and per-order limits. No illustrative risk defaults added.
+     */
+    static Preview allocate(Account a,RiskPolicySnapshot policy,PositionSizingService sizing,
+            List<PositionSizeRequest> ordered,Map<Long,Integer> lots){
+        long cash=a.wallet().availableCashPaise();
+        if(!a.blockers().isEmpty())return new Preview(a,0,List.of(),cash);
+        long base=Math.addExact(a.wallet().initialCashPaise(),Math.min(0L,a.wallet().realizedPnlPaise()));
+        if(base<=0)return new Preview(a,policy.version(),List.of(),cash);
+        long gross=0;
+        var occupied=new HashSet<Long>();
+        for(var h:a.holdings()){gross=Math.addExact(gross,h.costPaise());occupied.add(h.instrumentId());}
+        var seen=new HashSet<Long>();
+        var result=new ArrayList<Allocation>();
+        for(var r:ordered){
+            int qty=0; long debit=0; String reason="PLANNED_ONLY";
+            Integer lot=lots.get(r.instrumentId());
+            if(!seen.add(r.instrumentId()))reason="DUPLICATE_INSTRUMENT";
+            else if(lot==null||lot<1||r.tradingStyle()!=TradingStyle.INTRADAY)reason="UNSUPPORTED_OR_INVALID_INSTRUMENT";
+            else if(occupied.contains(r.instrumentId()))reason="EXISTING_POSITION";
+            else if(occupied.size()>=policy.maxOpenPositions())reason="POSITION_LIMIT";
+            else {
+                try {
+                    var s=sizing.suggest(r,policy,new PortfolioRiskState(rupees(base),rupees(cash),
+                            rupees(gross),BigDecimal.ZERO,lot));
+                    int max=Math.min(10000,s.quantity());
+                    long orderCap=Math.max(100000L,a.wallet().initialCashPaise()/5);
+                    // Binary search the greatest lot fitting remaining cash and
+                    // actual simulator fee, including the stop-distance risk budget.
+                    int lo=0,hi=max/lot;
+                    while(lo<hi){
+                        int mid=lo+(hi-lo+1)/2;
+                        int units=mid*lot;
+                        long notional=CustomerPaperOrderService.toPaise(r.entryPrice().multiply(BigDecimal.valueOf(units)));
+                        long fee=CustomerPaperOrderService.simulatedFees(notional);
+                        long total=Math.addExact(notional,fee);
+                        BigDecimal risk=s.riskPerShare().multiply(BigDecimal.valueOf(units))
+                                .add(rupees(fee)).add(s.estimatedFee().multiply(BigDecimal.valueOf(units))
+                                        .divide(BigDecimal.valueOf(Math.max(1,s.quantity())),8,RoundingMode.CEILING));
+                        if(notional>0&&notional<=orderCap&&total<=cash&&risk.compareTo(s.riskBudgetAmount())<=0)lo=mid;
+                        else hi=mid-1;
+                    }
+                    qty=lo*lot;
+                    if(qty>0){
+                        long notional=CustomerPaperOrderService.toPaise(r.entryPrice().multiply(BigDecimal.valueOf(qty)));
+                        debit=Math.addExact(notional,CustomerPaperOrderService.simulatedFees(notional));
+                        cash=Math.subtractExact(cash,debit);gross=Math.addExact(gross,debit);occupied.add(r.instrumentId());
+                    }else reason="RISK_OR_CASH_LIMIT";
+                }catch(IllegalArgumentException|ArithmeticException ex){reason="INVALID_SETUP_OR_ARITHMETIC";qty=0;debit=0;}
+            }
+            result.add(new Allocation(r.instrumentId(),qty,debit,reason));
+        }
+        return new Preview(a,policy.version(),result,cash);
+    }
+    private static BigDecimal rupees(long paise){return BigDecimal.valueOf(paise,2);}
+}
