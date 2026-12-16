@@ -31,9 +31,16 @@ public final class TrendlyneMcpDiscovery {
     private static final int MAX_PAGES = 10;
     private static final int MAX_BODY = 2_000_000;
     private final ObjectMapper mapper = new ObjectMapper();
-    private final HttpClient http = HttpClient.newBuilder()
-        .connectTimeout(Duration.ofSeconds(10))
-        .followRedirects(HttpClient.Redirect.NEVER).build();
+    private final HttpClient http = buildClient();
+
+    // Match the successful captured urllib MCP transport (HTTP/1.1).
+    // TLS verification, bounded reads and redirect rejection remain unchanged.
+    static HttpClient buildClient() {
+        return HttpClient.newBuilder()
+            .version(HttpClient.Version.HTTP_1_1)
+            .connectTimeout(Duration.ofSeconds(10))
+            .followRedirects(HttpClient.Redirect.NEVER).build();
+    }
 
     public record Catalog(String protocolVersion, List<String> tools) {}
     public enum Failure { INVALID_ENDPOINT, HTTP_FAILURE, PROTOCOL_FAILURE, INTERRUPTED, TOOL_UNAVAILABLE, TOOL_SCHEMA_MISMATCH, TOOL_ERROR, BUDGET_EXHAUSTED }
@@ -133,9 +140,28 @@ public final class TrendlyneMcpDiscovery {
             Thread.currentThread().interrupt();
             throw new DiscoveryException(Failure.INTERRUPTED);
         } catch (Exception ex) {
-            LOG.warn("Trendlyne MCP diagnostic phase={} reason=TRANSPORT_OR_DECODE_FAILURE", phase);
+            LOG.warn("Trendlyne MCP diagnostic phase={} reason={}", phase, transportReason(ex));
             throw new DiscoveryException(Failure.HTTP_FAILURE);
         }
+    }
+
+    /** Fixed classification only: never log exception messages, URLs, headers,
+     * stack traces or provider bodies (the URL includes a credential). */
+    static String transportReason(Throwable failure) {
+        for (int depth=0; failure!=null && depth<8; depth++, failure=failure.getCause()) {
+            if (failure instanceof javax.net.ssl.SSLHandshakeException) return "TLS_HANDSHAKE_FAILURE";
+            if (failure instanceof javax.net.ssl.SSLException) return "TLS_FAILURE";
+            if (failure instanceof java.net.http.HttpConnectTimeoutException) return "CONNECT_TIMEOUT";
+            if (failure instanceof java.net.http.HttpTimeoutException
+                || failure instanceof java.util.concurrent.TimeoutException) return "RESPONSE_TIMEOUT";
+            if (failure instanceof java.net.UnknownHostException
+                || failure instanceof java.nio.channels.UnresolvedAddressException) return "DNS_FAILURE";
+            if (failure instanceof java.net.ConnectException) return "CONNECT_FAILURE";
+            if (failure instanceof com.fasterxml.jackson.core.JsonProcessingException) return "JSON_DECODE_FAILURE";
+            if (failure instanceof DiscoveryException ex) return ex.reason().name();
+            if (failure instanceof java.io.EOFException) return "UNEXPECTED_EOF";
+        }
+        return "TRANSPORT_OR_DECODE_FAILURE";
     }
 
     /** Fail closed when the live catalog disagrees with the documented request contract. */
