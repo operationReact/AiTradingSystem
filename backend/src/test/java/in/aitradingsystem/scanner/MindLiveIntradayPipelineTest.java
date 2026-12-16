@@ -197,6 +197,57 @@ class MindLiveIntradayPipelineTest {
         }
     }
 
+    @Test void preparedAdmissionMatchesStandaloneResearchAndPreservesOriginalSinkContext() throws Exception {
+        var rule=new MindLiveResearchEvaluator.Rule("STR-002",IntradayDirectionalResearchScanner.Direction.LONG);
+        var expected=new ArrayList<MindLiveResearchEvaluator.Batch>();
+        var direct=new MindLiveResearchEvaluator(java.util.Set.of(rule),expected::add);
+        var first=context(1,35);
+        var next=context(1,36);
+        direct.accept(first); direct.accept(next);
+        var actual=new ArrayList<MindLiveResearchEvaluator.Batch>();
+        var received=new ArrayList<ScanContext>();
+        var evaluator=MindLiveResearchEvaluator.withContext(java.util.Set.of(rule),(ctx,batch)->{
+            received.add(ctx); actual.add(batch);
+        });
+        try(var pipeline=new MindLiveIntradayPipeline(1,java.util.Set.of(1L),1,4,evaluator)){
+            assertEquals(MindLiveIntradayPipeline.Submission.ACCEPTED,pipeline.submit(first));
+            assertEquals(MindLiveIntradayPipeline.Submission.ACCEPTED,pipeline.submit(next));
+            pipeline.close();
+            assertTrue(pipeline.awaitTermination(Duration.ofSeconds(5)));
+            assertEquals(expected,actual);
+            assertSame(first,received.getFirst());
+            assertSame(next,received.getLast());
+            assertEquals(2,pipeline.progress().completed());
+            assertEquals(0,pipeline.progress().failed());
+        }
+    }
+
+    @Test void concurrentIndependentAdmissionsAndCloseKeepExactAccounting() throws Exception {
+        var roster=LongStream.rangeClosed(1,100).boxed().collect(Collectors.toSet());
+        var seen=new ConcurrentHashMap<Long,Instant>();
+        var executor=java.util.concurrent.Executors.newFixedThreadPool(4);
+        try(var pipeline=new MindLiveIntradayPipeline(100,roster,4,128,
+                ctx->seen.put(ctx.instrumentId(),ctx.candles().getLast().candleTime()))){
+            try {
+                var jobs=new ArrayList<java.util.concurrent.Future<MindLiveIntradayPipeline.Submission>>();
+                for(long id:roster)jobs.add(executor.submit(()->pipeline.submit(context(id,35))));
+                for(var job:jobs)assertEquals(MindLiveIntradayPipeline.Submission.ACCEPTED,job.get(10,TimeUnit.SECONDS));
+                pipeline.close();
+                assertEquals(MindLiveIntradayPipeline.Submission.CLOSED,pipeline.submit(null));
+                assertEquals(MindLiveIntradayPipeline.Submission.CLOSED,pipeline.resumeAfterRecovery(context(1,36)));
+                assertTrue(pipeline.awaitTermination(Duration.ofSeconds(10)));
+                var p=pipeline.progress();
+                assertEquals(100,p.accepted());
+                assertEquals(100,p.completed());
+                assertEquals(0,p.pending());
+                assertEquals(0,p.failed());
+                assertEquals(0,p.invalid());
+                assertEquals(100,seen.size());
+                assertEquals(100,pipeline.coverageAt(OPEN.plusSeconds(34*300L)).completed());
+            } finally {executor.shutdownNow();}
+        }
+    }
+
     @Test void stockRuleReceiptsPreserveActualStrategyOutcomeAndCandleTime(){
         var rule=new MindLiveResearchEvaluator.Rule("STR-002",IntradayDirectionalResearchScanner.Direction.LONG);
         var batches=new ArrayList<MindLiveResearchEvaluator.Batch>();
