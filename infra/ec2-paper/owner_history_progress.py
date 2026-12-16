@@ -63,7 +63,11 @@ def _yearly(conn: sqlite3.Connection, root: Path, *, chart_sink=None,
         "candles": 0, "symbols": set(), "earliest": None, "latest": None})
     real_rows = 0
     tokens_with_rows = set()
-    covered_sessions = set()  # Exact (token, session) deduplication.
+    # SQL orders by token. Keep only the current token's session dates; all
+    # pages for that token remain contiguous, including recovery overlaps.
+    # The former global (token, ISO date string) set retained every candle.
+    covered_token = None
+    covered_sessions = set()
     for symbol, token, digest, rel, row_count, earliest, latest in pages:
         if not isinstance(symbol, str) or not re.fullmatch(r"[A-Z0-9_.&-]{1,40}-EQ", symbol):
             raise ProgressUnavailable("INVALID_ARCHIVE_IDENTITY")
@@ -95,6 +99,9 @@ def _yearly(conn: sqlite3.Connection, root: Path, *, chart_sink=None,
         # are excluded from usable equity counts and year-by-year totals.
         if symbol.endswith("NSETEST-EQ"):
             continue
+        if token != covered_token:
+            covered_token = token
+            covered_sessions.clear()
         for row in value["rows"]:
             try:
                 stamp = dt.datetime.fromisoformat(row[0]).astimezone(TZ).date()
@@ -102,10 +109,9 @@ def _yearly(conn: sqlite3.Connection, root: Path, *, chart_sink=None,
                 raise ProgressUnavailable("INVALID_SESSION_DATE") from None
             if not START_YEAR <= stamp.year <= END_YEAR:
                 raise ProgressUnavailable("OUTSIDE_REQUESTED_RANGE")
-            session = (token, stamp.isoformat())
-            if session in covered_sessions:
+            if stamp in covered_sessions:
                 raise ProgressUnavailable("DUPLICATE_ARCHIVE_SESSION")
-            covered_sessions.add(session)
+            covered_sessions.add(stamp)
             y = by_year[stamp.year]
             y["candles"] += 1
             y["symbols"].add(token)
