@@ -54,6 +54,12 @@ class MindLiveCandleBridgeTest {
                 assertEquals(500,context.get().candles().getFirst().volume());
                 assertEquals(5,bridge.progress().rounds());
                 assertEquals(0,bridge.progress().missing());
+                var latency=bridge.progress().minuteCloseToReceipt();
+                assertEquals(5,latency.samples());
+                assertEquals(4000L,latency.maxMs());
+                assertEquals(5000L,latency.p99UpperBoundMs());
+                assertTrue(bridge.progress().tradeToReceipt().samples()>=5);
+                assertEquals(0L,bridge.progress().tradeToReceipt().maxMs());
             }
         }
     }

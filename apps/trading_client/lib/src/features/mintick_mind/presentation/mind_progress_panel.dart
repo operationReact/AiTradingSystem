@@ -191,6 +191,12 @@ class _MindLiveProcessingPanelState extends State<MindLiveProcessingPanel> {
     }
     String display(Object? raw, {String unit = '', int decimals = 0}) =>
         raw is num ? '${raw.toStringAsFixed(decimals)}$unit' : '—';
+    String latency(String group, String field) {
+      final raw = value(group, field);
+      if (raw is! Map || raw['samples'] is! num || (raw['samples'] as num) <= 0) return '—';
+      final bound = raw['p99UpperBoundMs'];
+      return bound is num && bound.isFinite && bound >= 0 ? '≤${bound.toStringAsFixed(0)} ms' : '—';
+    }
     final state = data?['state'] as String?;
     final rawPolicy = data?['capabilityPolicy'];
     final policy = rawPolicy is List
@@ -265,6 +271,11 @@ class _MindLiveProcessingPanelState extends State<MindLiveProcessingPanel> {
             ('Failed', display(value('processing', 'failed'))),
             ('Bars/sec (lifetime)', display(value('performance', 'completedPerSecond'), decimals: 2)),
             ('P99 compute bound', display(value('performance', 'p99UpperBoundMs'), unit: ' ms')),
+            ('P99 trade → receipt', latency('candles', 'tradeToReceipt')),
+            ('P99 receipt → Mind', latency('candles', 'receiptToMind')),
+            ('P99 minute close → receipt', latency('candles', 'minuteCloseToReceipt')),
+            ('P99 queue wait', latency('performance', 'queueWait')),
+            ('P99 bar close → completion', latency('performance', 'closedBarToCompletion')),
             ('JVM CPU', display(value('performance', 'processCpuPercent'), unit: '%', decimals: 1)),
             ('Heap', display(heap is num ? heap / 1048576 : null, unit: ' MiB')),
           ])

@@ -122,7 +122,7 @@ public final class MindLiveRuntime {
             catch(RuntimeException failure){persistenceFailures.incrementAndGet();}
         });
         evaluations.set(0);observations.set(0);canonicalInserted.set(0);canonicalWithheld.set(0);canonicalErrors.set(0);persisted.set(0);withheld.set(0);persistenceFailures.set(0);
-        pipeline=new MindLiveIntradayPipeline(target,listings.keySet(),8,512,evaluator);
+        pipeline=new MindLiveIntradayPipeline(target,listings.keySet(),8,512,evaluator,clock);
         activeTarget=target;
         var symbols=new HashMap<Long,String>();
         verified.values().forEach(i->symbols.put(i.instrumentId(),i.symbol()));

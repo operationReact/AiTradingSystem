@@ -1,6 +1,7 @@
 package in.aitradingsystem.scanner;
 
 import java.time.Duration;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -28,6 +29,8 @@ public final class MindLiveIntradayPipeline implements AutoCloseable {
     private final Set<Long> roster;
     private final List<ThreadPoolExecutor> shards;
     private final Consumer<ScanContext> evaluator;
+    private final Clock clock;
+    private final MindLatencyHistogram queueWait=new MindLatencyHistogram(),closedBarToCompletion=new MindLatencyHistogram();
     private final Map<Long, Instant> lastAccepted = new HashMap<>();
     private final Map<Long, Instant> lastCompleted = new HashMap<>();
     private final Map<Long, Instant> lastFailed = new HashMap<>();
@@ -35,18 +38,25 @@ public final class MindLiveIntradayPipeline implements AutoCloseable {
     private final long startedNanos = System.nanoTime();
     private final long[] latencyBuckets = new long[9];
     private static final long[] LATENCY_MS = {1, 5, 10, 25, 50, 100, 250, 1000};
-    public record Performance(double completedPerSecond, Long p99UpperBoundMs, long heapUsedBytes, long heapMaxBytes, Double processCpuPercent, long sampleCount) {}
+    public record Performance(double completedPerSecond, Long p99UpperBoundMs, long heapUsedBytes, long heapMaxBytes, Double processCpuPercent, long sampleCount,
+            MindLatencyHistogram.Snapshot queueWait,MindLatencyHistogram.Snapshot closedBarToCompletion) {}
     private boolean closed;
 
     public MindLiveIntradayPipeline(int capacity, Set<Long> roster, int workers,
             int queuePerWorker, Consumer<ScanContext> evaluator) {
+        this(capacity,roster,workers,queuePerWorker,evaluator,Clock.systemUTC());
+    }
+
+    MindLiveIntradayPipeline(int capacity,Set<Long> roster,int workers,
+            int queuePerWorker,Consumer<ScanContext> evaluator,Clock clock){
         if (capacity < 1 || capacity > 10000 || roster == null || roster.isEmpty()
                 || roster.size() > capacity || roster.stream().anyMatch(id -> id == null || id < 1)
                 || workers < 1 || workers > 64 || queuePerWorker < 1 || queuePerWorker > 10000
-                || evaluator == null) throw new IllegalArgumentException("invalid pipeline configuration");
+                || evaluator == null || clock == null) throw new IllegalArgumentException("invalid pipeline configuration");
         this.capacity = capacity;
         this.roster = Set.copyOf(roster);
         this.evaluator = evaluator;
+        this.clock = clock;
         this.shards = new ArrayList<>(workers);
         for (int i = 0; i < workers; i++) {
             final int index = i;
@@ -91,7 +101,8 @@ public final class MindLiveIntradayPipeline implements AutoCloseable {
             return Submission.GAP;
         }
         try {
-            shards.get(Math.floorMod(Long.hashCode(id), shards.size())).execute(() -> evaluate(context, time));
+            long enqueued=System.nanoTime();
+            shards.get(Math.floorMod(Long.hashCode(id), shards.size())).execute(() -> evaluate(context,time,enqueued));
         } catch (java.util.concurrent.RejectedExecutionException ex) {
             overloaded++;
             return Submission.OVERLOADED;
@@ -101,13 +112,15 @@ public final class MindLiveIntradayPipeline implements AutoCloseable {
         return Submission.ACCEPTED;
     }
 
-    private void evaluate(ScanContext context, Instant time) {
+    private void evaluate(ScanContext context, Instant time,long enqueued) {
         long start = System.nanoTime();
+        queueWait.recordNanos(start-enqueued);
         boolean success = false;
         try {
             evaluator.accept(context);
             success = true;
         } finally {
+            Instant finishedAt=clock.instant();
             synchronized (this) {
                 long elapsed = System.nanoTime() - start;
                 maxProcessingNanos = Math.max(maxProcessingNanos, elapsed);
@@ -115,6 +128,7 @@ public final class MindLiveIntradayPipeline implements AutoCloseable {
                 while (bucket<LATENCY_MS.length && elapsed>LATENCY_MS[bucket]*1_000_000L) bucket++;
                 latencyBuckets[bucket]++;
                 if (success) {
+                    closedBarToCompletion.recordBetween(time.plus(BAR),finishedAt);
                     completed++;
                     lastCompleted.put(context.instrumentId(), time);
                 } else {
@@ -172,7 +186,7 @@ public final class MindLiveIntradayPipeline implements AutoCloseable {
             if(load>=0 && Double.isFinite(load)) cpu=100*load;
         }
         double elapsed=Math.max(1e-9,(System.nanoTime()-startedNanos)/1e9);
-        return new Performance(completed/elapsed,p99,heap.getUsed(),heap.getMax(),cpu,n);
+        return new Performance(completed/elapsed,p99,heap.getUsed(),heap.getMax(),cpu,n,queueWait.snapshot(),closedBarToCompletion.snapshot());
     }
 
     /** Stop admission and drain accepted work; no silent queue discard. */

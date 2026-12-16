@@ -186,6 +186,12 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
       value == null ? '—' : value.toStringAsFixed(decimals);
   num? _count(String name, [String? group]) => _fresh ? _current?.count(name, group) : null;
   String _n(String name, [String? group]) => _number(_count(name, group));
+  String _latency(String group, String name) {
+    final raw = _fresh ? _current?.field(group, name) : null;
+    if (raw is! Map || raw['samples'] is! num || (raw['samples'] as num) <= 0) return '—';
+    final bound = raw['p99UpperBoundMs'];
+    return bound is num && bound.isFinite && bound >= 0 ? '≤${bound.toStringAsFixed(0)} ms' : '—';
+  }
   String _broker(String? name) => switch (name) {
     'UPSTOX' => 'Upstox', 'ANGEL_ONE' => 'Angel One', 'FLATTRADE' => 'Flattrade', _ => 'Not reported',
   };
@@ -316,6 +322,11 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
       _metric('Completed bars', _n('completed','processing')),
       _metric('Queue pending', _n('pending','processing')),
       _metric('P99 compute bound', '${_n('p99UpperBoundMs','performance')} ms'),
+      _metric('P99 trade → receipt', _latency('candles','tradeToReceipt')),
+      _metric('P99 receipt → Mind', _latency('candles','receiptToMind')),
+      _metric('P99 minute close → receipt', _latency('candles','minuteCloseToReceipt')),
+      _metric('P99 queue wait', _latency('performance','queueWait')),
+      _metric('P99 bar close → completion', _latency('performance','closedBarToCompletion')),
       _metric('Bars/sec · lifetime', _number(_count('completedPerSecond','performance'),decimals:2)),
       _metric('Rule evaluations', _n('evaluatedRules')),
       _metric('Failed evaluations', _n('failed','processing'),color: MindLivePalette.amber),

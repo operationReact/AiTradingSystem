@@ -137,6 +137,22 @@ class MindLiveIntradayPipelineTest {
         }
     }
 
+    @Test void completionAndQueueLatencyAreSeparateFromComputeTime() throws Exception {
+        var clock=java.time.Clock.fixed(OPEN.plusSeconds(307),java.time.ZoneOffset.UTC);
+        try(var pipeline=new MindLiveIntradayPipeline(1,java.util.Set.of(1L),1,4,ctx->{},clock)){
+            assertEquals(0,pipeline.performance().queueWait().samples());
+            assertNull(pipeline.performance().closedBarToCompletion().p99UpperBoundMs());
+            assertEquals(MindLiveIntradayPipeline.Submission.ACCEPTED,pipeline.submit(context(1,1)));
+            pipeline.close();
+            assertTrue(pipeline.awaitTermination(Duration.ofSeconds(5)));
+            var p=pipeline.performance();
+            assertEquals(1,p.queueWait().samples());
+            assertEquals(1,p.closedBarToCompletion().samples());
+            assertEquals(7000L,p.closedBarToCompletion().maxMs());
+            assertEquals(10000L,p.closedBarToCompletion().p99UpperBoundMs());
+        }
+    }
+
     @Test void evaluatorFailureIsNotReportedAsCompletion() throws Exception {
         try (var pipeline = new MindLiveIntradayPipeline(1500, java.util.Set.of(1L), 1, 2,
                 ctx -> { throw new IllegalStateException("fixture"); })) {
@@ -148,6 +164,8 @@ class MindLiveIntradayPipelineTest {
             assertEquals(0, p.completed());
             assertEquals(0, p.instrumentsEvaluated());
             assertEquals(0, p.pending());
+            assertEquals(1,pipeline.performance().queueWait().samples());
+            assertEquals(0,pipeline.performance().closedBarToCompletion().samples());
         }
     }
 
