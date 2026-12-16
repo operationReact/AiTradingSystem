@@ -135,7 +135,20 @@ public final class IntradayDirectionalResearchScanner {
     /** Immutable session prefix, constructible only after full validation. Scope: one input batch. */
     static final class PreparedSession {
         private final ScanContext context;
+        private List<OrientedResearchBar> longGeometry,shortGeometry;
         private PreparedSession(ScanContext context){this.context=context;}
+        // Lazy per-direction feature reuse, scoped to this immutable validated prefix.
+        // Synchronization also makes accidental concurrent consumers safe.
+        synchronized List<OrientedResearchBar> geometry(boolean isLong){
+            if(isLong){
+                if(longGeometry==null)longGeometry=context.candles().stream()
+                        .map(b->OrientedResearchBar.of(b,true)).toList();
+                return longGeometry;
+            }
+            if(shortGeometry==null)shortGeometry=context.candles().stream()
+                    .map(b->OrientedResearchBar.of(b,false)).toList();
+            return shortGeometry;
+        }
         ScanContext context(){return context;}
         int size(){return context.candles().size();}
         Instant candleTime(){return context.candles().getLast().candleTime();}
