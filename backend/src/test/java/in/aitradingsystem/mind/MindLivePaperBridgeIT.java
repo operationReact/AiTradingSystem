@@ -21,6 +21,7 @@ import in.aitradingsystem.tradingrooms.MindPaperAllocationPreviewService;
 import in.aitradingsystem.tradingrooms.MindPaperCashReservationService;
 import in.aitradingsystem.tradingrooms.MindPaperEntryCapitalService;
 import in.aitradingsystem.tradingrooms.MindOwnerCapitalRiskService;
+import in.aitradingsystem.tradingrooms.MindPaperLifecycleEvidenceService;
 import in.aitradingsystem.tradingrooms.CustomerPaperSharedWalletAuditService;
 import in.aitradingsystem.risk.RiskPolicyConfigRepository;
 import in.aitradingsystem.risk.RiskPolicySnapshot;
@@ -48,6 +49,7 @@ class MindLivePaperBridgeIT extends AbstractPostgresIT {
     @Autowired CustomerIdentityStore identities;
     @Autowired IntradayStrategyEligibilityService eligibility;
     @Autowired MindBrokerPreferenceService preferences;
+    @Autowired RiskPolicyConfigRepository policies;
 
     @ParameterizedTest
     @CsvSource({"94.00,false","111.00,false","94.00,true","111.00,true"})
@@ -97,15 +99,20 @@ class MindLivePaperBridgeIT extends AbstractPostgresIT {
         when(rights.isPermitted(eq("UPSTOX"),eq("live_equity"),any(),eq(NOW))).thenReturn(true);
         Clock clock=Clock.fixed(NOW,ZoneOffset.UTC);
         var engine=new CustomerPaperOrderService(client,instruments,ticks,calendar,clock);
-        var policies=mock(RiskPolicyConfigRepository.class);
-        when(policies.requireActive()).thenReturn(new RiskPolicySnapshot(UUID.randomUUID(),1,
+        int version=policies.nextVersionForUpdate();
+        var policy=new RiskPolicySnapshot(UUID.randomUUID(),version,
                 new BigDecimal("1"),new BigDecimal("3"),20,BigDecimal.ONE,new BigDecimal("5000"),
                 new BigDecimal("90"),new BigDecimal("20"),20,5,15,true,true,true,
-                new BigDecimal("0.0005"),BigDecimal.ZERO,"IT_ONLY"));
+                new BigDecimal("0.0005"),BigDecimal.ZERO,"IT_ONLY");
+        policies.insert(policy,"MM07 test policy",false,"TEST_ONLY");
+        policies.activate(policy.id());
+        jdbc.update("""
+            INSERT INTO market_universe_member(universe_code,trading_symbol,company_name,sector,source,as_of)
+            VALUES ('MM07_TEST','MINDIT-EQ','Mind IT','TEST_SECTOR','TEST_ONLY',DATE '2026-11-12')
+            """);
         var allocator=new MindPaperAllocationPreviewService(new MindPaperCapitalSnapshotService(wallets,clock),
                 client,instruments,policies,new PositionSizingService(),clock,ticks);
-        var ownerRisk=mock(MindOwnerCapitalRiskService.class);
-        when(ownerRisk.entryAllowed(eq(owner),eq(room),eq(instrument),anyLong(),eq(1))).thenReturn(true);
+        var ownerRisk=new MindOwnerCapitalRiskService(jdbc,policies,ticks,clock);
         var capital=new MindPaperEntryCapitalService(allocator,new MindPaperCashReservationService(jdbc,clock),engine,clock,ownerRisk);
         var bridge=new MindLivePaperBridge(jdbc,engine,instruments,ticks,calendar,rights,eligibility,
                 preferences,clock,true,subject,owner.toString(),room.toString(),capital,reservedEntry);
@@ -124,6 +131,16 @@ class MindLivePaperBridgeIT extends AbstractPostgresIT {
         jdbc.update("UPDATE mind_live_paper_contract SET evaluator_revision=? WHERE strategy_id='strategy.STR-001' AND evaluator_revision=?",
                 REV,"c".repeat(40));
         assertEquals(java.util.List.of(signal),bridge.candidates());
+        if(reservedEntry){
+            assertEquals("PORTFOLIO_OR_RESERVATION_BLOCKED",bridge.enter(signal).state());
+            assertTrue(engine.orders(owner,room).isEmpty());
+            assertEquals(0L,wallets.get(owner,room).reservedCashPaise());
+            // Explicit test-only approval, stamped at the fixture's historical clock.
+            ownerRisk.approve(owner,new MindOwnerCapitalRiskService.ApprovalRequest(policy.id(),version,
+                    2_000_000L,new BigDecimal("30"),"APPROVE EXACT PAPER CAPITAL POLICY"));
+            jdbc.update("UPDATE mind_owner_paper_capital_policy SET approved_at=? WHERE owner_id=?",
+                    Timestamp.from(NOW.minusSeconds(60)),owner);
+        }
         var entry=bridge.enter(signal);
         assertEquals("ENTRY_FILLED",entry.state());
         assertNotNull(entry.orderId());
@@ -135,11 +152,21 @@ class MindLivePaperBridgeIT extends AbstractPostgresIT {
         assertEquals("ALREADY_PROCESSED",bridge.enter(signal).state());
         assertEquals(1,engine.orders(owner,room).size());
         assertEquals(1,engine.positions(owner,room).size());
+        var lifecycle=new MindPaperLifecycleEvidenceService(jdbc,new CustomerPaperSharedWalletAuditService(client),clock);
+        var openEvidence=lifecycle.inspect(owner,room,10);
+        assertEquals(1L,openEvidence.openTrades());
+        assertEquals(0L,openEvidence.closedTrades());
+        assertTrue(openEvidence.walletCashAndPnlMatched());
+        assertTrue(openEvidence.receipts().getFirst().blockers().isEmpty());
         assertEquals("HOLD",bridge.exit(signal).state());
 
         // Certificate revocation prevents new entries, not protective exits.
         jdbc.update("UPDATE mind_live_paper_contract SET revoked_at=? WHERE strategy_id='strategy.STR-001' AND evaluator_revision=?",
                 Timestamp.from(NOW),REV);
+        if(reservedEntry)ownerRisk.revoke(owner);
+        // Entry-only halt must stop new trades but permit the protective sale.
+        jdbc.update("UPDATE trading_control SET new_orders_halted=TRUE WHERE id=1");
+        assertEquals("AUTOMATION_OR_ROOM_DISABLED",bridge.enter(signal).state());
         tick(instrument,exitPrice);
         var exit=bridge.exit(signal);
         boolean stop=new BigDecimal(exitPrice).compareTo(new BigDecimal("95"))<=0;
@@ -153,6 +180,15 @@ class MindLivePaperBridgeIT extends AbstractPostgresIT {
         assertTrue(stop?realized<0:realized>0);
         assertEquals(2_000_000L+realized,wallets.get(owner,room).availableCashPaise());
         assertTrue(new CustomerPaperSharedWalletAuditService(client).inspect(owner,room).cashAndRealizedPnlReconciled());
+        var closedEvidence=lifecycle.inspect(owner,room,10);
+        assertEquals(1L,closedEvidence.closedTrades());
+        assertEquals(0L,closedEvidence.openTrades());
+        assertTrue(closedEvidence.walletCashAndPnlMatched());
+        assertFalse(closedEvidence.liveMoney());
+        var recorded=closedEvidence.receipts().getFirst();
+        assertEquals(realized,recorded.realizedPnlPaise().longValue());
+        assertEquals(recorded.expectedSimulatorFeesPaise(),recorded.simulatedFeesPaise());
+        assertTrue(recorded.blockers().isEmpty());
         assertEquals(exit.orderId(),jdbc.queryForObject("""
             SELECT exit_order_id FROM mind_live_paper_trade WHERE user_id=? AND room_id=? AND signal_id=?
             """,UUID.class,owner,room,signal));

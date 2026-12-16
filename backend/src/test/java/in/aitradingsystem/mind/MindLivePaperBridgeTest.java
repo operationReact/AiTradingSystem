@@ -41,6 +41,19 @@ class MindLivePaperBridgeTest {
         assertNull(MindLivePaperBridge.exitReason(b("100"),b("95"),b("110"),false));
     }
 
+    @Test void priorSessionPositionRequiresCatchUpExitBeforeTodaysCloseWindow(){
+        var now=java.time.Instant.parse("2026-11-13T04:00:00Z");
+        var close=java.time.Instant.parse("2026-11-13T10:00:00Z");
+        var prior=java.time.Instant.parse("2026-11-12T04:00:00Z");
+        var today=now.minusSeconds(60);
+        assertTrue(MindLivePaperBridge.sessionExitRequired(now,prior,close));
+        assertFalse(MindLivePaperBridge.sessionExitRequired(now,today,close));
+        assertTrue(MindLivePaperBridge.sessionExitRequired(close.minusSeconds(900),today,close));
+        assertEquals("SESSION_EXIT",MindLivePaperBridge.exitReason(b("100"),b("95"),b("110"),
+                MindLivePaperBridge.sessionExitRequired(now,prior,close)));
+        assertEquals("STOP_LOSS",MindLivePaperBridge.exitReason(b("94"),b("95"),b("110"),true));
+    }
+
     @Test void recoveryFailureBlocksEntriesButDoesNotSkipProtectiveExits(){
         var bridge=mock(MindLivePaperBridge.class);
         UUID held=UUID.randomUUID();
