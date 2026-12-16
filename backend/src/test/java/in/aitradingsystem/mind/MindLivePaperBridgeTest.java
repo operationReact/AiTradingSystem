@@ -41,6 +41,21 @@ class MindLivePaperBridgeTest {
         assertNull(MindLivePaperBridge.exitReason(b("100"),b("95"),b("110"),false));
     }
 
+    @Test void recoveryFailureBlocksEntriesButDoesNotSkipProtectiveExits(){
+        var bridge=mock(MindLivePaperBridge.class);
+        UUID held=UUID.randomUUID();
+        when(bridge.configured()).thenReturn(true);
+        when(bridge.openTrades()).thenReturn(List.of(held));
+        when(bridge.exit(held)).thenReturn(new MindLivePaperBridge.Outcome("HOLD",held,null));
+        when(bridge.recoverExpiredReservations()).thenThrow(new IllegalStateException("ledger unavailable"));
+        new MindLivePaperBridgeScheduler(bridge).poll();
+        var order=inOrder(bridge);
+        order.verify(bridge).exit(held);
+        order.verify(bridge).recoverExpiredReservations();
+        verify(bridge,never()).candidates();
+        verify(bridge,never()).enter(any());
+    }
+
     @Test void schedulerProcessesExitsBeforeEntriesAndSuppressesEntriesWhenExitUnhealthy(){
         var bridge=mock(MindLivePaperBridge.class);
         UUID held=UUID.randomUUID(), candidate=UUID.randomUUID();
