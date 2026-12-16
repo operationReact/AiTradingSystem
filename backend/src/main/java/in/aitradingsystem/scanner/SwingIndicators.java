@@ -103,6 +103,37 @@ final class SwingIndicators {
         int firstMacd = slow - 1; // earliest index where the slow EMA is defined
         int count = endIndexInclusive - firstMacd + 1;
         if (count < signalPeriod) throw new IllegalArgumentException("insufficient bars for macd signal");
+        // Reuse the two EMA states as the MACD series advances. The first values
+        // use the existing SMA-seeded ema() and every update uses exactly the
+        // same operations and order as ema(). Do not mix this definition with
+        // first-price-seeded or decimal EMA implementations.
+        if (fast > 0 && slow >= fast && signalPeriod > 0
+                && endIndexInclusive < bars.size()) {
+            double fastEma = ema(bars, firstMacd, fast);
+            double slowEma = ema(bars, firstMacd, slow);
+            double fastK = 2.0 / (fast + 1.0);
+            double slowK = 2.0 / (slow + 1.0);
+            double k = 2.0 / (signalPeriod + 1.0);
+            double seed = 0.0;
+            double signal = 0.0;
+            for (int idx = firstMacd; idx <= endIndexInclusive; idx++) {
+                if (idx > firstMacd) {
+                    double price = bars.get(idx).close().doubleValue();
+                    fastEma = price * fastK + fastEma * (1.0 - fastK);
+                    slowEma = price * slowK + slowEma * (1.0 - slowK);
+                }
+                double line = fastEma - slowEma;
+                int offset = idx - firstMacd;
+                if (offset < signalPeriod) {
+                    seed += line;
+                    if (offset == signalPeriod - 1) signal = seed / signalPeriod;
+                } else {
+                    signal = line * k + signal * (1.0 - k);
+                }
+            }
+            return signal;
+        }
+        // Preserve the legacy path and its existing invalid-parameter behavior.
         double k = 2.0 / (signalPeriod + 1.0);
         double seed = 0.0;
         for (int j = 0; j < signalPeriod; j++) seed += macdLine(bars, firstMacd + j, fast, slow);
