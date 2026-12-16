@@ -46,6 +46,11 @@ public class MindLiveRuntimeController {
         catch(IllegalArgumentException ex){throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid live research configuration");}
         catch(IllegalStateException ex){throw new ResponseStatusException(HttpStatus.CONFLICT,"Live research activation rejected");}
     }
+    @GetMapping("/api/admin/mind/live-processing/source-preflight")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<MindLiveRuntime.SourcePreflight> sourcePreflight(){
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(runtime.sourcePreflight());
+    }
     @GetMapping("/api/admin/mind/live-processing/current-preflight")
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<MindLiveRuntime.CurrentPreflight> currentPreflight(){
