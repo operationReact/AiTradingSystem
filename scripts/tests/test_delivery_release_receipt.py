@@ -33,7 +33,10 @@ class DeliveryReleaseReceiptTest(unittest.TestCase):
         self.assertFalse(gate.completed_delivery_tail('PAPER PostgreSQL connected health passed'))
         self.assertFalse(gate.completed_delivery_tail('DELIVERY_RELEASE_PROGRESS_RECORDED'))
         for receipt in ('DELIVERY_RELEASE_PROGRESS_RECORDED','DELIVERY_EXISTING_RECEIPT_PRESERVED'):
-            self.assertTrue(gate.completed_delivery_tail('OWNER_HISTORY_TIMER: ENABLED\n'+receipt+'\n'))
+            for state in ('ENABLED','DISABLED'):
+                self.assertTrue(gate.completed_delivery_tail('OWNER_HISTORY_TIMER: '+state+'\n'+receipt+'\n'))
+            self.assertFalse(gate.completed_delivery_tail(
+                'OWNER_HISTORY_TIMER: ENABLED\nOWNER_HISTORY_TIMER: DISABLED\n'+receipt+'\n'))
 
     def execute(self,response=None,error=None):
         out=io.StringIO()
