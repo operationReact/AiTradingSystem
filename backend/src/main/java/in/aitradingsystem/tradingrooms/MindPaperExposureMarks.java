@@ -8,11 +8,11 @@ import java.util.*;
 /** Conservative cash-equity marks for existing PAPER holdings. Missing or stale
  * marks are explicit blockers; historical cost never masquerades as current value.
  */
-final class MindPaperExposureMarks {
+public final class MindPaperExposureMarks {
     private MindPaperExposureMarks(){}
-    record Marked(long instrumentId,BigDecimal costInr,BigDecimal valueInr){}
-    record Report(List<Marked> positions,List<String> blockers,BigDecimal grossInr){
-        Report {positions=List.copyOf(positions);blockers=List.copyOf(blockers);}
+    public record Marked(long instrumentId,BigDecimal costInr,BigDecimal valueInr){}
+    public record Report(List<Marked> positions,List<String> blockers,BigDecimal grossInr){
+        public Report {positions=List.copyOf(positions);blockers=List.copyOf(blockers);}
     }
     static Report mark(List<MindPaperAllocationPreviewService.Holding> holdings,
             Map<Long,MarketLastTickStore.LastTick> ticks,Instant at,int maxAgeSeconds){
