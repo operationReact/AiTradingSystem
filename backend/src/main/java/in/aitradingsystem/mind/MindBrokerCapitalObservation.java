@@ -47,7 +47,7 @@ public final class MindBrokerCapitalObservation {
                 case "UPSTOX" -> {
                     if(!upstox.status(owner).connected())return unavailable(owner,selected,Status.NOT_CONNECTED);
                     var r=upstox.funds(owner);data=r.data();fetched=r.fetchedAt();
-                    if(!selected.equals(r.provider()))return unavailable(owner,selected,Status.UNAVAILABLE);
+                    if(!selected.equals(r.provider())||!successful(data))return unavailable(owner,selected,Status.UNAVAILABLE);
                     data=data==null?null:data.path("equity").path("available_margin");
                     field="equity.available_margin";
                 }
