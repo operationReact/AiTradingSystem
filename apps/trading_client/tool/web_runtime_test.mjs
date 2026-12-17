@@ -30,7 +30,20 @@ async function open() {
   if(await placeholder.count()) await placeholder.evaluate(e=>e.click());
   await page.locator('flt-semantics').first().waitFor({state:'attached',timeout:15000});
 }
-const exact = text => page.getByText(text,{exact:true}).first();
+async function exactSemantic(wanted) {
+  const end=Date.now()+30000;
+  while(Date.now()<end) {
+    const found=await page.locator('flt-semantics').evaluateAll((nodes,expected)=>{
+      const normalize=value=>(value??'').trim().replace(/\s+/g,' ');
+      return nodes.some(node=>[node.getAttribute('aria-label'),node.textContent,node.innerText]
+        .some(value=>normalize(value)===expected ||
+          (value??'').split(/\r?\n/).some(line=>normalize(line)===expected)));
+    },wanted);
+    if(found) return;
+    await page.waitForTimeout(250);
+  }
+  throw new Error('Expected exact semantic text absent: '+wanted);
+}
 const metric = slug => page.locator('flt-semantics[flt-semantics-identifier="health-metric-'+slug+'"]').first();
 async function metricLabel(slug,label) {
   await metric(slug).waitFor({state:'attached',timeout:30000});
@@ -64,11 +77,11 @@ try {
     await metricLabel('live-trading','Live trading LOCKED');
     if(!apiStatuses.includes(200)) throw new Error('No genuine authorized health response');
   } else if(stage==='missing') {
-    await exact('Sign in to view system health').waitFor({timeout:30000});
+    await exactSemantic('Sign in to view system health');
     await assertNoProtectedHealth();
     if(apiStatuses.length) throw new Error('Unauthenticated health UI sent a protected request');
   } else {
-    await exact('System health is temporarily unavailable').waitFor({timeout:30000});
+    await exactSemantic('System health is temporarily unavailable');
     await assertNoProtectedHealth();
     if(!apiStatuses.some(s=>s===401||s===403)) throw new Error('No genuine API rejection');
     const leaked=await page.locator('flt-semantics').evaluateAll((nodes,secret)=>nodes.some(n=>[n.textContent,n.getAttribute('aria-label'),n.getAttribute('aria-valuetext')].join(' ').includes(secret)),key+'wrong');
