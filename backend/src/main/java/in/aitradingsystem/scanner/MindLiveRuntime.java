@@ -128,9 +128,11 @@ public final class MindLiveRuntime {
         if(feed!=null)throw new IllegalStateException("live research already running");
         Instant now=clock.instant();
         var session=calendar.session(now.atZone(INDIA).toLocalDate());
-        if(!session.tradingDay()||now.isAfter(session.open().toInstant().plusSeconds(60))
+        // Late in-session start is allowed until the session closes. Bars before the start
+        // are not reconstructed, so the runtime reports a partial session.
+        if(!session.tradingDay()||!now.isBefore(session.close().toInstant())
                 ||now.isBefore(session.open().toInstant().minusSeconds(900)))
-            throw new IllegalStateException("start near market open; historical prefix recovery required for late start");
+            throw new IllegalStateException("start only during the trading session");
     }
     private Status startVerified(MindEquityDataSource selected,Map<String,MindEquityDataSource.Listing> verified,
             Set<MindLiveResearchEvaluator.Rule> rules,int target){
