@@ -402,4 +402,13 @@ class CustomerMindFnoPaperCycleServiceTest {
             eq("SELL"),eq(1),eq(new BigDecimal("20.00")));
     }
 
+    @Test
+    void positionalSwingRoomsCarryOvernightWhileIntradayAndUnknownSquareOff() {
+        var late=java.time.LocalTime.of(15,25);
+        assertThat(CustomerMindFnoPaperCycleService.intradaySquareOff("SWING",late)).isFalse();
+        assertThat(CustomerMindFnoPaperCycleService.intradaySquareOff("INTRADAY",late)).isTrue();
+        assertThat(CustomerMindFnoPaperCycleService.intradaySquareOff(null,late)).isTrue();
+        assertThat(CustomerMindFnoPaperCycleService.intradaySquareOff("INTRADAY",
+            java.time.LocalTime.of(14,0))).isFalse();
+    }
 }
