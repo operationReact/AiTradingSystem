@@ -4,6 +4,7 @@ import in.aitradingsystem.scanner.IntradayDirectionalResearchScanner;
 import in.aitradingsystem.marketdata.MarketSessionCalendar;
 import in.aitradingsystem.scanner.MindLiveResearchEvaluator;
 import in.aitradingsystem.scanner.MindLiveRuntime;
+import static in.aitradingsystem.scanner.MindLiveRuntime.AutomaticResearchState.*;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -49,9 +50,12 @@ public final class MindEquityForwardPaperScheduler {
                 &&(!allowed||!startedByWorker.atZone(ZoneId.of("Asia/Kolkata")).toLocalDate()
                     .equals(now.atZone(ZoneId.of("Asia/Kolkata")).toLocalDate())
                     ||!session.tradingDay()||!now.isBefore(session.close().toInstant().plusSeconds(60)))){
-                runtime.stop();startedByWorker=null;return;
+                runtime.stop();startedByWorker=null;
+                runtime.recordAutomaticResearchState(allowed?WAITING_FOR_SESSION:OWNER_OR_MODE_BLOCKED);
+                return;
             }
-            if(!allowed){LOG.info("Equity forward PAPER gate: owner/paper not allowed");return;}
+            if(!allowed){runtime.recordAutomaticResearchState(OWNER_OR_MODE_BLOCKED);
+                LOG.info("Equity forward PAPER gate: owner/paper not allowed");return;}
             if(quotes.startedAt()==null&&!now.isBefore(nextStartAttempt)){
                 nextStartAttempt=now.plus(Duration.ofMinutes(1));
                 var preflight=runtime.sourcePreflight();
@@ -60,14 +64,20 @@ public final class MindEquityForwardPaperScheduler {
                     var status=runtime.startAvailable(rules(),maximum);
                     startedByWorker=status.startedAt();
                     LOG.info("Experimental equity forward PAPER research started target={} rules={}",status.target(),rules().size());
+                }else if(!preflight.runtimeEnabled()){
+                    runtime.recordAutomaticResearchState(RUNTIME_DISABLED);
+                }else if(!preflight.startWindowOpen()){
+                    runtime.recordAutomaticResearchState(WAITING_FOR_SESSION);
                 }
             }
             if(runtime.forwardQuotes().startedAt()!=null){
                 var result=simulation.poll(subject);
+                runtime.recordAutomaticResearchState(MONITORING);
                 if(result.entries()>0||result.exits()>0)
                     LOG.info("Experimental equity forward PAPER entries={} exits={} open={}",result.entries(),result.exits(),result.open());
             }
         }catch(RuntimeException failure){
+            runtime.recordAutomaticResearchState(WORKER_BLOCKED);
             LOG.warn("Experimental equity forward PAPER pass blocked type={} message={}",failure.getClass().getSimpleName(),failure.getMessage());
         }
     }
