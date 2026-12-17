@@ -94,7 +94,7 @@ public class MarketDataQualityService {
     /** Intraday windows stay at 370 days. A daily window must cover the longest swing warm-up
      * (253 completed sessions, about 373 calendar days with weekends and exchange holidays),
      * so ONE_DAY is bounded at 400 days. */
-    static long maximumWindowDays(HistoricalCandleInterval interval) {
+    public static long maximumWindowDays(HistoricalCandleInterval interval) {
         return interval == HistoricalCandleInterval.ONE_DAY ? 400 : 370;
     }
 

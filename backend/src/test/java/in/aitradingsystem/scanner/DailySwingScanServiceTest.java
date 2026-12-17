@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
@@ -142,6 +143,41 @@ class DailySwingScanServiceTest {
     private Clock freshClock(int bars) {
         Instant lastBar = SLOT_BASE.plus(Duration.ofDays(bars - 1L));
         return Clock.fixed(lastBar.plus(Duration.ofHours(6)), ZoneOffset.UTC);
+    }
+
+    @Test
+    void historyGapBeyondQualityWindowIsAnExplicitRejectionNotAnException() {
+        // PAPER run 51db1ab7: ADANIGREEN/NUVAMA/RITES/NSLNISP had 341-531 day gaps, so 253 bars spanned
+        // 708-808 days and the quality service threw. The scan must record a per-instrument rejection.
+        var quality = mock(in.aitradingsystem.marketdata.MarketDataQualityService.class);
+        var configs = mock(StrategyConfigService.class);
+        DailySwingScanService service = new DailySwingScanService(scans, marketData, quality, calendar,
+                freshClock(201), swingRegistry(), configs, 3500, false);
+        stubUniverse();
+        List<MarketCandle> gapped = risingDaily(201, 5000).stream().map(c -> c.id() > 50 ? c : new MarketCandle(
+                c.id(), c.instrumentId(), c.exchange(), c.tradingSymbol(), c.symbolToken(), c.catalogueVersion(),
+                c.interval(), c.candleTime().minus(Duration.ofDays(500)), c.open(), c.high(), c.low(), c.close(),
+                c.volume(), c.source(), c.fetchedAt())).toList();
+        when(marketData.recentCandles(eq(ID), eq("ONE_DAY"), anyInt())).thenReturn(gapped);
+        stubRequireRun("SUCCEEDED");
+
+        service.run(100);
+
+        verify(scans, atLeastOnce()).saveOutcome(any(UUID.class), eq(ID), eq(SwingDonchianBreakoutStrategy.NAME),
+                eq(ScannerEngine.NOT_EVALUATED), eq("QUALITY_WINDOW_EXCEEDED"), any());
+        verify(scans).saveDiagnostic(any(UUID.class), eq(ID), eq(null), eq("WARN"), eq("QUALITY_WINDOW_EXCEEDED"),
+                org.mockito.ArgumentMatchers.contains("gap of 501 days"));
+        verify(scans, never()).saveDiagnostic(any(UUID.class), any(), any(), eq("ERROR"),
+                eq("INSTRUMENT_SCAN_FAILED"), any());
+        verify(quality, never()).evaluateBars(anyLong(), any(), any());
+        verify(scans, never()).saveCandidate(any(UUID.class), any(ScanCandidate.class), any(), any(), any(), any());
+        verify(scans).finishRun(any(UUID.class), eq(1), eq(0));
+    }
+
+    @Test
+    void largestGapDaysMeasuresTheWidestHole() {
+        List<MarketCandle> bars = risingDaily(5, 1000);
+        assertEquals(1, DailySwingScanService.largestGapDays(bars));
     }
 
     private void stubUniverse() {
