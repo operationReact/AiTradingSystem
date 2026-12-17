@@ -87,9 +87,11 @@ class MindEquityForwardPaperIT extends AbstractPostgresIT {
         when(runtime.forwardQuotes()).thenReturn(new MindLiveRuntime.ForwardQuotes(null,null,Map.of(),Map.of()));
         when(simulation.owner("owner")).thenReturn(java.util.Optional.of(UUID.randomUUID()));
         when(simulation.paperMode()).thenReturn(true);
-        when(runtime.sourcePreflight()).thenReturn(new MindLiveRuntime.SourcePreflight(true,false,false,null));
+        var beforeOpen=Instant.parse("2026-11-12T02:00:00Z");
+        var readiness=new in.aitradingsystem.marketdata.MindMarketDataGateway.Readiness(beforeOpen,java.util.List.of(),null);
+        when(runtime.sourcePreflight()).thenReturn(new MindLiveRuntime.SourcePreflight(true,false,false,readiness));
         new MindEquityForwardPaperScheduler(runtime,simulation,
-            Clock.fixed(NOW,ZoneOffset.UTC),calendar,"owner",1500).poll();
+            Clock.fixed(beforeOpen,ZoneOffset.UTC),calendar,"owner",1500).poll();
         verify(runtime).recordAutomaticResearchState(MindLiveRuntime.AutomaticResearchState.WAITING_FOR_SESSION);
         verify(runtime,never()).startAvailable(anySet(),anyInt());
         verify(simulation,never()).poll(anyString());
