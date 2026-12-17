@@ -35,6 +35,18 @@ public final class TrendlyneCategoryResearchService {
     }
 
     public Receipt research(Category category,String subject) {
+        return researchInternal(category,subject,false);
+    }
+
+    /** Explicit authenticated owner request. The requested category itself is
+     * validated, so it needs no separate paid numeric probe after restart or
+     * expiry. A category receipt does not certify numeric connectivity or
+     * authorize the automatic worker. The controller enforces owner identity. */
+    public Receipt researchForOwner(Category category,String subject) {
+        return researchInternal(category,subject,true);
+    }
+
+    private Receipt researchInternal(Category category,String subject,boolean explicitOwnerRequest) {
         if(category==null) throw new IllegalArgumentException("Missing research category");
         boolean restricted=switch(category) {
             case WEEKLY_OHLC,MONTHLY_OHLC,IPO,PORTFOLIO,WATCHLIST -> true;
@@ -50,7 +62,8 @@ public final class TrendlyneCategoryResearchService {
             // Actual PRO responses returned code 1013. Do not spend quota
             // on tools known to be restricted, or promise untested MAX access.
             if(restricted) return empty(category,"PRO".equals(status.plan())?"PLAN_RESTRICTED":"NOT_CERTIFIED");
-            if(!status.providerConnectivityVerified()) return empty(category,"CONNECTIVITY_UNVERIFIED");
+            if(!status.providerConnectivityVerified() && !explicitOwnerRequest)
+                return empty(category,"CONNECTIVITY_UNVERIFIED");
             var now=Instant.now();
             cache.entrySet().removeIf(e->!now.isBefore(e.getValue().attemptedAt().plus(REUSE)));
             var key=new Key(status.plan(),category,value);

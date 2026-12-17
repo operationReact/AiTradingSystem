@@ -50,7 +50,7 @@ public final class OwnerTrendlyneStatusController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid research request");
         try {
             return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(research.research(request.category(), request.subject().strip()));
+                .body(research.researchForOwner(request.category(), request.subject().strip()));
         } catch (IllegalArgumentException ex) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid research request");
         }
