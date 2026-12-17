@@ -8,6 +8,8 @@ on:
   push:
     branches:
       - finalize/p09-w09-acceptance
+      # Isolated one-shot UI release-candidate validation; do not merge this branch.
+      - verify/minttick-paper-pause-runtime-d47ce52
   workflow_dispatch:
     inputs:
       validation_scope:
@@ -44,7 +46,7 @@ env:
 
 jobs:
   connected-repository:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # Playwright does not support Ubuntu 26.04 on this pinned toolchain
     timeout-minutes: 30
     services:
       postgres:
@@ -128,25 +130,32 @@ jobs:
           done
           cat /tmp/flutter-web-server.log
           exit 1
-      - name: Web stage 1 - Flutter startup and semantics
+      - name: Public product startup stays behind authentication
         working-directory: apps/trading_client
         env:
           WEB_RUNTIME_URL: http://127.0.0.1:4173
-          WEB_RUNTIME_STAGE: startup
+          WEB_RUNTIME_STAGE: protected-startup
         run: node tool/web_runtime_test.mjs
-      - name: Web stage 2 - positive auth and health evidence
+      - name: Build CI-only operator health journey against local backend
+        working-directory: apps/trading_client
+        run: |
+          flutter build web --release --no-wasm-dry-run \
+            --target=integration_test/connected_health_web_main.dart \
+            --dart-define=API_BASE_URL=http://127.0.0.1:4173 \
+            --dart-define=CONNECTED_API_KEY="$CONNECTED_API_KEY"
+      - name: Real health API authorized UI evidence
         working-directory: apps/trading_client
         env:
           WEB_RUNTIME_URL: http://127.0.0.1:4173
           WEB_RUNTIME_STAGE: positive
         run: node tool/web_runtime_test.mjs
-      - name: Web stage 3 - style and theme continuity
+      - name: Missing operator auth is locked
         working-directory: apps/trading_client
         env:
           WEB_RUNTIME_URL: http://127.0.0.1:4173
-          WEB_RUNTIME_STAGE: appearance
+          WEB_RUNTIME_STAGE: missing
         run: node tool/web_runtime_test.mjs
-      - name: Web stage 4 - negative auth and credential non-leakage
+      - name: Rejected operator auth fails closed without credential disclosure
         working-directory: apps/trading_client
         env:
           WEB_RUNTIME_URL: http://127.0.0.1:4173
