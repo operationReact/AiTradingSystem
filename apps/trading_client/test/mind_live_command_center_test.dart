@@ -11,6 +11,23 @@ void main() {
     expect(s.freshAt(now.add(const Duration(seconds:13))),isFalse);
     expect(() => MindLiveSnapshot.parse({'state':'STREAMING'}),throwsFormatException);
   });
+  test('automatic research claims require fresh server and worker evidence', () {
+    final now = DateTime.utc(2026,12,17,12);
+    MindLiveSnapshot snapshot({bool enabled=true, String? state, DateTime? checkedAt}) =>
+      MindLiveSnapshot.parse({'state':'STOPPED','asOf':now.toIso8601String(),
+        'automaticResearch':{'enabled':enabled,'state':state,
+          'checkedAt':checkedAt?.toIso8601String()}});
+    expect(snapshot(enabled:false).automaticResearchLabel(now),'Automatic research disabled');
+    expect(snapshot().automaticResearchLabel(now),contains('awaiting worker'));
+    expect(snapshot(state:'WAITING_FOR_SESSION',checkedAt:now).automaticResearchLabel(now),
+      'Automatic research · waiting for market session');
+    expect(snapshot(state:'MONITORING',checkedAt:now.subtract(const Duration(seconds:76)))
+      .automaticResearchLabel(now),contains('stale'));
+    expect(snapshot(state:'MONITORING',checkedAt:now).automaticResearchLabel(
+      now.add(const Duration(seconds:13))),isNull);
+    expect(snapshot(state:'OWNER_OR_MODE_BLOCKED',checkedAt:now).automaticResearchLabel(now),
+      contains('blocked'));
+  });
   test('activity must increase in the same runtime instance', () {
     final now=DateTime.utc(2026,12,14,4);
     MindLiveSnapshot s(int frames, DateTime at, String started) => MindLiveSnapshot.parse({
@@ -62,13 +79,16 @@ void main() {
   });
   testWidgets('stopped server displays evidence and no fabricated coverage',(tester) async {
     await tester.pumpWidget(MaterialApp(home:Scaffold(body:MindLiveCommandCenter(
-      load:() async=>{'state':'STOPPED','asOf':DateTime.now().toUtc().toIso8601String(),'target':1500},
+      load:() async=>{'state':'STOPPED','asOf':DateTime.now().toUtc().toIso8601String(),'target':1500,
+        'automaticResearch':{'enabled':true,'state':'WAITING_FOR_SESSION',
+          'checkedAt':DateTime.now().toUtc().toIso8601String()}},
       onNavigate:(_){},onDesignLab:(){},
     ))));
     await tester.pump();
     expect(find.text('MintTick Mind Live'),findsOneWidget);
     expect(find.text('STOPPED'),findsOneWidget);
     expect(find.text('No recent flow demonstrated'),findsOneWidget);
+    expect(find.text('Automatic research · waiting for market session'),findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('mind-live-view-2')));
     await tester.pump();
     expect(find.byKey(const ValueKey('mind-live-closed-bar')),findsOneWidget);

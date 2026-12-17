@@ -43,6 +43,29 @@ class MindLiveSnapshot {
   }
 
   String get state => raw['state'] as String;
+  /// Automatic startup is separate from measured data flow and order eligibility.
+  String? automaticResearchLabel(DateTime now) {
+    if (!freshAt(now)) return null;
+    final automation = raw['automaticResearch'];
+    if (automation is! Map || automation['enabled'] is! bool) return null;
+    if (automation['enabled'] == false) return 'Automatic research disabled';
+    final checkedAt = automation['checkedAt'];
+    final at = checkedAt is String ? DateTime.tryParse(checkedAt) : null;
+    if (at == null) return 'Automatic research enabled · awaiting worker';
+    final age = now.toUtc().difference(at.toUtc());
+    if (age < const Duration(seconds: -5) || age > const Duration(seconds: 75)) {
+      return 'Automatic research · worker status stale';
+    }
+    return switch (automation['state']) {
+      'WAITING_FOR_SESSION' => 'Automatic research · waiting for market session',
+      'RUNTIME_DISABLED' => 'Automatic research blocked · runtime disabled',
+      'OWNER_OR_MODE_BLOCKED' => 'Automatic research blocked · account or PAPER mode',
+      'MONITORING' => 'Automatic research worker monitoring · PAPER only',
+      'WORKER_BLOCKED' => 'Automatic research blocked · worker will recheck',
+      _ => 'Automatic research · status unverified',
+    };
+  }
+
   String? get provider => raw['activeDataProvider'] is String
       ? raw['activeDataProvider'] as String : null;
   Object? field(String group, String name) {
@@ -471,6 +494,7 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
 
   @override
   Widget build(BuildContext context) {
+    final automatic = _fresh ? _current?.automaticResearchLabel(DateTime.now()) : null;
     final state = _error ? 'Runtime unavailable' : !_fresh
         ? (_current == null ? 'Waiting for server evidence' : 'Stale server snapshot')
         : _current!.state.replaceAll('_', ' ');
@@ -496,6 +520,9 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
             Text(state,key:const ValueKey('mind-live-state'),style:TextStyle(
                 color:_flowing?MindLivePalette.mint:MindLivePalette.amber,fontWeight:FontWeight.w800)),
             _label(_flowing ? 'Measured incoming activity' : 'No recent flow demonstrated'),
+            if (automatic != null)
+              Text(automatic, key: const ValueKey('mind-auto-research-state'),
+                style: const TextStyle(color:MindLivePalette.text,fontSize:12)),
             if(_current != null) _label('Server: ${_current!.asOf.toIso8601String()}'),
           ])),
         ])),
