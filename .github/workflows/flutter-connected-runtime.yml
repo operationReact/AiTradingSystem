@@ -10,6 +10,8 @@ on:
       - finalize/p09-w09-acceptance
       # Isolated one-shot UI release-candidate validation; do not merge this branch.
       - verify/minttick-scanner-runtime-b8be9a0
+      # Web-only retry; native evidence remains mandatory on original exact-product run.
+      - verify/minttick-scanner-web-retry-b8be9a0
   workflow_dispatch:
     inputs:
       validation_scope:
@@ -176,6 +178,7 @@ jobs:
           retention-days: 7
 
   android-runtime:
+    if: github.ref_name != 'verify/minttick-scanner-web-retry-b8be9a0'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -254,6 +257,7 @@ jobs:
           retention-days: 7
 
   ios-runtime:
+    if: github.ref_name != 'verify/minttick-scanner-web-retry-b8be9a0'
     runs-on: macos-latest
     timeout-minutes: 25
     env:
