@@ -189,6 +189,24 @@ class DailySwingScanServiceTest {
         return bars;
     }
 
+    @Test
+    void acceptsProviderMidnightForTheMostRecentCompletedSession() {
+        DailySwingScanService service = service(swingRegistry(), freshClock(201));
+        stubUniverse();
+        when(marketData.recentCandles(eq(ID), eq("ONE_DAY"), anyInt()))
+                .thenReturn(risingDaily(201, 5000).stream().map(c -> new MarketCandle(
+                    c.id(), c.instrumentId(), c.exchange(), c.tradingSymbol(), c.symbolToken(),
+                    c.catalogueVersion(), c.interval(), c.candleTime().minus(Duration.ofMinutes(555)),
+                    c.open(), c.high(), c.low(), c.close(), c.volume(), c.source(), c.fetchedAt()
+                )).toList());
+        stubRequireRun("SUCCEEDED");
+
+        service.run(100);
+
+        verify(scans).finishRun(any(UUID.class), eq(1), anyInt());
+        verify(scans, never()).partialRun(any(UUID.class), anyInt(), anyInt(), any(), any());
+    }
+
     private static BigDecimal bd(double v) {
         return new BigDecimal(Double.toString(v));
     }

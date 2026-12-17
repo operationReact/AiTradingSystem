@@ -41,4 +41,23 @@ class MarketDataQualityServiceTest {
         assertThrows(IllegalArgumentException.class, () -> service.evaluate(0, INTERVAL,
                 START, START.plusSeconds(60)));
     }
+
+    @Test
+    void recognizesProviderMidnightDailyBarsAsTheSameCompletedExchangeSessions() {
+        var daily = HistoricalCandleInterval.ONE_DAY;
+        Instant first = Instant.parse("2026-10-28T18:30:00Z"); // 29 Oct 00:00 IST
+        Instant second = first.plusSeconds(86400);
+        when(calendar.expectedSlots(LocalDate.of(2026, 10, 29), daily))
+                .thenReturn(List.of(new ExpectedCandleSlot(Instant.parse("2026-10-29T03:45:00Z"), daily)));
+        when(calendar.expectedSlots(LocalDate.of(2026, 10, 30), daily))
+                .thenReturn(List.of(new ExpectedCandleSlot(Instant.parse("2026-10-30T03:45:00Z"), daily)));
+        when(repository.candleTimes(10, daily, first, second.plusSeconds(86400)))
+                .thenReturn(List.of(first, second));
+
+        var result = service.evaluate(10, daily, first, second.plusSeconds(86400));
+        assertEquals("HEALTHY", result.status());
+        assertEquals(2, result.expectedCandles());
+        assertEquals(0, result.missingCandles());
+        verify(repository).upsertQualityResult(eq(result), anyString());
+    }
 }

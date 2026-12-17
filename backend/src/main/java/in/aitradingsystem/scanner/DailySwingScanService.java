@@ -177,7 +177,14 @@ public class DailySwingScanService {
 
         // Exchange-session freshness: the latest completed daily bar must match the most recent
         // completed cash session. An older latest bar means a missed session -> STALE_DATA.
-        if (expectedLatestSlot != null && candles.getLast().candleTime().isBefore(expectedLatestSlot)) {
+        // The official provider's ONE_DAY bar is stamped 00:00 IST; the
+        // exchange calendar calls the same session's slot 09:15 IST. Match
+        // completed session identity, not the raw intra-day timestamp.
+        Instant latest = candles.getLast().candleTime();
+        if (expectedLatestSlot != null &&
+                (!latest.atZone(IST).toLocalDate().equals(expectedLatestSlot.atZone(IST).toLocalDate())
+                || !(latest.atZone(IST).toLocalTime().equals(java.time.LocalTime.MIDNIGHT)
+                    || latest.equals(expectedLatestSlot)))) {
             recordForAll(runId, instrument.id(), swing, ScannerEngine.NOT_EVALUATED, "STALE_DATA", dataCutoffAt);
             return new InstrumentOutcome(0, true);
         }
