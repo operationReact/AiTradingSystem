@@ -86,6 +86,11 @@ class _MintTickRoomProductionWorkspaceState
     _ => 'NSE/BSE equities',
   };
   String get _fnoHorizon => widget.room.fnoHorizon;
+  bool? get _manualFnoWalletEnabled {
+    final wallet = widget.wallet;
+    if (widget.busy || wallet == null || wallet.roomId != widget.room.id) return null;
+    return !wallet.halted && wallet.executionEnabled;
+  }
   List<String> get _equityRouteBlockers =>
       widget.liveEquityCapability?.blockers ?? const <String>[];
   InstrumentRecord? _selected;
@@ -601,6 +606,8 @@ class _MintTickRoomProductionWorkspaceState
         key: ValueKey('room-fno-trade-${widget.room.id}'),
         roomId: widget.room.id,
         repository: widget.fno!,
+        manualWalletEnabled: _manualFnoWalletEnabled,
+        onRefreshWallet: widget.onRefresh,
         horizon: _fnoHorizon,
         onFilled: () async {
           await _loadHistory();
@@ -712,6 +719,8 @@ class _MintTickRoomProductionWorkspaceState
         key: ValueKey('paper-fno-${widget.room.id}'),
         roomId: widget.room.id,
         repository: widget.fno!,
+        manualWalletEnabled: _manualFnoWalletEnabled,
+        onRefreshWallet: widget.onRefresh,
         horizon: _fnoHorizon,
         view: 'positions',
         onFilled: () async {
@@ -747,6 +756,8 @@ class _MintTickRoomProductionWorkspaceState
           key: ValueKey('paper-fno-${widget.room.id}'),
           roomId: widget.room.id,
           repository: widget.fno!,
+        manualWalletEnabled: _manualFnoWalletEnabled,
+        onRefreshWallet: widget.onRefresh,
         horizon: _fnoHorizon,
           onFilled: () async {
             await _loadHistory();
@@ -832,6 +843,8 @@ class _MintTickRoomProductionWorkspaceState
         key: ValueKey('fno-order-history-${widget.room.id}'),
         roomId: widget.room.id,
         repository: widget.fno!,
+        manualWalletEnabled: _manualFnoWalletEnabled,
+        onRefreshWallet: widget.onRefresh,
         horizon: _fnoHorizon,
         view: 'orders',
         onFilled: () async {
