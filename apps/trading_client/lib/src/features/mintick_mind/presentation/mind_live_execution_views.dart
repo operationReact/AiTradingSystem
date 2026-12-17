@@ -141,7 +141,7 @@ class _MindLiveExecutionViewsState extends State<MindLiveExecutionViews> with Wi
           icon: const Icon(Icons.autorenew), label: const Text('Options PAPER automation')),
         if(widget.onEquityEvidence!=null) TextButton.icon(onPressed: widget.onEquityEvidence,
           icon:const Icon(Icons.insights_outlined),label:const Text('Equity experimental PAPER results')),
-        const Text('Positional automation: separate multi-session execution not verified.',style:TextStyle(color:_amber)),
+        const Text('Positional (Swing) rooms hold across sessions until target, stop or expiry day.',style:TextStyle(color:_amber)),
       ],
       if (widget.broker != null) MindPaperRuntimeEvidencePanel(
         key: const ValueKey('mind-automatic-paper-evidence'),

@@ -224,7 +224,8 @@ public class CustomerMindFnoPaperCycleService {
                 null,position.instrumentKey(),orderAudit,cashAudit);
         }
         boolean expiryDay=!position.expiry().isAfter(now.atZone(IST).toLocalDate());
-        boolean cutoff=!now.atZone(IST).toLocalTime().isBefore(EXIT_CUTOFF);
+        // Positional (SWING) rooms carry across sessions; only intraday rooms square off daily.
+        boolean cutoff=intradaySquareOff(roomFocus(owner,room),now.atZone(IST).toLocalTime());
         boolean exit=shouldExit(position.costBasisPaise(),
             position.indicativeUnrealizedPnlPaise(),expiryDay,cutoff);
         if (!exit) return abstain(now,room,"HOLD","FNO_TARGET_STOP_NOT_REACHED",
@@ -247,6 +248,18 @@ public class CustomerMindFnoPaperCycleService {
             return abstain(now,room,"UNKNOWN","PAPER_EXIT_OUTCOME_UNKNOWN",
                 null,position.instrumentKey(),null,null);
         }
+    }
+
+    private String roomFocus(UUID owner,UUID room) {
+        return jdbc.sql("""
+            SELECT focus FROM customer_trading_room WHERE id=:room AND user_id=:owner
+            """).param("owner",owner).param("room",room)
+            .query(String.class).optional().orElse("INTRADAY");
+    }
+
+    /** Unknown focus fails safe to intraday square-off. */
+    static boolean intradaySquareOff(String focus,LocalTime local) {
+        return !"SWING".equals(focus) && !local.isBefore(EXIT_CUTOFF);
     }
 
     private boolean alreadyUsed(UUID owner,UUID room,String key) {

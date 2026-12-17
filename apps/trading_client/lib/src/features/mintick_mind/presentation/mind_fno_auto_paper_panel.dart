@@ -105,7 +105,7 @@ class _MindFnoAutoPaperPanelState extends State<MindFnoAutoPaperPanel> with Widg
       const SizedBox(height:5),
       const Text('Automated one-lot NIFTY CE/PE research, virtual orders, exits and verified P&L. '
         'Runs server-side only after you enable a funded F&O PAPER room. '
-        'No LIVE broker orders. Enabled is not proof of a running cycle. Intraday and Swing rooms share this worker; a separate multi-session positional engine is not verified.',
+        'No LIVE broker orders. Enabled is not proof of a running cycle. Intraday rooms square off at 15:20; Positional (Swing) rooms carry overnight until target, stop or expiry day.',
         style:TextStyle(color:MindPalette.muted,fontSize:11)),
       const SizedBox(height:5),
       const Text('Wallet pause blocks new entries and manual orders. An enabled worker may close a reconciled, Mind-owned option position for protection. Stopping automation stops the worker, including exits.',
