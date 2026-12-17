@@ -8,7 +8,7 @@ on:
   push:
     branches:
       # Isolated one-shot UI release-candidate validation; do not merge this branch.
-      - verify/minttick-ui-web-semantics-d432bdf
+      - verify/minttick-ui-web-auth-d432bdf
   workflow_dispatch:
     inputs:
       validation_scope:

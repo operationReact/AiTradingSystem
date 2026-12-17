@@ -30,7 +30,24 @@ async function open() {
   if(await placeholder.count()) await placeholder.evaluate(e=>e.click());
   await page.locator('flt-semantics').first().waitFor({state:'attached',timeout:15000});
 }
-const exact = text => page.getByText(text,{exact:true}).or(page.getByLabel(text,{exact:true})).first();
+async function requireSemanticMessage(message) {
+  // Flutter renders text to canvas and can combine adjacent visible text
+  // into one semantic node with a longer accessible name. Require the actual
+  // message in that node's text/label, not DOM layout-box visibility.
+  await page.waitForFunction(expected=>{
+    const norm=s=>(s??'').replace(/\s+/g,' ').trim();
+    return [...document.querySelectorAll('flt-semantics')].some(node=>{
+      const fields=[node.getAttribute('aria-label'),node.getAttribute('aria-valuetext'),node.textContent,node.innerText];
+      const linked=(node.getAttribute('aria-labelledby')??'').split(/\s+/).filter(Boolean).map(id=>document.getElementById(id)?.textContent??'').join(' ');
+      fields.push(linked);
+      return fields.some(value=>norm(value).includes(expected));
+    });
+  },message,{timeout:15000}).catch(async error=>{
+    // Record whether semantics were present, never raw auth identifiers.
+    console.error('Missing expected accessibility message; semantic node count '+await page.locator('flt-semantics').count());
+    throw error;
+  });
+}
 const metric = slug => page.locator('flt-semantics[flt-semantics-identifier="health-metric-'+slug+'"]').first();
 async function metricLabel(slug,label) {
   await metric(slug).waitFor({state:'attached',timeout:30000});
@@ -70,11 +87,11 @@ try {
     await metricLabel('live-trading','Live trading LOCKED');
     if(!apiStatuses.includes(200)) throw new Error('No genuine authorized health response');
   } else if(stage==='missing') {
-    await exact('Sign in to view system health').waitFor({timeout:30000});
+    await requireSemanticMessage('Sign in to view system health');
     await assertNoProtectedHealth();
     if(apiStatuses.length) throw new Error('Unauthenticated health UI sent a protected request');
   } else {
-    await exact('System health is temporarily unavailable').waitFor({timeout:30000});
+    await requireSemanticMessage('System health is temporarily unavailable');
     await assertNoProtectedHealth();
     if(!apiStatuses.some(s=>s===401||s===403)) throw new Error('No genuine API rejection');
     const leaked=await page.locator('flt-semantics').evaluateAll((nodes,secret)=>nodes.some(n=>[n.textContent,n.getAttribute('aria-label'),n.getAttribute('aria-valuetext')].join(' ').includes(secret)),key+'wrong');
