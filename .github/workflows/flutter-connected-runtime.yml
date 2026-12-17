@@ -9,7 +9,7 @@ on:
     branches:
       - finalize/p09-w09-acceptance
       # Isolated one-shot UI release-candidate validation; do not merge this branch.
-      - verify/minttick-combined-wallet-runtime-ff12bc9
+      - verify/mind-visibility-f5b7d8a
   workflow_dispatch:
     inputs:
       validation_scope:
