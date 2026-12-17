@@ -201,7 +201,11 @@ class CustomerMindFnoPaperCycleLedgerIT extends AbstractPostgresIT {
             wallets,capabilities,recon,walletAudit,feed,jdbc,
             Clock.fixed(NOW,ZoneOffset.UTC));
 
-        var entered=tx(()->cycle.runOptedIn(owner,room));
+        var worker=new CustomerMindFnoPaperAutomationService(jdbc,capabilities,cycle,
+            Clock.fixed(NOW,ZoneOffset.UTC),calendar);
+        assertThat(worker.setEnabled(owner,room,true).enabled()).isTrue();
+        tx(()->{ worker.poll(); return null; });
+        var entered=worker.history(owner,room).getFirst();
         assertThat(entered.status()).isEqualTo("FILLED_RECONCILED");
         assertThat(entered.action()).isEqualTo("ENTER");
         assertThat(entered.strategyId()).isEqualTo("strategy.STR-182");
@@ -215,8 +219,45 @@ class CustomerMindFnoPaperCycleLedgerIT extends AbstractPostgresIT {
 
         // A falling fresh provider bid puts the option below the virtual -8%
         // stop; the order service must SELL only the already-owned long put.
+        wallets.setPaused(owner,room,true);
         quote(feed,"90.00","91.00");
-        var exit=tx(()->cycle.runOptedIn(owner,room));
+        org.assertj.core.api.Assertions.assertThatThrownBy(()->tx(()->orderEngine.submit(
+            owner,room,"manual_paused_sell",CONTRACT,EXPIRY,"SELL",1,new BigDecimal("90"))))
+            .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
+            .hasMessageContaining("PAPER Room paused");
+        String entryKey=jdbc.sql("""
+            SELECT idempotency_key FROM customer_paper_fno_order WHERE id=:id
+            """).param("id",entered.fillId()).query(String.class).single();
+        String exitKey=CustomerMindFnoPaperCycleService.exitKey(room,entryKey);
+        org.assertj.core.api.Assertions.assertThatThrownBy(()->tx(()->orderEngine.submitPausedManagedExit(
+            owner,room,exitKey,CONTRACT,EXPIRY,new BigDecimal("90"),entryKey,NOW)))
+            .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
+            .hasMessageContaining("current lease");
+        assertThat(orderEngine.orders(owner,room)).hasSize(1);
+        Instant currentLease=jdbc.sql("""
+            UPDATE mind_fno_paper_automation SET lease_until=NOW()+INTERVAL '60 seconds'
+            WHERE room_id=:room RETURNING lease_until
+            """).param("room",room).query((rs,n)->rs.getTimestamp(1).toInstant()).single();
+        // An exact owned long with a real fill but without a reconciled ENTER
+        // receipt must not authorize a paused-wallet exit.
+        jdbc.sql("UPDATE mind_fno_paper_cycle_event SET status='FILLED_AUDIT_UNKNOWN' WHERE fill_id=:fill")
+            .param("fill",entered.fillId()).update();
+        org.assertj.core.api.Assertions.assertThatThrownBy(()->tx(()->orderEngine.submitPausedManagedExit(
+            owner,room,exitKey,CONTRACT,EXPIRY,new BigDecimal("90"),entryKey,currentLease)))
+            .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
+            .hasMessageContaining("reconciled entry");
+        jdbc.sql("UPDATE mind_fno_paper_cycle_event SET status='FILLED_RECONCILED' WHERE fill_id=:fill")
+            .param("fill",entered.fillId()).update();
+        // Explicitly stopping the worker remains a hard automation stop.
+        assertThat(worker.setEnabled(owner,room,false).enabled()).isFalse();
+        org.assertj.core.api.Assertions.assertThatThrownBy(()->tx(()->orderEngine.submitPausedManagedExit(
+            owner,room,exitKey,CONTRACT,EXPIRY,new BigDecimal("90"),entryKey,currentLease)))
+            .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
+            .hasMessageContaining("current lease");
+        assertThat(orderEngine.orders(owner,room)).hasSize(1);
+        assertThat(worker.setEnabled(owner,room,true).enabled()).isTrue();
+        tx(()->{ worker.poll(); return null; });
+        var exit=worker.history(owner,room).getFirst();
         assertThat(exit.status()).isEqualTo("FILLED_RECONCILED");
         assertThat(exit.action()).isEqualTo("EXIT");
         assertThat(exit.realizedPnlDeltaPaise()).isNegative();
@@ -231,6 +272,11 @@ class CustomerMindFnoPaperCycleLedgerIT extends AbstractPostgresIT {
         assertThat(walletAudit.inspect(owner,room).cashAndRealizedPnlReconciled()).isTrue();
         assertThat(wallets.get(owner,room).realizedPnlPaise()).isNegative();
 
+        assertThat(wallets.get(owner,room).halted()).isTrue();
+        var paused=tx(()->cycle.runOptedIn(owner,room,NOW.plusSeconds(60)));
+        assertThat(paused.reasonCode()).isEqualTo("PAPER_WALLET_PAUSED");
+        assertThat(orderEngine.orders(owner,room)).hasSize(2);
+        wallets.setPaused(owner,room,false);
         var replay=tx(()->cycle.runOptedIn(owner,room));
         assertThat(replay.reasonCode()).isEqualTo("MIND_FNO_SIGNAL_ALREADY_TRADED");
         assertThat(replay.action()).isEqualTo("NONE");

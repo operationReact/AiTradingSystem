@@ -57,7 +57,10 @@ public class CustomerPaperFnoOrderController {
     public ResponseEntity<CustomerPaperFnoOrderService.Fill> submit(
             @PathVariable UUID roomId, @RequestHeader("Idempotency-Key") String key,
             @Valid @RequestBody OrderRequest order, Authentication authentication) {
-        return noStore(orders.submit(owner(authentication),roomId,key,
+        UUID customer=owner(authentication);
+        if(key.startsWith("mindfno_entry_") || key.startsWith("mindfno_exit_"))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Reserved PAPER automation key");
+        return noStore(orders.submit(customer,roomId,key,
                 order.instrumentKey(),order.expiry(),order.side(),
                 order.lots(),order.limitPrice()));
     }

@@ -78,6 +78,25 @@ public class CustomerPaperFnoOrderService {
     @Transactional
     public Fill submit(UUID owner, UUID room, String idem, String instrumentKey,
                        LocalDate expiry, String side, int lots, BigDecimal limit) {
+        return submitInternal(owner,room,idem,instrumentKey,expiry,side,lots,limit,null,null);
+    }
+
+    // Internal PAPER-only worker path. Not exposed on a customer HTTP endpoint.
+    // A paused wallet can only reduce an independently journaled one-lot holding.
+    @Transactional
+    public Fill submitPausedManagedExit(UUID owner,UUID room,String idem,String instrumentKey,
+            LocalDate expiry,BigDecimal limit,String entryKey,Instant leaseUntil) {
+        if (room==null || entryKey==null || !entryKey.matches("mindfno_entry_[0-9a-f]{32}")
+                || leaseUntil==null
+                || !CustomerMindFnoPaperCycleService.exitKey(room,entryKey).equals(idem))
+            throw reject(HttpStatus.CONFLICT,"Managed PAPER exit identity unavailable");
+        return submitInternal(owner,room,idem,instrumentKey,expiry,"SELL",1,limit,entryKey,leaseUntil);
+    }
+
+    private Fill submitInternal(UUID owner, UUID room, String idem, String instrumentKey,
+            LocalDate expiry, String side, int lots, BigDecimal limit,
+            String managedEntryKey,Instant leaseUntil) {
+        boolean managedExit=managedEntryKey!=null;
         if (owner==null || room==null || idem==null
                 || !idem.matches("[A-Za-z0-9_-]{8,64}")
                 || instrumentKey==null || !instrumentKey.matches("NSE_FO\\|[A-Za-z0-9._-]{1,64}")
@@ -119,7 +138,44 @@ public class CustomerPaperFnoOrderService {
             throw reject(HttpStatus.CONFLICT,"Unsupported F&O PAPER room horizon; select intraday or positional");
         if(!rightsVerified)
             throw reject(HttpStatus.CONFLICT,"F&O PAPER quote-use rights unverified");
-        if(wallet.halted()) throw reject(HttpStatus.CONFLICT,"PAPER Room paused");
+        if(wallet.halted() && !managedExit) throw reject(HttpStatus.CONFLICT,"PAPER Room paused");
+        if(managedExit) {
+            // Lock the current automation row as well as the shared wallet. A stale
+            // claim or a completed opt-out cannot authorize a new paused-wallet fill.
+            boolean active=jdbc.sql("""
+                SELECT enabled FROM mind_fno_paper_automation
+                WHERE room_id=:room AND user_id=:owner AND enabled=TRUE
+                  AND lease_until=:lease AND lease_until>clock_timestamp()
+                FOR UPDATE
+                """).param("room",room).param("owner",owner)
+                .param("lease",java.sql.Timestamp.from(leaseUntil))
+                .query(Boolean.class).optional().orElse(false);
+            // Only a reconciled automation ENTER receipt tied to the latest actual
+            // BUY qualifies. A client-supplied historical idempotency prefix alone
+            // is not sufficient, and an unjournaled/unknown fill is not retried.
+            boolean proven=jdbc.sql("""
+                SELECT EXISTS(
+                    SELECT 1 FROM (
+                        SELECT id,idempotency_key,side,quantity,lot_size
+                        FROM customer_paper_fno_order
+                        WHERE room_id=:room AND user_id=:owner AND instrument_key=:key
+                        ORDER BY created_at DESC,id DESC LIMIT 1
+                    ) latest JOIN mind_fno_paper_cycle_event e
+                      ON e.fill_id=latest.id AND e.user_id=:owner AND e.room_id=:room
+                      AND e.instrument_key=:key
+                    WHERE latest.idempotency_key=:entry AND latest.side='BUY'
+                      AND latest.quantity=latest.lot_size
+                      AND e.action='ENTER' AND e.status='FILLED_RECONCILED'
+                )
+                """).param("room",room).param("owner",owner).param("key",instrumentKey)
+                .param("entry",managedEntryKey).query(Boolean.class).single();
+            if(!active || !proven
+                    || !new CustomerPaperSharedWalletAuditService(jdbc)
+                        .inspect(owner,room).cashAndRealizedPnlReconciled()
+                    || !"BOOKKEEPING_MATCHED".equals(new CustomerPaperFnoReconciliationService(jdbc)
+                        .inspect(owner,room).status()))
+                throw reject(HttpStatus.CONFLICT,"Managed PAPER exit requires current lease and reconciled entry");
+        }
 
         Instant now=clock.instant();
         LocalDate today=now.atZone(IST).toLocalDate();
@@ -215,6 +271,8 @@ public class CustomerPaperFnoOrderService {
         }else{
             if(holding==null || quantity>holding.quantity())
                 throw reject(HttpStatus.CONFLICT,"Cannot short or oversell PAPER option");
+            if(managedExit && quantity!=holding.quantity())
+                throw reject(HttpStatus.CONFLICT,"Managed PAPER exit must fully close its one-lot holding");
             long net=Math.subtractExact(notional,fees);
             if(net<=0) throw reject(HttpStatus.CONFLICT,"Estimated fees exceed PAPER proceeds");
             cashDelta=net;
@@ -226,6 +284,13 @@ public class CustomerPaperFnoOrderService {
         }
         long cashAfter=Math.addExact(wallet.cash(),cashDelta);
         if(cashAfter<0) throw reject(HttpStatus.CONFLICT,"Insufficient virtual cash");
+        if(managedExit && !jdbc.sql("""
+            SELECT EXISTS(SELECT 1 FROM mind_fno_paper_automation
+                WHERE room_id=:room AND user_id=:owner AND enabled=TRUE
+                  AND lease_until=:lease AND lease_until>clock_timestamp())
+            """).param("room",room).param("owner",owner)
+            .param("lease",java.sql.Timestamp.from(leaseUntil)).query(Boolean.class).single())
+            throw reject(HttpStatus.CONFLICT,"Managed PAPER exit lease expired");
         int positionRows=jdbc.sql("""
             INSERT INTO customer_paper_fno_position
                 (room_id,user_id,instrument_key,expiry,strike_price,option_type,
@@ -249,9 +314,9 @@ public class CustomerPaperFnoOrderService {
             SET available_cash_paise=:cash,
                 realized_pnl_paise=realized_pnl_paise+:pnl,
                 ledger_version=ledger_version+1,updated_at=NOW()
-            WHERE room_id=:room AND user_id=:owner AND halted=FALSE
+            WHERE room_id=:room AND user_id=:owner AND (halted=FALSE OR :managedExit)
             """).param("cash",cashAfter).param("pnl",realized)
-            .param("room",room).param("owner",owner).update();
+            .param("room",room).param("owner",owner).param("managedExit",managedExit).update();
         if(walletRows!=1) throw new IllegalStateException("PAPER wallet changed");
 
         UUID id=UUID.randomUUID();

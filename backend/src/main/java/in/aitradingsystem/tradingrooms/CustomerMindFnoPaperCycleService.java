@@ -71,15 +71,20 @@ public class CustomerMindFnoPaperCycleService {
     }
 
     public CycleResult run(UUID owner, UUID room, Authentication auth) {
-        return evaluate(owner,room,auth,false);
+        return evaluate(owner,room,auth,false,null);
     }
 
     /** No JWT reconstruction; scheduler calls only after DB-owned room opt-in. */
     CycleResult runOptedIn(UUID owner,UUID room) {
-        return evaluate(owner,room,null,true);
+        return runOptedIn(owner,room,null);
     }
 
-    private CycleResult evaluate(UUID owner,UUID room,Authentication auth,boolean worker) {
+    CycleResult runOptedIn(UUID owner,UUID room,Instant leaseUntil) {
+        return evaluate(owner,room,null,true,leaseUntil);
+    }
+
+    private CycleResult evaluate(UUID owner,UUID room,Authentication auth,boolean worker,
+            Instant leaseUntil) {
         if (owner == null || room == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Customer required");
         }
@@ -90,7 +95,10 @@ public class CustomerMindFnoPaperCycleService {
             return abstain(now,room,"BLOCKED","FNO_PAPER_CAPABILITY_NOT_READY",null,null,null,null);
         }
         var wallet=wallets.get(owner,room); // owner-scoped funded PAPER room
-        if (wallet.halted()) return abstain(now,room,"BLOCKED","PAPER_WALLET_PAUSED",null,null,null,null);
+        // A wallet pause stops every manual cycle and every new entry.
+        // Only the durable, still-opted-in worker can request a defensive close.
+        if (wallet.halted() && (!worker || leaseUntil==null))
+            return abstain(now,room,"BLOCKED","PAPER_WALLET_PAUSED",null,null,null,null);
         var audit=walletAudit.inspect(owner,room);
         var books=reconcile.inspect(owner,room);
         if (!audit.cashAndRealizedPnlReconciled() ||
@@ -104,8 +112,11 @@ public class CustomerMindFnoPaperCycleService {
                 null,null,books.status(),audit.status());
         }
         if (!positions.isEmpty()) {
-            return manageExisting(now,owner,room,positions.getFirst(),books.status(),audit.status());
+            return manageExisting(now,owner,room,positions.getFirst(),books.status(),audit.status(),
+                wallet.halted(),leaseUntil);
         }
+        if (wallet.halted())
+            return abstain(now,room,"BLOCKED","PAPER_WALLET_PAUSED",null,null,books.status(),audit.status());
         if (!now.atZone(IST).toLocalTime().isBefore(ENTRY_CUTOFF)) {
             return abstain(now,room,"NO_TRADE","PAPER_ENTRY_CUTOFF",null,null,books.status(),audit.status());
         }
@@ -182,7 +193,7 @@ public class CustomerMindFnoPaperCycleService {
 
     private CycleResult manageExisting(Instant now,UUID owner,UUID room,
             CustomerPaperFnoOrderService.Position position,
-            String orderAudit,String cashAudit) {
+            String orderAudit,String cashAudit,boolean paused,Instant leaseUntil) {
         // A corrupted position or ledger basis must never turn into a SELL.
         // Validate all fields before querying the order history or quotes.
         if (position==null || position.instrumentKey()==null
@@ -223,8 +234,11 @@ public class CustomerMindFnoPaperCycleService {
             null,position.instrumentKey(),orderAudit,cashAudit);
         String key=exitKey(room,latestKey);
         try {
-            var fill=orders.submit(owner,room,key,position.instrumentKey(),
-                position.expiry(),"SELL",1,quote.get().bid());
+            var fill=paused
+                ? orders.submitPausedManagedExit(owner,room,key,position.instrumentKey(),
+                    position.expiry(),quote.get().bid(),latestKey,leaseUntil)
+                : orders.submit(owner,room,key,position.instrumentKey(),
+                    position.expiry(),"SELL",1,quote.get().bid());
             return filled(now,owner,room,"EXIT",null,fill);
         } catch (ResponseStatusException rejected) {
             return abstain(now,room,"ORDER_REJECTED","EXISTING_FNO_PAPER_ENGINE_REJECTED",
@@ -297,7 +311,7 @@ public class CustomerMindFnoPaperCycleService {
     private static String entryKey(UUID room,String strategy,Instant signalBar) {
         return ENTRY_PREFIX+uuidHash(room+"|"+strategy+"|"+signalBar);
     }
-    private static String exitKey(UUID room,String entryKey) {
+    static String exitKey(UUID room,String entryKey) {
         return EXIT_PREFIX+uuidHash(room+"|"+entryKey);
     }
     private static String uuidHash(String input) {
