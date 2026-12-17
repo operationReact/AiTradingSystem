@@ -77,7 +77,7 @@ class CustomerMindFnoPaperAutomationLeaseIT extends AbstractPostgresIT {
     @Test
     void validLeaseAtomicallyJournalsExactlyOneCompletedNoTradeCycle() {
         var f=setup();
-        when(cycles.runOptedIn(f.owner(),f.room())).thenReturn(result(f.room()));
+        when(cycles.runOptedIn(eq(f.owner()),eq(f.room()),any(Instant.class))).thenReturn(result(f.room()));
         f.worker().poll();
         assertThat(journalCount(f.room())).isEqualTo(1);
         var status=f.worker().state(f.owner(),f.room());
@@ -88,7 +88,7 @@ class CustomerMindFnoPaperAutomationLeaseIT extends AbstractPostgresIT {
             SELECT lease_until IS NULL FROM mind_fno_paper_automation
             WHERE room_id=:room
             """).param("room",f.room()).query(Boolean.class).single()).isTrue();
-        verify(cycles,times(1)).runOptedIn(f.owner(),f.room());
+        verify(cycles,times(1)).runOptedIn(eq(f.owner()),eq(f.room()),any(Instant.class));
     }
 
     @Test
@@ -103,7 +103,7 @@ class CustomerMindFnoPaperAutomationLeaseIT extends AbstractPostgresIT {
                 WHERE room_id=:room AND user_id=:owner
                 """).param("room",f.room()).param("owner",f.owner()).update();
             return result(f.room());
-        }).when(cycles).runOptedIn(f.owner(),f.room());
+        }).when(cycles).runOptedIn(eq(f.owner()),eq(f.room()),any(Instant.class));
         f.worker().poll();
         assertThat(journalCount(f.room())).isZero();
         var state=f.worker().state(f.owner(),f.room());
@@ -123,7 +123,7 @@ class CustomerMindFnoPaperAutomationLeaseIT extends AbstractPostgresIT {
             assertThat(f.worker().setEnabled(f.owner(),f.room(),false).enabled())
                 .isFalse();
             return result(f.room());
-        }).when(cycles).runOptedIn(f.owner(),f.room());
+        }).when(cycles).runOptedIn(eq(f.owner()),eq(f.room()),any(Instant.class));
         f.worker().poll();
         assertThat(journalCount(f.room())).isZero();
         assertThat(f.worker().state(f.owner(),f.room()).enabled()).isFalse();
@@ -132,7 +132,7 @@ class CustomerMindFnoPaperAutomationLeaseIT extends AbstractPostgresIT {
     @Test
     void invalidJournalEventRollsBackStateAndDisarmsWorker() {
         var f=setup();
-        when(cycles.runOptedIn(f.owner(),f.room())).thenReturn(
+        when(cycles.runOptedIn(eq(f.owner()),eq(f.room()),any(Instant.class))).thenReturn(
             new CustomerMindFnoPaperCycleService.CycleResult(
                 "mind.fno-paper-cycle.v1",SESSION,f.room(),
                 "NO_TRADE","BAD_EVENT","BROKER",
@@ -156,7 +156,7 @@ class CustomerMindFnoPaperAutomationLeaseIT extends AbstractPostgresIT {
             assertThat(f.worker().setEnabled(f.owner(),f.room(),true).enabled())
                 .isTrue();
             return result(f.room());
-        }).when(cycles).runOptedIn(f.owner(),f.room());
+        }).when(cycles).runOptedIn(eq(f.owner()),eq(f.room()),any(Instant.class));
         f.worker().poll();
         assertThat(journalCount(f.room())).isZero();
         var state=f.worker().state(f.owner(),f.room());
@@ -168,7 +168,7 @@ class CustomerMindFnoPaperAutomationLeaseIT extends AbstractPostgresIT {
     @Test
     void unknownCycleOutcomeStopsWorkerAndJournalsUnknownOnce() {
         var f=setup();
-        when(cycles.runOptedIn(f.owner(),f.room()))
+        when(cycles.runOptedIn(eq(f.owner()),eq(f.room()),any(Instant.class)))
             .thenThrow(new IllegalStateException("simulated unknown outcome"));
         f.worker().poll();
         assertThat(journalCount(f.room())).isEqualTo(1);
