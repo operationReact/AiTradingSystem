@@ -51,10 +51,11 @@ public final class MindEquityForwardPaperScheduler {
                     ||!session.tradingDay()||!now.isBefore(session.close().toInstant().plusSeconds(60)))){
                 runtime.stop();startedByWorker=null;return;
             }
-            if(!allowed)return;
+            if(!allowed){LOG.info("Equity forward PAPER gate: owner/paper not allowed");return;}
             if(quotes.startedAt()==null&&!now.isBefore(nextStartAttempt)){
                 nextStartAttempt=now.plus(Duration.ofMinutes(1));
                 var preflight=runtime.sourcePreflight();
+                LOG.info("Equity forward PAPER gate: enabled={} running={} window={} sources={}",preflight.runtimeEnabled(),preflight.running(),preflight.startWindowOpen(),preflight.sourceReadiness().sources());
                 if(preflight.runtimeEnabled()&&!preflight.running()&&preflight.startWindowOpen()){
                     var status=runtime.startAvailable(rules(),maximum);
                     startedByWorker=status.startedAt();
@@ -67,7 +68,7 @@ public final class MindEquityForwardPaperScheduler {
                     LOG.info("Experimental equity forward PAPER entries={} exits={} open={}",result.entries(),result.exits(),result.open());
             }
         }catch(RuntimeException failure){
-            LOG.warn("Experimental equity forward PAPER pass blocked type={}",failure.getClass().getSimpleName());
+            LOG.warn("Experimental equity forward PAPER pass blocked type={} message={}",failure.getClass().getSimpleName(),failure.getMessage());
         }
     }
 }
