@@ -191,6 +191,23 @@ public class DailySwingScanService {
             return new InstrumentOutcome(0, true);
         }
 
+        if (!fixtureBypass && quality != null) {
+            // A warm-up window that spans more calendar days than the quality gate may evaluate means
+            // the stored history has a large gap. Reject explicitly per instrument instead of letting
+            // the quality service throw; the gap stays visible in the diagnostic.
+            long spanDays = java.time.Duration.between(candles.getFirst().candleTime(),
+                    candles.getLast().candleTime()).toDays() + 1;
+            long maxDays = in.aitradingsystem.marketdata.MarketDataQualityService.maximumWindowDays(DAILY);
+            if (spanDays > maxDays) {
+                scans.saveDiagnostic(runId, instrument.id(), null, "WARN", "QUALITY_WINDOW_EXCEEDED",
+                        candles.size() + " daily bars span " + spanDays + " calendar days (limit " + maxDays
+                                + "); stored history has a gap of " + largestGapDays(candles) + " days");
+                recordForAll(runId, instrument.id(), swing, ScannerEngine.NOT_EVALUATED,
+                        "QUALITY_WINDOW_EXCEEDED", dataCutoffAt);
+                return new InstrumentOutcome(0, false);
+            }
+        }
+
         if (!fixtureBypass && quality != null
                 && !quality.eligibleForResearch(quality.evaluateBars(instrument.id(), DAILY, candles))) {
             recordForAll(runId, instrument.id(), swing, ScannerEngine.NOT_EVALUATED, "QUALITY_GATE_REJECTED", dataCutoffAt);
@@ -224,6 +241,15 @@ public class DailySwingScanService {
             }
         }
         return new InstrumentOutcome(candidates, false);
+    }
+
+    static long largestGapDays(List<MarketCandle> candles) {
+        long largest = 0;
+        for (int i = 1; i < candles.size(); i++) {
+            largest = Math.max(largest, java.time.Duration.between(
+                    candles.get(i - 1).candleTime(), candles.get(i).candleTime()).toDays());
+        }
+        return largest;
     }
 
     private void recordForAll(UUID runId, long instrumentId, List<ScannerStrategy> swing,
