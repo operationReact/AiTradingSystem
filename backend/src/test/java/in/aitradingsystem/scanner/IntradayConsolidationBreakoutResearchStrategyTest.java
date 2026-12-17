@@ -119,4 +119,9 @@ class IntradayConsolidationBreakoutResearchStrategyTest {
                 new BigDecimal(open),new BigDecimal(high),new BigDecimal(low),new BigDecimal(close),
                 volume,"TEST_FIXTURE",t.plusSeconds(300));
     }
+
+    IntradayAllStrategyReferenceAuditTest.Case auditCase() {
+        var ctx=context(setup(),21);
+        return new IntradayAllStrategyReferenceAuditTest.Case("STR-028",IntradayDirectionalResearchScanner.Direction.LONG,ctx,new BigDecimal("102"),new BigDecimal("99.5"),new BigDecimal("107"));
+    }
 }

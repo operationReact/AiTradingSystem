@@ -122,4 +122,10 @@ class IntradayTrendContinuationResearchStrategyTest {
                 new BigDecimal(open),new BigDecimal(high),new BigDecimal(low),new BigDecimal(close),
                 volume,"TEST_FIXTURE",t.plusSeconds(300));
     }
+
+    IntradayAllStrategyReferenceAuditTest.Case auditCase() {
+        var bars=setup();
+        var ctx=context(bars,26);
+        return new IntradayAllStrategyReferenceAuditTest.Case("STR-021",IntradayDirectionalResearchScanner.Direction.LONG,ctx,new BigDecimal("122"),new BigDecimal("119.5"),new BigDecimal("127"));
+    }
 }

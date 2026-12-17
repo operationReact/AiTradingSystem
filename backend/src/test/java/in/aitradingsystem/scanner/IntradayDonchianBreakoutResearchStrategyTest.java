@@ -114,4 +114,9 @@ class IntradayDonchianBreakoutResearchStrategyTest {
                 BigDecimal.valueOf(open),BigDecimal.valueOf(high),BigDecimal.valueOf(low),
                 BigDecimal.valueOf(close),volume,"TEST_FIXTURE",t.plusSeconds(300));
     }
+
+    IntradayAllStrategyReferenceAuditTest.Case auditCase() {
+        var ctx=context(setup(),22);
+        return new IntradayAllStrategyReferenceAuditTest.Case("STR-025",IntradayDirectionalResearchScanner.Direction.LONG,ctx,BigDecimal.valueOf(104),BigDecimal.valueOf(101),BigDecimal.valueOf(110));
+    }
 }

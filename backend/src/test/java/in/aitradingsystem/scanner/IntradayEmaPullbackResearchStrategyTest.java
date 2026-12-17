@@ -115,4 +115,10 @@ class IntradayEmaPullbackResearchStrategyTest {
                 "FIVE_MINUTE", t, p, p.add(BigDecimal.ONE), p.subtract(BigDecimal.ONE), p,
                 1000, "TEST_FIXTURE", t.plusSeconds(300));
     }
+
+    IntradayAllStrategyReferenceAuditTest.Case auditCase() {
+        var bars = reclaim();
+        var ctx = context(bars, 52);
+        return new IntradayAllStrategyReferenceAuditTest.Case("STR-010",IntradayDirectionalResearchScanner.Direction.LONG,ctx,BigDecimal.valueOf(151),BigDecimal.valueOf(134),BigDecimal.valueOf(185));
+    }
 }

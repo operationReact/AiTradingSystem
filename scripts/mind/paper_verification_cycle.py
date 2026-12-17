@@ -5,7 +5,7 @@ Prints counts, outcomes and pass/fail only. It never prints tokens, passwords or
 Usage: paper_verification_cycle.py <base_url> <token_file> <request_file> <summary_file>
 
 Safety rails (all fail closed):
-- exactly one PAPER room for the verification account
+- exactly one specifically named, isolated equity PAPER verification room
 - room is PAPER with no selected or connected LIVE broker
 - global trading control is PAPER with automated paper orders OFF (read via execution readiness)
 - one cycle POST, then one identical replay with the same Idempotency-Key that must create no order
@@ -26,9 +26,12 @@ class VerificationError(Exception):
 
 
 def select_paper_room(rooms):
-    paper = [r for r in rooms if str(r.get("mode", "")).upper() == "PAPER"]
+    paper = [r for r in rooms if r.get("name") == "Mind PAPER verification"
+             and r.get("mode") == "PAPER" and r.get("marketScope") == "EQUITY"
+             and r.get("focus") == "INTRADAY" and r.get("plannedBudgetInr") == 100_000
+             and r.get("riskPreference") == "CAUTIOUS"]
     if len(paper) != 1:
-        raise VerificationError(f"expected exactly one PAPER room, found {len(paper)}")
+        raise VerificationError(f"expected exactly one dedicated equity PAPER verification room, found {len(paper)}")
     return paper[0]
 
 

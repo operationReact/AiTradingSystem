@@ -129,4 +129,10 @@ class IntradayMarketStructureResearchStrategyTest {
                 "FIVE_MINUTE", t, p, p.add(BigDecimal.ONE), p.subtract(BigDecimal.ONE), p,
                 volume, "TEST_FIXTURE", t.plusSeconds(300));
     }
+
+    IntradayAllStrategyReferenceAuditTest.Case auditCase() {
+        var bars = setup();
+        var ctx = context(bars, 21);
+        return new IntradayAllStrategyReferenceAuditTest.Case("STR-012",IntradayDirectionalResearchScanner.Direction.LONG,ctx,BigDecimal.valueOf(118),BigDecimal.valueOf(99),BigDecimal.valueOf(156));
+    }
 }

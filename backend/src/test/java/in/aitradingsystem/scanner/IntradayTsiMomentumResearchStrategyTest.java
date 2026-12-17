@@ -114,4 +114,10 @@ class IntradayTsiMomentumResearchStrategyTest {
         return new MarketCandle(i+1L,1L,"NSE","RELIANCE-EQ","2885",null,"FIVE_MINUTE",t,
                 p,p.add(BigDecimal.ONE),p.subtract(BigDecimal.ONE),p,volume,"TEST_FIXTURE",t.plusSeconds(300));
     }
+
+    IntradayAllStrategyReferenceAuditTest.Case auditCase() {
+        var bars = setup();
+        var ctx = context(bars, 50);
+        return new IntradayAllStrategyReferenceAuditTest.Case("STR-022",IntradayDirectionalResearchScanner.Direction.LONG,ctx,BigDecimal.valueOf(103),BigDecimal.valueOf(99),BigDecimal.valueOf(111));
+    }
 }

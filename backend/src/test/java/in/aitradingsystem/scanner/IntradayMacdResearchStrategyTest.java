@@ -107,4 +107,10 @@ class IntradayMacdResearchStrategyTest {
                 "FIVE_MINUTE", t, p, p.add(BigDecimal.ONE), p.subtract(BigDecimal.ONE), p,
                 1000, "TEST_FIXTURE", t.plusSeconds(300));
     }
+
+    IntradayAllStrategyReferenceAuditTest.Case auditCase() {
+        var bars = crossing();
+        var context = context(bars, 60);
+        return new IntradayAllStrategyReferenceAuditTest.Case("STR-005",IntradayDirectionalResearchScanner.Direction.LONG,context,new BigDecimal("102"),new BigDecimal("99"),new BigDecimal("108"));
+    }
 }

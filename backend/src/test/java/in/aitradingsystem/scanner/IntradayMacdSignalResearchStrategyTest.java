@@ -110,4 +110,10 @@ class IntradayMacdSignalResearchStrategyTest {
                 "FIVE_MINUTE", t, p, p.add(BigDecimal.ONE), p.subtract(BigDecimal.ONE), p,
                 volume, "TEST_FIXTURE", t.plusSeconds(300));
     }
+
+    IntradayAllStrategyReferenceAuditTest.Case auditCase() {
+        var bars = recovery(68);
+        var ctx = context(bars, 60);
+        return new IntradayAllStrategyReferenceAuditTest.Case("STR-016",IntradayDirectionalResearchScanner.Direction.LONG,ctx,BigDecimal.valueOf(68),BigDecimal.valueOf(59),BigDecimal.valueOf(86));
+    }
 }

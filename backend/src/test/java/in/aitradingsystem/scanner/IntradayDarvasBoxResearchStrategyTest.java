@@ -121,4 +121,9 @@ class IntradayDarvasBoxResearchStrategyTest {
                 BigDecimal.valueOf(open),BigDecimal.valueOf(high),BigDecimal.valueOf(low),
                 BigDecimal.valueOf(close),volume,"TEST_FIXTURE",t.plusSeconds(300));
     }
+
+    IntradayAllStrategyReferenceAuditTest.Case auditCase() {
+        var ctx=context(setup(),18);
+        return new IntradayAllStrategyReferenceAuditTest.Case("STR-029",IntradayDirectionalResearchScanner.Direction.LONG,ctx,BigDecimal.valueOf(111),BigDecimal.valueOf(100),BigDecimal.valueOf(133));
+    }
 }

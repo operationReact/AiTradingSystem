@@ -143,4 +143,18 @@ class IntradayFinalEntryResearchTest {
     static ScanContext ctx(List<MarketCandle>b,int n){return new ScanContext(1,"RELIANCE-EQ","NSE","FIVE_MINUTE",OPEN.plusSeconds(n*300L),b);}
     static MarketCandle normal(int i,double p,long v){return candle(i,p,p+1,p-1,p,v);}
     static MarketCandle candle(int i,double o,double h,double l,double c,long v){var t=OPEN.plusSeconds(i*300L);return new MarketCandle(i+1L,1,"NSE","RELIANCE-EQ","2885",null,"FIVE_MINUTE",t,BigDecimal.valueOf(o),BigDecimal.valueOf(h),BigDecimal.valueOf(l),BigDecimal.valueOf(c),v,"TEST_FIXTURE",t.plusSeconds(300));}
+
+    java.util.List<IntradayAllStrategyReferenceAuditTest.Case> auditCases() {
+        var result=new java.util.ArrayList<IntradayAllStrategyReferenceAuditTest.Case>();
+        result.add(auditFixture(SMA_CROSS,LONG,102,99,108));
+        result.add(auditFixture(TREND_SHORT,SHORT,100,108,84));
+        result.add(auditFixture(BEARISH_BREAKDOWN,SHORT,97,101,89));
+        result.add(auditFixture(FAILED_BREAKOUT_SHORT,SHORT,98,105,84));
+        result.add(auditFixture(VWAP_REJECTION_SHORT,SHORT,96,101,86));
+        result.add(auditFixture(BEARISH_MOMENTUM_SHORT,SHORT,96,102,84));
+        result.add(auditFixture(OVERBOUGHT_SHORT_REVERSION,SHORT,115,120,105));
+        var b=flat(20);b.add(candle(20,100,100,97,98,1000));
+        result.add(IntradayAllStrategyReferenceAuditTest.Case.of(SMA_CROSS.strategyId(),IntradayDirectionalResearchScanner.Direction.SHORT,ctx(b),98,101,92));
+        return java.util.List.copyOf(result);
+    }
 }

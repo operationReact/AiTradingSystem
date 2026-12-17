@@ -10,15 +10,24 @@ READY = {
 
 
 class PaperVerificationCycleTests(unittest.TestCase):
-    def test_exactly_one_paper_room_is_selected(self):
-        rooms = [{"id": "a", "mode": "LIVE"}, {"id": "b", "mode": "PAPER"}]
+    def test_unique_dedicated_equity_paper_room_is_selected(self):
+        dedicated = {"id": "b", "name": "Mind PAPER verification", "mode": "PAPER",
+                     "marketScope": "EQUITY", "focus": "INTRADAY", "plannedBudgetInr": 100_000,
+                     "riskPreference": "CAUTIOUS"}
+        rooms = [{"id": "a", "mode": "LIVE"}, {"id": "other", "mode": "PAPER"}, dedicated]
         self.assertEqual(pv.select_paper_room(rooms)["id"], "b")
 
-    def test_zero_or_many_paper_rooms_fail_closed(self):
-        with self.assertRaises(pv.VerificationError):
-            pv.select_paper_room([{"id": "a", "mode": "LIVE"}])
-        with self.assertRaises(pv.VerificationError):
-            pv.select_paper_room([{"id": "a", "mode": "PAPER"}, {"id": "b", "mode": "PAPER"}])
+    def test_zero_or_many_matching_rooms_fail_closed(self):
+        dedicated = {"id": "a", "name": "Mind PAPER verification", "mode": "PAPER",
+                     "marketScope": "EQUITY", "focus": "INTRADAY", "plannedBudgetInr": 100_000,
+                     "riskPreference": "CAUTIOUS"}
+        for rooms in ([{"id": "a", "mode": "LIVE"}],
+                      [dedicated, {**dedicated, "id": "b"}],
+                      [{**dedicated, "marketScope": "FNO"}],
+                      [{**dedicated, "plannedBudgetInr": 200_000}],
+                      [{**dedicated, "mode": "LIVE"}]):
+            with self.assertRaises(pv.VerificationError):
+                pv.select_paper_room(rooms)
 
     def test_isolation_passes_for_paper_room_with_automation_off(self):
         pv.assert_isolation(READY)

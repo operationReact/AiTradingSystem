@@ -114,4 +114,10 @@ class IntradayMultiTimeframeResearchStrategyTest {
                 "FIVE_MINUTE", t, p, p.add(BigDecimal.ONE), p.subtract(BigDecimal.ONE), p,
                 1000, "TEST_FIXTURE", t.plusSeconds(300));
     }
+
+    IntradayAllStrategyReferenceAuditTest.Case auditCase() {
+        var bars = signal(true);
+        var context = context(bars, 35);
+        return new IntradayAllStrategyReferenceAuditTest.Case("STR-009",IntradayDirectionalResearchScanner.Direction.LONG,context,BigDecimal.valueOf(130),BigDecimal.valueOf(120),BigDecimal.valueOf(150));
+    }
 }

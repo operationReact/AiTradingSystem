@@ -117,4 +117,10 @@ class IntradayIchimokuResearchStrategyTest {
                 "FIVE_MINUTE", t, p, p.add(BigDecimal.ONE), p.subtract(BigDecimal.ONE), p,
                 1000, "TEST_FIXTURE", t.plusSeconds(300));
     }
+
+    IntradayAllStrategyReferenceAuditTest.Case auditCase() {
+        var bars = crossing();
+        var context = context(bars, 40);
+        return new IntradayAllStrategyReferenceAuditTest.Case("STR-006",IntradayDirectionalResearchScanner.Direction.LONG,context,new BigDecimal("104"),new BigDecimal("102"),new BigDecimal("108"));
+    }
 }

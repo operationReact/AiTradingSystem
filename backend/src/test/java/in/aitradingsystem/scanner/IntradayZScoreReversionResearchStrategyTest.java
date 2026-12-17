@@ -108,4 +108,9 @@ class IntradayZScoreReversionResearchStrategyTest {
                 new BigDecimal(open),new BigDecimal(high),new BigDecimal(low),new BigDecimal(close),
                 volume,"TEST_FIXTURE",t.plusSeconds(300));
     }
+
+    IntradayAllStrategyReferenceAuditTest.Case auditCase() {
+        var ctx=context(setup(),23);
+        return new IntradayAllStrategyReferenceAuditTest.Case("STR-040",IntradayDirectionalResearchScanner.Direction.LONG,ctx,new BigDecimal("96.5"),new BigDecimal("95.5"),new BigDecimal("99.45"));
+    }
 }
