@@ -46,9 +46,10 @@ public class OwnerDailyCandleBackfillService {
 
         Instrument instrument = instruments.requireActiveInstrument(instrumentId);
         if (!"NSE".equals(instrument.exchange()) || instrument.tradingSymbol() == null
-                || !instrument.tradingSymbol().endsWith("-EQ")) {
+                || !(instrument.tradingSymbol().endsWith("-EQ")
+                || instrument.tradingSymbol().endsWith("-BE"))) {
             throw new MarketDataException("PREVIEW_NSE_EQUITY_ONLY",
-                    "Owner ONE_DAY backfill currently supports active NSE cash equities only");
+                    "Owner ONE_DAY backfill currently supports active NSE EQ and BE stock series only");
         }
 
         MarketDataProvider source = new OwnerAngelOneHistoricalProvider(appFeed, parser);
