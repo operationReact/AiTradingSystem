@@ -202,7 +202,7 @@ public class CustomerMindFnoPaperAutomationService {
                     AND w.lease_until=:lease AND w.lease_until>NOW())
                 """).param("owner",due.owner()).param("room",due.room())
                 .param("lease",java.sql.Timestamp.from(due.leaseUntil())).query(Boolean.class).single();
-            if(ready)return cycles.runOptedIn(due.owner(),due.room());
+            if(ready)return cycles.runOptedIn(due.owner(),due.room(),due.leaseUntil());
             return abstain(now,due.room(),"BLOCKED","ROOM_DISABLED_OR_NOT_ELIGIBLE");
         } catch(RuntimeException failure) {
             return abstain(now,due.room(),"UNKNOWN","CYCLE_OUTCOME_UNKNOWN");
