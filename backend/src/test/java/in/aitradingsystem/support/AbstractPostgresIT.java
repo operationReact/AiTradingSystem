@@ -21,7 +21,10 @@ import org.testcontainers.containers.PostgreSQLContainer;
     // Limit each fixture pool and retire unused connections promptly.
     "spring.datasource.hikari.maximum-pool-size=3",
     "spring.datasource.hikari.minimum-idle=0",
-    "spring.datasource.hikari.idle-timeout=10000"
+    "spring.datasource.hikari.idle-timeout=10000",
+    // Existing PAPER suites seed persisted candle marks at fixed clocks. Production default is
+    // server-quote required; ServerQuotePaperOrderApiIT and PaperEquityQuoteVerifierTest cover that path.
+    "app.paper.equity.server-quote.required=false"
 })
 public abstract class AbstractPostgresIT {
     public static final String API_KEY = "test-operator-key-0123456789";

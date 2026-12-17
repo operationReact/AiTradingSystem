@@ -30,14 +30,24 @@ import org.springframework.stereotype.Service;
 public class ExecutionReadinessService {
     private final JdbcClient jdbc;
     private final RiskContextFactory contextFactory;
+    private final PaperEquityQuoteVerifier equityQuotes;
     private final RiskPolicyEngine riskEngine;
     private final ExecutionPolicyService policies;
     private final ApprovalPolicyEvaluator policyEvaluator;
     private final Clock clock;
 
+    /** Fixture constructor without a server quote verifier: execution prices from persisted candles. */
     public ExecutionReadinessService(JdbcClient jdbc, RiskContextFactory contextFactory, RiskPolicyEngine riskEngine,
                                      ExecutionPolicyService policies, ApprovalPolicyEvaluator policyEvaluator,
                                      Clock clock) {
+        this(jdbc, contextFactory, riskEngine, policies, policyEvaluator, clock, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public ExecutionReadinessService(JdbcClient jdbc, RiskContextFactory contextFactory, RiskPolicyEngine riskEngine,
+                                     ExecutionPolicyService policies, ApprovalPolicyEvaluator policyEvaluator,
+                                     Clock clock, PaperEquityQuoteVerifier equityQuotes) {
+        this.equityQuotes = equityQuotes;
         this.jdbc = jdbc;
         this.contextFactory = contextFactory;
         this.riskEngine = riskEngine;
@@ -118,7 +128,8 @@ public class ExecutionReadinessService {
             throw notReady("AUTO_APPROVAL_NO_LONGER_VALID", String.join(",", policyResult.reasonCodes()));
         }
 
-        return new ExecutionReadinessResult(freshCommand, context, risk, policy, policyResult);
+        return new ExecutionReadinessResult(freshCommand, context, risk, policy, policyResult,
+            quote.price(), quote.asOf(), quote.source());
     }
 
     private PersistedOrder loadOrder(UUID orderId) {
@@ -177,6 +188,12 @@ public class ExecutionReadinessService {
         if (order.instrumentId() == null) {
             throw notReady("MARKET_STATE_UNAVAILABLE", "Canonical instrument identity is required for execution");
         }
+        if (equityQuotes != null && equityQuotes.required()) {
+            // Fill price comes only from the server's exchange-timestamped live tick; the caller's
+            // reference is checked against it but never chosen as the fill.
+            var verified = equityQuotes.verify(order.instrumentId(), order.referencePrice(), now);
+            return new Quote(verified.price(), verified.exchangeAt(), verified.source());
+        }
         Quote quote = jdbc.sql("""
                 SELECT close_price, candle_time
                   FROM market_candle
@@ -187,7 +204,8 @@ public class ExecutionReadinessService {
             .param("instrumentId", order.instrumentId())
             .param("now", OffsetDateTime.ofInstant(now, ZoneOffset.UTC))
             .query((rs, row) -> new Quote(
-                rs.getBigDecimal("close_price"), rs.getObject("candle_time", OffsetDateTime.class).toInstant()))
+                rs.getBigDecimal("close_price"), rs.getObject("candle_time", OffsetDateTime.class).toInstant(),
+                "MARKET_CANDLE_CLOSE"))
             .optional()
             .orElseThrow(() -> notReady("MARKET_STATE_UNAVAILABLE", "No persisted market state for instrument"));
         if (quote.asOf().isAfter(now) || Duration.between(quote.asOf(), now).getSeconds() > maxAgeSeconds) {
@@ -204,7 +222,7 @@ public class ExecutionReadinessService {
 
     private record Approval(UUID id, UUID policyId, int policyVersion, ApprovalState state, Instant expiresAt) {}
 
-    private record Quote(BigDecimal price, Instant asOf) {}
+    private record Quote(BigDecimal price, Instant asOf, String source) {}
 
     private record PersistedOrder(UUID id, String symbol, Side side, int quantity, BigDecimal referencePrice,
                                   BigDecimal stopLoss, BigDecimal target, BigDecimal trailingStopPercent,
