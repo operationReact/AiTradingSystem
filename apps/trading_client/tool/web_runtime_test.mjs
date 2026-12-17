@@ -37,7 +37,7 @@ async function metricLabel(slug,label) {
   // Flutter exposes a metric through different semantic properties depending on
   // renderer/runtime. Require the exact normalized label on the identified node;
   // do not accept a matching label elsewhere on the page.
-  const normalize = value => (value ?? '').replace(/\\s+/g, ' ').trim();
+  const normalize = value => (value ?? '').replace(/\s+/g, ' ').trim();
   const deadline = Date.now() + 30000;
   let observedFields = [];
   while (Date.now() < deadline) {
@@ -50,8 +50,8 @@ async function metricLabel(slug,label) {
     if (observedFields.some(value => normalize(value) === label)) return;
     // Playwright's accessibility snapshot includes renderer-specific name mappings.
     const snapshot = await metric(slug).ariaSnapshot().catch(() => '');
-    if (snapshot.split('\\n').some(line => {
-      const match = line.match(/^\\s*-\\s+[\\w-]+\\s+"([^"]+)"\\s*:?\\s*$/);
+    if (snapshot.split('\n').some(line => {
+      const match = line.match(/^\s*-\s+[\w-]+\s+"([^"]+)"\s*:?\s*$/);
       return match && normalize(match[1]) === label;
     })) return;
     await page.waitForTimeout(250);
