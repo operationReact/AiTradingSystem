@@ -10,6 +10,7 @@ import in.aitradingsystem.instrument.Instrument;
 import java.time.ZoneId;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -25,10 +26,17 @@ public class MindTieredResearchScheduler {
     private final MarketSessionCalendar calendar;
     private final Clock clock;
     private final boolean enabled;
+    private final boolean dailyOnly;
+    @Autowired
     public MindTieredResearchScheduler(ResearchScanRepository repository,ResearchScanService intraday,
         DailySwingScanService swing,MarketSessionCalendar calendar,Clock clock,
-        @Value("${MIND_TIERED_RESEARCH_ENABLED:false}") boolean enabled) {
-        this.repository=repository;this.intraday=intraday;this.swing=swing;this.calendar=calendar;this.clock=clock;this.enabled=enabled;
+        @Value("${MIND_TIERED_RESEARCH_ENABLED:false}") boolean enabled,
+        @Value("${MIND_DAILY_SWING_RESEARCH_ENABLED:false}") boolean dailyOnly) {
+        this.repository=repository;this.intraday=intraday;this.swing=swing;this.calendar=calendar;this.clock=clock;this.enabled=enabled;this.dailyOnly=dailyOnly;
+    }
+    MindTieredResearchScheduler(ResearchScanRepository repository,ResearchScanService intraday,
+        DailySwingScanService swing,MarketSessionCalendar calendar,Clock clock,boolean enabled) {
+        this(repository,intraday,swing,calendar,clock,enabled,false);
     }
     private boolean ready() { return enabled && repository.mindUniverseEnforced(); }
     private MindRosterPolicy.Plan plan() { return MindRosterPolicy.plan(repository.mindRoster(),repository.mindStockLimit()); }
@@ -56,11 +64,25 @@ public class MindTieredResearchScheduler {
         var now=clock.instant().atZone(IST);
         var session=calendar.session(now.toLocalDate());
         if (!session.tradingDay() || now.toInstant().isBefore(session.close().toInstant())) return;
+        runDaily(now.toInstant());
+    }
+    /** Daily-only research ahead of the next cash session; no duplicate intraday polling. */
+    @Scheduled(cron="0 45 8 * * MON-FRI",zone="Asia/Kolkata")
+    public synchronized void premarketSwing() {
+        if (enabled || !dailyOnly || !repository.mindUniverseEnforced()) return;
+        var now=clock.instant().atZone(IST);
+        var session=calendar.session(now.toLocalDate());
+        if (!session.tradingDay() || !now.toInstant().isBefore(session.open().toInstant())) return;
+        runDaily(now.toInstant());
+    }
+    private void runDaily(Instant now) {
         var strategies=swing.swingStrategies();
         if (strategies.isEmpty()) return;
-        int required=strategies.stream().mapToInt(ScannerStrategy::minimumCandles).max().orElseThrow();
+        // Admit an instrument if any strategy has enough fresh bars. The swing
+        // scan still checks each strategy's longer warm-up and full data quality.
+        int required=strategies.stream().mapToInt(ScannerStrategy::minimumCandles).min().orElseThrow();
         var stocks=readyStocks("DAILY",plan().all(),HistoricalCandleInterval.ONE_DAY,required,
-            swing.mostRecentCompletedDailySlot(now.toInstant()),now.toInstant());
+            swing.mostRecentCompletedDailySlot(now),now);
         if (!stocks.isEmpty()) record("DAILY",swing.runSelected(stocks.size(),stocks));
     }
     Instant completedIntradaySlot(Instant now,HistoricalCandleInterval interval,Duration step) {
