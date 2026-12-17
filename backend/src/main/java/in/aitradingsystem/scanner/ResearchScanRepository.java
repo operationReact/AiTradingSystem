@@ -121,7 +121,18 @@ public class ResearchScanRepository {
         var args=new java.util.ArrayList<Object>(ids);
         args.add(interval); args.add(minimumBars); args.add(minimumBars);
         args.add(expectedLatest.atOffset(ZoneOffset.UTC));
+        boolean daily="ONE_DAY".equals(interval);
+        if(daily) args.add(expectedLatest.atOffset(ZoneOffset.UTC));
         args.add(evaluatedAt.atOffset(ZoneOffset.UTC));
+        // SmartAPI stamps daily bars at 00:00 IST, whereas the exchange calendar
+        // identifies a daily session by its opening slot. Accept either exact
+        // session slot or that same session's midnight; never accept the next day.
+        String latestPredicate=daily ? """
+            (evidence.latest=? OR (
+                (evidence.latest AT TIME ZONE 'Asia/Kolkata')::date =
+                    (?::timestamptz AT TIME ZONE 'Asia/Kolkata')::date
+                AND (evidence.latest AT TIME ZONE 'Asia/Kolkata')::time = TIME '00:00'))
+            """ : "evidence.latest=?";
         var ready=new java.util.HashSet<>(jdbc.query("""
             SELECT requested.instrument_id
             FROM (VALUES """ + values + """
@@ -136,7 +147,7 @@ public class ResearchScanRepository {
                     ORDER BY candle_time DESC LIMIT ?
                 ) recent
             ) evidence
-            WHERE evidence.bars=? AND evidence.latest=?
+            WHERE evidence.bars=? AND """ + latestPredicate + """
               AND evidence.last_observed<=? AND evidence.valid_volume
             """,(rs,row)->rs.getLong(1),args.toArray()));
         return selected.stream().filter(x->ready.contains(x.id())).toList();
