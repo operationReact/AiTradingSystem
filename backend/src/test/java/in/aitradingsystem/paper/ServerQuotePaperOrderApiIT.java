@@ -42,7 +42,7 @@ class ServerQuotePaperOrderApiIT extends AbstractApprovalPaperIT {
         BigDecimal slippage = jdbc.sql("SELECT slippage_rate FROM risk_policy_config WHERE active").query(BigDecimal.class).single();
 
         UUID buy = submit("BUY", "100.00", true);
-        assertThat(status(buy)).isEqualTo("FILLED");
+        assertThat(orderStatus(buy)).isEqualTo("FILLED");
         assertThat(fillPrice(buy)).isEqualByComparingTo(PaperExecutionModel.fillPrice(Side.BUY, new BigDecimal("101.0000"), slippage));
         assertThat(fillPrice(buy)).isGreaterThan(new BigDecimal("101.0000"));
         assertThat(audit(buy, "marketPrice")).isEqualTo("101.0000");
@@ -51,7 +51,7 @@ class ServerQuotePaperOrderApiIT extends AbstractApprovalPaperIT {
 
         tick(new BigDecimal("103.0000"), NOW.minusSeconds(2));
         UUID sell = submit("SELL", "100.00", false);
-        assertThat(status(sell)).isEqualTo("FILLED");
+        assertThat(orderStatus(sell)).isEqualTo("FILLED");
         assertThat(fillPrice(sell)).isEqualByComparingTo(PaperExecutionModel.fillPrice(Side.SELL, new BigDecimal("103.0000"), slippage));
         assertThat(fillPrice(sell)).isLessThan(new BigDecimal("103.0000"));
         assertThat(audit(sell, "marketPrice")).isEqualTo("103.0000");
@@ -107,7 +107,7 @@ class ServerQuotePaperOrderApiIT extends AbstractApprovalPaperIT {
         return UUID.fromString(json.readTree(created).path("order").path("id").asText());
     }
 
-    private String status(UUID order) {
+    private String orderStatus(UUID order) {
         return jdbc.sql("SELECT status FROM paper_order WHERE id = :id").param("id", order).query(String.class).single();
     }
 
@@ -122,7 +122,7 @@ class ServerQuotePaperOrderApiIT extends AbstractApprovalPaperIT {
     }
 
     private void assertNoFill(UUID order, String reason) {
-        assertThat(status(order)).isEqualTo("FAILED");
+        assertThat(orderStatus(order)).isEqualTo("FAILED");
         assertThat(jdbc.sql("SELECT rejection_reason FROM paper_order WHERE id = :id").param("id", order)
             .query(String.class).single()).isEqualTo(reason);
         assertThat(jdbc.sql("SELECT count(*) FROM paper_fill WHERE order_id = :id").param("id", order)
