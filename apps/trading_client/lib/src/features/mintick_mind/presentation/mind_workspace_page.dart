@@ -712,6 +712,7 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> with WidgetsBi
             Expanded(child: _liveOverview
                 ? MindLiveCommandCenter(
                     compactNavigation: widget.embeddedInProductShell,
+                    fnoAutomation: widget.fnoAutoPaperRepository,
                     load: () => (widget.progressRepository as HttpMindProgressRepository).api.getJson('/api/customer/mind/v1/live-processing'),
                     loadResearchEvidence: () => (widget.progressRepository as HttpMindProgressRepository).api.getJson('/api/customer/mind/v1/research-runtime-evidence'),
                     loadStocks: () => (widget.progressRepository as HttpMindProgressRepository).api.getJson('/api/customer/mind/v1/live-processing/stocks'),
