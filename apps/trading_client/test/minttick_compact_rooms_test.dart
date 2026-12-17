@@ -24,6 +24,18 @@ void main() {
     final row = CustomerRoomMetric.decode(raw);
     expect(row.mode, 'LIVE');
     expect(row.availableCashPaise, isNull);
+    expect(()=>CustomerRoomMetric.decode({...raw,'fnoAutomationEnabled':true}),throwsFormatException);
+  });
+
+  test('PAPER dashboard parses option automation opt-in and worker receipt', () {
+    final row=CustomerRoomMetric.decode({'roomId':'paper-1','mode':'PAPER','status':'PAPER_FUNDED',
+      'plannedBudgetInr':50000,'positionCount':1,'paperFillCount':2,'blockedIntentCount':0,
+      'paperHalted':false,'fnoAutomationEnabled':true,'fnoLastStatus':'NO_TRADE',
+      'fnoLastReason':'NO_NEW_DIRECTIONAL_CROSSOVER','fnoLastRunAt':'2026-12-16T10:00:00Z'});
+    expect(row.positionCount,1);
+    expect(row.fnoAutomationEnabled,isTrue);
+    expect(row.fnoLastStatus,'NO_TRADE');
+    expect(row.fnoLastRunAt,DateTime.utc(2026,12,16,10));
   });
 
   test('LIVE ticket receipt refuses an executable or filled trade', () {

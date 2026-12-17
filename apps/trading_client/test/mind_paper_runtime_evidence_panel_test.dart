@@ -25,6 +25,7 @@ void main() {
     expect(find.text('Not reported'),findsOneWidget);
     expect(find.text('0 / 0'),findsOneWidget);
     expect(find.text('OWNER_POLICY_APPROVAL_REQUIRED'),findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
   });
   testWidgets('rejects payload that claims dispatch authority', (tester) async {
     await tester.pumpWidget(MaterialApp(home:Scaffold(body:MindPaperRuntimeEvidencePanel(
@@ -33,5 +34,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Automated PAPER evidence unavailable'),findsOneWidget);
     expect(find.text('0 / 0'),findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+  testWidgets('open evidence refreshes persisted totals without manual interaction',(tester) async {
+    var reads=0;
+    await tester.pumpWidget(MaterialApp(home:Scaffold(body:SingleChildScrollView(
+      child:MindPaperRuntimeEvidencePanel(load:(_) async { reads++; return snapshot(); }),
+    ))));
+    await tester.pumpAndSettle();
+    expect(reads,1);
+    await tester.pump(const Duration(seconds:16));
+    await tester.pumpAndSettle();
+    expect(reads,2);
+    await tester.pumpWidget(const SizedBox());
   });
 }

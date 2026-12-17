@@ -18,6 +18,8 @@ class MintTickPaperFnoPanel extends StatefulWidget {
   const MintTickPaperFnoPanel({
     required this.roomId,
     required this.repository,
+    required this.manualWalletEnabled,
+    this.onRefreshWallet,
     this.initialExpiry,
     this.view = 'trade',
     this.horizon = 'POSITIONAL',
@@ -33,6 +35,9 @@ class MintTickPaperFnoPanel extends StatefulWidget {
   /// Trade shows market and ticket; other tabs load only owner-bound history.
   final String view;
   final CustomerPaperFnoRepository repository;
+  /// Owner-room wallet snapshot. Unknown or disabled is never manual order permission.
+  final bool? manualWalletEnabled;
+  final Future<void> Function()? onRefreshWallet;
   /// Optional starting expiry. Never inferred: the user enters the verified one.
   final DateTime? initialExpiry;
 
@@ -69,6 +74,10 @@ class _MintTickPaperFnoPanelState extends State<MintTickPaperFnoPanel>
   String? _blocker;
   bool _loading = true;
   bool _submitting = false;
+  bool _walletRefreshPending = false;
+  bool _walletRefreshFailed = false;
+  bool? get _manualWalletStatus => _walletRefreshPending || _walletRefreshFailed
+      ? null : widget.manualWalletEnabled;
   String? _message;
   CustomerFnoLeg? _selected;
   num? _dashboardStrike;
@@ -319,9 +328,25 @@ class _MintTickPaperFnoPanelState extends State<MintTickPaperFnoPanel>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       // Reverify current owner rights after returning from the background.
-      if (widget.view == 'trade') _loadCapability();
+      if (widget.view == 'trade') {
+        unawaited(_recheckWallet());
+        _loadCapability();
+      }
     } else {
       _pollTimer?.cancel();
+    }
+  }
+
+  Future<void> _recheckWallet() async {
+    final refresh = widget.onRefreshWallet;
+    if (refresh == null || _walletRefreshPending || !mounted) return;
+    setState(() { _walletRefreshPending = true; _walletRefreshFailed = false; });
+    try {
+      await refresh();
+    } catch (_) {
+      if (mounted) setState(() => _walletRefreshFailed = true);
+    } finally {
+      if (mounted) setState(() => _walletRefreshPending = false);
     }
   }
 
@@ -467,6 +492,7 @@ class _MintTickPaperFnoPanelState extends State<MintTickPaperFnoPanel>
   }
 
   bool get _canSubmit {
+    if (_manualWalletStatus != true) return false;
     if (_side == 'BUY' && (!widget.supportedHorizon ||
         _capability?.closeOnlyConfigured == true)) {
       return false;
@@ -699,6 +725,20 @@ class _MintTickPaperFnoPanelState extends State<MintTickPaperFnoPanel>
           ]),
           const SizedBox(height: 4),
           _horizonStrip(colors, type),
+          if (_manualWalletStatus != true) ...[
+            const SizedBox(height: 6),
+            Row(children: [
+              Expanded(child: Text(
+                _manualWalletStatus == null
+                    ? 'Paper wallet not verified · manual orders disabled'
+                    : 'Paper wallet paused or not enabled · manual orders disabled',
+                key: const ValueKey('paper-fno-wallet-blocked'),
+                style: type.bodySmall?.copyWith(color: colors.onSurfaceVariant))),
+              if (widget.onRefreshWallet != null)
+                TextButton(onPressed: _walletRefreshPending ? null : _recheckWallet,
+                  child: const Text('Recheck wallet')),
+            ]),
+          ],
           if (_capability?.paperConfigured == false) ...[
             const SizedBox(height: 6),
             Text(_capabilityStatusLabel(_capability!.status),

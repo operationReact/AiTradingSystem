@@ -130,6 +130,21 @@ class AccountApiOnlyFilterTest {
     }
 
     @Test
+    void stockScannerReceiptsAreReadOnlyAndBoundedToInstrumentIds() throws Exception {
+        String base = "/api/customer/mind/v1/live-processing/stocks";
+        for (String path : List.of(base, base + "/42")) {
+            assertPasses("GET", path);
+            assertPasses("OPTIONS", path);
+            for (String method : List.of("POST", "PUT", "DELETE")) {
+                assertBlocked(method, path);
+            }
+        }
+        for (String suffix : List.of("/raw", "/0", "/-1", "/42/orders", "/1234567890123456789")) {
+            assertBlocked("GET", base + suffix);
+        }
+    }
+
+    @Test
     void mindProgressIsReadOnlyExceptOwnerNotes() throws Exception {
         String progress = "/api/customer/mind/v1/progress";
         assertPasses("GET", progress);

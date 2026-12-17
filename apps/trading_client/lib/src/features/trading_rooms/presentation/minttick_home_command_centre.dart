@@ -288,7 +288,9 @@ class _MintTickHomeCommandCentreState extends State<MintTickHomeCommandCentre> {
     final color = pnl == null || pnl == 0 ? theme.colorScheme.onSurface :
         pnl > 0 ? theme.colorScheme.primary : theme.colorScheme.error;
     final status = paper
-        ? (p == null ? 'Virtual portfolio unavailable' : '${p.staleOrMissingMarks} stale / missing marks')
+        ? (p == null ? 'Virtual portfolio unavailable' : !p.optionsCoverageReported
+             ? 'Equity-only valuation · options not reported' : !p.inventoryComplete
+             ? 'Inventory incomplete · no total valuation' : '${p.staleOrMissingMarks} stale / missing marks')
         : _liveLoading ? 'Reading broker accounts…'
           : live == null ? 'Broker data unavailable'
           : live.complete ? 'Broker-reported holdings · read-only'

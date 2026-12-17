@@ -832,8 +832,10 @@ class _TradingAppState extends State<TradingApp> {
           marketRepository: HttpCustomerMarketRepository(_api),
           intentsRepository: HttpCustomerTradeIntentRepository(_api),
           onBroker: () => _navigate('/brokers'),
-          onBrokerSession: (broker) => _navigate(
-              broker == 'UPSTOX' ? '/broker/upstox' : '/broker/angel-one'),
+          onBrokerSession: (broker) => _navigate(switch(broker) {
+            'UPSTOX' => '/broker/upstox', 'ANGEL_ONE' => '/broker/angel-one',
+            'FLATTRADE' => '/broker/flattrade', _ => '/brokers',
+          }),
           onRoomChanged: _roomDrafts.load,
         ),
       ),

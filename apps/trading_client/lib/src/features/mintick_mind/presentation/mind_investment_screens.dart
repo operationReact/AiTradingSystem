@@ -298,9 +298,11 @@ extension _MindInvestmentScreens on _MindWorkspaceState {
     String pnl(int? v)=>v==null?'Mark unavailable':formatPaise(v);
     return _surface('Portfolio Digital Twin','Virtual PAPER capital across '+p.fundedRooms.toString()+' funded room(s) · no real money',[
       const MindTag('PAPER · VIRTUAL MONEY',color:MindPalette.yellow),
+      if(!p.optionsCoverageReported) _empty('Legacy equity-only valuation · option inventory not reported.'),
+      if(!p.inventoryComplete) _empty('Inventory is incomplete; total valuations are withheld.'),
       const SizedBox(height:10),
       _metricGrid([
-        ('Virtual equity',equity==null?'Mark unavailable':formatPaise(equity),'Cash + marked positions'),
+        ('Virtual equity',equity==null?'Mark unavailable':formatPaise(equity),'Cash + reserved cash + marked value'),
         ('Realized P&L',formatPaise(p.realizedPnlPaise),'Closed PAPER trades'),
         ('Unrealized P&L',pnl(p.unrealizedPnlPaise),p.staleOrMissingMarks==0?'Fresh verified marks':p.staleOrMissingMarks.toString()+' stale/missing mark(s)'),
         ('Gross exposure',p.grossExposurePercent==null?'Not verified':p.grossExposurePercent!.toStringAsFixed(1)+'%','Of starting virtual cash'),
@@ -317,12 +319,16 @@ extension _MindInvestmentScreens on _MindWorkspaceState {
           ],
         ]),
         _block('Open Positions',Icons.shield_outlined,[
-          if(p.positions.isEmpty) _empty('No open PAPER positions.'),
+          if(p.positionCount==0) _empty(p.optionsCoverageReported?'No open PAPER positions.':'No open equity positions reported.'),
           for(final pos in p.positions)
             _value(pos.tradingSymbol+' × '+pos.quantity.toString()+' · '+pos.markState,
               pnl(pos.unrealizedPnlPaise),
               color:pos.markState!='FRESH'?MindPalette.yellow:
                 (pos.unrealizedPnlPaise??0)<0?MindPalette.red:MindPalette.mint),
+          for(final pos in p.optionPositions)
+            _value('${pos.instrumentKey} ${pos.optionType} · ${pos.expiry} × ${pos.quantity} · ${pos.markState}',
+              pnl(pos.indicativeUnrealizedPnlPaise), color:pos.markState!='FRESH'?MindPalette.yellow:MindPalette.mint),
+          if(p.optionPositions.isNotEmpty) _empty('Option marks estimate net exit proceeds after modeled exit fees.'),
         ]),
       ),
       const SizedBox(height:13),
@@ -334,7 +340,7 @@ extension _MindInvestmentScreens on _MindWorkspaceState {
           _value(p.marketValuePaise==null?'Positions at cost (marks unavailable)':'Positions at verified marks',formatPaise(base)),
           _value('Shocked value',formatPaise(stressedValue),
             color:_scenarioShock<0?MindPalette.red:MindPalette.mint),
-          const Text('Uniform linear shock on your real PAPER positions. Not a prediction or correlation stress model.',
+          const Text('Uniform shock to holding values (or cost basis when unmarked), including option premiums. Not an underlying-price or Greeks stress model.',
             style:TextStyle(color:MindPalette.muted,fontSize:11)),
         ])),
       ]),
@@ -349,18 +355,22 @@ extension _MindInvestmentScreens on _MindWorkspaceState {
     _ensurePortfolio();
     final p=_portfolio;
     if (p==null) return _portfolioPending('Risk & Capital Authority');
-    return _surface('Risk & Capital Authority','Deterministic server limits · applied automatically to every PAPER cycle',[
+    return _surface('Risk & Capital Authority','Server-enforced gates · cash equity and long-option PAPER use separate policies',[
       MindPanel(key:const ValueKey('mind-risk-policy'),highlight:true,child:Column(
         crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-        const MindSectionTitle(title:'Enforced PAPER Risk Policy',icon:Icons.verified_user_outlined),
+        const MindSectionTitle(title:'Cash-equity PAPER risk policy',icon:Icons.verified_user_outlined),
         for(final (label,value) in p.policy) _value(label,value,
           color:label=='LIVE trading'?MindPalette.red:MindPalette.mint),
         const SizedBox(height:4),
-        const Text('These limits are fixed server rules, not preferences. No slider can raise them.',
+        const Text('Cash-equity cycle limits only. Options use a separate premium and position-risk engine.',
           style:TextStyle(color:MindPalette.muted,fontSize:11)),
       ])),
       const SizedBox(height:12),
+      _section('Options PAPER risk',Icons.shield_outlined,[
+        _tile('Open option execution and risk evidence','Long-option virtual fills only · inspect worker and room controls',Icons.autorenew,route:'derivatives'),
+      ]),
       _section('Emergency Stop · PAPER Rooms',Icons.pan_tool_outlined,[
+        _empty('Wallet pause is a hard stop for simulated fills, including protective exits. Check open positions before pausing.'),
         if(p.rooms.isEmpty) _empty('No funded PAPER room.'),
         for(final r in p.rooms)
           Padding(padding:const EdgeInsets.only(bottom:7),child:MindPanel(child:Row(children:[
@@ -380,16 +390,16 @@ extension _MindInvestmentScreens on _MindWorkspaceState {
       _split(
         _block('Current Exposure',Icons.pie_chart_outline,[
           _value('Gross exposure',p.grossExposurePercent==null?'Not verified':p.grossExposurePercent!.toStringAsFixed(1)+'%'),
-          _value('Open positions',p.positions.length.toString()),
+          _value('Open positions',p.positionCount.toString()),
           _value('Stale/missing marks',p.staleOrMissingMarks.toString(),
             color:p.staleOrMissingMarks>0?MindPalette.yellow:MindPalette.mint),
           _value('Realized P&L',formatPaise(p.realizedPnlPaise)),
         ]),
         _block('Position & Short Rules',Icons.rule_outlined,[
-          _value('Instruments','NSE/BSE cash equity only'),
+          _value('Equity instruments','NSE/BSE cash equity'),
           _value('Short selling','Not available in PAPER cycle'),
-          _value('Futures / options','Not enabled'),
-          _value('Leverage','None'),
+          _value('Options','Separate long-option PAPER engine; inspect its room status'),
+          _value('Equity PAPER leverage','None'),
         ]),
       ),
     ]);

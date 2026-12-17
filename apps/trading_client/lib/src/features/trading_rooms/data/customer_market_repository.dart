@@ -504,6 +504,45 @@ class CustomerWatchlist {
   }
 }
 
+/// Owner-only Trendlyne research for one stock (quota and cache are server-side).
+class CustomerTrendlyneResearch {
+  const CustomerTrendlyneResearch({required this.state, required this.category,
+      required this.acquiredAt, required this.partial, required this.cached,
+      required this.sections, required this.tables});
+  final String state;
+  final String category;
+  final DateTime? acquiredAt;
+  final bool partial;
+  final bool cached;
+  final Map<String, String> sections;
+  final Map<String, Object?> tables;
+
+  factory CustomerTrendlyneResearch.fromJson(Map<String, dynamic> json) {
+    final state = json['state'];
+    final category = json['category'];
+    if (state is! String || category is! String) {
+      throw const FormatException('Invalid Trendlyne research response');
+    }
+    final rawSections = json['sections'];
+    final rawTables = json['tables'];
+    return CustomerTrendlyneResearch(
+      state: state,
+      category: category,
+      acquiredAt: json['acquiredAt'] is String ? DateTime.tryParse(json['acquiredAt'] as String) : null,
+      partial: json['partial'] == true,
+      cached: json['cached'] == true,
+      sections: rawSections is Map
+          ? {for (final e in rawSections.entries) if (e.value is String) '${e.key}': e.value as String}
+          : const {},
+      tables: rawTables is Map ? {for (final e in rawTables.entries) '${e.key}': e.value} : const {},
+    );
+  }
+}
+
+abstract interface class CustomerTrendlyneResearchRepository {
+  Future<CustomerTrendlyneResearch> trendlyneResearch(String category, String subject);
+}
+
 abstract interface class CustomerWatchlistRepository {
   Future<CustomerWatchlist> watchlist();
   Future<void> add(int instrumentId);
@@ -1283,7 +1322,7 @@ abstract interface class CustomerPaginatedMarketRepository {
   });
 }
 
-class HttpCustomerMarketRepository implements CustomerMarketRepository,
+class HttpCustomerMarketRepository implements CustomerMarketRepository, CustomerTrendlyneResearchRepository,
     CustomerLiveMarketRepository, CustomerSnapshotMarketRepository,
     CustomerPaginatedMarketRepository, CustomerCandleRepository,
     CustomerDetailRepository, CustomerCompanyProfileRepository, CustomerFundamentalsRepository,
@@ -1531,6 +1570,24 @@ class HttpCustomerMarketRepository implements CustomerMarketRepository,
       throw const FormatException('Company profile instrument identity mismatch');
     }
     return profile;
+  }
+
+  static const trendlyneCategories = {
+    'OVERVIEW', 'TECHNICAL', 'NEWS', 'EVENTS', 'SHAREHOLDING', 'INSIDER', 'BULK_BLOCK', 'DOCUMENTS',
+  };
+
+  @override
+  Future<CustomerTrendlyneResearch> trendlyneResearch(String category, String subject) async {
+    final symbol = subject.trim();
+    if (!trendlyneCategories.contains(category) || !RegExp(r'^[A-Za-z0-9&.\- ]{1,40}$').hasMatch(symbol)) {
+      throw ArgumentError('Invalid Trendlyne research query');
+    }
+    final data = await api.postJson('/api/customer/mind/v1/owner-trendlyne-research',
+        body: {'category': category, 'subject': symbol}, timeout: const Duration(seconds: 45));
+    if (data is! Map<String, dynamic>) {
+      throw const FormatException('Invalid Trendlyne research data');
+    }
+    return CustomerTrendlyneResearch.fromJson(data);
   }
 
   @override

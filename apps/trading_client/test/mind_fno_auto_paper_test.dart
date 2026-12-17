@@ -79,6 +79,50 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('AUTOMATION STOPPED'),findsOneWidget);
     expect(find.text('Place LIVE Order'),findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('unknown control outcome disables mutation until fresh server status',(tester) async {
+    final repo=_FakeRepo()..failNextControl=true;
+    await tester.pumpWidget(MaterialApp(home:Scaffold(body:SingleChildScrollView(
+      child:MindFnoAutoPaperPanel(repository:repo),
+    ))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('mind-fno-auto-room')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('F&O Swing PAPER').last);
+    await tester.pumpAndSettle();
+    final toggle=find.byKey(const ValueKey('mind-fno-auto-toggle'));
+    await tester.ensureVisible(toggle);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(find.text('Control outcome not confirmed. Refresh status before retrying.'),findsOneWidget);
+    expect(tester.widget<FilledButton>(toggle).onPressed,isNull);
+    final refresh=find.byKey(const ValueKey('mind-fno-auto-refresh'));
+    await tester.ensureVisible(refresh);
+    await tester.tap(refresh);
+    await tester.pumpAndSettle();
+    expect(find.text('AUTOMATION ENABLED'),findsOneWidget);
+    expect(tester.widget<FilledButton>(toggle).onPressed,isNotNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('selected room automatically reflects a changed server PAPER state',(tester) async {
+    final repo=_FakeRepo();
+    await tester.pumpWidget(MaterialApp(home:Scaffold(body:SingleChildScrollView(
+      child:MindFnoAutoPaperPanel(repository:repo),
+    ))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('mind-fno-auto-room')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('F&O Swing PAPER').last);
+    await tester.pumpAndSettle();
+    expect(find.text('AUTOMATION STOPPED'),findsOneWidget);
+    repo.enabled=true; // another authorized session changed server state
+    await tester.pump(const Duration(seconds:13));
+    await tester.pumpAndSettle();
+    expect(find.text('AUTOMATION ENABLED'),findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('unknown control outcome disables mutation until fresh server status',(tester) async {

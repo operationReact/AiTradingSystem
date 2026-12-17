@@ -112,6 +112,7 @@ public final class AccountApiOnlyFilter extends OncePerRequestFilter {
         "/api/customer/mind/v1/delivery-progress",
         "/api/customer/mind/v1/overview",
         "/api/customer/mind/v1/live-processing",
+        "/api/customer/mind/v1/live-processing/stocks",
         "/api/customer/mind/v1/paper-runtime-evidence",
         "/api/customer/mind/v1/research-runtime-evidence",
         "/api/customer/mind/v1/adaptive-outcomes",
@@ -244,7 +245,9 @@ public final class AccountApiOnlyFilter extends OncePerRequestFilter {
             || (MIND_PAPER_PORTFOLIO.equals(path) && Set.of("GET", "OPTIONS").contains(method))
             || (MIND_PAPER_JOURNAL.equals(path) && Set.of("GET", "OPTIONS").contains(method))
             || ("/api/customer/mind/v1/owner-trendlyne-verify".equals(path) && Set.of("POST", "OPTIONS").contains(method))
+            || ("/api/customer/mind/v1/owner-trendlyne-research".equals(path) && Set.of("POST", "OPTIONS").contains(method))
             || (MIND_RESEARCH_READS.contains(path) && Set.of("GET", "OPTIONS").contains(method))
+            || (Set.of("GET", "OPTIONS").contains(method) && path.matches("^/api/customer/mind/v1/live-processing/stocks/[1-9][0-9]{0,17}$"))
             || (Set.of("GET", "OPTIONS").contains(method) && path.matches("^/api/customer/mind/v1/live-decisions/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/qualification$"))
             || ("/api/customer/mind/v1/broker-preference".equals(path) && Set.of("GET","POST","OPTIONS").contains(method))
             || ("/api/customer/mind/v1/broker-context".equals(path) && Set.of("GET","OPTIONS").contains(method))

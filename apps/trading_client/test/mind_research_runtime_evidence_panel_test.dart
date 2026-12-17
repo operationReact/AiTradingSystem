@@ -20,6 +20,29 @@ void main(){
     expect(find.text('—'),findsWidgets);
     await tester.pumpWidget(const SizedBox());
   });
+  testWidgets('experimental one-share ledger is visible and explicitly separate',(tester) async {
+    await tester.pumpWidget(MaterialApp(home:Scaffold(body:SingleChildScrollView(
+      child:MindResearchRuntimeEvidencePanel(load:()async=> {
+        ...snapshot(DateTime.now()),
+        'experimentalPaperModel':'FORWARD_ONE_SHARE_V1_30D_ESTIMATED_COSTS',
+        'experimentalPaper':[{'strategy':'STR-001','direction':'LONG','provider':'UPSTOX',
+          'evaluatorRevision':'abc','entries':2,'open':1,'closed':1,'wins':1,'netPnlPerShareSum':12.5}],
+      }),
+    ))));
+    await tester.pumpAndSettle();
+    expect(find.text('Experimental equity PAPER · separate simulation'),findsOneWidget);
+    expect(find.text('2 / 1 / 1'),findsOneWidget);
+    expect(find.text('₹12.50'),findsOneWidget);
+    final groups=find.byKey(const ValueKey('mind-experimental-detail-groups'));
+    await tester.ensureVisible(groups);
+    await tester.pumpAndSettle();
+    expect(groups.hitTestable(),findsOneWidget);
+    await tester.tap(groups);
+    await tester.pumpAndSettle();
+    expect(find.text('STR-001 · LONG'),findsOneWidget);
+    expect(tester.takeException(),isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
   testWidgets('stale evidence and dispatch claims fail closed',(tester) async{
     await tester.pumpWidget(MaterialApp(home:Scaffold(body:MindResearchRuntimeEvidencePanel(
       load:()async=>snapshot(DateTime.now().subtract(const Duration(minutes:10))),

@@ -103,6 +103,34 @@ class TrendlyneCategoryResearchServiceTest {
         verify(gateway,never()).execute(any());
     }
 
+    @Test void explicitOwnerResearchAfterRestartUsesOneValidatedCallWithoutNumericProbe() {
+        var gateway=mock(TrendlynePersonalQuotaGateway.class);
+        when(gateway.status()).thenReturn(status("PRO",10,false));
+        when(gateway.execute(any())).thenReturn(new TrendlynePersonalQuotaGateway.Outcome(
+            TrendlynePersonalQuotaGateway.State.RECEIVED,
+            envelope("newsList:\n  NSEcode | title\n  INFY | Sample")));
+        var service=new TrendlyneCategoryResearchService(gateway);
+        assertEquals("CONNECTIVITY_UNVERIFIED",service.research(NEWS,"INFY").state());
+        var first=service.researchForOwner(NEWS,"INFY");
+        assertEquals("CATEGORY_DATA_RECEIVED",first.state());
+        var cached=service.researchForOwner(NEWS,"INFY");
+        assertTrue(cached.cached());
+        assertEquals(first.acquiredAt(),cached.acquiredAt());
+        assertEquals("CONNECTIVITY_UNVERIFIED",service.research(NEWS,"INFY").state());
+        verify(gateway,times(1)).execute(any());
+        verify(gateway,never()).verifyConnectivity();
+        verify(gateway,never()).recordNormalizedBatchAcceptance();
+    }
+
+    @Test void explicitOwnerStillHonorsQuotaAndPlanRestrictions() {
+        var gateway=mock(TrendlynePersonalQuotaGateway.class);
+        var service=new TrendlyneCategoryResearchService(gateway);
+        when(gateway.status()).thenReturn(status("PRO",0,false));
+        assertEquals("QUOTA_EXHAUSTED",service.researchForOwner(NEWS,"INFY").state());
+        assertEquals("PLAN_RESTRICTED",service.researchForOwner(WEEKLY_OHLC,"INFY").state());
+        verify(gateway,never()).execute(any());
+    }
+
     @Test void providerPlanErrorAndAmbiguousFailureAreNotImmediatelyRetried() {
         var gateway=mock(TrendlynePersonalQuotaGateway.class);
         when(gateway.status()).thenReturn(status("PRO",10,true));

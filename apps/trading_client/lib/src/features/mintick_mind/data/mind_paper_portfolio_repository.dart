@@ -17,6 +17,15 @@ class MindPaperPosition {
   final int? unrealizedPnlPaise;
 }
 
+class MindPaperOptionPosition {
+  const MindPaperOptionPosition({required this.roomId, required this.instrumentKey,
+    required this.optionType, required this.expiry, required this.quantity,
+    required this.costBasisPaise, required this.markState, this.indicativeUnrealizedPnlPaise});
+  final String roomId, instrumentKey, optionType, expiry, markState;
+  final int quantity, costBasisPaise;
+  final int? indicativeUnrealizedPnlPaise;
+}
+
 class MindPaperRoomSummary {
   const MindPaperRoomSummary({required this.roomId, required this.name, required this.initialCashPaise,
       required this.availableCashPaise, required this.realizedPnlPaise, required this.paused,
@@ -35,7 +44,8 @@ class MindPaperPortfolio {
       required this.initialCashPaise, required this.availableCashPaise, required this.realizedPnlPaise,
       required this.costBasisPaise, required this.staleOrMissingMarks, required this.rooms,
       required this.positions, required this.policy, this.marketValuePaise, this.unrealizedPnlPaise,
-      this.grossExposurePercent});
+      this.grossExposurePercent, this.optionPositions = const [], this.optionsCoverageReported = false,
+       this.inventoryComplete = true, this.reservedCashPaise = 0});
   final DateTime generatedAt;
   final int fundedRooms;
   final int initialCashPaise;
@@ -48,11 +58,17 @@ class MindPaperPortfolio {
   final int staleOrMissingMarks;
   final List<MindPaperRoomSummary> rooms;
   final List<MindPaperPosition> positions;
+  final List<MindPaperOptionPosition> optionPositions;
+  final bool optionsCoverageReported, inventoryComplete;
+  final int reservedCashPaise;
+  int get positionCount => positions.length + optionPositions.length;
+  int roomPositionCount(MindPaperRoomSummary room) => room.openPositions +
+      optionPositions.where((position) => position.roomId == room.roomId).length;
   /// Ordered label -> enforced value.
   final List<(String, String)> policy;
 
   /// Virtual equity only when every position has a mark.
-  int? get equityPaise => marketValuePaise == null ? null : availableCashPaise + marketValuePaise!;
+  int? get equityPaise => marketValuePaise == null ? null : availableCashPaise + reservedCashPaise + marketValuePaise!;
 
   factory MindPaperPortfolio.fromJson(Object? raw) {
     if (raw is! Map<String, dynamic> || raw['contractVersion'] != 'mind.paper-portfolio.v1' ||
@@ -73,17 +89,51 @@ class MindPaperPortfolio {
       'exits': 'Exits',
       'liveTrading': 'LIVE trading',
     };
+    final combinedRaw = raw['combinedPaper'];
+    if (combinedRaw != null && combinedRaw is! Map<String,dynamic>) {
+      throw const FormatException('Invalid combined PAPER inventory');
+    }
+    final combined = combinedRaw as Map<String,dynamic>?;
+    if (combined != null && (combined['inventoryComplete'] is! bool || combined['optionPositions'] is! List)) {
+      throw const FormatException('Combined PAPER inventory missing coverage');
+    }
+    final source = combined ?? raw;
+    final optionPositions = <MindPaperOptionPosition>[];
+    for (final p in (combined?['optionPositions'] as List? ?? const [])) {
+      if (p is! Map<String,dynamic> || p['roomId'] is! String || p['instrumentKey'] is! String ||
+          !const {'CE','PE'}.contains(p['optionType']) || p['expiry'] is! String ||
+          !const {'FRESH','MISSING'}.contains(p['markState']) ||
+          (p['markState'] == 'FRESH' && p['indicativeUnrealizedPnlPaise'] is! int) ||
+          (p['markState'] == 'MISSING' && p['indicativeUnrealizedPnlPaise'] != null)) {
+        throw const FormatException('Invalid PAPER option position');
+      }
+      optionPositions.add(MindPaperOptionPosition(roomId:p['roomId'] as String,
+        instrumentKey:p['instrumentKey'] as String, optionType:p['optionType'] as String,
+        expiry:p['expiry'] as String, quantity:req(p['quantity']), costBasisPaise:req(p['costBasisPaise']),
+        markState:p['markState'] as String, indicativeUnrealizedPnlPaise:p['indicativeUnrealizedPnlPaise'] as int?));
+    }
+    final complete = combined?['inventoryComplete'] != false;
+    if (combined != null) {
+      final count = (raw['positions'] as List? ?? const []).length + optionPositions.length;
+      if (req(combined['positionCount']) != count ||
+          ((!complete || req(source['staleOrMissingMarks']) != 0) &&
+          (source['marketValuePaise'] != null || source['unrealizedPnlPaise'] != null))) {
+        throw const FormatException('Inconsistent combined PAPER totals');
+      }
+    }
     return MindPaperPortfolio(
       generatedAt: at,
       fundedRooms: req(raw['fundedRooms']),
       initialCashPaise: req(raw['initialCashPaise']),
       availableCashPaise: req(raw['availableCashPaise']),
       realizedPnlPaise: req(raw['realizedPnlPaise']),
-      costBasisPaise: req(raw['costBasisPaise']),
-      marketValuePaise: raw['marketValuePaise'] as int?,
-      unrealizedPnlPaise: raw['unrealizedPnlPaise'] as int?,
-      grossExposurePercent: (raw['grossExposurePercent'] as num?)?.toDouble(),
-      staleOrMissingMarks: req(raw['staleOrMissingMarks']),
+      costBasisPaise: req(source['costBasisPaise']),
+      marketValuePaise: source['marketValuePaise'] as int?,
+      unrealizedPnlPaise: source['unrealizedPnlPaise'] as int?,
+      grossExposurePercent: (source['grossExposurePercent'] as num?)?.toDouble(),
+      staleOrMissingMarks: req(source['staleOrMissingMarks']),
+      optionPositions: optionPositions, optionsCoverageReported: combined != null,
+      inventoryComplete: complete, reservedCashPaise: combined == null ? 0 : req(combined['reservedCashPaise']),
       rooms: [
         for (final r in (raw['rooms'] as List? ?? const []))
           if (r is Map<String, dynamic>)

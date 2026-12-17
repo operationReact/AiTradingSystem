@@ -275,8 +275,13 @@ class _MintTickManualPaperTradingPanelState
           onPressed: _busy ? null : () => _setPaused(running),
           icon: Icon(running ? Icons.pause_circle_outline :
               Icons.play_circle_outline),
-          label: Text(running ? 'Pause Paper orders' : 'Enable manual Paper orders'),
+          label: Text(running ? 'Pause Paper entries & manual orders' : 'Enable manual Paper orders'),
         ),
+        if (!running) ...[
+          const SizedBox(height: 5),
+          Text('An already-enabled F&O Mind worker may still close its verified option position.',
+            style: styles.bodySmall),
+        ],
         if (_busy || _searching) ...[
           const SizedBox(height: 11),
           const LinearProgressIndicator(minHeight: 2),

@@ -1,3 +1,4 @@
+import 'dart:async';
 import '../../../data/authenticated_api_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -44,18 +45,42 @@ class MintTickTradingRoomsPage extends StatefulWidget {
   State<MintTickTradingRoomsPage> createState() => _MintTickTradingRoomsPageState();
 }
 
-class _MintTickTradingRoomsPageState extends State<MintTickTradingRoomsPage> {
+class _MintTickTradingRoomsPageState extends State<MintTickTradingRoomsPage> with WidgetsBindingObserver {
   Future<List<CustomerRoomMetric>>? _dashboard;
   bool _deletingDraft = false;
+  bool _metricsBusy=false,_visible=true;
+  Timer? _timer;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _refreshMetrics();
+    if(widget.metricsRepository!=null) {
+      _timer=Timer.periodic(const Duration(seconds:15), (_) {
+        if(mounted && _visible && !_metricsBusy && ModalRoute.of(context)?.isCurrent!=false) setState(_refreshMetrics);
+      });
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _visible=state==AppLifecycleState.resumed;
+    if(mounted) setState((){if(_visible) _refreshMetrics();});
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
   }
 
   void _refreshMetrics() {
-    _dashboard = widget.metricsRepository?.dashboard();
+    if(_metricsBusy || !_visible || widget.metricsRepository==null) return;
+    _metricsBusy=true;
+    _dashboard = widget.metricsRepository!.dashboard().timeout(const Duration(seconds:10))
+      .whenComplete((){_metricsBusy=false;});
   }
 
   Future<void> _refresh() async {
@@ -130,7 +155,7 @@ class _MintTickTradingRoomsPageState extends State<MintTickTradingRoomsPage> {
         future: _dashboard,
         builder: (context, snapshot) {
           final metrics = {
-            for (final item in snapshot.data ?? <CustomerRoomMetric>[])
+            for (final item in (_visible && !snapshot.hasError ? snapshot.data : null) ?? <CustomerRoomMetric>[])
               item.roomId: item,
           };
           final rooms = widget.store.drafts
@@ -215,9 +240,16 @@ class _MintTickTradingRoomsPageState extends State<MintTickTradingRoomsPage> {
                                 : '${formatPaperRupees(room.paperBudget)} planned'}',
                               maxLines: 1, overflow: TextOverflow.ellipsis,
                               style: type.labelSmall?.copyWith(color: scheme.onSurfaceVariant)),
+                            if(metrics[room.id]?.fnoLastStatus!=null) Text(
+                              'Last worker: ${metrics[room.id]!.fnoLastStatus}',
+                              maxLines:1,overflow:TextOverflow.ellipsis,
+                              style:type.labelSmall?.copyWith(color:scheme.onSurfaceVariant)),
                           ])),
                         const SizedBox(width: 6),
-                        Text(room.status == 'PAPER_FUNDED' ? 'FUNDED' : 'DRAFT',
+                        Text(metrics[room.id]?.paperHalted==true ? 'PAUSED' :
+                          metrics[room.id]?.fnoAutomationEnabled==true ? 'AUTO OPT-IN' :
+                          metrics[room.id]?.fnoAutomationEnabled==false ? 'AUTO OFF' :
+                          room.status == 'PAPER_FUNDED' ? 'FUNDED' : 'DRAFT',
                           style: type.labelSmall?.copyWith(
                             color: scheme.onSurfaceVariant, fontWeight: FontWeight.w700)),
                         const SizedBox(width: 3),
@@ -729,11 +761,13 @@ class _MintTickRoomDetailPageState extends State<MintTickRoomDetailPage> {
   }
 
   Future<void> _refreshWorkspace() async {
-    await _loadReadiness();
+    // In PAPER rooms invalidate the manual wallet permission immediately,
+    // rather than waiting for the unrelated readiness request to return.
     if (widget.room.mode == 'PAPER' &&
         (widget.room.status == 'PAPER_FUNDED' || _wallet != null)) {
       await _loadWallet();
     }
+    await _loadReadiness();
   }
 
   Future<void> _renameRoom() async {

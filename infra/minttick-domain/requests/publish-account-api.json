@@ -6,4 +6,3 @@
   "operation": "publish-private-account-api-lambda",
   "authorization": "MAIN_REVIEWED_ACCOUNT_PROXY_RELEASE"
 }
-

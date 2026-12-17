@@ -81,6 +81,32 @@ class MindEquityForwardPaperIT extends AbstractPostgresIT {
             Map.of(id,new MindEquityDataSource.Tick(id,"test",tick,tick,tick,new BigDecimal(price),100L)),
             Map.of(id,catalogue));
     }
+    @Test void schedulerReportsWaitingForSessionWithoutStartingOrPollingSimulation(){
+        var runtime=mock(MindLiveRuntime.class);
+        var simulation=mock(MindEquityForwardPaperService.class);
+        when(runtime.forwardQuotes()).thenReturn(new MindLiveRuntime.ForwardQuotes(null,null,Map.of(),Map.of()));
+        when(simulation.owner("owner")).thenReturn(java.util.Optional.of(UUID.randomUUID()));
+        when(simulation.paperMode()).thenReturn(true);
+        var beforeOpen=Instant.parse("2026-11-12T02:00:00Z");
+        var readiness=new in.aitradingsystem.marketdata.MindMarketDataGateway.Readiness(beforeOpen,java.util.List.of(),null);
+        when(runtime.sourcePreflight()).thenReturn(new MindLiveRuntime.SourcePreflight(true,false,false,readiness));
+        new MindEquityForwardPaperScheduler(runtime,simulation,
+            Clock.fixed(beforeOpen,ZoneOffset.UTC),calendar,"owner",1500).poll();
+        verify(runtime).recordAutomaticResearchState(MindLiveRuntime.AutomaticResearchState.WAITING_FOR_SESSION);
+        verify(runtime,never()).startAvailable(anySet(),anyInt());
+        verify(simulation,never()).poll(anyString());
+    }
+    @Test void schedulerReportsOwnerOrModeBlockWithoutStarting(){
+        var runtime=mock(MindLiveRuntime.class);
+        var simulation=mock(MindEquityForwardPaperService.class);
+        when(runtime.forwardQuotes()).thenReturn(new MindLiveRuntime.ForwardQuotes(null,null,Map.of(),Map.of()));
+        when(simulation.owner("owner")).thenReturn(java.util.Optional.empty());
+        new MindEquityForwardPaperScheduler(runtime,simulation,
+            Clock.fixed(NOW,ZoneOffset.UTC),calendar,"owner",1500).poll();
+        verify(runtime).recordAutomaticResearchState(MindLiveRuntime.AutomaticResearchState.OWNER_OR_MODE_BLOCKED);
+        verify(runtime,never()).sourcePreflight();
+        verify(simulation,never()).poll(anyString());
+    }
     @Test void allCurrentlyImplementedDirectionalRulesAreIncluded(){
         var rules=MindEquityForwardPaperScheduler.rules();
         assertEquals(75,rules.stream().map(r->r.strategyId()).distinct().count());

@@ -196,6 +196,19 @@ class CustomerMindFnoPaperCycleServiceTest {
     }
 
     @Test
+    void pausedOptedInWorkerWithNoHoldingNeverEvaluatesEntry() {
+        when(capability.internalCapability(owner,room)).thenReturn(
+            new CustomerPaperFnoCapabilityController.Capability(
+                "SOURCE_CHECK_REQUIRED",true,true,false,List.of()));
+        when(wallets.get(owner,room)).thenReturn(wallet(10_000_000L,10_000_000L,true));
+        assertThat(cycle.runOptedIn(owner,room,NOW.plusSeconds(60)).reasonCode())
+            .isEqualTo("PAPER_WALLET_PAUSED");
+        verifyNoInteractions(research,feed,jdbc);
+        verify(orders,never()).submit(any(),any(),any(),any(),any(),any(),anyInt(),any());
+        verify(orders,never()).submitPausedManagedExit(any(),any(),any(),any(),any(),any(),any(),any());
+    }
+
+    @Test
     void badReconciliationPreventsEntryAndExit() {
         when(recon.inspect(owner,room)).thenReturn(new CustomerPaperFnoReconciliationService.Receipt(
             "INCONSISTENT",NOW,2,1,1,0,1,10L,0L,

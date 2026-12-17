@@ -6,6 +6,8 @@ import 'mind_trendlyne_panel.dart';
 import 'mind_research_runtime_evidence_panel.dart';
 import 'mind_history_ingestion_panel.dart';
 import 'mind_live_execution_views.dart';
+import 'mind_fno_worker_summary.dart';
+import '../data/mind_fno_auto_paper_repository.dart';
 import '../data/mind_broker_preference_repository.dart';
 import '../data/mind_paper_portfolio_repository.dart';
 import '../data/mind_paper_journal_repository.dart';
@@ -41,6 +43,29 @@ class MindLiveSnapshot {
   }
 
   String get state => raw['state'] as String;
+  /// Automatic startup is separate from measured data flow and order eligibility.
+  String? automaticResearchLabel(DateTime now) {
+    if (!freshAt(now)) return null;
+    final automation = raw['automaticResearch'];
+    if (automation is! Map || automation['enabled'] is! bool) return null;
+    if (automation['enabled'] == false) return 'Automatic research disabled';
+    final checkedAt = automation['checkedAt'];
+    final at = checkedAt is String ? DateTime.tryParse(checkedAt) : null;
+    if (at == null) return 'Automatic research enabled · awaiting worker';
+    final age = now.toUtc().difference(at.toUtc());
+    if (age < const Duration(seconds: -5) || age > const Duration(seconds: 75)) {
+      return 'Automatic research · worker status stale';
+    }
+    return switch (automation['state']) {
+      'WAITING_FOR_SESSION' => 'Automatic research · waiting for market session',
+      'RUNTIME_DISABLED' => 'Automatic research blocked · runtime disabled',
+      'OWNER_OR_MODE_BLOCKED' => 'Automatic research blocked · account or PAPER mode',
+      'MONITORING' => 'Automatic research worker monitoring · PAPER only',
+      'WORKER_BLOCKED' => 'Automatic research blocked · worker will recheck',
+      _ => 'Automatic research · status unverified',
+    };
+  }
+
   String? get provider => raw['activeDataProvider'] is String
       ? raw['activeDataProvider'] as String : null;
   Object? field(String group, String name) {
@@ -90,7 +115,8 @@ class MindLiveCommandCenter extends StatefulWidget {
   const MindLiveCommandCenter({required this.load, required this.onNavigate,
     required this.onDesignLab, this.loadStocks, this.loadStockResearch, this.broker, this.portfolio, this.journal, this.ingestionEvents, this.startIngestion, this.loadResearchResult,
     this.loadTrendlyneStatus, this.verifyTrendlyne, this.loadResearchEvidence,
-    this.refreshInterval = const Duration(seconds: 2),
+    this.fnoAutomation,
+    this.refreshInterval = const Duration(seconds: 2), this.compactNavigation = false,
     super.key});
   final Future<Object?> Function() load;
   final ValueChanged<String> onNavigate;
@@ -101,9 +127,11 @@ class MindLiveCommandCenter extends StatefulWidget {
   final Future<Object?> Function()? verifyTrendlyne;
   final Future<Object?> Function(int)? loadStockResearch;
   final HttpMindBrokerPreferenceRepository? broker;
+  final MindFnoAutoPaperRepository? fnoAutomation;
   final MindPaperPortfolioRepository? portfolio;
   final MindPaperJournalRepository? journal;
   final Duration refreshInterval;
+  final bool compactNavigation;
   final Stream<Map<String, dynamic>> Function()? ingestionEvents;
   final Future<Object?> Function()? startIngestion;
   final Future<Object?> Function(int)? loadResearchResult;
@@ -137,7 +165,7 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
         _motion.stop();
         setState(() { _previous = null; });
       }
-      unawaited(_refresh());
+      if (mounted && ModalRoute.of(context)?.isCurrent!=false) unawaited(_refresh());
     });
   }
 
@@ -387,6 +415,24 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
       onTap: () => widget.onNavigate(route)));
 
   Widget _overview() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    _panel(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [
+        Expanded(child: _heading('Equity scanner')),
+        TextButton.icon(
+          key: const ValueKey('mind-open-scanner'),
+          onPressed: () => _selectView(4),
+          icon: const Icon(Icons.grid_view), label: const Text('Open scanner')),
+      ]),
+      _label(_flowing ? 'Receiving verified market data' : 'No recent equity feed activity demonstrated'),
+      _label('Provider: ${_fresh ? _broker(_current?.provider) : 'Not verified'}'),
+      _label('Fresh stocks ${_n('fresh','feed')} · rule evaluations ${_n('evaluatedRules')}'),
+    ])),
+    if (widget.fnoAutomation != null) ...[
+      const SizedBox(height: 10),
+      MindFnoWorkerSummary(repository: widget.fnoAutomation!,
+        onDetails: () => widget.onNavigate('derivatives')),
+    ],
+    const SizedBox(height: 10),
     _metrics([
       _metric('Fresh stocks', '${_n('fresh','feed')} / ${_n('target')}',color: MindLivePalette.cyan),
       _metric('Latest closed bar', '${_n('completed','latestClosedBarCoverage')} / ${_n('rosterSize','latestClosedBarCoverage')}'),
@@ -410,8 +456,45 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
     _link('Decision journal','Existing journal and audit','journal',Icons.history),
   ]);
 
+  void _selectView(int index) {
+    setState(() => _view=index);
+    if (index == 8) {
+      _timer?.cancel();
+      _motion.stop();
+    } else {
+      _start();
+    }
+  }
+
+  Widget _navigation() {
+    final labels=['Live','Processing','Coverage','Health','Scanner','Execution','Risk','Audit',
+      if(widget.ingestionEvents!=null) 'Data Ingestion', if(widget.ingestionEvents!=null) 'Research & AI'];
+    const primary=[0,4,5,6,7];
+    return SingleChildScrollView(scrollDirection:Axis.horizontal,child:Row(children:[
+      for(final (index,label) in labels.indexed)
+        if(!widget.compactNavigation || primary.contains(index))
+          Padding(padding:const EdgeInsets.only(right:8),child:ChoiceChip(
+            key:ValueKey('mind-live-view-$index'),label:Text(label),selected:_view==index,
+            labelStyle:TextStyle(color:_view==index?MindLivePalette.background:MindLivePalette.text),
+            selectedColor:MindLivePalette.mint,backgroundColor:MindLivePalette.panel,
+            onSelected:(_)=>_selectView(index))),
+      if(widget.compactNavigation)
+        PopupMenuButton<int>(
+          key:const ValueKey('mind-live-more-views'),tooltip:'Research and system diagnostics',
+          color:MindLivePalette.panel,onSelected:_selectView,
+          itemBuilder:(_)=>[for(final (index,label) in labels.indexed)
+            if(!primary.contains(index)) PopupMenuItem(value:index,child:Text(label,
+              style:const TextStyle(color:MindLivePalette.text)))],
+          child:Chip(label:Text(primary.contains(_view)?'Details':labels[_view],
+            style:const TextStyle(color:MindLivePalette.text)),avatar:const Icon(Icons.expand_more,color:MindLivePalette.cyan),
+            backgroundColor:MindLivePalette.panel),
+        ),
+    ]));
+  }
+
   @override
   Widget build(BuildContext context) {
+    final automatic = _fresh ? _current?.automaticResearchLabel(DateTime.now()) : null;
     final state = _error ? 'Runtime unavailable' : !_fresh
         ? (_current == null ? 'Waiting for server evidence' : 'Stale server snapshot')
         : _current!.state.replaceAll('_', ' ');
@@ -437,26 +520,14 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
             Text(state,key:const ValueKey('mind-live-state'),style:TextStyle(
                 color:_flowing?MindLivePalette.mint:MindLivePalette.amber,fontWeight:FontWeight.w800)),
             _label(_flowing ? 'Measured incoming activity' : 'No recent flow demonstrated'),
+            if (automatic != null)
+              Text(automatic, key: const ValueKey('mind-auto-research-state'),
+                style: const TextStyle(color:MindLivePalette.text,fontSize:12)),
             if(_current != null) _label('Server: ${_current!.asOf.toIso8601String()}'),
           ])),
         ])),
         const SizedBox(height:12),
-        SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
-          for (final (i,label) in ['Live','Processing','Coverage','Health','Scanner','Execution','Risk','Audit', if (widget.ingestionEvents != null) 'Data Ingestion', if (widget.ingestionEvents != null) 'Research & AI'].indexed)
-            Padding(padding:const EdgeInsets.only(right:8),child: ChoiceChip(
-              key:ValueKey('mind-live-view-$i'),label:Text(label),selected:_view==i,
-              labelStyle:TextStyle(color:_view==i?MindLivePalette.background:MindLivePalette.text),
-              selectedColor:MindLivePalette.mint,backgroundColor:MindLivePalette.panel,
-              onSelected: (_) {
-                setState(() => _view=i);
-                if (i == 8) {
-                  _timer?.cancel();
-                  _motion.stop();
-                } else {
-                  _start();
-                }
-              })),
-        ])),
+        _navigation(),
         const SizedBox(height:14),
         switch(_view) {
           1 => _processing(), 2 => Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
@@ -474,7 +545,7 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
               _ => MindLiveOperationalView.audit,
             },
             broker: widget.broker, portfolio: widget.portfolio, journal: widget.journal,
-            onNavigate: widget.onNavigate),
+            onNavigate: widget.onNavigate, onEquityEvidence: widget.loadResearchEvidence==null?null:()=>_selectView(2)),
           8 => MindHistoryIngestionPanel(key: const ValueKey('ingestion'), events: widget.ingestionEvents!, start: widget.startIngestion),
           9 => MindHistoryIngestionPanel(key: const ValueKey('research-live'), events: widget.ingestionEvents!,
               researchOnly: true, loadResearchResult: widget.loadResearchResult),

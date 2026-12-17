@@ -54,7 +54,14 @@ void main() {
 
     await tester.tap(find.byTooltip('All MintTick Mind screens'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Decision Intelligence').last);
+    final researchGroup=find.byKey(const ValueKey('mind-mobile-more-research-routes'));
+    expect(researchGroup.hitTestable(),findsOneWidget);
+    await tester.tap(researchGroup);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('mind-research-sheet-list')),findsOneWidget);
+    final decision=find.byKey(const ValueKey('mind-sheet-route-intelligence-hub'));
+    expect(decision.hitTestable(),findsOneWidget);
+    await tester.tap(decision);
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('mind-screen-intelligence-hub')), findsOneWidget);

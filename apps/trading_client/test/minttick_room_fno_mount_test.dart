@@ -3,6 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:trading_client/src/data/authenticated_api_client.dart';
 import 'package:trading_client/src/features/trading_rooms/data/customer_paper_fno_repository.dart';
 import 'package:trading_client/src/features/trading_rooms/data/customer_execution_repository.dart';
+import 'package:trading_client/src/features/trading_rooms/data/customer_paper_trading_repository.dart';
+import 'package:trading_client/src/features/trading_rooms/data/customer_room_repository.dart';
 import 'package:trading_client/src/features/trading_rooms/domain/trading_room_draft.dart';
 import 'package:trading_client/src/features/trading_rooms/presentation/minttick_paper_fno_panel.dart';
 import 'package:trading_client/src/features/trading_rooms/presentation/minttick_room_production_workspace.dart';
@@ -61,7 +63,85 @@ const _paperRoom = TradingRoomDraft(id: 'room-1', name: 'Paper room', focus: 'Sw
 const _liveRoom = TradingRoomDraft(id: 'room-2', name: 'Live room', focus: 'Swing',
     paperBudget: 100000, riskPreference: 'MODERATE', mode: 'LIVE', marketScope: 'FNO');
 
+CustomerPaperWallet _fnoWallet(bool halted) => CustomerPaperWallet(
+  roomId: 'room-1', roomStatus: 'PAPER_FUNDED',
+  initialCashPaise: 10_000_000, availableCashPaise: 10_000_000,
+  reservedCashPaise: 0, realizedPnlPaise: 0, halted: halted,
+  executionEnabled: !halted, updatedAt: DateTime.utc(2026,11,20),
+);
+
+class _WalletControlRepo extends Fake implements HttpCustomerPaperTradingRepository {
+  CustomerPaperWallet wallet = _fnoWallet(true);
+  final resumes = <String>[];
+  final pauses = <String>[];
+  bool loseResumeReceipt = false;
+  @override
+  Future<CustomerPaperWallet> resume(String roomId) async {
+    resumes.add(roomId);
+    wallet = _fnoWallet(false);
+    if (loseResumeReceipt) throw const ApiTransportFailure('NETWORK_OR_PARSE_FAILURE', null);
+    return wallet;
+  }
+  @override
+  Future<CustomerPaperWallet> pause(String roomId) async {
+    pauses.add(roomId);
+    return wallet = _fnoWallet(true);
+  }
+}
+
 void main() {
+  testWidgets('dedicated F&O room can explicitly resume and pause its PAPER wallet',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(900, 2400);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final paper = _WalletControlRepo();
+    final wallet = ValueNotifier<CustomerPaperWallet>(paper.wallet);
+    final fno = _BlockedRepo();
+    addTearDown(wallet.dispose);
+    const room = TradingRoomDraft(id: 'room-1', name: 'Paper room',
+      focus: 'Intraday', paperBudget: 100000, riskPreference: 'MODERATE',
+      mode: 'PAPER', marketScope: 'FNO', status: 'PAPER_FUNDED');
+    await tester.pumpWidget(MaterialApp(home: ValueListenableBuilder<CustomerPaperWallet>(
+      valueListenable: wallet,
+      builder: (_, current, _) => MintTickRoomProductionWorkspace(
+        room: room, wallet: current, paper: paper, fno: fno,
+        onBack: () {}, onRefresh: () async { wallet.value = paper.wallet; },
+        onFundPaper: () async {}, onSelectBroker: (_) async {}))));
+    await tester.pumpAndSettle();
+    final control = find.byKey(const ValueKey('room-fno-wallet-control'));
+    expect(find.text('Resume PAPER wallet'), findsOneWidget);
+    await tester.tap(control);
+    await tester.pumpAndSettle();
+    expect(paper.resumes, isEmpty);
+    await tester.tap(find.byKey(const ValueKey('room-fno-wallet-confirm')));
+    await tester.pumpAndSettle();
+    expect(paper.resumes, ['room-1']);
+    expect(find.text('Pause PAPER wallet'), findsOneWidget);
+    await tester.tap(control);
+    await tester.pumpAndSettle();
+    expect(paper.pauses, isEmpty);
+    await tester.tap(find.byKey(const ValueKey('room-fno-wallet-confirm')));
+    await tester.pumpAndSettle();
+    expect(paper.pauses, ['room-1']);
+    expect(find.text('Resume PAPER wallet'), findsOneWidget);
+
+    // Server changes the state but the control response is lost.
+    paper.loseResumeReceipt = true;
+    await tester.tap(control);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('room-fno-wallet-confirm')));
+    await tester.pumpAndSettle();
+    expect(paper.resumes, ['room-1','room-1']);
+    expect(control, findsNothing);
+    expect(find.text('Wallet state unverified. Recheck before acting.'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('room-fno-wallet-recheck')));
+    await tester.pumpAndSettle();
+    expect(find.text('Pause PAPER wallet'), findsOneWidget);
+    expect(paper.resumes, ['room-1','room-1']); // read only, no retry
+  });
+
   testWidgets('unsupported legacy F&O horizon retains history without positional fallback',
       (tester) async {
     const room = TradingRoomDraft(id: 'legacy-long', name: 'Legacy options',

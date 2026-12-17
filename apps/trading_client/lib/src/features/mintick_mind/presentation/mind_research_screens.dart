@@ -330,7 +330,7 @@ extension _MindResearchScreens on _MindWorkspaceState {
     ]);
   }
 
-  Widget _fnoBlockedBanner() {
+  Widget _fnoBlockedBanner({bool preview=true}) {
     final cap=_capability('data.fno');
     return Padding(padding:const EdgeInsets.only(bottom:12),child:MindPanel(
       key:const ValueKey('mind-fno-data-blocked'),
@@ -338,15 +338,41 @@ extension _MindResearchScreens on _MindWorkspaceState {
         const Icon(Icons.block,color:MindPalette.red,size:18),
         const SizedBox(width:9),
         Expanded(child:Text(cap==null
-            ? 'F&O data status not verified. The prototype panels below are illustrative mocks.'
+            ? (preview ? 'F&O data status not verified. The prototype panels below are illustrative mocks.' : 'F&O data status not verified. Check authenticated provider and worker evidence.')
             : 'F&O contracts / OI / option chain: '+cap.status.label+
               (cap.blockerCode==null?'':' ('+cap.blockerCode!+')')+
-              '. Remaining prototype panels below are illustrative mocks; the research panel above uses its own authenticated evidence.',
+              (preview ? '. Remaining prototype panels below are illustrative mocks; the research panel above uses its own authenticated evidence.' : '. The authenticated panels report their own current status.'),
           style:const TextStyle(color:MindPalette.text,fontSize:12))),
       ])));
   }
 
-  Widget derivativesScreen()=>_surface('Futures & Options',
+  Widget _realDerivativesScreen()=>_surface('Futures & Options',
+    'Long-option PAPER automation and verified research · no LIVE submission',[
+    if(widget.fnoAutoPaperRepository!=null)
+      MindFnoAutoPaperPanel(repository:widget.fnoAutoPaperRepository!)
+    else
+      _empty('Options PAPER automation status unavailable.'),
+    const SizedBox(height:12),
+    if(widget.fnoResearchRepository!=null)
+      MindFnoResearchPanel(repository:widget.fnoResearchRepository!),
+    _fnoBlockedBanner(preview:false),
+    _section('PAPER safety and portfolio',Icons.shield_outlined,[
+      _tile('Trading Rooms','Open virtual options positions and fill history',Icons.meeting_room_outlined,route:'trading-rooms'),
+      _tile('Portfolio & risk','Virtual capital and server policy',Icons.pie_chart_outline,route:'risk'),
+    ]),
+    if(widget.fnoLiveProposalRepository!=null)
+      MindPanel(child:Material(color:Colors.transparent,child:ExpansionTile(
+        title:const Text('LIVE read-only risk preflight',style:TextStyle(color:MindPalette.text)),
+        subtitle:const Text('No dispatch authority',style:TextStyle(color:MindPalette.muted)),
+        children:[MindFnoLiveProposalPanel(repository:widget.fnoLiveProposalRepository!)],
+      ))),
+  ]);
+
+  Widget derivativesScreen()=>widget.fnoAutoPaperRepository!=null ||
+    widget.fnoResearchRepository!=null || widget.fnoLiveProposalRepository!=null ||
+    widget.progressRepository!=null
+      ? _realDerivativesScreen()
+      : _surface('Futures & Options',
     'India derivatives research: contract-aware and non-executable',[
     if(widget.fnoAutoPaperRepository!=null)
       MindFnoAutoPaperPanel(repository:widget.fnoAutoPaperRepository!),

@@ -220,12 +220,14 @@ class MintickMindWorkspacePage extends StatefulWidget {
   State<MintickMindWorkspacePage> createState() => _MindWorkspaceState();
 }
 
-class _MindWorkspaceState extends State<MintickMindWorkspacePage> {
+class _MindWorkspaceState extends State<MintickMindWorkspacePage> with WidgetsBindingObserver {
   String _route = 'overview';
   bool _legacyOverview = false;
   bool get _liveOverview => _route == 'overview' && !_legacyOverview &&
       widget.progressRepository is HttpMindProgressRepository;
   bool _showDataReadiness = false;
+  static const _operationalRoutes = <String>{'overview','trading-rooms','decisions','derivatives','portfolio','risk','journal','performance','news-analyzer','strategies','settings'};
+  bool get _productNavigation => widget.embeddedInProductShell && widget.progressRepository is HttpMindProgressRepository;
 
   /// Screens whose content has no backend source yet. They keep their labelled
   /// preview but are never presented as working features (DATA_BLOCKED).
@@ -384,15 +386,28 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> {
 
   MindPaperPortfolio? _portfolio;
   bool _portfolioFailed = false;
-  bool _portfolioRequested = false;
+  bool _portfolioRequested = false, _portfolioLoading = false;
+  bool _portfolioVisible = true;
+  int _portfolioGeneration=0;
+  Timer? _portfolioTimer;
+  bool get _portfolioRoute => const {'portfolio','risk','trading-rooms','settings'}.contains(_route);
   final Set<String> _pausing = {};
 
   void _ensurePortfolio({bool force = false}) {
     final repository = widget.paperPortfolioRepository;
-    if (repository == null || (_portfolioRequested && !force)) return;
+    if (repository == null || !_portfolioVisible || _portfolioLoading || (_portfolioRequested && !force)) return;
     _portfolioRequested = true;
-    repository.load().then((p) => _updateMind(() { _portfolio = p; _portfolioFailed = false; }),
-        onError: (Object _) => _updateMind(() => _portfolioFailed = true));
+    _portfolioLoading = true;
+    final generation=++_portfolioGeneration;
+    repository.load().timeout(const Duration(seconds:10)).then((p) {
+      if(mounted && generation==_portfolioGeneration && _portfolioVisible) {
+        _updateMind(() { _portfolio=p; _portfolioFailed=false; _portfolioLoading=false; });
+      }
+    },onError:(Object _) {
+      if(mounted && generation==_portfolioGeneration && _portfolioVisible) {
+        _updateMind(() { _portfolio=null; _portfolioFailed=true; _portfolioLoading=false; });
+      }
+    });
   }
 
   Future<void> _setRoomPaused(String roomId, bool paused) async {
@@ -403,9 +418,11 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> {
       await repository.setPaused(roomId, paused);
       _notice(paused ? 'PAPER room paused · no new virtual fills' : 'PAPER room resumed');
     } catch (_) {
-      _notice('Could not change the PAPER room. Nothing was changed.');
+      _notice('PAPER room control outcome unknown. Checking server state before changes can be retried.');
+      _updateMind(() { _portfolio=null; });
     } finally {
-      _updateMind(() => _pausing.remove(roomId));
+      _updateMind(() { _pausing.remove(roomId); _portfolio=null; _portfolioFailed=false; });
+      _portfolioGeneration++; _portfolioLoading=false;
       _ensurePortfolio(force: true);
     }
   }
@@ -442,7 +459,35 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> {
   final TextEditingController _mindNewsSearchController = TextEditingController();
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    if(widget.paperPortfolioRepository!=null) {
+      _portfolioTimer=Timer.periodic(const Duration(seconds:15), (_) {
+        if(mounted && _portfolioVisible && _portfolioRoute && _pausing.isEmpty &&
+            ModalRoute.of(context)?.isCurrent!=false) {
+          _ensurePortfolio(force:true);
+        }
+      });
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _portfolioVisible=state==AppLifecycleState.resumed;
+    if(!_portfolioVisible) {
+      _portfolioGeneration++; _portfolioLoading=false; _portfolioRequested=false;
+      _updateMind(() { _portfolio=null; _portfolioFailed=false; });
+    } else if(_portfolioRoute && _pausing.isEmpty) {
+      _ensurePortfolio(force:true);
+    }
+  }
+
+  @override
   void dispose() {
+    _portfolioTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    _portfolioGeneration++;
     _newsRefreshTimer?.cancel();
     _newsRequestGeneration++;
     _assistantController.dispose();
@@ -475,6 +520,7 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> {
       if (route == 'overview') _legacyOverview = false;
       if (route != 'coverage') _showDataReadiness = false;
     });
+    if (_portfolioRoute && _pausing.isEmpty) _ensurePortfolio(force:true);
     if (route == 'news-analyzer') {
       _ensureMindNewsLoaded();
       _newsRefreshTimer ??= Timer.periodic(const Duration(seconds: 60), (_) {
@@ -665,6 +711,8 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> {
               _topbar(wide),
             Expanded(child: _liveOverview
                 ? MindLiveCommandCenter(
+                    compactNavigation: widget.embeddedInProductShell,
+                    fnoAutomation: widget.fnoAutoPaperRepository,
                     load: () => (widget.progressRepository as HttpMindProgressRepository).api.getJson('/api/customer/mind/v1/live-processing'),
                     loadResearchEvidence: () => (widget.progressRepository as HttpMindProgressRepository).api.getJson('/api/customer/mind/v1/research-runtime-evidence'),
                     loadStocks: () => (widget.progressRepository as HttpMindProgressRepository).api.getJson('/api/customer/mind/v1/live-processing/stocks'),
@@ -740,14 +788,24 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> {
           style: const TextStyle(color: MindPalette.purple, fontSize: 9, letterSpacing: 1.0)),
       const SizedBox(height: 18),
       Expanded(child: SingleChildScrollView(child: Column(children: [
-        for (final group in ['PRIMARY','AGENTS','RESEARCH','CAPITAL','SYSTEM']) ...[
+        if (_productNavigation) ...[
+          for (final id in _operationalRoutes)
+            _menuItem(MintickMindScreens.all.firstWhere((screen)=>screen.id==id)),
+          Material(color:Colors.transparent,child:ExpansionTile(
+            key:const ValueKey('mind-more-research-routes'),
+            initiallyExpanded:!_operationalRoutes.contains(_route),
+            title:const Text('Research & references',style:TextStyle(color:MindPalette.muted,fontSize:12)),
+            iconColor:MindPalette.muted,collapsedIconColor:MindPalette.muted,
+            children:[for(final screen in MintickMindScreens.all.where((s)=>!_operationalRoutes.contains(s.id))) _menuItem(screen)],
+          )),
+        ] else for (final group in ['PRIMARY','AGENTS','RESEARCH','CAPITAL','SYSTEM']) ...[
           Padding(padding: const EdgeInsets.fromLTRB(11, 14, 11, 6),
             child: Text(group, style: const TextStyle(color: MindPalette.muted, fontSize: 10, letterSpacing: 1.3))),
           for (final screen in MintickMindScreens.all.where((s) => s.group == group))
             _menuItem(screen),
         ],
       ]))),
-      const Text('Research only · No real orders', style: TextStyle(color: MindPalette.muted, fontSize: 11)),
+      const Text('PAPER and research · LIVE requires separate controls', style: TextStyle(color: MindPalette.muted, fontSize: 11)),
     ]),
   );
 
@@ -792,7 +850,9 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> {
           ? MindTag(widget.progressRepository == null
               ? 'NOT VERIFIED' : 'SOURCE REGISTRY · READ ONLY')
           : _liveOverview ? const MindTag('RUNTIME EVIDENCE · READ ONLY')
-          : const MindTag('DEMO DATA', color: MindPalette.yellow),
+          : _productNavigation && _operationalRoutes.contains(_route)
+              ? const MindTag('PAPER / LABELLED RESEARCH')
+              : const MindTag('DEMO DATA', color: MindPalette.yellow),
       const SizedBox(width: 4),
       if (MediaQuery.sizeOf(context).width >= 480 &&
           _route != 'news-analyzer') ...[
@@ -838,23 +898,50 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> {
     return id;
   }
 
-  void _showRouteSheet() => showModalBottomSheet<void>(
-    context:context, isScrollControlled:true, showDragHandle:true,
-    backgroundColor:MindPalette.panel,
-    builder:(sheetContext)=>SafeArea(child:FractionallySizedBox(heightFactor:.82,
-      child:ListView.builder(
-        itemCount:MintickMindScreens.all.length,
-        itemBuilder:(context,index) {
-          final screen = MintickMindScreens.all[index];
-          return ListTile(
-            leading:Icon(screen.icon,color:MindPalette.mint),
-            title:Text(screen.label,style:const TextStyle(color:MindPalette.text)),
-            subtitle:Text(screen.group,style:const TextStyle(color:MindPalette.muted,fontSize:10)),
-            onTap:(){ Navigator.pop(sheetContext);_go(screen.id); },
-          );
-        },
+  void _showRouteSheet() {
+    var research=false;
+    showModalBottomSheet<void>(
+      context:context,isScrollControlled:true,showDragHandle:true,
+      backgroundColor:MindPalette.panel,
+      builder:(sheetContext)=>StatefulBuilder(builder:(context,setSheetState)=>
+        SafeArea(child:FractionallySizedBox(heightFactor:.82,
+          child:Column(children:[
+            Expanded(child:ListView(
+              key:ValueKey(research?'mind-research-sheet-list':'mind-route-sheet-list'),
+              children:[
+                if(_productNavigation) ...[
+                  if(research)
+                    for(final screen in MintickMindScreens.all.where((s)=>!_operationalRoutes.contains(s.id)))
+                      _routeSheetTile(sheetContext,screen)
+                  else
+                    for(final id in _operationalRoutes)
+                      _routeSheetTile(sheetContext,MintickMindScreens.all.firstWhere((screen)=>screen.id==id)),
+                ] else
+                  for(final screen in MintickMindScreens.all) _routeSheetTile(sheetContext,screen),
+              ],
+            )),
+            if(_productNavigation) ...[
+              const Divider(color:MindPalette.border,height:1),
+              ListTile(
+                key:const ValueKey('mind-mobile-more-research-routes'),
+                leading:Icon(research?Icons.arrow_back:Icons.science_outlined,color:MindPalette.mint),
+                title:Text(research?'Back to PAPER screens':'Research & references',
+                  style:const TextStyle(color:MindPalette.text)),
+                trailing:Icon(research?Icons.chevron_left:Icons.chevron_right,color:MindPalette.muted),
+                onTap:()=>setSheetState(()=>research=!research),
+              ),
+            ],
+          ]),
+        )),
       ),
-    )),
+    );
+  }
+
+  Widget _routeSheetTile(BuildContext sheetContext,MindScreenDescriptor screen) => ListTile(
+    key:ValueKey('mind-sheet-route-'+screen.id),
+    leading:Icon(screen.icon,color:MindPalette.mint),
+    title:Text(screen.label,style:const TextStyle(color:MindPalette.text)),
+    onTap:(){ Navigator.pop(sheetContext);_go(screen.id); },
   );
 
   Widget _surface(String heading, String subtitle, List<Widget> children, {String? backTo}) =>
@@ -891,7 +978,9 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> {
           if (_route!='news-analyzer' && _showDataReadiness)
             const MindTag('READ-ONLY · DATASET COVERAGE NOT PROVEN')
           else if (_route!='news-analyzer')
-            const MindTag('ILLUSTRATIVE / OFFLINE · NO LIVE BROKER'),
+            _productNavigation && const {'trading-rooms','portfolio','risk','room-detail'}.contains(_route)
+              ? const MindTag('PAPER SERVER EVIDENCE')
+              : const MindTag('ILLUSTRATIVE / OFFLINE · NO LIVE BROKER'),
           if (_route!='news-analyzer') const SizedBox(height:17),
           ...children,
         ],
