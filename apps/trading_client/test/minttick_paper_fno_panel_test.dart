@@ -195,13 +195,15 @@ class _FakeRepo implements CustomerPaperFnoRepository {
 
 Future<void> pump(WidgetTester tester, CustomerPaperFnoRepository repo,
     {bool withExpiry = true, DateTime Function()? clock,
-     String view = 'trade', String horizon = 'POSITIONAL'}) async {
+     String view = 'trade', String horizon = 'POSITIONAL',
+     bool? manualWalletEnabled = true}) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = const Size(900, 2400);
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
   await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
     child: MintTickPaperFnoPanel(roomId: 'room', repository: repo,
+      manualWalletEnabled: manualWalletEnabled,
       initialExpiry: withExpiry ? DateTime(2026, 11, 20) : null,
       view: view,
       horizon: horizon,
@@ -210,6 +212,42 @@ Future<void> pump(WidgetTester tester, CustomerPaperFnoRepository repo,
 }
 
 void main() {
+  testWidgets('wallet pause or unknown blocks manual option BUY and SELL without hiding quotes',
+      (tester) async {
+    final repo = _FakeRepo(marketResult: market(),
+        positionResult: [heldCe(75)], ordersResult: [buyFill()]);
+    final walletEnabled = ValueNotifier<bool?>(false);
+    addTearDown(walletEnabled.dispose);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(900, 2400);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
+      child: ValueListenableBuilder<bool?>(valueListenable: walletEnabled,
+        builder: (context, enabled, child) => MintTickPaperFnoPanel(
+          roomId: 'room', repository: repo, manualWalletEnabled: enabled,
+          initialExpiry: DateTime(2026, 11, 20)))))));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('paper-fno-wallet-blocked')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('paper-fno-leg-NSE_FO|NIFTY24CE')));
+    await tester.pumpAndSettle();
+    final submit = find.byKey(const ValueKey('paper-fno-submit'));
+    expect(tester.widget<FilledButton>(submit).onPressed, isNull);
+    await tester.tap(find.text('SELL to close'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<FilledButton>(submit).onPressed, isNull);
+    walletEnabled.value = null;
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Paper wallet not verified'), findsOneWidget);
+    expect(tester.widget<FilledButton>(submit).onPressed, isNull);
+    expect(repo.submits, isEmpty);
+    walletEnabled.value = true;
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('paper-fno-wallet-blocked')), findsNothing);
+    expect(tester.widget<FilledButton>(submit).onPressed, isNotNull);
+    expect(repo.submits, isEmpty);
+  });
+
   testWidgets('unsupported horizon blocks new buys while retaining sell-to-close',
       (tester) async {
     final repo = _FakeRepo(marketResult: market(),
@@ -794,6 +832,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
       child: MintTickPaperFnoPanel(roomId: 'room', repository: _FakeRepo(
         marketResult: market(), submitResult: buyFill()),
+        manualWalletEnabled: true,
         initialExpiry: DateTime(2026, 11, 20),
         onFilled: () async { refreshed++; })))));
     await tester.pumpAndSettle();

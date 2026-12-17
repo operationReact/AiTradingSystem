@@ -761,11 +761,13 @@ class _MintTickRoomDetailPageState extends State<MintTickRoomDetailPage> {
   }
 
   Future<void> _refreshWorkspace() async {
-    await _loadReadiness();
+    // In PAPER rooms invalidate the manual wallet permission immediately,
+    // rather than waiting for the unrelated readiness request to return.
     if (widget.room.mode == 'PAPER' &&
         (widget.room.status == 'PAPER_FUNDED' || _wallet != null)) {
       await _loadWallet();
     }
+    await _loadReadiness();
   }
 
   Future<void> _renameRoom() async {
