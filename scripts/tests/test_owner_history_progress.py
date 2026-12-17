@@ -251,6 +251,46 @@ with m.publication_lock(Path(sys.argv[2]), timeout=0):
             self.assertNotIn("2885", serialized)
             self.assertNotIn("12345", serialized)
 
+    def test_session_dedup_is_exact_across_pages_but_independent_across_tokens(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fixture(root)
+            db = sqlite3.connect(root / "manifest.sqlite3")
+
+            def add_page(symbol, token, dates, from_date):
+                record = {
+                    "format": "minttick.owner.personal.angelone.daily.v1",
+                    "symbol": symbol, "token": token, "interval": "ONE_DAY",
+                    "rows": [[day + "T15:30:00+05:30", 100, 110, 99, 105, 12345]
+                             for day in dates],
+                }
+                payload = json.dumps(record).encode("utf-8")
+                digest = hashlib.sha256(payload).hexdigest()
+                rel = f"pages/{digest}.json.gz"
+                (root / rel).write_bytes(gzip.compress(payload))
+                (root / rel).chmod(0o600)
+                db.execute("INSERT INTO page VALUES(?,?,?,?,?,?,?,?,?)",
+                           ("NSE", symbol, token, digest, rel, len(dates),
+                            min(dates), max(dates), from_date))
+                db.commit()
+
+            try:
+                # Same session dates are valid for different securities.
+                add_page("OTHER-EQ", "9999", ["2024-01-02", "2024-01-03"], "2024-01-01")
+                # Insert a later page for the first token AFTER the other token;
+                # SQL ordering must still group all pages by the same token.
+                add_page("RELIANCE-EQ", "2885", ["2024-01-04"], "2024-01-04")
+                rows, stocks, years, pages = progress._yearly(db, root)
+                self.assertEqual((rows, stocks, pages), (5, 2, 3))
+                self.assertEqual(years[2024-progress.START_YEAR]["candles"], 5)
+                self.assertEqual(years[2024-progress.START_YEAR]["stocks"], 2)
+                # Overlapping recovery pages for a single token must still fail.
+                add_page("RELIANCE-EQ", "2885", ["2024-01-03"], "2024-01-05")
+                with self.assertRaisesRegex(progress.ProgressUnavailable, "DUPLICATE_ARCHIVE_SESSION"):
+                    progress._yearly(db, root)
+            finally:
+                db.close()
+
     def test_owner_chart_export_uses_sha_checked_archive_rows(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "archive"
