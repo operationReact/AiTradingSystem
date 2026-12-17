@@ -9,5 +9,8 @@ public record ExecutionReadinessResult(
     RiskContext riskContext,
     RiskDecisionV2 riskDecision,
     ExecutionPolicy executionPolicy,
-    ApprovalPolicyResult policyResult
+    ApprovalPolicyResult policyResult,
+    java.math.BigDecimal marketPrice,
+    java.time.Instant marketPriceAsOf,
+    String marketPriceSource
 ) {}

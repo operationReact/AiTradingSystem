@@ -190,7 +190,10 @@ public class PaperOrderService {
         audit.record("ORDER_FILLED", "PAPER_ORDER", orderId.toString(), Map.of(
             "symbol", fresh.command().symbol(), "side", fresh.command().side().name(),
             "quantity", fresh.command().quantity(), "productType", fresh.command().productType().name(),
-            "fillPrice", fresh.riskDecision().effectiveFillPrice(), "policyVersion", fresh.riskDecision().policyVersion()));
+            "fillPrice", fresh.riskDecision().effectiveFillPrice(), "policyVersion", fresh.riskDecision().policyVersion(),
+            "marketPrice", String.valueOf(fresh.marketPrice()),
+            "marketPriceAsOf", String.valueOf(fresh.marketPriceAsOf()),
+            "marketPriceSource", String.valueOf(fresh.marketPriceSource())));
     }
 
     @Transactional
