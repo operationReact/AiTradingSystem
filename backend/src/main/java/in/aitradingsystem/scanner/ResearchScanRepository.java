@@ -147,8 +147,8 @@ public class ResearchScanRepository {
                     ORDER BY candle_time DESC LIMIT ?
                 ) recent
             ) evidence
-            WHERE evidence.bars=? AND """ + latestPredicate + " " + """
-              AND evidence.last_observed<=? AND evidence.valid_volume
+            WHERE evidence.bars=? """ + "AND " + latestPredicate + " AND " + """
+              evidence.last_observed<=? AND evidence.valid_volume
             """,(rs,row)->rs.getLong(1),args.toArray()));
         return selected.stream().filter(x->ready.contains(x.id())).toList();
     }
