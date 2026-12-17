@@ -41,12 +41,26 @@ public final class MindLiveRuntime {
     private Map<Long,MindEquityDataSource.Tick> activeTicks=Map.of();
     private Map<Long,java.util.UUID> activeCatalogue=Map.of();
     private final AtomicLong evaluations=new AtomicLong(), observations=new AtomicLong();
+    /** Scheduler observations are process-local, read-only and never execution authority. */
+    public enum AutomaticResearchState {
+        WAITING_FOR_SESSION, RUNTIME_DISABLED, OWNER_OR_MODE_BLOCKED, MONITORING, WORKER_BLOCKED
+    }
+    public record AutomaticResearchStatus(boolean enabled, AutomaticResearchState state, Instant checkedAt) {}
+    private volatile AutomaticResearchStatus automaticResearchObservation;
+    public void recordAutomaticResearchState(AutomaticResearchState state){
+        automaticResearchObservation=new AutomaticResearchStatus(true,state,clock.instant());
+    }
+    private AutomaticResearchStatus automaticResearchStatus(){
+        var observation=automaticResearchObservation;
+        return forwardPaperEnabled && observation!=null ? observation
+            : new AutomaticResearchStatus(forwardPaperEnabled,null,null);
+    }
     public record Status(String state, Instant asOf, Instant startedAt, int target,
         MindEquityDataSource.FeedProgress feed, MindLiveCandleBridge.Progress candles,
         MindLiveIntradayPipeline.Progress processing, MindLiveIntradayPipeline.Performance performance,
         long evaluatedRules,long researchObservations,long canonicalCandlesInserted,long canonicalCandlesWithheld,long canonicalStorageErrors,long persistedSignals,long withheldSignals,long signalPersistenceFailures,String activeDataProvider,
         List<BrokerCapabilityRegistry.Route> capabilityPolicy,List<BrokerCapabilityRegistry.Broker> installedLiveAdapters,
-        MindLiveIntradayPipeline.BarCoverage latestClosedBarCoverage) {}
+        MindLiveIntradayPipeline.BarCoverage latestClosedBarCoverage, AutomaticResearchStatus automaticResearch) {}
 
     public MindLiveRuntime(MindMarketDataGateway gateway,MarketSessionCalendar calendar,Clock clock,
             in.aitradingsystem.mind.MindLiveResearchSignalStore signals,
@@ -200,7 +214,7 @@ public final class MindLiveRuntime {
                 now,startedAt,activeTarget,feedProgress,bridge==null?null:bridge.progress(),
                 pipeline==null?null:pipeline.progress(),pipeline==null?null:pipeline.performance(),
                 evaluations.get(),observations.get(),canonicalInserted.get(),canonicalWithheld.get(),canonicalErrors.get(),persisted.get(),withheld.get(),persistenceFailures.get(),source==null?null:source.broker().name(),
-                gateway.policy(),gateway.installedLiveAdapters(),coverage);
+                gateway.policy(),gateway.installedLiveAdapters(),coverage,automaticResearchStatus());
     }
     public record RuleReceipt(String strategyId,String direction,String outcome) {}
     public record RuleBatch(Instant candleAt,List<RuleReceipt> rules) {
