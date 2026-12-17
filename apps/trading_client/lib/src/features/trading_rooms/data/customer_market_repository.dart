@@ -504,7 +504,7 @@ class CustomerWatchlist {
   }
 }
 
-/** Owner-only Trendlyne research for one stock (quota and cache are server-side). */
+/// Owner-only Trendlyne research for one stock (quota and cache are server-side).
 class CustomerTrendlyneResearch {
   const CustomerTrendlyneResearch({required this.state, required this.category,
       required this.acquiredAt, required this.partial, required this.cached,

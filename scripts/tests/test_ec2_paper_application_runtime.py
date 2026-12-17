@@ -84,7 +84,7 @@ class PaperAppRuntimeContract(unittest.TestCase):
             ("MINTTICK_MIND_LIVE_PAPER_ENABLED","false"),
             ("MINTTICK_MIND_LIVE_PAPER_OWNER_ID",""),
             ("MINTTICK_MIND_LIVE_PAPER_ROOM_ID",""),
-            ("MINTTICK_TRENDLYNE_AUTO_ENRICHMENT_ENABLED","false"),
+            ("MINTTICK_TRENDLYNE_AUTO_ENRICHMENT_ENABLED","true"),
         ):
             expected=key + ': "' + '${' + key + ':-' + default + '}"'
             self.assertEqual(1,source.count(expected))
