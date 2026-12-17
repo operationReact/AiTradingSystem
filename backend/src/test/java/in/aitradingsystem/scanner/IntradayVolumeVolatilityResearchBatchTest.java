@@ -284,4 +284,9 @@ class IntradayVolumeVolatilityResearchBatchTest {
                 auditFixture(VOLATILITY_EXPANSION,SHORT,81,100,43),
                 auditFixture(RANGE_COMPRESSION,SHORT,94,101,80));
     }
+
+    private IntradayAllStrategyReferenceAuditTest.Case auditFixture(Pattern p,Direction d,double entry,double stop,double target){
+        var raw=fixture(p);var bars=d==LONG?raw:reflect(raw);
+        return IntradayAllStrategyReferenceAuditTest.Case.of(p.strategyId(),IntradayDirectionalResearchScanner.Direction.valueOf(d.name()),ctx(bars,bars.size()),entry,stop,target);
+    }
 }

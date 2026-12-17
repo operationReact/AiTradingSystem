@@ -157,4 +157,8 @@ class IntradayFinalEntryResearchTest {
         result.add(IntradayAllStrategyReferenceAuditTest.Case.of(SMA_CROSS.strategyId(),IntradayDirectionalResearchScanner.Direction.SHORT,ctx(b),98,101,92));
         return java.util.List.copyOf(result);
     }
+
+    private IntradayAllStrategyReferenceAuditTest.Case auditFixture(Rule r,Direction d,double entry,double stop,double target){
+        return IntradayAllStrategyReferenceAuditTest.Case.of(r.strategyId(),IntradayDirectionalResearchScanner.Direction.valueOf(d.name()),ctx(fixture(r)),entry,stop,target);
+    }
 }

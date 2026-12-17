@@ -260,4 +260,9 @@ class IntradayPriceActionResearchBatchTest {
                 auditFixture(DOJI_CONTEXT,SHORT,96,103,82),
                 auditFixture(DOUBLE_TOP_BOTTOM,SHORT,94,105,72));
     }
+
+    private IntradayAllStrategyReferenceAuditTest.Case auditFixture(Pattern p,Direction d,double entry,double stop,double target){
+        var raw=fixture(p);var bars=d==LONG?raw:reflect(raw);
+        return IntradayAllStrategyReferenceAuditTest.Case.of(p.strategyId(),IntradayDirectionalResearchScanner.Direction.valueOf(d.name()),context(bars,bars.size()),entry,stop,target);
+    }
 }
