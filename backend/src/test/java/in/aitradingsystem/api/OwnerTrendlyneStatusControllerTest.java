@@ -55,6 +55,22 @@ class OwnerTrendlyneStatusControllerTest {
         verify(gateway).status();
     }
 
+    @Test void authenticatedOwnerUsesExplicitResearchWithoutDiagnostic() {
+        var gateway = mock(TrendlynePersonalQuotaGateway.class);
+        var research = mock(in.aitradingsystem.provider.trendlyne.TrendlyneCategoryResearchService.class);
+        var controller = new OwnerTrendlyneStatusController("owner",gateway,research);
+        var category = in.aitradingsystem.provider.trendlyne.TrendlyneCategoryResearchService.Category.NEWS;
+        var request = new OwnerTrendlyneStatusController.ResearchRequest(category,"INFY");
+        assertEquals(403,assertThrows(ResponseStatusException.class,
+            () -> controller.research(identity("other","ROLE_CUSTOMER"),request)).getStatusCode().value());
+        verifyNoInteractions(research,gateway);
+        var result = controller.research(identity("owner","ROLE_CUSTOMER"),request);
+        assertEquals(200,result.getStatusCode().value());
+        assertEquals("no-store",result.getHeaders().getCacheControl());
+        verify(research).researchForOwner(category,"INFY");
+        verifyNoInteractions(gateway);
+    }
+
     @org.junit.jupiter.api.Test
     void researchRejectsNonOwnerAndUnlistedCategory() {
         var controller = new OwnerTrendlyneStatusController("owner",null,null);
