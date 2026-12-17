@@ -43,6 +43,20 @@ class MarketDataQualityServiceTest {
     }
 
     @Test
+    void dailyWindowCoversTwoHundredFiftyThreeSessionWarmupButStaysBounded() {
+        var daily = HistoricalCandleInterval.ONE_DAY;
+        // Real PAPER case: 253 Angel One daily bars from 2025-12-10 IST to 2026-12-17 IST = 373 days.
+        Instant first = Instant.parse("2025-12-09T18:30:00Z");
+        Instant end = Instant.parse("2026-12-17T18:30:00Z");
+        when(calendar.expectedSlots(any(LocalDate.class), eq(daily))).thenReturn(List.of());
+        assertDoesNotThrow(() -> service.evaluate(10, daily, first, end));
+        assertThrows(IllegalArgumentException.class, () -> service.evaluate(10, daily,
+                first, first.plusSeconds(401L * 86400)));
+        assertThrows(IllegalArgumentException.class, () -> service.evaluate(10, INTERVAL,
+                first, end));
+    }
+
+    @Test
     void recognizesProviderMidnightDailyBarsAsTheSameCompletedExchangeSessions() {
         var daily = HistoricalCandleInterval.ONE_DAY;
         Instant first = Instant.parse("2026-10-28T18:30:00Z"); // 29 Oct 00:00 IST

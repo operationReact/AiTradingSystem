@@ -137,7 +137,9 @@ public class DailySwingScanService {
                 } catch (RuntimeException instrumentFailure) {
                     diagnosticCount++;
                     scans.saveDiagnostic(runId, instrument.id(), null, "ERROR", "INSTRUMENT_SCAN_FAILED",
-                            "Instrument daily-swing scan failed; remaining universe continued");
+                            "Instrument daily-swing scan failed ("
+                                    + instrumentFailure.getClass().getSimpleName()
+                                    + "); remaining universe continued");
                 }
             }
             if (diagnosticCount > 0) {
