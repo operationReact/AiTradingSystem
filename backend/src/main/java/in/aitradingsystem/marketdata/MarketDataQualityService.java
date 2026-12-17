@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
@@ -42,6 +43,18 @@ public class MarketDataQualityService {
             expected.addAll(calendar.expectedSlots(day, interval));
         }
         var actual = repository.candleTimes(instrumentId, interval, from, to);
+        if (interval == HistoricalCandleInterval.ONE_DAY) {
+            // Compare daily session identities without changing the provider's
+            // stored 00:00 IST timestamp. Unknown/non-session times stay as-is
+            // and remain missing against the expected exchange slot.
+            actual = actual.stream().map(at -> {
+                if (at == null || !at.atZone(IndianCashMarketCalendar.ZONE)
+                        .toLocalTime().equals(LocalTime.MIDNIGHT)) return at;
+                var slots = calendar.expectedSlots(
+                    at.atZone(IndianCashMarketCalendar.ZONE).toLocalDate(), interval);
+                return slots.size() == 1 ? slots.getFirst().timestamp() : at;
+            }).toList();
+        }
         int zeroVolume = repository.zeroVolumeCount(instrumentId, interval, from, to);
         var result = detector.detect(instrumentId, interval, from, to, actual, expected, zeroVolume);
         try {
