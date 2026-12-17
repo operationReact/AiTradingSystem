@@ -86,9 +86,13 @@ class _MintTickRoomProductionWorkspaceState
     _ => 'NSE/BSE equities',
   };
   String get _fnoHorizon => widget.room.fnoHorizon;
+  bool _fnoWalletControlBusy = false;
+  bool _fnoWalletControlUnknown = false;
   bool? get _manualFnoWalletEnabled {
     final wallet = widget.wallet;
-    if (widget.busy || wallet == null || wallet.roomId != widget.room.id) return null;
+    if (_fnoWalletControlBusy || _fnoWalletControlUnknown ||
+        widget.busy || widget.error != null ||
+        wallet == null || wallet.roomId != widget.room.id) return null;
     return !wallet.halted && wallet.executionEnabled;
   }
   List<String> get _equityRouteBlockers =>
@@ -110,6 +114,21 @@ class _MintTickRoomProductionWorkspaceState
   void initState() {
     super.initState();
     _loadHistory();
+  }
+
+  @override
+  void didUpdateWidget(covariant MintTickRoomProductionWorkspace oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.room.id != widget.room.id) {
+      _fnoWalletControlBusy = false;
+      _fnoWalletControlUnknown = false;
+    } else if (_fnoWalletControlUnknown && !widget.busy && widget.error == null &&
+        widget.wallet?.roomId == widget.room.id &&
+        (oldWidget.wallet != widget.wallet || oldWidget.busy)) {
+      // A new exact-room server snapshot resolves the control state; never
+      // resend an uncertain pause or resume mutation.
+      _fnoWalletControlUnknown = false;
+    }
   }
 
   @override
@@ -580,6 +599,76 @@ class _MintTickRoomProductionWorkspaceState
     ]);
   }
 
+  Future<void> _setFnoWalletEnabled(bool enabled) async {
+    final repository = widget.paper;
+    final roomId = widget.room.id;
+    final previous = _manualFnoWalletEnabled;
+    if (widget.room.mode != 'PAPER' || repository == null ||
+        previous == null || previous == enabled) return;
+    setState(() => _fnoWalletControlBusy = true);
+    try {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(enabled ? 'Resume PAPER wallet?' : 'Pause PAPER wallet?'),
+          content: Text(enabled
+              ? 'Allows virtual manual orders and new entries from already-enabled automation. It does not enable automation or place an order. No LIVE or real money.'
+              : 'Stops new entries and manual orders. Mind automation has its own control. No LIVE or real money.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel')),
+            FilledButton(key: const ValueKey('room-fno-wallet-confirm'),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(enabled ? 'Resume PAPER' : 'Pause PAPER')),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted || widget.room.id != roomId) return;
+      // Only an explicit user confirmation can mutate the exact PAPER wallet.
+      final updated = enabled ? await repository.resume(roomId) : await repository.pause(roomId);
+      if (updated.roomId != roomId || updated.halted == enabled ||
+          updated.executionEnabled != enabled) {
+        throw const FormatException('Unverified PAPER wallet control receipt');
+      }
+      if (!mounted || widget.room.id != roomId) return;
+      // Keep mutations locked until a fresh exact-room snapshot replaces the old
+      // one; even a successful response must not leave stale wallet controls.
+      setState(() => _fnoWalletControlUnknown = true);
+      await widget.onRefresh(); // read server state; no automatic mutation retry
+    } catch (_) {
+      if (mounted && widget.room.id == roomId) {
+        setState(() => _fnoWalletControlUnknown = true);
+      }
+    } finally {
+      if (mounted && widget.room.id == roomId) {
+        setState(() => _fnoWalletControlBusy = false);
+      }
+    }
+  }
+
+  Widget _fnoWalletControl(BuildContext context) {
+    final enabled = _manualFnoWalletEnabled;
+    if (widget.paper == null) return const SizedBox.shrink();
+    if (_fnoWalletControlUnknown) {
+      return Padding(padding: const EdgeInsets.all(8),
+        child: Row(children: [
+          Expanded(child: Text('Wallet state unverified. Recheck before acting.',
+            style: Theme.of(context).textTheme.bodySmall)),
+          TextButton(key: const ValueKey('room-fno-wallet-recheck'),
+              onPressed: _fnoWalletControlBusy || widget.busy
+                ? null : widget.onRefresh, child: const Text('Recheck wallet')),
+        ]));
+    }
+    if (enabled == null) return const SizedBox.shrink();
+    return Align(alignment: Alignment.centerRight,
+      child: TextButton.icon(
+        key: const ValueKey('room-fno-wallet-control'),
+        onPressed: () => _setFnoWalletEnabled(!enabled),
+        icon: Icon(enabled ? Icons.pause_circle_outline : Icons.play_circle_outline),
+        label: Text(enabled ? 'Pause PAPER wallet' : 'Resume PAPER wallet'),
+      ));
+  }
+
   Widget _fnoTrade(BuildContext context) {
     if (widget.room.mode == 'LIVE') {
       if (widget.readiness?.selectedBroker != 'UPSTOX') {
@@ -602,18 +691,21 @@ class _MintTickRoomProductionWorkspaceState
       return const Center(child: Text('F&O PAPER account unavailable.'));
     }
     return SingleChildScrollView(
-      child: MintTickPaperFnoPanel(
-        key: ValueKey('room-fno-trade-${widget.room.id}'),
-        roomId: widget.room.id,
-        repository: widget.fno!,
-        manualWalletEnabled: _manualFnoWalletEnabled,
-        onRefreshWallet: widget.onRefresh,
-        horizon: _fnoHorizon,
-        onFilled: () async {
-          await _loadHistory();
-          await widget.onRefresh();
-        },
-      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        _fnoWalletControl(context),
+        MintTickPaperFnoPanel(
+          key: ValueKey('room-fno-trade-${widget.room.id}'),
+          roomId: widget.room.id,
+          repository: widget.fno!,
+          manualWalletEnabled: _manualFnoWalletEnabled,
+          onRefreshWallet: widget.onRefresh,
+          horizon: _fnoHorizon,
+          onFilled: () async {
+            await _loadHistory();
+            await widget.onRefresh();
+          },
+        ),
+      ]),
     );
   }
 
