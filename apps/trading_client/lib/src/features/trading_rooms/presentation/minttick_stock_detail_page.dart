@@ -8,6 +8,7 @@ import '../data/customer_market_repository.dart';
 import 'minttick_customer_widgets.dart';
 import 'minttick_equity_avatar.dart';
 import 'minttick_interactive_candle_chart.dart';
+import 'trendlyne_research_section.dart';
 
 const _quotePoll = Duration(seconds: 2);
 const _verifiedCandlePoll = Duration(seconds: 30);
@@ -406,6 +407,13 @@ class _MintTickStockDetailPageState extends State<MintTickStockDetailPage> {
           if (_hasFundamentalsRepo) ...[
             const SizedBox(height: 12),
             _fundamentalsBlock(theme),
+          ],
+          if (widget.repository is CustomerTrendlyneResearchRepository && widget.stock.exchange == 'NSE') ...[
+            const SizedBox(height: 12),
+            TrendlyneResearchSection(
+              repository: widget.repository as CustomerTrendlyneResearchRepository,
+              symbol: widget.stock.tradingSymbol.replaceFirst(RegExp(r'-EQ$'), ''),
+            ),
           ],
           const SizedBox(height: 12),
           _statsBlock(theme),

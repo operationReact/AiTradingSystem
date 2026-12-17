@@ -245,6 +245,7 @@ public final class AccountApiOnlyFilter extends OncePerRequestFilter {
             || (MIND_PAPER_PORTFOLIO.equals(path) && Set.of("GET", "OPTIONS").contains(method))
             || (MIND_PAPER_JOURNAL.equals(path) && Set.of("GET", "OPTIONS").contains(method))
             || ("/api/customer/mind/v1/owner-trendlyne-verify".equals(path) && Set.of("POST", "OPTIONS").contains(method))
+            || ("/api/customer/mind/v1/owner-trendlyne-research".equals(path) && Set.of("POST", "OPTIONS").contains(method))
             || (MIND_RESEARCH_READS.contains(path) && Set.of("GET", "OPTIONS").contains(method))
             || (Set.of("GET", "OPTIONS").contains(method) && path.matches("^/api/customer/mind/v1/live-processing/stocks/[1-9][0-9]{0,17}$"))
             || (Set.of("GET", "OPTIONS").contains(method) && path.matches("^/api/customer/mind/v1/live-decisions/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/qualification$"))
