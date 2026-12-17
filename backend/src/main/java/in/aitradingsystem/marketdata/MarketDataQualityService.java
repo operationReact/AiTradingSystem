@@ -34,8 +34,9 @@ public class MarketDataQualityService {
     public MarketDataQualityResult evaluate(long instrumentId, HistoricalCandleInterval interval, Instant from, Instant to) {
         if (instrumentId <= 0 || interval == null || from == null || to == null || !to.isAfter(from))
             throw new IllegalArgumentException("Invalid candle quality request");
-        if (Duration.between(from, to).toDays() > 370)
-            throw new IllegalArgumentException("Quality window exceeds 370 days");
+        long maxDays = maximumWindowDays(interval);
+        if (Duration.between(from, to).toDays() > maxDays)
+            throw new IllegalArgumentException("Quality window exceeds " + maxDays + " days");
         LocalDate first = from.atZone(IndianCashMarketCalendar.ZONE).toLocalDate();
         LocalDate last = to.minusNanos(1).atZone(IndianCashMarketCalendar.ZONE).toLocalDate();
         List<ExpectedCandleSlot> expected = new ArrayList<>();
@@ -88,6 +89,13 @@ public class MarketDataQualityService {
         if (result == null || result.expectedCandles() == 0 || result.duplicateCandles() > 0
                 || result.zeroVolumeCandles() > 0 || "FAILED".equals(result.status())) return false;
         return result.missingCandles() * 100.0 / result.expectedCandles() <= maximumMissingPercent;
+    }
+
+    /** Intraday windows stay at 370 days. A daily window must cover the longest swing warm-up
+     * (253 completed sessions, about 373 calendar days with weekends and exchange holidays),
+     * so ONE_DAY is bounded at 400 days. */
+    static long maximumWindowDays(HistoricalCandleInterval interval) {
+        return interval == HistoricalCandleInterval.ONE_DAY ? 400 : 370;
     }
 
     private static Duration step(HistoricalCandleInterval interval) {
