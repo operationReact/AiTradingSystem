@@ -30,12 +30,30 @@ async function open() {
   if(await placeholder.count()) await placeholder.evaluate(e=>e.click());
   await page.locator('flt-semantics').first().waitFor({state:'attached',timeout:15000});
 }
-const exact = text => page.getByText(text,{exact:true}).first();
+const exact = text => page.getByText(text,{exact:true}).or(page.getByLabel(text,{exact:true})).first();
 const metric = slug => page.locator('flt-semantics[flt-semantics-identifier="health-metric-'+slug+'"]').first();
 async function metricLabel(slug,label) {
   await metric(slug).waitFor({state:'attached',timeout:30000});
   const selector='flt-semantics[flt-semantics-identifier="health-metric-'+slug+'"]';
-  await page.waitForFunction(({selector,label})=>document.querySelector(selector)?.getAttribute('aria-label')===label,{selector,label},{timeout:15000});
+  // Flutter Web can expose a live-region label through a child text node,
+  // aria-label, or inner text depending on the engine's semantics mapping.
+  // Retain the stable metric identifier and require its exact accessible text.
+  await page.waitForFunction(({selector,label})=>{
+    const node=document.querySelector(selector);
+    if(!node)return false;
+    const normalize=s=>(s??'').replace(/\s+/g,' ').trim();
+    const sources=[node.getAttribute('aria-label'),node.getAttribute('aria-valuetext'),node.innerText,node.textContent];
+    for(const child of node.querySelectorAll('*'))sources.push(child.getAttribute('aria-label'),child.getAttribute('aria-valuetext'),child.innerText,child.textContent);
+    return sources.some(s=>normalize(s)===label)||normalize([...node.querySelectorAll('[aria-label]')].map(e=>e.getAttribute('aria-label')).join(' '))===label;
+  },{selector,label},{timeout:15000}).catch(async error=>{
+    const evidence=await metric(slug).evaluate(node=>({
+      role: node.getAttribute('role'), label: node.getAttribute('aria-label'),
+      text: node.textContent, children: [...node.querySelectorAll('*')].map(e=>({tag:e.tagName,role:e.getAttribute('role'),label:e.getAttribute('aria-label'),text:e.textContent})).slice(0,15)
+    })).catch(()=>null);
+    // Only print bounded non-secret metric evidence from the known metrics.
+    console.error('Accessible metric evidence '+slug+': '+JSON.stringify(evidence));
+    throw error;
+  });
 }
 async function assertNoProtectedHealth() {
   if(await metric('execution').count()) throw new Error('Protected health data was exposed without valid auth');
@@ -47,6 +65,7 @@ try {
     await page.getByLabel('Password',{exact:true}).first().waitFor({state:'attached',timeout:30000});
     await assertNoProtectedHealth();
   } else if(stage==='positive') {
+    await metricLabel('overall','Overall DEGRADED');
     await metricLabel('execution','Execution PAPER');
     await metricLabel('live-trading','Live trading LOCKED');
     if(!apiStatuses.includes(200)) throw new Error('No genuine authorized health response');
