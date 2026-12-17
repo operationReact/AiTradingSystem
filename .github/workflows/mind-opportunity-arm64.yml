@@ -1,0 +1,92 @@
+name: Mind isolated ARM64 opportunity trainer (synthetic only)
+
+on:
+  pull_request:
+    branches: [dev, main]
+    paths:
+      - 'intelligence/**'
+      - 'infra/ec2-paper/research/**'
+      - '.github/workflows/mind-opportunity-arm64.yml'
+  push:
+    branches: [dev, main]
+    paths:
+      - 'intelligence/Dockerfile.opportunity-training'
+      - 'intelligence/src/aitrading_intelligence/intraday_opportunity*.py'
+      - '.github/workflows/mind-opportunity-arm64.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  native-arm64-smoke:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build exact source using resolved immutable Python image
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          docker pull python:3.11-slim
+          base="$(docker image inspect python:3.11-slim --format '{{index .RepoDigests 0}}')"
+          [[ "$base" =~ @sha256:[a-f0-9]{64}$ ]]
+          docker build --build-arg "PYTHON_BASE=$base" \
+            -f intelligence/Dockerfile.opportunity-training \
+            -t "mind-opportunity:$GITHUB_SHA" intelligence
+          test "$(docker image inspect "mind-opportunity:$GITHUB_SHA" --format '{{.Architecture}}')" = arm64
+          test "$(docker image inspect "mind-opportunity:$GITHUB_SHA" --format '{{.Config.User}}')" = 65532:65532
+          printf '%s\n' "$base" > "$RUNNER_TEMP/python-base.txt"
+      - name: Fit both native models on 200 synthetic sessions with production resource caps
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/mind-smoke"
+          mkdir -p "$work/output"
+          python3 intelligence/tests/fixtures/generate_opportunity_smoke_bundle.py "$work/bundle.json"
+          sudo chown 65532:65532 "$work/output" "$work/bundle.json"
+          sudo chmod 400 "$work/bundle.json"
+          timeout --kill-after=15s 15m docker run --rm --name mind-opportunity-smoke \
+            --pull never --network none --read-only --cpus 1 --memory 768m --memory-swap 768m \
+            --pids-limit 96 --cap-drop ALL --security-opt no-new-privileges --user 65532:65532 \
+            --tmpfs /tmp:rw,noexec,nosuid,size=64m \
+            --mount "type=bind,src=$work/bundle.json,dst=/input/bundle.json,readonly" \
+            --mount "type=bind,src=$work/output,dst=/output" \
+            "mind-opportunity:$GITHUB_SHA" /input/bundle.json /output/model
+          sudo chown -R "$(id -u):$(id -g)" "$work/output"
+          python3 - "$work/output/model" <<'PY'
+          import hashlib, json, sys
+          from pathlib import Path
+          p=Path(sys.argv[1])
+          r=json.loads((p/'pilot-receipt.json').read_text())
+          assert r['train_examples']==6600
+          assert r['status']=='EXPLORATORY_RESEARCH_ONLY'
+          assert r['promotion_allowed'] is False and r['capital_authority'] is False
+          assert r['holdout_previously_observed'] is True
+          for name in ['LIGHTGBM','CATBOOST','STATISTICAL','UNCONDITIONAL']:
+              assert r['reports'][name]['rows']==6600
+              assert 0<=r['reports'][name]['brier_score']<=1
+          for name,digest in r['artifact_sha256'].items():
+              assert hashlib.sha256((p/name).read_bytes()).hexdigest()==digest
+          assert {'lightgbm.txt','catboost.cbm','statistical.json'}==set(r['artifact_sha256'])
+          print('PASS: native ARM64 model fitting and artifact integrity (synthetic only)')
+          PY
+      - name: Package verified image for reviewed private runtime delivery
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/mind-image"
+          mkdir -p "$out"
+          docker save "mind-opportunity:$GITHUB_SHA" | gzip -1 > "$out/image.tar.gz"
+          (cd "$out" && sha256sum image.tar.gz > image.tar.gz.sha256)
+          docker image inspect "mind-opportunity:$GITHUB_SHA" --format '{{.Id}}' > "$out/image-id.txt"
+          cp "$RUNNER_TEMP/python-base.txt" "$out/python-base.txt"
+          printf '%s\n' "$GITHUB_SHA" > "$out/source-sha.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mind-opportunity-arm64-${{ github.sha }}
+          path: ${{ runner.temp }}/mind-image/
+          if-no-files-found: error
+          retention-days: 3

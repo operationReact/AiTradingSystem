@@ -269,4 +269,31 @@ class IntradayStructureVolumeResearchBatchTest {
                 BigDecimal.valueOf(o),BigDecimal.valueOf(h),BigDecimal.valueOf(l),BigDecimal.valueOf(c),
                 volume,"TEST_FIXTURE",t.plusSeconds(300));
     }
+
+    java.util.List<IntradayAllStrategyReferenceAuditTest.Case> auditCases() {
+        return java.util.List.of(
+                auditFixture(HEAD_SHOULDERS,LONG,103,96,117),
+                auditFixture(ASCENDING_TRIANGLE,LONG,106,100,118),
+                auditFixture(DESCENDING_TRIANGLE,SHORT,94,100,82),
+                auditFixture(MARKET_STRUCTURE_BREAK,LONG,106,99,120),
+                auditFixture(FAIR_VALUE_GAP,LONG,104,101,110),
+                auditFixture(FIBONACCI_PULLBACK,LONG,107,104.5,112),
+                auditFixture(VOLUME_SPIKE,LONG,105,100,115),
+                auditFixture(OBV_TREND,LONG,105,101,113),
+                auditFixture(ACCUMULATION_DISTRIBUTION,LONG,104,99,114),
+                auditFixture(CHAIKIN_MONEY_FLOW,LONG,104,99,114),
+                auditFixture(HEAD_SHOULDERS,SHORT,97,104,83),
+                auditFixture(MARKET_STRUCTURE_BREAK,SHORT,94,101,80),
+                auditFixture(FAIR_VALUE_GAP,SHORT,96,99,90),
+                auditFixture(FIBONACCI_PULLBACK,SHORT,93,95.5,88),
+                auditFixture(VOLUME_SPIKE,SHORT,95,100,85),
+                auditFixture(OBV_TREND,SHORT,95,99,87),
+                auditFixture(ACCUMULATION_DISTRIBUTION,SHORT,96,101,86),
+                auditFixture(CHAIKIN_MONEY_FLOW,SHORT,96,101,86));
+    }
+
+    private IntradayAllStrategyReferenceAuditTest.Case auditFixture(Pattern p,Direction d,double entry,double stop,double target){
+        var raw=fixture(p);var bars=d==LONG?raw:reflect(raw);
+        return IntradayAllStrategyReferenceAuditTest.Case.of(p.strategyId(),IntradayDirectionalResearchScanner.Direction.valueOf(d.name()),context(bars,bars.size()),entry,stop,target);
+    }
 }

@@ -105,4 +105,11 @@ class IntradayAdxResearchStrategyTest {
                 "FIVE_MINUTE", t, p, p.add(BigDecimal.ONE), p.subtract(BigDecimal.ONE), p,
                 1000, "TEST_FIXTURE", t.plusSeconds(300));
     }
+
+    IntradayAllStrategyReferenceAuditTest.Case auditCase() {
+        var bars = falling(40);
+        bars.add(candle(40, BigDecimal.valueOf(160)));
+        var context = context(bars, 41);
+        return new IntradayAllStrategyReferenceAuditTest.Case("STR-004",IntradayDirectionalResearchScanner.Direction.LONG,context,BigDecimal.valueOf(160),BigDecimal.valueOf(101.5),BigDecimal.valueOf(277));
+    }
 }

@@ -240,4 +240,29 @@ class IntradayPriceActionResearchBatchTest {
                 BigDecimal.valueOf(o),BigDecimal.valueOf(h),BigDecimal.valueOf(l),BigDecimal.valueOf(c),
                 volume,"TEST_FIXTURE",t.plusSeconds(300));
     }
+
+    java.util.List<IntradayAllStrategyReferenceAuditTest.Case> auditCases() {
+        return java.util.List.of(
+                auditFixture(SUPPORT_RESISTANCE_BOUNCE,LONG,100.5,99,103.5),
+                auditFixture(SUPPORT_RESISTANCE_BREAK,LONG,103,100,109),
+                auditFixture(INSIDE_BAR,LONG,106,98,122),
+                auditFixture(ENGULFING,LONG,105,99,117),
+                auditFixture(HAMMER_REVERSAL,LONG,102,96,114),
+                auditFixture(SHOOTING_STAR,SHORT,98,104,86),
+                auditFixture(MORNING_STAR,LONG,102,96,114),
+                auditFixture(EVENING_STAR,SHORT,98,104,86),
+                auditFixture(DOJI_CONTEXT,LONG,104,97,118),
+                auditFixture(DOUBLE_TOP_BOTTOM,LONG,106,95,128),
+                auditFixture(SUPPORT_RESISTANCE_BOUNCE,SHORT,99.5,101,96.5),
+                auditFixture(SUPPORT_RESISTANCE_BREAK,SHORT,97,100,91),
+                auditFixture(INSIDE_BAR,SHORT,94,102,78),
+                auditFixture(ENGULFING,SHORT,95,101,83),
+                auditFixture(DOJI_CONTEXT,SHORT,96,103,82),
+                auditFixture(DOUBLE_TOP_BOTTOM,SHORT,94,105,72));
+    }
+
+    private IntradayAllStrategyReferenceAuditTest.Case auditFixture(Pattern p,Direction d,double entry,double stop,double target){
+        var raw=fixture(p);var bars=d==LONG?raw:reflect(raw);
+        return IntradayAllStrategyReferenceAuditTest.Case.of(p.strategyId(),IntradayDirectionalResearchScanner.Direction.valueOf(d.name()),context(bars,bars.size()),entry,stop,target);
+    }
 }

@@ -115,4 +115,9 @@ class IntradayTriangleBreakoutResearchStrategyTest {
                 BigDecimal.valueOf(open),BigDecimal.valueOf(high),BigDecimal.valueOf(low),
                 BigDecimal.valueOf(close),volume,"TEST_FIXTURE",t.plusSeconds(300));
     }
+
+    IntradayAllStrategyReferenceAuditTest.Case auditCase() {
+        var ctx=context(setup(),13);
+        return new IntradayAllStrategyReferenceAuditTest.Case("STR-031",IntradayDirectionalResearchScanner.Direction.LONG,ctx,BigDecimal.valueOf(107),BigDecimal.valueOf(94),BigDecimal.valueOf(133));
+    }
 }

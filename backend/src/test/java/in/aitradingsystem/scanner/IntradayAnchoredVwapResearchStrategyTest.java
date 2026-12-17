@@ -131,4 +131,10 @@ class IntradayAnchoredVwapResearchStrategyTest {
                 "FIVE_MINUTE", t, p, p.add(BigDecimal.ONE), p.subtract(BigDecimal.ONE), p,
                 volume, "TEST_FIXTURE", t.plusSeconds(300));
     }
+
+    IntradayAllStrategyReferenceAuditTest.Case auditCase() {
+        var bars = signal();
+        var ctx = context(bars, 21);
+        return new IntradayAllStrategyReferenceAuditTest.Case("STR-011",IntradayDirectionalResearchScanner.Direction.LONG,ctx,new BigDecimal("104"),new BigDecimal("100.36"),new BigDecimal("111.28"));
+    }
 }

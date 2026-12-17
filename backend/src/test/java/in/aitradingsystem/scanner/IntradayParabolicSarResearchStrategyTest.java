@@ -111,4 +111,11 @@ class IntradayParabolicSarResearchStrategyTest {
                 "FIVE_MINUTE", t, p, p.add(BigDecimal.ONE), p.subtract(BigDecimal.ONE), p,
                 1000, "TEST_FIXTURE", t.plusSeconds(300));
     }
+
+    IntradayAllStrategyReferenceAuditTest.Case auditCase() {
+        var bars = falling(11);
+        bars.add(candle(11, BigDecimal.valueOf(115)));
+        var context = context(bars, 12);
+        return new IntradayAllStrategyReferenceAuditTest.Case("STR-007",IntradayDirectionalResearchScanner.Direction.LONG,context,BigDecimal.valueOf(115),BigDecimal.valueOf(99),BigDecimal.valueOf(147));
+    }
 }

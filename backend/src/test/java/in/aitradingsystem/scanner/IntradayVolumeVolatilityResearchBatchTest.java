@@ -259,4 +259,34 @@ class IntradayVolumeVolatilityResearchBatchTest {
         var t=OPEN.plusSeconds(i*300L);
         return new MarketCandle(i+1L,1L,"NSE","RELIANCE-EQ","2885",null,"FIVE_MINUTE",t,BigDecimal.valueOf(o),BigDecimal.valueOf(h),BigDecimal.valueOf(l),BigDecimal.valueOf(c),volume,"TEST_FIXTURE",t.plusSeconds(300));
     }
+
+    java.util.List<IntradayAllStrategyReferenceAuditTest.Case> auditCases() {
+        return java.util.List.of(
+                auditFixture(MONEY_FLOW_INDEX,LONG,88,85,94),
+                auditFixture(VOLUME_PROFILE_REVERSION,LONG,98.5,98,100.25),
+                auditFixture(VWAP_BAND_BREAKOUT,LONG,104,100,112),
+                auditFixture(ANCHORED_VWAP_RECLAIM,LONG,102,99,108),
+                auditFixture(LIQUIDITY_SWEEP,LONG,102,97,112),
+                auditFixture(ATR_BREAKOUT,LONG,102,100,106),
+                auditFixture(BOLLINGER_SQUEEZE,LONG,103,100,109),
+                auditFixture(KELTNER_SQUEEZE,LONG,115,100,145),
+                auditFixture(VOLATILITY_CONTRACTION,LONG,106,99,120),
+                auditFixture(VOLATILITY_EXPANSION,LONG,119,100,157),
+                auditFixture(RANGE_COMPRESSION,LONG,106,99,120),
+                auditFixture(MONEY_FLOW_INDEX,SHORT,112,115,106),
+                auditFixture(VWAP_BAND_BREAKOUT,SHORT,96,100,88),
+                auditFixture(ANCHORED_VWAP_RECLAIM,SHORT,98,101,92),
+                auditFixture(LIQUIDITY_SWEEP,SHORT,98,103,88),
+                auditFixture(ATR_BREAKOUT,SHORT,98,100,94),
+                auditFixture(BOLLINGER_SQUEEZE,SHORT,97,100,91),
+                auditFixture(KELTNER_SQUEEZE,SHORT,85,100,55),
+                auditFixture(VOLATILITY_CONTRACTION,SHORT,94,101,80),
+                auditFixture(VOLATILITY_EXPANSION,SHORT,81,100,43),
+                auditFixture(RANGE_COMPRESSION,SHORT,94,101,80));
+    }
+
+    private IntradayAllStrategyReferenceAuditTest.Case auditFixture(Pattern p,Direction d,double entry,double stop,double target){
+        var raw=fixture(p);var bars=d==LONG?raw:reflect(raw);
+        return IntradayAllStrategyReferenceAuditTest.Case.of(p.strategyId(),IntradayDirectionalResearchScanner.Direction.valueOf(d.name()),ctx(bars,bars.size()),entry,stop,target);
+    }
 }

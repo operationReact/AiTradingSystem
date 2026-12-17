@@ -218,18 +218,31 @@ class PaperTradeApiIT extends AbstractApprovalPaperIT {
     void concurrentDuplicateRequestsCreateExactlyOneFill() throws Exception {
         String key = newKey();
         String payload = buy("INFY", 10);
+        market("INFY", new BigDecimal("500"));
         List<Integer> codes = runConcurrently(2,
-            () -> simulate(key, payload).andReturn().getResponse().getStatus());
+            () -> submitSeededOrder(key, payload).andReturn().getResponse().getStatus());
         assertThat(codes).containsExactlyInAnyOrder(201, 200);
         assertThat(positionQuantity("INFY")).isEqualTo(10);
     }
 
     @Test
     void concurrentDifferentOrdersForSameSymbolOnlyOneIsFilled() throws Exception {
+        // Seed once: concurrent fixture DELETE/INSERT of the mark can otherwise
+        // cause execution readiness to fail while HTTP still returns CREATED.
+        market("WIPRO", new BigDecimal("500"));
+        String first = newKey(), second = newKey();
+        var keys = new java.util.concurrent.ConcurrentLinkedQueue<>(List.of(first, second));
         List<Integer> codes = runConcurrently(2,
-            () -> simulate(newKey(), buy("WIPRO", 10)).andReturn().getResponse().getStatus());
+            () -> submitSeededOrder(keys.remove(), buy("WIPRO", 10)).andReturn().getResponse().getStatus());
         assertThat(codes).containsExactlyInAnyOrder(201, 422);
         assertThat(positionQuantity("WIPRO")).isEqualTo(10);
+        assertThat(jdbc.sql("SELECT status FROM paper_order WHERE idempotency_key IN (:first, :second)")
+            .param("first", first).param("second", second).query(String.class).list())
+            .containsExactlyInAnyOrder("FILLED", "REJECTED");
+        assertThat(jdbc.sql("""
+            SELECT count(*) FROM paper_fill f JOIN paper_order o ON o.id = f.order_id
+            WHERE o.idempotency_key IN (:first, :second)
+            """).param("first", first).param("second", second).query(Long.class).single()).isEqualTo(1L);
     }
 
     @Test
@@ -328,6 +341,10 @@ class PaperTradeApiIT extends AbstractApprovalPaperIT {
     private ResultActions simulate(String key, String body) throws Exception {
         JsonNode request = json.readTree(body);
         market(request.get("symbol").asText(), request.get("entryPrice").decimalValue());
+        return submitSeededOrder(key, body);
+    }
+
+    private ResultActions submitSeededOrder(String key, String body) throws Exception {
         return mvc.perform(post("/api/paper-trades/simulate").header(KEY_HEADER, API_KEY)
             .header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON).content(body));
     }
