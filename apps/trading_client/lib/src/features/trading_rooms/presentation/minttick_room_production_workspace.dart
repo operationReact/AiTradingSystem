@@ -92,7 +92,9 @@ class _MintTickRoomProductionWorkspaceState
     final wallet = widget.wallet;
     if (_fnoWalletControlBusy || _fnoWalletControlUnknown ||
         widget.busy || widget.error != null ||
-        wallet == null || wallet.roomId != widget.room.id) return null;
+        wallet == null || wallet.roomId != widget.room.id) {
+      return null;
+    }
     return !wallet.halted && wallet.executionEnabled;
   }
   List<String> get _equityRouteBlockers =>
@@ -604,7 +606,9 @@ class _MintTickRoomProductionWorkspaceState
     final roomId = widget.room.id;
     final previous = _manualFnoWalletEnabled;
     if (widget.room.mode != 'PAPER' || repository == null ||
-        previous == null || previous == enabled) return;
+        previous == null || previous == enabled) {
+      return;
+    }
     setState(() => _fnoWalletControlBusy = true);
     try {
       final confirmed = await showDialog<bool>(

@@ -105,7 +105,7 @@ void main() {
       mode: 'PAPER', marketScope: 'FNO', status: 'PAPER_FUNDED');
     await tester.pumpWidget(MaterialApp(home: ValueListenableBuilder<CustomerPaperWallet>(
       valueListenable: wallet,
-      builder: (_, current, __) => MintTickRoomProductionWorkspace(
+      builder: (_, current, _) => MintTickRoomProductionWorkspace(
         room: room, wallet: current, paper: paper, fno: fno,
         onBack: () {}, onRefresh: () async { wallet.value = paper.wallet; },
         onFundPaper: () async {}, onSelectBroker: (_) async {}))));
