@@ -201,5 +201,13 @@ class Phase8ExitGateIT {
             SELECT instrument_id,exchange,trading_symbol,symbol_token,catalogue_version,'ONE_MINUTE',:at,:p,:p,:p,:p,10000
               FROM instrument_master WHERE catalogue_version=:v
             """).param("v",catalogue).param("p",price).param("at",NOW.get().minusSeconds(10).atOffset(ZoneOffset.UTC)).update();
+        // PAPER equity fills price only from the server's exchange-timestamped live tick (production default).
+        jdbc.sql("""
+            INSERT INTO market_last_tick(instrument_id,session_date,ltp,exchange_at,updated_at)
+            SELECT instrument_id,:day,:p,:at,now() FROM instrument_master WHERE catalogue_version=:v
+            ON CONFLICT (instrument_id) DO UPDATE SET ltp=EXCLUDED.ltp,exchange_at=EXCLUDED.exchange_at,
+                session_date=EXCLUDED.session_date,updated_at=now()
+            """).param("v",catalogue).param("p",price).param("day",java.time.LocalDate.parse(DAY))
+            .param("at",NOW.get().minusSeconds(10).atOffset(ZoneOffset.UTC)).update();
     }
 }
