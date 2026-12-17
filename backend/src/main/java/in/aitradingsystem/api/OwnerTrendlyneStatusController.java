@@ -1,6 +1,9 @@
 package in.aitradingsystem.api;
 
+import in.aitradingsystem.provider.trendlyne.TrendlyneCategoryResearchService;
 import in.aitradingsystem.provider.trendlyne.TrendlynePersonalQuotaGateway;
+import java.util.Set;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
@@ -17,10 +20,40 @@ import org.springframework.web.server.ResponseStatusException;
 public final class OwnerTrendlyneStatusController {
     private final String ownerSubject;
     private final TrendlynePersonalQuotaGateway gateway;
+    private final TrendlyneCategoryResearchService research;
+    /** Stock research views the owner may request from the app; quota and cache stay in the service. */
+    static final Set<TrendlyneCategoryResearchService.Category> OWNER_CATEGORIES = Set.of(
+        TrendlyneCategoryResearchService.Category.ENTITY_SEARCH,
+        TrendlyneCategoryResearchService.Category.OVERVIEW,
+        TrendlyneCategoryResearchService.Category.TECHNICAL,
+        TrendlyneCategoryResearchService.Category.NEWS,
+        TrendlyneCategoryResearchService.Category.EVENTS,
+        TrendlyneCategoryResearchService.Category.SHAREHOLDING,
+        TrendlyneCategoryResearchService.Category.INSIDER,
+        TrendlyneCategoryResearchService.Category.BULK_BLOCK,
+        TrendlyneCategoryResearchService.Category.DOCUMENTS);
+    public record ResearchRequest(TrendlyneCategoryResearchService.Category category, String subject) {}
     public OwnerTrendlyneStatusController(@Value("${MINTTICK_ANGEL_ONE_OWNER_SUB:}") String ownerSubject,
-            TrendlynePersonalQuotaGateway gateway) {
+            TrendlynePersonalQuotaGateway gateway, TrendlyneCategoryResearchService research) {
         this.ownerSubject = ownerSubject;
         this.gateway = gateway;
+        this.research = research;
+    }
+
+    /** Owner-only stock research (overview, technicals, news, events, holdings, documents). */
+    @PostMapping("/api/customer/mind/v1/owner-trendlyne-research")
+    public ResponseEntity<TrendlyneCategoryResearchService.Receipt> research(Authentication authentication,
+            @RequestBody ResearchRequest request) {
+        requireOwner(authentication);
+        if (request == null || request.category() == null || !OWNER_CATEGORIES.contains(request.category())
+                || request.subject() == null || !request.subject().strip().matches("[A-Za-z0-9&.\\- ]{1,40}"))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid research request");
+        try {
+            return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(research.research(request.category(), request.subject().strip()));
+        } catch (IllegalArgumentException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid research request");
+        }
     }
 
     @GetMapping("/api/customer/mind/v1/owner-trendlyne-status")

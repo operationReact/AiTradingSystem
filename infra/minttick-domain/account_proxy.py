@@ -96,6 +96,7 @@ EXACT = {
     ("GET", "/api/customer/mind/v1/live-decisions"),
     ("GET", "/api/customer/mind/v1/owner-trendlyne-status"),
     ("POST", "/api/customer/mind/v1/owner-trendlyne-verify"),
+    ("POST", "/api/customer/mind/v1/owner-trendlyne-research"),
     ("GET", "/api/customer/mind/v1/fno-evaluation"),
     ("GET", "/api/customer/mind/v1/evidence"),
     ("GET", "/api/customer/mind/v1/strategy-replay"),
