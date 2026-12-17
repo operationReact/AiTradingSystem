@@ -38,11 +38,18 @@ void main() {
   testWidgets('compact product navigation prioritises execution and keeps diagnostics accessible',(tester) async {
     await tester.pumpWidget(MaterialApp(home:Scaffold(body:MindLiveCommandCenter(
       compactNavigation:true,
+      loadStocks: () async => {'asOf':DateTime.now().toUtc().toIso8601String(),'stocks':<Object>[]},
       load:()async=>{'state':'STOPPED','asOf':DateTime.now().toUtc().toIso8601String()},
       onNavigate:(_){},onDesignLab:(){},
     ))));
     await tester.pump();
     expect(find.byKey(const ValueKey('mind-live-view-5')),findsOneWidget);
+    expect(find.byKey(const ValueKey('mind-live-view-4')),findsOneWidget);
+    final scanner = find.byKey(const ValueKey('mind-open-scanner'));
+    await tester.ensureVisible(scanner);
+    await tester.tap(scanner);
+    await tester.pumpAndSettle();
+    expect(find.text('Market scanner'),findsOneWidget);
     expect(find.byKey(const ValueKey('mind-live-view-2')),findsNothing);
     final more=find.byKey(const ValueKey('mind-live-more-views'));
     await tester.ensureVisible(more);

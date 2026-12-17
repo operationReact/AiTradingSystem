@@ -89,6 +89,7 @@ EXACT = {
     ("GET", "/api/customer/mind/v1/broker-context"),
     ("GET", "/api/customer/mind/v1/execution-routing"),
     ("GET", "/api/customer/mind/v1/live-processing"),
+    ("GET", "/api/customer/mind/v1/live-processing/stocks"),
     ("GET", "/api/customer/mind/v1/paper-runtime-evidence"),
     ("GET", "/api/customer/mind/v1/research-runtime-evidence"),
     ("GET", "/api/customer/mind/v1/adaptive-outcomes"),
@@ -185,6 +186,7 @@ def allowed(method, path):
             or (method in {"GET", "PUT"} and ROOM_THESIS.fullmatch(path))
             or (method == "GET" and READINESS.fullmatch(path))
             or (method == "POST" and LIVE_BROKER_SELECTION.fullmatch(path))
+            or (method == "GET" and re.fullmatch(r"/api/customer/mind/v1/live-processing/stocks/[1-9][0-9]{0,17}", path))
             or (method == "GET" and re.fullmatch(r"/api/customer/mind/v1/live-decisions/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/qualification", path))
             or (method == "GET" and MIND_PROGRESS_ITEM.fullmatch(path) and len(path) <= 160)
             or (method == "POST" and MIND_PROGRESS_NOTES.fullmatch(path) and len(path) <= 170)
@@ -695,7 +697,7 @@ def handler(event, context):
         headers=upstream_headers,
         method=method)
     callback_outcome = "UNVERIFIED"
-    response_limit = MAX_COVERAGE_RESPONSE if method == "GET" and path == INTRADAY_COVERAGE else MAX_RESPONSE
+    response_limit = MAX_COVERAGE_RESPONSE if method == "GET" and path in {INTRADAY_COVERAGE, "/api/customer/mind/v1/live-processing/stocks"} else MAX_RESPONSE
     try:
         with urllib.request.urlopen(request, timeout=7) as upstream:
             status = upstream.status

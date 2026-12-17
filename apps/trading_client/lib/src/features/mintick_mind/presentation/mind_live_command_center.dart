@@ -6,6 +6,8 @@ import 'mind_trendlyne_panel.dart';
 import 'mind_research_runtime_evidence_panel.dart';
 import 'mind_history_ingestion_panel.dart';
 import 'mind_live_execution_views.dart';
+import 'mind_fno_worker_summary.dart';
+import '../data/mind_fno_auto_paper_repository.dart';
 import '../data/mind_broker_preference_repository.dart';
 import '../data/mind_paper_portfolio_repository.dart';
 import '../data/mind_paper_journal_repository.dart';
@@ -90,6 +92,7 @@ class MindLiveCommandCenter extends StatefulWidget {
   const MindLiveCommandCenter({required this.load, required this.onNavigate,
     required this.onDesignLab, this.loadStocks, this.loadStockResearch, this.broker, this.portfolio, this.journal, this.ingestionEvents, this.startIngestion, this.loadResearchResult,
     this.loadTrendlyneStatus, this.verifyTrendlyne, this.loadResearchEvidence,
+    this.fnoAutomation,
     this.refreshInterval = const Duration(seconds: 2), this.compactNavigation = false,
     super.key});
   final Future<Object?> Function() load;
@@ -101,6 +104,7 @@ class MindLiveCommandCenter extends StatefulWidget {
   final Future<Object?> Function()? verifyTrendlyne;
   final Future<Object?> Function(int)? loadStockResearch;
   final HttpMindBrokerPreferenceRepository? broker;
+  final MindFnoAutoPaperRepository? fnoAutomation;
   final MindPaperPortfolioRepository? portfolio;
   final MindPaperJournalRepository? journal;
   final Duration refreshInterval;
@@ -388,6 +392,24 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
       onTap: () => widget.onNavigate(route)));
 
   Widget _overview() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    _panel(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [
+        Expanded(child: _heading('Equity scanner')),
+        TextButton.icon(
+          key: const ValueKey('mind-open-scanner'),
+          onPressed: () => _selectView(4),
+          icon: const Icon(Icons.grid_view), label: const Text('Open scanner')),
+      ]),
+      _label(_flowing ? 'Receiving verified market data' : 'No recent equity feed activity demonstrated'),
+      _label('Provider: ${_fresh ? _broker(_current?.provider) : 'Not verified'}'),
+      _label('Fresh stocks ${_n('fresh','feed')} · rule evaluations ${_n('evaluatedRules')}'),
+    ])),
+    if (widget.fnoAutomation != null) ...[
+      const SizedBox(height: 10),
+      MindFnoWorkerSummary(repository: widget.fnoAutomation!,
+        onDetails: () => widget.onNavigate('derivatives')),
+    ],
+    const SizedBox(height: 10),
     _metrics([
       _metric('Fresh stocks', '${_n('fresh','feed')} / ${_n('target')}',color: MindLivePalette.cyan),
       _metric('Latest closed bar', '${_n('completed','latestClosedBarCoverage')} / ${_n('rosterSize','latestClosedBarCoverage')}'),
@@ -424,7 +446,7 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
   Widget _navigation() {
     final labels=['Live','Processing','Coverage','Health','Scanner','Execution','Risk','Audit',
       if(widget.ingestionEvents!=null) 'Data Ingestion', if(widget.ingestionEvents!=null) 'Research & AI'];
-    const primary=[0,5,6,7];
+    const primary=[0,4,5,6,7];
     return SingleChildScrollView(scrollDirection:Axis.horizontal,child:Row(children:[
       for(final (index,label) in labels.indexed)
         if(!widget.compactNavigation || primary.contains(index))

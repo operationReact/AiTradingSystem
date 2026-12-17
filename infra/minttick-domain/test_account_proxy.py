@@ -38,6 +38,29 @@ class Reply:
         return b'{"userId":"00000000-0000-4000-8000-000000000001","role":"CUSTOMER"}'
 
 class AccountProxyTest(unittest.TestCase):
+    def test_mind_stock_receipts_only_authenticated_get_and_bounded_roster(self):
+        path = "/api/customer/mind/v1/live-processing/stocks"
+        for endpoint in (path, path + "/42"):
+            self.assertTrue(proxy.allowed("GET", endpoint))
+            with mock.patch.object(proxy.urllib.request, "urlopen") as upstream:
+                self.assertEqual(proxy.handler(event("GET", endpoint, jwt={"claims": {}}), None)["statusCode"], 401)
+                upstream.assert_not_called()
+            for method in ("POST", "PUT", "DELETE"):
+                self.assertFalse(proxy.allowed(method, endpoint))
+        for suffix in ("/raw", "/0", "/-1", "/42/orders", "/1234567890123456789"):
+            self.assertFalse(proxy.allowed("GET", path + suffix))
+        class LargeReply(Reply):
+            def __init__(self, size):
+                self.payload = json.dumps({"stocks": "x" * size}).encode()
+            def read(self, max_bytes):
+                return self.payload[:max_bytes]
+        with mock.patch.object(proxy.urllib.request, "urlopen", return_value=LargeReply(200000)) as upstream:
+            self.assertEqual(proxy.handler(event("GET", path), None)["statusCode"], 200)
+            self.assertEqual(upstream.call_args.args[0].headers.get("Authorization"), "Bearer public-test-token")
+            self.assertEqual(proxy.handler(event("GET", path + "/42"), None)["statusCode"], 502)
+        with mock.patch.object(proxy.urllib.request, "urlopen", return_value=LargeReply(proxy.MAX_COVERAGE_RESPONSE)):
+            self.assertEqual(proxy.handler(event("GET", path), None)["statusCode"], 502)
+
     def test_mind_broker_preferences_only_exact_authenticated_routes(self):
         root = '/api/customer/mind/v1/'
         for method, suffix in [('GET','broker-preference'),('POST','broker-preference'),('GET','broker-context')]:
