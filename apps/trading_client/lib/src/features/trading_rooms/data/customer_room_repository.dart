@@ -26,9 +26,10 @@ class HttpCustomerRoomRepository implements RoomDraftPersistence, RoomDraftRenam
       'riskPreference': draft.riskPreference.toUpperCase(),
       'mode': draft.mode,
       'marketScope': draft.marketScope,
+      if (draft.roomKind != null) 'roomKind': draft.roomKind,
     });
     final saved = _decode(data);
-    if (saved.marketScope != draft.marketScope ||
+    if (saved.marketScope != draft.marketScope || saved.roomKind != draft.roomKind ||
         saved.focus != draft.focus ||
         saved.riskPreference != draft.riskPreference ||
         saved.mode != draft.mode ||
@@ -175,6 +176,7 @@ class HttpCustomerRoomRepository implements RoomDraftPersistence, RoomDraftRenam
       },
       mode: mode,
       marketScope: scope as String,
+      roomKind: data['roomKind'] as String?,
       status: status as String,
     );
   }
