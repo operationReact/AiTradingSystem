@@ -40,7 +40,7 @@ Not executable, and reported as such:
 
 `MindOptionStrategyCatalog` lists every structure with `CONNECTED_TO_PAPER_BASKET_WORKER`, `CONNECTED_MARGIN_PAPER_FLAG_REQUIRED` or `NOT_EXECUTABLE` plus a reason. A unit test checks that the catalogue matches what the planner can actually build. "Connected" means a code path exists. It is not proof of a verified live-market fill.
 
-`GET /api/customer/mind/v1/fno-paper/rooms/{roomId}/strategy-analytics` (same customer/room authorization as `/performance`) returns, per strategy, from closed baskets: net P&L, fees, win rate, profit factor (null when there are no losses), expectancy, maximum drawdown of cumulative realized P&L, mean and standard deviation of return on locked capital, and a per-trade Sharpe-style ratio. Below 30 closed baskets the status is `EXPLORING_INSUFFICIENT_SAMPLE`; at 30 or more it is `SAMPLE_SUFFICIENT_FOR_REVIEW`, never "profitable". This read does not change ranking, sizing or allocation. Open baskets are not marked to market here.
+`GET /api/customer/trading-rooms/{roomId}/mind/fno/paper-automation/strategy-analytics` (same customer/room authorization as `/performance`) returns, per strategy, from closed baskets: net P&L, fees, win rate, profit factor (null when there are no losses), expectancy, maximum drawdown of cumulative realized P&L, mean and standard deviation of return on locked capital, and a per-trade Sharpe-style ratio. Below 30 closed baskets the status is `EXPLORING_INSUFFICIENT_SAMPLE`; at 30 or more it is `SAMPLE_SUFFICIENT_FOR_REVIEW`, never "profitable". This read does not change ranking, sizing or allocation. Open baskets are not marked to market here.
 
 `MindOptionVolatility` provides annualized close-to-close realized volatility (at least 20 closes), the IV-minus-realized premium and an IV trend label (EXPANDING / CONTRACTING / STABLE, at least 10 IV points, 10% relative bands). It is unit-tested but **not yet wired** into entry gates or the intelligence endpoint.
 
@@ -88,3 +88,33 @@ Not done: expiry rolling (cross-expiry baskets still close by the near cutoff), 
 - Stock options (physical settlement): entries need at least two days to expiry. Baskets are force-closed at 15:15 the day before expiry, or at once on expiry day. If a stock basket is still open after expiry it is BLOCKED with `STOCK_OPTION_PHYSICAL_SETTLEMENT_UNSUPPORTED`. It is never booked from a cash price, and a DB constraint forbids it. Delivery obligation, inventory reservation and exercise STT are not simulated.
 
 Not verified: the actual Upstox master values for these indices (keys, `underlying_symbol` spellings such as `BANKNIFTY`/`FINNIFTY`/`MIDCPNIFTY`), V3 entitlement for the extra subscriptions, and any live PAPER entry outside NIFTY. BSE indices (SENSEX, BANKEX) are listed by discovery but not executable: the provider request validator and settlement importer are NSE-only.
+
+## Market intelligence (D), Trendlyne (E), adaptive analytics (F), client (G): 2026-12-19
+
+**D. `GET /api/customer/mind/v1/fno-intelligence` adds** (existing fields unchanged):
+- `fullChain`: PCR, max pain, OI change and peak-OI strikes over **every strike** of the cached V2 chain snapshot of the nearest expiry. Status is `FULL_CHAIN_COMPLETE` (OI on at least 95% of strikes) or `FULL_CHAIN_PARTIAL_OI`. It is kept separate from the sampled near-ATM `sampledPcr`/`sampledMaxPain`.
+- `surface` and `termStructure`: for up to three listed expiries, IV by strike within ±15% moneyness, ATM IV and 25-delta skew (put IV − call IV, only when both legs are within 0.10 of 25 delta). Term structure is INVERTED / FLAT / CONTANGO from near-minus-far ATM IV with a ±1 vol-point band. This is a readable surface, not a calibrated model.
+- `expiryDay`: days to expiry, expiry-day flag, and the ATM straddle as the market-implied move and range (a price, not a forecast).
+- `liquidity`: legs, PAPER-eligible legs, median spread (bps) and median top-of-book depth over the 24 near-ATM rows.
+- `volatility`: 20-session close-to-close realized volatility from the cached NIFTY daily candles, IV − realized, IV_RICH / IV_NEAR_REALIZED / IV_CHEAP (±20% ratio bands), and an IV trend (EXPANDING / CONTRACTING / STABLE). The trend uses process-local ATM IV observations, one per minute over the last two hours; it resets on restart and is not persisted.
+- `events`: always `UNAVAILABLE_NO_VALIDATED_EVENT_FEED`. No time-stamped economic or corporate event source is validated, so nothing is inferred.
+
+**E. Trendlyne.** The PAPER worker reads only already-stored Trendlyne PRO evidence (`trendlyne_stock_metric` via `TrendlyneStockSnapshotService.snapshots`, a DB read with no API call) and evaluates the existing INTRADAY/SWING verdict. A bullish stock-option entry (long call, bull spreads, call backspread, put ratio) is refused with `TRENDLYNE_CAUTION_FOR_BULLISH_STOCK_OPTION` when the verdict is CAUTION. The verdict is not used as a bearish signal, does not apply to index options, and missing/stale evidence never blocks. The effect is recorded on the basket (`trendlyne_effect`). The repository's Trendlyne integration has no validated event, news or corporate-action tool, so event gating stays unimplemented.
+
+**F. Analytics** (`…/paper-automation/strategy-analytics`): per-strategy metrics now include spread cost (half-spread versus the observed mid on every entry, exit and adjustment leg, recorded from V184 on) and adjustment charges. They are split by entry regime (`entry_regime`: RANGE / TREND_UP / TREND_DOWN / EXPANSION / CROSSOVER_CALL / CROSSOVER_PUT; older baskets show UNRECORDED). The response also carries the 50 most recent hedge adjustments and **advisory** capital weights. A strategy is weighted by its per-trade Sharpe only with at least 30 closed baskets, positive expectancy and profit factor above 1; every other strategy keeps an equal exploration floor. These weights are reported, not applied to sizing.
+
+**G. Flutter** (`apps/trading_client`, MintTick Mind F&O PAPER panel):
+- Cycle events accept the new `ADJUST` action. Without this, history parsing would have failed after the first adjustment.
+- The options card shows full-chain vs sampled metrics, volatility/HV, term structure and surface slices, expiry and execution quality, and event availability.
+- A new strategy analytics card shows strategy and regime results, spread cost, advisory weights, recent hedge adjustments and the strategies that are not executable with their reasons.
+- Both cards refresh in the background on the existing 12-second cycle. A failed quiet refresh keeps the last verified values, with no screen reload or spinner.
+- New tests are in `test/mind_fno_options_analytics_test.dart`. No Flutter SDK was available in this workspace, so neither the Dart analyzer, the tests nor web/Android/iOS builds were run here (per AGENTS.md this is UNVERIFIED, not done).
+
+**Still not implemented:**
+- Unrealized P&L of open baskets in the client.
+- Expiry rolling, and futures hedges.
+- Stock physical delivery and inventory reservation.
+- Event-aware gating.
+- Persisted IV history for IV expansion.
+- BSE index execution.
+- Partial-fill modelling: baskets fill all legs atomically or not at all.

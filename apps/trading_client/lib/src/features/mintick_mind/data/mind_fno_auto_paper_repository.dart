@@ -65,7 +65,7 @@ class FnoPaperCycleEvent {
   factory FnoPaperCycleEvent.parse(Object? raw) {
     if(raw is! Map<String,dynamic> || raw['liveMoney']!=false ||
         raw['status'] is! String || raw['reasonCode'] is! String ||
-        !const {'NONE','ENTER','EXIT'}.contains(raw['action']) ||
+        !const {'NONE','ENTER','EXIT','ADJUST'}.contains(raw['action']) ||
         raw['evaluatedAt'] is! String ||
         (raw['fillId']!=null && raw['fillId'] is! String) ||
         (raw['strategyId']!=null && raw['strategyId'] is! String) ||
@@ -110,16 +110,42 @@ class FnoPaperStrategyPerformance {
   }
 }
 
+/// One expiry of the IV surface: ATM IV and 25-delta skew from provider Greeks.
+class FnoSurfaceSlice {
+  const FnoSurfaceSlice(this.expiry,this.daysToExpiry,this.atmIv,this.skew25);
+  final String expiry;
+  final int daysToExpiry;
+  final num? atmIv,skew25;
+}
+
 class FnoOptionsIntelligence {
   const FnoOptionsIntelligence({required this.regime,required this.status,
     this.at,this.expiry,this.atmIv,this.ivRank,this.ivPercentile,this.skew,
     this.pcr,this.maxPain,this.callOiStrike,this.putOiStrike,this.vix,this.oiRows=0,
-    this.totalRows=0,this.ivSessions=0});
+    this.totalRows=0,this.ivSessions=0,this.fullPcr,this.fullMaxPain,this.fullStatus,
+    this.fullStrikes=0,this.fullOiStrikes=0,this.termStructure,this.surface=const [],
+    this.daysToExpiry,this.expiryDay=false,this.impliedMovePercent,this.expectedLow,this.expectedHigh,
+    this.liquidityStatus,this.medianSpreadBps,this.paperEligibleLegs=0,this.quotedLegs=0,
+    this.realizedVol,this.ivPremium,this.ivVersusRealized,this.ivTrend,this.events});
   final String regime,status;
   final DateTime? at;
   final String? expiry;
   final num? atmIv,ivRank,ivPercentile,skew,pcr,maxPain,callOiStrike,putOiStrike,vix;
   final int oiRows,totalRows,ivSessions;
+  /// Full-chain statistics over every listed strike, distinct from the sampled values above.
+  final num? fullPcr,fullMaxPain;
+  final String? fullStatus;
+  final int fullStrikes,fullOiStrikes;
+  final String? termStructure;
+  final List<FnoSurfaceSlice> surface;
+  final int? daysToExpiry;
+  final bool expiryDay;
+  final num? impliedMovePercent,expectedLow,expectedHigh;
+  final String? liquidityStatus;
+  final num? medianSpreadBps;
+  final int paperEligibleLegs,quotedLegs;
+  final num? realizedVol,ivPremium;
+  final String? ivVersusRealized,ivTrend,events;
   factory FnoOptionsIntelligence.parse(Object? raw){
     if(raw is! Map<String,dynamic> || raw['liveMoney']!=false ||
         raw['regime'] is! String)throw const FormatException('Invalid options intelligence');
@@ -134,7 +160,29 @@ class FnoOptionsIntelligence {
     final vix=raw['indiaVix'];
     num? value(Object? x)=>x is num && x.isFinite?x:null;
     int count(Object? x)=>x is int && x>=0?x:0;
+    String? text(Object? x)=>x is String?x:null;
+    final full=raw['fullChain'];
+    final exp=raw['expiryDay'];
+    final liq=raw['liquidity'];
+    final vol=raw['volatility'];
+    final slices=<FnoSurfaceSlice>[
+      for(final item in (raw['surface'] is List?raw['surface'] as List:const []))
+        if(item is Map<String,dynamic> && item['expiry'] is String && item['daysToExpiry'] is int)
+          FnoSurfaceSlice(item['expiry'] as String,item['daysToExpiry'] as int,value(item['atmIv']),value(item['skew25'])),
+    ];
     return FnoOptionsIntelligence(regime:raw['regime'] as String,status:m['status'] as String,
+      fullPcr:full is Map?value(full['pcr']):null,fullMaxPain:full is Map?value(full['maxPain']):null,
+      fullStatus:full is Map?text(full['status']):null,fullStrikes:full is Map?count(full['strikes']):0,
+      fullOiStrikes:full is Map?count(full['strikesWithOi']):0,termStructure:text(raw['termStructure']),
+      surface:slices,daysToExpiry:exp is Map && exp['daysToExpiry'] is int?exp['daysToExpiry'] as int:null,
+      expiryDay:exp is Map && exp['expiryDay']==true,
+      impliedMovePercent:exp is Map?value(exp['impliedMovePercent']):null,
+      expectedLow:exp is Map?value(exp['expectedLow']):null,expectedHigh:exp is Map?value(exp['expectedHigh']):null,
+      liquidityStatus:liq is Map?text(liq['status']):null,medianSpreadBps:liq is Map?value(liq['medianSpreadBps']):null,
+      paperEligibleLegs:liq is Map?count(liq['paperEligible']):0,quotedLegs:liq is Map?count(liq['legs']):0,
+      realizedVol:vol is Map?value(vol['realized20dPercent']):null,ivPremium:vol is Map?value(vol['ivPremium']):null,
+      ivVersusRealized:vol is Map?text(vol['ivVersusRealized']):null,ivTrend:vol is Map?text(vol['ivTrend']):null,
+      events:text(raw['events']),
       at:at,expiry:m['expiry'] is String?m['expiry'] as String:null,
       atmIv:value(m['atmIv']),skew:value(m['putCallSkew']),pcr:value(m['sampledPcr']),
       maxPain:value(m['sampledMaxPain']),callOiStrike:value(m['maxCallOiStrike']),
@@ -143,6 +191,95 @@ class FnoOptionsIntelligence {
       ivPercentile:iv is Map?value(iv['percentile']):null,ivSessions:iv is Map?count(iv['sessions']):0,
       vix:vix is Map?value(vix['value']):null);
   }
+}
+
+class FnoStrategyMetric {
+  const FnoStrategyMetric(this.strategyId,this.closed,this.wins,this.losses,this.netPnlPaise,
+    this.feesPaise,this.slippagePaise,this.maxDrawdownPaise,this.sampleStatus,
+    {this.regime,this.winRate,this.profitFactor,this.expectancyPaise,this.sharpe});
+  final String strategyId,sampleStatus;
+  final String? regime;
+  final int closed,wins,losses,netPnlPaise,feesPaise,slippagePaise,maxDrawdownPaise;
+  final num? winRate,profitFactor,sharpe;
+  final int? expectancyPaise;
+  bool get exploring=>sampleStatus!='SAMPLE_SUFFICIENT_FOR_REVIEW';
+  factory FnoStrategyMetric.parse(Object? raw){
+    if(raw is! Map<String,dynamic> || raw['liveMoney']!=false || raw['strategyId'] is! String ||
+        raw['sampleStatus'] is! String ||
+        ['closed','wins','losses','netPnlPaise','feesPaise','maxDrawdownPaise'].any((k)=>raw[k] is! int) ||
+        (raw['closed'] as int)<0 || (raw['wins'] as int)+(raw['losses'] as int)>(raw['closed'] as int))
+      throw const FormatException('Invalid virtual strategy analytics');
+    num? value(Object? x)=>x is num && x.isFinite?x:null;
+    return FnoStrategyMetric(raw['strategyId'] as String,raw['closed'] as int,raw['wins'] as int,
+      raw['losses'] as int,raw['netPnlPaise'] as int,raw['feesPaise'] as int,
+      raw['slippagePaise'] is int?raw['slippagePaise'] as int:0,raw['maxDrawdownPaise'] as int,
+      raw['sampleStatus'] as String,regime:raw['regime'] is String?raw['regime'] as String:null,
+      winRate:value(raw['winRate']),profitFactor:value(raw['profitFactor']),
+      expectancyPaise:raw['expectancyPaise'] is int?raw['expectancyPaise'] as int:null,
+      sharpe:value(raw['perTradeSharpe']));
+  }
+}
+
+class FnoAllocation {
+  const FnoAllocation(this.strategyId,this.weight,this.basis);
+  final String strategyId,basis;
+  final num weight;
+}
+
+class FnoAdjustment {
+  const FnoAdjustment(this.strategyId,this.underlying,this.kind,this.reason,this.at,
+    this.deltaBefore,this.deltaAfter,this.flowPaise,this.feesPaise);
+  final String strategyId,underlying,kind,reason;
+  final DateTime at;
+  final num? deltaBefore,deltaAfter;
+  final int flowPaise,feesPaise;
+}
+
+class FnoCatalogEntry {
+  const FnoCatalogEntry(this.strategyId,this.name,this.status,this.reason);
+  final String strategyId,name,status;
+  final String? reason;
+  bool get executable=>status!='NOT_EXECUTABLE';
+}
+
+class FnoStrategyAnalytics {
+  const FnoStrategyAnalytics({this.strategies=const [],this.byRegime=const [],
+    this.allocation=const [],this.adjustments=const [],this.catalog=const [],this.minimumSample=30});
+  final List<FnoStrategyMetric> strategies,byRegime;
+  final List<FnoAllocation> allocation;
+  final List<FnoAdjustment> adjustments;
+  final List<FnoCatalogEntry> catalog;
+  final int minimumSample;
+  factory FnoStrategyAnalytics.parse(Object? raw){
+    if(raw is! Map<String,dynamic> || raw['liveMoney']!=false || raw['strategies'] is! List)
+      throw const FormatException('Invalid virtual strategy analytics');
+    List<Object?> list(Object? x)=>x is List?x:const [];
+    num? value(Object? x)=>x is num && x.isFinite?x:null;
+    return FnoStrategyAnalytics(
+      strategies:[for(final m in list(raw['strategies']))FnoStrategyMetric.parse(m)],
+      byRegime:[for(final m in list(raw['byRegime']))FnoStrategyMetric.parse(m)],
+      allocation:[for(final a in list(raw['advisoryAllocation']))
+        if(a is Map<String,dynamic> && a['strategyId'] is String && a['weight'] is num && a['basis'] is String)
+          FnoAllocation(a['strategyId'] as String,a['weight'] as num,a['basis'] as String)],
+      adjustments:[for(final a in list(raw['recentAdjustments']))
+        if(a is Map<String,dynamic> && a['strategyId'] is String && a['kind'] is String && a['reason'] is String &&
+            a['decidedAt'] is String && DateTime.tryParse(a['decidedAt'] as String)!=null &&
+            a['flowPaise'] is int && a['feesPaise'] is int)
+          FnoAdjustment(a['strategyId'] as String,a['underlyingKey'] is String?a['underlyingKey'] as String:'',
+            a['kind'] as String,a['reason'] as String,DateTime.parse(a['decidedAt'] as String),
+            value(a['deltaBefore']),value(a['deltaAfter']),a['flowPaise'] as int,a['feesPaise'] as int)],
+      catalog:[for(final c in list(raw['catalog']))
+        if(c is Map<String,dynamic> && c['strategyId'] is String && c['name'] is String && c['status'] is String)
+          FnoCatalogEntry(c['strategyId'] as String,c['name'] as String,c['status'] as String,
+            c['reason'] is String?c['reason'] as String:null)],
+      minimumSample:raw['minimumSample'] is int?raw['minimumSample'] as int:30,
+    );
+  }
+}
+
+/// Optional read-only capability; existing test doubles need not implement it.
+abstract interface class MindFnoStrategyAnalyticsRepository {
+  Future<FnoStrategyAnalytics> strategyAnalytics(String roomId);
 }
 
 /// Optional capability so existing test doubles and older clients need no new
@@ -159,7 +296,8 @@ abstract interface class MindFnoAutoPaperRepository {
   Future<List<FnoPaperStrategyPerformance>> performance(String roomId);
 }
 
-class HttpMindFnoAutoPaperRepository implements MindFnoAutoPaperRepository, MindFnoIntelligenceRepository {
+class HttpMindFnoAutoPaperRepository implements MindFnoAutoPaperRepository, MindFnoIntelligenceRepository,
+    MindFnoStrategyAnalyticsRepository {
   const HttpMindFnoAutoPaperRepository(this.api);
   final AuthenticatedApiClient api;
   static String path(String id) {
@@ -168,6 +306,10 @@ class HttpMindFnoAutoPaperRepository implements MindFnoAutoPaperRepository, Mind
     }
     return '/api/customer/trading-rooms/$id/mind/fno/paper-automation';
   }
+
+  @override
+  Future<FnoStrategyAnalytics> strategyAnalytics(String roomId) async =>
+    FnoStrategyAnalytics.parse(await api.getJson('${path(roomId)}/strategy-analytics'));
 
   @override
   Future<FnoOptionsIntelligence> intelligence() async =>
