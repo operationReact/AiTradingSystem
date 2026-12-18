@@ -298,7 +298,26 @@ public final class CustomerMindFnoResearchController {
     /** Experimental same-session regime observations, not calibrated predictions. */
     BasketRegime basketRegime(Instant now) {
         var snapshot=fetchIntradayBars(now);
-        var bars=FnoIntradayOptionResearchV1.completed(snapshot.bars(),snapshot.fetchedAt(),clock.instant());
+        return classifyRegime(FnoIntradayOptionResearchV1.completed(snapshot.bars(),snapshot.fetchedAt(),clock.instant()));
+    }
+    /** The same regime rules on another listed underlying's own same-session 5-minute bars. */
+    BasketRegime basketRegime(String underlying,Instant now) {
+        if(underlying==null||UNDERLYING.equals(underlying))return basketRegime(now);
+        var snapshot=fetchIntradayBars(underlying,now);
+        return classifyRegime(FnoIntradayOptionResearchV1.completed(snapshot.bars(),snapshot.fetchedAt(),clock.instant()));
+    }
+    private final java.util.Map<String,IndexHistory> otherIntraday=new java.util.concurrent.ConcurrentHashMap<>();
+    private IndexHistory fetchIntradayBars(String underlying,Instant now){
+        var cached=otherIntraday.get(underlying);
+        if(cached!=null&&!now.isBefore(cached.fetchedAt())
+                &&Duration.between(cached.fetchedAt(),now).compareTo(Duration.ofSeconds(30))<0)return cached;
+        if(otherIntraday.size()>32)otherIntraday.clear();
+        var rows=analytics.intradayFiveMinuteCandles(underlying,now.atZone(IST).toLocalDate());
+        var snapshot=new IndexHistory(clock.instant(),List.copyOf(rows));
+        otherIntraday.put(underlying,snapshot);
+        return snapshot;
+    }
+    static BasketRegime classifyRegime(List<FnoLongOptionCrossoverV1.CompletedBar> bars) {
         if(bars.size()<12)return null;
         var window=bars.subList(bars.size()-12,bars.size());
         var old=window.subList(0,6); var recent=window.subList(6,12);

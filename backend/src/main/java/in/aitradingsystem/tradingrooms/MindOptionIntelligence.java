@@ -25,7 +25,8 @@ final class MindOptionIntelligence {
     }
     static Snapshot inspect(CustomerPaperFnoMarketController.Market market, BigDecimal anchor,
                             FnoIvRankResearchService.IvContext context, Instant now){
-        if(market==null||!market.displayRightsVerified()||!FnoLongOptionCrossoverV1.UNDERLYING.equals(market.underlyingKey()))
+        // Any listed underlying; the caller passes an IV-rank context only for NIFTY (STR-201 series).
+        if(market==null||!market.displayRightsVerified()||market.underlyingKey()==null)
             return new Snapshot(now,null,"BLOCKED","NONE",null,0,0,null,null,null,null,null,null,null,null,null,null,false);
         var rows=market.strikes()==null?List.<CustomerPaperFnoMarketController.Strike>of():market.strikes().stream()
             .filter(r->r!=null&&positive(r.strikePrice())&&r.call()!=null&&r.put()!=null)

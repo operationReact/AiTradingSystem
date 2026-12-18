@@ -38,6 +38,28 @@ public final class CustomerFnoUniverseController {
             int page, int pageSize, int totalMatches,
             List<UpstoxFnoInstrumentUniverse.Contract> contracts) {}
 
+    public record OptionUnderlyings(String provenance, FnoFuturesContractRegistry.UniverseStatus catalog,
+            int total, List<MindOptionUnderlyings.Underlying> underlyings) {}
+
+    /** Every underlying with listed options, its actual expiries and lot sizes; identity only, no prices. */
+    @GetMapping("/option-underlyings")
+    public ResponseEntity<OptionUnderlyings> optionUnderlyings(Authentication auth,
+            @RequestParam(value = "kind", required = false) String kind) {
+        requireCustomer(auth);
+        if (kind != null && !List.of("INDEX", "STOCK").contains(kind))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid option underlying kind");
+        var snapshot = registry.loadedUniverseSnapshot();
+        var status = registry.universeStatus();
+        if (snapshot.isEmpty())
+            return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(new OptionUnderlyings("UPSTOX_BOD_INSTRUMENT_MASTER", status, 0, List.of()));
+        var rows = MindOptionUnderlyings.summarize(snapshot.get().catalog().contracts(),
+                LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"))).stream()
+            .filter(u -> kind == null || kind.equals(u.kind())).toList();
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+            .body(new OptionUnderlyings("UPSTOX_BOD_INSTRUMENT_MASTER", status, rows.size(), rows));
+    }
+
     @GetMapping("/status")
     public ResponseEntity<FnoFuturesContractRegistry.UniverseStatus> status(
             Authentication auth) {

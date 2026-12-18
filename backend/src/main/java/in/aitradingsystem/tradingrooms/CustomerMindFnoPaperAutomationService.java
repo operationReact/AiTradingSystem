@@ -173,11 +173,11 @@ public class CustomerMindFnoPaperAutomationService {
               WHERE enabled=TRUE AND next_run_at<=NOW()
                 AND (lease_until IS NULL OR lease_until<NOW())
                 AND (:sessionOpen OR EXISTS (
-                  SELECT 1 FROM mind_option_paper_basket b JOIN mind_option_nifty_settlement s ON s.expiry=b.expiry
+                  SELECT 1 FROM mind_option_paper_basket b JOIN mind_option_nifty_settlement s ON s.underlying_key=b.underlying_key AND s.expiry=b.expiry
                   WHERE b.room_id=mind_fno_paper_automation.room_id AND b.user_id=mind_fno_paper_automation.user_id
                     AND b.closed_at IS NULL AND s.recorded_at<=NOW()
                     AND NOT EXISTS(SELECT 1 FROM mind_option_paper_basket_leg l
-                       LEFT JOIN mind_option_nifty_settlement ls ON ls.expiry=l.expiry
+                       LEFT JOIN mind_option_nifty_settlement ls ON ls.underlying_key=b.underlying_key AND ls.expiry=l.expiry
                        WHERE l.basket_id=b.id AND (ls.expiry IS NULL OR ls.recorded_at>NOW()))))
               ORDER BY next_run_at,room_id FOR UPDATE SKIP LOCKED LIMIT 10
             )

@@ -71,3 +71,20 @@ Wallet audit (`CustomerPaperSharedWalletAuditService`): entry and exit arithmeti
 Portfolio hedge gate: with adjustments enabled and baskets open, a new entry is refused (`OPTIONS_PORTFOLIO_DELTA_LIMIT`) if it would push the room's net delta beyond one lot and further from zero. If any open leg's delta is unobservable, the entry is refused with `OPTIONS_PORTFOLIO_DELTA_UNAVAILABLE`.
 
 Not done: expiry rolling (cross-expiry baskets still close by the near cutoff), futures-based hedging, stock physical settlement and inventory, adjustments for four-leg structures, and Flutter display of adjustment receipts. No live-market adjustment has been observed.
+
+## Instrument coverage (C, 2026-12-19): any listed option underlying
+
+**Discovery, with nothing hard-coded.** `GET /api/customer/markets/fno/universe/option-underlyings[?kind=INDEX|STOCK]` lists every underlying that has CE/PE contracts in the rights-gated, age-checked Upstox BOD instrument master (`FnoFuturesContractRegistry`). For each one it gives the exchange symbol, INDEX/STOCK, CASH/PHYSICAL settlement, the actual listed expiries and the lot size per expiry. An underlying whose symbol or lot size disagrees across contracts is flagged `AMBIGUOUS_SYMBOL_OR_LOT` rather than guessed. Identity only; no prices.
+
+**PAPER execution on other underlyings.** Opt in with `app.mind.fno-basket-paper.underlyings`: a comma-separated list of Upstox keys, for example `NSE_INDEX|Nifty Bank,NSE_INDEX|Nifty Fin Service,NSE_INDEX|NIFTY MID SELECT`, or stock keys such as `NSE_EQ|<ISIN>`. Up to 8 entries, validated by pattern. NIFTY is always included and its path is unchanged.
+
+- Expiries for non-NIFTY underlyings come from the BOD master's listed CE/PE expiries. Contracts and chain come from `currentFnoOptionContracts`/`currentFnoOptionChain` for that underlying, cached per underlying and expiry. Strikes are the same 24 near-ATM rows with the same freshness, depth and spread gates. Lot size is read per contract.
+- Signals: each extra underlying is classified with the same RANGE / TREND / EXPANSION rules on its own same-session 5-minute bars (`intradayFiveMinuteCandles`). Cross-expiry spreads are NIFTY-only. Naked short straddles/strangles are excluded on stocks. The STR-201 IV rank is NIFTY's series, so other underlyings get no IV-rank context, and strategies that require high IV rank (short premium, put ratio) score 0 there.
+- One open basket per room, underlying and strategy. Basket rows record `underlying_key`, `underlying_symbol` and `settlement_kind`. The portfolio delta gate is applied per underlying.
+- Live quotes for other underlyings exist only if the V3 feed subscribes them. This uses the existing operator-configured `minttick.upstox-fno.auto-expand-underlyings` watchlist expansion. Without it the market reports `NO_FRESH_QUOTES` and no entry is made.
+
+**Settlement.**
+- Index options: receipts are now keyed by `(underlying_key, expiry)` (migration V183). The NSE archive importer reads exact `OPTIDX` rows for the basket's own symbol (for example `BANKNIFTY`). Operator attestation accepts optional `underlyingKey`/`underlyingSymbol` (both or neither; default NIFTY) and only for `NSE_INDEX|…` underlyings.
+- Stock options (physical settlement): entries need at least two days to expiry. Baskets are force-closed at 15:15 the day before expiry, or at once on expiry day. If a stock basket is still open after expiry it is BLOCKED with `STOCK_OPTION_PHYSICAL_SETTLEMENT_UNSUPPORTED`. It is never booked from a cash price, and a DB constraint forbids it. Delivery obligation, inventory reservation and exercise STT are not simulated.
+
+Not verified: the actual Upstox master values for these indices (keys, `underlying_symbol` spellings such as `BANKNIFTY`/`FINNIFTY`/`MIDCPNIFTY`), V3 entitlement for the extra subscriptions, and any live PAPER entry outside NIFTY. BSE indices (SENSEX, BANKEX) are listed by discovery but not executable: the provider request validator and settlement importer are NSE-only.

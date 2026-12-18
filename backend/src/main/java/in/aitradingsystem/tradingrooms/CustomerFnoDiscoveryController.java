@@ -3,6 +3,7 @@ package in.aitradingsystem.tradingrooms;
 import in.aitradingsystem.marketdata.MarketSessionCalendar;
 import in.aitradingsystem.provider.upstox.UpstoxAnalyticsSource;
 import in.aitradingsystem.provider.upstox.UpstoxFnoV3LiveFeedService;
+import in.aitradingsystem.provider.upstox.UpstoxFnoInstrumentUniverse;
 import in.aitradingsystem.user.CustomerIdentityStore;
 import java.time.Clock;
 import java.time.Instant;
@@ -58,6 +59,15 @@ public final class CustomerFnoDiscoveryController {
     // switch expiries or when the same expiry is polled by several clients.
     private final java.util.LinkedHashMap<LocalDate, ContractMetadata> metadataByExpiry =
         new java.util.LinkedHashMap<>(MAX_CACHED_EXPIRIES, 0.75f, true);
+    /** Other listed underlyings, keyed "underlying@expiry"; bounded the same way. */
+    private final java.util.LinkedHashMap<String, ContractMetadata> metadataByUnderlyingExpiry =
+        new java.util.LinkedHashMap<>(4 * MAX_CACHED_EXPIRIES, 0.75f, true);
+    private volatile FnoFuturesContractRegistry registry;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setRegistry(FnoFuturesContractRegistry registry) {
+        this.registry = registry;
+    }
     private volatile CustomerFnoLastTradeSnapshotStore lastTrades;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -220,6 +230,86 @@ public final class CustomerFnoDiscoveryController {
             base.status(),base.snapshotAt(),base.exchangeSpotTimeVerified(),base.displayRightsVerified(),
             base.trainingRightsVerified(),base.liveOrderEnabled(),base.strikes(),base.underlyingReferenceSpot(),
             chainSnapshotIndicators(strikes,chain));
+    }
+
+    /**
+     * Listed option expiries for any underlying. NIFTY keeps its existing
+     * provider-bucket listing; every other underlying uses the CE/PE expiries
+     * of the rights-gated, age-checked Upstox BOD master. Nothing is assumed
+     * about weekly or monthly schedules.
+     */
+    CustomerPaperFnoMarketController.Expiries internalExpiries(String underlying) {
+        if (underlying == null || UNDERLYING.equals(underlying)) return internalExpiries();
+        if (!contractDiscoveryVerified) throw new ResponseStatusException(HttpStatus.CONFLICT,"F&O discovery permission unverified");
+        var catalog = registry;
+        if (catalog == null)
+            return new CustomerPaperFnoMarketController.Expiries(underlying, CustomerFnoExpiryCatalog.Listing.BLOCKED, null, List.of());
+        var snapshot = catalog.loadedUniverseSnapshot();
+        var rows = catalog.livePlanningCandidates(underlying);
+        if (snapshot.isEmpty() || rows.isEmpty())
+            return new CustomerPaperFnoMarketController.Expiries(underlying, "NO_LISTED_EXPIRIES", null, List.of());
+        var listed = rows.stream().filter(c -> "CE".equals(c.type()) || "PE".equals(c.type()))
+            .map(UpstoxFnoInstrumentUniverse.Contract::expiry).toList();
+        var valid = CustomerPaperFnoMarketController.validExpiries(listed, clock.instant().atZone(IST).toLocalDate());
+        return new CustomerPaperFnoMarketController.Expiries(underlying,
+            valid.isEmpty() ? "NO_LISTED_EXPIRIES" : "VERIFIED", snapshot.get().fetchedAt(), valid);
+    }
+
+    /** Exchange symbol of a listed underlying (e.g. NIFTY, BANKNIFTY) from the BOD master; null if not listed. */
+    String underlyingSymbol(String underlying) {
+        if (underlying == null || UNDERLYING.equals(underlying)) return "NIFTY";
+        var catalog = registry;
+        if (catalog == null) return null;
+        var symbols = catalog.livePlanningCandidates(underlying).stream()
+            .filter(c -> "CE".equals(c.type()) || "PE".equals(c.type()))
+            .map(UpstoxFnoInstrumentUniverse.Contract::underlyingSymbol)
+            .filter(v -> v != null && v.matches("[A-Z0-9&_-]{1,40}")).distinct().toList();
+        return symbols.size() == 1 ? symbols.getFirst() : null;
+    }
+
+    /** Execution-priced view of another listed underlying; same gates as the NIFTY PAPER view. */
+    CustomerPaperFnoMarketController.Market internalPaperMarket(String underlying, LocalDate expiry) {
+        if (underlying == null || UNDERLYING.equals(underlying)) return internalPaperMarket(expiry);
+        Instant now=clock.instant();
+        if(!paperRightsVerified||!displayRightsVerified||!contractDiscoveryVerified||!source.enabled()
+                ||!feedConfigured||!sessionCalendar.isInsideFnoSession(now)||expiry==null
+                ||expiry.isBefore(now.atZone(IST).toLocalDate())||expiry.isAfter(now.atZone(IST).toLocalDate().plusDays(90)))
+            throw new ResponseStatusException(HttpStatus.CONFLICT,"F&O PAPER quote source unavailable");
+        var stream=feed.getIfAvailable();
+        if(stream==null)throw new ResponseStatusException(HttpStatus.CONFLICT,"F&O PAPER feed unavailable");
+        var metadata=metadataFor(underlying,expiry,now);
+        var chain=metadata.chain();
+        var strikes=CustomerPaperFnoMarketController.selectFor(underlying,metadata.contracts(),chain,stream,true,true);
+        boolean fresh=strikes.stream().anyMatch(s->s.call().paperEligible()||s.put().paperEligible());
+        var base=CustomerPaperFnoMarketController.marketResponse(underlying,expiry,chain.retrievedAt(),
+            fresh?"FRESH_QUOTES":"NO_FRESH_QUOTES",true,true,strikes,chain.strikes().getFirst().underlyingSpotPrice());
+        return new CustomerPaperFnoMarketController.Market(base.underlyingKey(),base.expiry(),base.source(),
+            base.status(),base.snapshotAt(),base.exchangeSpotTimeVerified(),base.displayRightsVerified(),
+            base.trainingRightsVerified(),base.liveOrderEnabled(),base.strikes(),base.underlyingReferenceSpot(),
+            chainSnapshotIndicators(strikes,chain));
+    }
+
+    private synchronized ContractMetadata metadataFor(String underlying, LocalDate expiry, Instant now) {
+        String key = underlying + "@" + expiry;
+        var existing = metadataByUnderlyingExpiry.get(key);
+        if (existing != null && !now.isBefore(existing.receivedAt()) &&
+                now.isBefore(existing.receivedAt().plus(CONTRACT_CACHE_TTL))) return existing;
+        metadataByUnderlyingExpiry.remove(key);
+        var contracts = CustomerPaperFnoMarketController.providerRead(
+            () -> source.currentFnoOptionContracts(underlying, expiry));
+        var chain = CustomerPaperFnoMarketController.providerRead(
+            () -> source.currentFnoOptionChain(underlying, expiry));
+        if (contracts == null || contracts.isEmpty() || contracts.size() > 1024 ||
+                chain == null || !"UPSTOX_ANALYTICS".equals(chain.source()) ||
+                chain.retrievedAt() == null || chain.exchangeQuoteTimeVerified() ||
+                chain.strikes() == null || chain.strikes().isEmpty())
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                "Verified listed F&O contract metadata unavailable");
+        var result = new ContractMetadata(expiry, now, List.copyOf(contracts), chain);
+        metadataByUnderlyingExpiry.put(key, result);
+        if (metadataByUnderlyingExpiry.size() > 4 * MAX_CACHED_EXPIRIES)
+            metadataByUnderlyingExpiry.remove(metadataByUnderlyingExpiry.keySet().iterator().next());
+        return result;
     }
 
     CustomerPaperFnoMarketController.Market internalMarket(LocalDate expiry) {

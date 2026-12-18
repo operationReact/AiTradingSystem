@@ -33,29 +33,32 @@ class MindOptionSettlementDownloader {
     public void fetchPending(){
         var now=clock.instant().atZone(IST);
         LocalDate through=now.toLocalTime().isBefore(LocalTime.of(17,0))?now.toLocalDate().minusDays(1):now.toLocalDate();
-        var expiries=jdbc.sql("""
-            SELECT DISTINCT l.expiry FROM mind_option_paper_basket_leg l
+        record Pending(String underlying,String symbol,LocalDate expiry){}
+        // Cash-settled (index) baskets only; physically settled stock options never use this report.
+        var pending=jdbc.sql("""
+            SELECT DISTINCT b.underlying_key,b.underlying_symbol,l.expiry FROM mind_option_paper_basket_leg l
             JOIN mind_option_paper_basket b ON b.id=l.basket_id
-            LEFT JOIN mind_option_nifty_settlement s ON s.expiry=l.expiry
-            WHERE b.closed_at IS NULL AND s.expiry IS NULL AND l.expiry<=:through
-            ORDER BY l.expiry LIMIT 3
-            """).param("through",through).query(LocalDate.class).list();
-        for(var expiry:expiries){
+            LEFT JOIN mind_option_nifty_settlement s ON s.underlying_key=b.underlying_key AND s.expiry=l.expiry
+            WHERE b.closed_at IS NULL AND b.settlement_kind='CASH' AND s.expiry IS NULL AND l.expiry<=:through
+            ORDER BY l.expiry,b.underlying_key LIMIT 6
+            """).param("through",through).query((rs,i)->new Pending(rs.getString(1),rs.getString(2),rs.getObject(3,LocalDate.class))).list();
+        for(var item:pending){
+            var expiry=item.expiry();
             try {
                 String file="FOSett_prce_"+expiry.format(DateTimeFormatter.ofPattern("ddMMyyyy"))+".csv";
                 byte[] bytes=download(file);
-                var spot=parse(bytes,expiry);
+                var spot=parse(bytes,expiry,item.symbol());
                 if(spot.isEmpty())continue;
                 String digest=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
                 jdbc.sql("""
-                    INSERT INTO mind_option_nifty_settlement(expiry,underlying_price,source_file,source_sha256,attested_by,source_kind,recorded_at)
-                    VALUES(:expiry,:price,:file,:sha,'NSE_ARCHIVE_DOWNLOADER','NSE_ARCHIVE_HTTPS',:at)
-                    ON CONFLICT(expiry) DO NOTHING
-                    """).param("expiry",expiry).param("price",spot.get()).param("file",file).param("sha",digest)
+                    INSERT INTO mind_option_nifty_settlement(underlying_key,underlying_symbol,expiry,underlying_price,source_file,source_sha256,attested_by,source_kind,recorded_at)
+                    VALUES(:underlying,:symbol,:expiry,:price,:file,:sha,'NSE_ARCHIVE_DOWNLOADER','NSE_ARCHIVE_HTTPS',:at)
+                    ON CONFLICT(underlying_key,expiry) DO NOTHING
+                    """).param("underlying",item.underlying()).param("symbol",item.symbol()).param("expiry",expiry).param("price",spot.get()).param("file",file).param("sha",digest)
                     .param("at",java.sql.Timestamp.from(clock.instant())).update();
             }catch(Exception unavailable){
                 // Retry on next bounded poll; do not log report content or substitute a closing candle.
-                LOG.warn("NIFTY settlement archive unavailable for {}: {}",expiry,unavailable.getClass().getSimpleName());
+                LOG.warn("{} settlement archive unavailable for {}: {}",item.symbol(),expiry,unavailable.getClass().getSimpleName());
             }
         }
     }
@@ -73,7 +76,10 @@ class MindOptionSettlementDownloader {
             }
         }finally{connection.disconnect();}
     }
-    static Optional<BigDecimal> parse(byte[] bytes,LocalDate expiry){
+    static Optional<BigDecimal> parse(byte[] bytes,LocalDate expiry){return parse(bytes,expiry,"NIFTY");}
+    /** Exact OPTIDX rows of one index symbol (as named in the NSE report, e.g. BANKNIFTY). */
+    static Optional<BigDecimal> parse(byte[] bytes,LocalDate expiry,String symbol){
+        if(symbol==null||!symbol.matches("[A-Z0-9&_-]{1,40}"))return Optional.empty();
         if(bytes==null||bytes.length==0||bytes.length>MAX_BYTES||expiry==null)return Optional.empty();
         String[] lines=new String(bytes,StandardCharsets.UTF_8).replace("\uFEFF","").split("\\R",-1);
         if(lines.length<2)return Optional.empty();
@@ -85,7 +91,7 @@ class MindOptionSettlementDownloader {
             if(lines[i].isBlank())continue;
             var row=fields(lines[i]);
             if(row.length!=5)return Optional.empty();
-            if(!"OPTIDX".equalsIgnoreCase(row[1])||!"NIFTY".equalsIgnoreCase(row[2]))continue;
+            if(!"OPTIDX".equalsIgnoreCase(row[1])||!symbol.equalsIgnoreCase(row[2]))continue;
             var tradeDate=date(row[0]);var contractExpiry=date(row[3]);
             if(tradeDate==null||contractExpiry==null||!expiry.equals(tradeDate))return Optional.empty();
             if(!expiry.equals(contractExpiry))continue;

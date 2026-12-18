@@ -150,7 +150,7 @@ public class CustomerPaperSharedWalletAuditService {
                                COUNT(*) FILTER (WHERE l.expiry<b.expiry OR (l.expiry<>b.expiry AND b.margin_required_paise IS NULL)) AS bad_expiry,
                                CASE WHEN b.margin_required_paise IS NOT NULL AND (b.locked_paise<b.margin_required_paise OR b.margin_observed_at IS NULL) THEN 1 ELSE 0 END AS bad_margin
                         FROM mind_option_paper_basket b LEFT JOIN mind_option_paper_basket_leg l ON l.basket_id=b.id
-                        LEFT JOIN mind_option_nifty_settlement s ON s.expiry=l.settlement_expiry
+                        LEFT JOIN mind_option_nifty_settlement s ON s.underlying_key=b.underlying_key AND s.expiry=l.settlement_expiry
                         WHERE b.room_id=:room AND b.user_id=:owner GROUP BY b.id
                         ORDER BY b.id LIMIT :limit
                         """).param("room",room).param("owner",owner).param("limit",MAX_ROWS+1)
