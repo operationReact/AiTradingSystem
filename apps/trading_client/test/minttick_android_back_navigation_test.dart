@@ -92,23 +92,20 @@ void main() {
       initialRoute: '/mind',
     ));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('All MintTick Mind screens'));
+    await tester.tap(find.byKey(const ValueKey('mind-product-tab-research-hub')));
     await tester.pumpAndSettle();
-    final researchGroup=find.byKey(const ValueKey('mind-mobile-more-research-routes'));
-    expect(researchGroup.hitTestable(),findsOneWidget);
-    await tester.tap(researchGroup);
+    expect(find.byKey(const ValueKey('mind-screen-research-hub')), findsOneWidget);
+
+    await tester.tap(find.text('Market'));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('mind-research-sheet-list')),findsOneWidget);
-    final decision=find.byKey(const ValueKey('mind-sheet-route-intelligence-hub'));
-    expect(decision.hitTestable(),findsOneWidget);
-    await tester.tap(decision);
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('mind-screen-intelligence-hub')),
-        findsOneWidget);
+    expect(find.byKey(const ValueKey('mind-screen-market-research')), findsOneWidget);
 
     await gestureBack(tester);
-    expect(find.byKey(const ValueKey('mind-live-command-center')),
-        findsOneWidget);
+    expect(find.byKey(const ValueKey('mind-screen-research-hub')), findsOneWidget);
+    expect(find.byKey(const ValueKey('mobile-nav-mind')), findsOneWidget);
+
+    await gestureBack(tester);
+    expect(find.byKey(const ValueKey('mind-today')), findsOneWidget);
     expect(find.byKey(const ValueKey('mobile-nav-mind')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
