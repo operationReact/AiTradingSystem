@@ -696,14 +696,15 @@ extension _MindSystemScreens on _MindWorkspaceState {
                 onChanged:(v)=>_setRoomPaused(r.roomId,v)),
             ]))),
       ]),
-      _section('Reference & Completeness',Icons.fact_check_outlined,[
-        _tile('Every route and family','Coverage and audited progress',
+      _section(_productNavigation?'Advanced':'Reference & Completeness',Icons.fact_check_outlined,[
+        if(_productNavigation) _tile('Advanced','Diagnostics, controls and source health',Icons.settings_outlined,route:'advanced'),
+        if(!_productNavigation) _tile('Every route and family','Coverage and audited progress',
           Icons.fact_check_outlined,route:'coverage'),
         const SizedBox(height:8),
         _tile('Ask MintTick Mind','Read-only answers from recorded data',
           Icons.forum_outlined,route:'assistant'),
         const SizedBox(height:8),
-        _tile('Original design gallery','Layout reference only, not a product feature',
+        if(!_productNavigation) _tile('Original design gallery','Layout reference only, not a product feature',
           Icons.grid_view_outlined,route:'design-gallery'),
       ]),
     ]);

@@ -8,9 +8,10 @@ import 'mind_widgets.dart';
 /// the authenticated backend; anything missing is shown as unavailable, never zero.
 /// Refreshes quietly every 12 seconds and keeps the last verified data on screen.
 class MindAutoOptionsScreen extends StatefulWidget {
-  const MindAutoOptionsScreen({required this.repository, super.key, this.refreshEvery=const Duration(seconds:12)});
+  const MindAutoOptionsScreen({required this.repository, super.key, this.refreshEvery=const Duration(seconds:12), this.embedded=false});
   final MindFnoAutoPaperRepository repository;
   final Duration refreshEvery;
+  final bool embedded;
   @override
   State<MindAutoOptionsScreen> createState()=>_MindAutoOptionsScreenState();
 }
@@ -28,6 +29,7 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
   DateTime? _verifiedAt;
   bool _loading=false, _toggling=false, _visible=true;
   String? _error;
+  bool _optionalStale=false;
   _Tab _tab=_Tab.home;
   String? _expanded;
   Timer? _timer;
@@ -39,7 +41,7 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
     WidgetsBinding.instance.addObserver(this);
     unawaited(_loadRooms());
     _timer=Timer.periodic(widget.refreshEvery,(_){
-      if(mounted && _visible && !_loading && _roomId!=null)unawaited(_load(quiet:true));
+      if(mounted && _visible && !_loading && !_toggling && _roomId!=null && ModalRoute.of(context)?.isCurrent!=false)unawaited(_load(quiet:true));
     });
   }
 
@@ -53,7 +55,8 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _visible=state==AppLifecycleState.resumed;
-    if(_visible && _roomId!=null && !_loading)unawaited(_load(quiet:true));
+    if(!_visible && mounted)setState(()=>_verifiedAt=null);
+    if(_visible && _roomId!=null && !_loading && !_toggling)unawaited(_load(quiet:true));
   }
 
   Future<void> _loadRooms() async {
@@ -73,7 +76,7 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
 
   Future<void> _load({bool quiet=false}) async {
     final id=_roomId;
-    if(id==null || _loading)return;
+    if(id==null || _loading || _toggling || !_visible)return;
     final generation=++_generation;
     setState((){_loading=true;if(!quiet)_error=null;});
     final repo=widget.repository;
@@ -89,6 +92,7 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
             ? _optional(()=>(repo as MindFnoOpenBasketRepository).openBaskets(id)) : Future<Object?>.value(null),
       ]);
       if(!mounted || generation!=_generation || id!=_roomId)return;
+      if(!_visible){setState(()=>_loading=false);return;}
       setState((){
         _state=results[0] as FnoPaperAutomationState;
         _events=results[1] as List<FnoPaperCycleEvent>;
@@ -96,32 +100,35 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
         _intel=(results[2] as FnoOptionsIntelligence?)??_intel;
         _analytics=(results[3] as FnoStrategyAnalytics?)??_analytics;
         _open=(results[4] as List<FnoOpenBasket>?)??_open;
+        _optionalStale=(repo is MindFnoIntelligenceRepository && results[2]==null)||(repo is MindFnoStrategyAnalyticsRepository && results[3]==null)||(repo is MindFnoOpenBasketRepository && results[4]==null);
         _verifiedAt=DateTime.now();_loading=false;_error=null;
       });
     } catch(_) {
       if(!mounted || generation!=_generation)return;
-      setState((){_loading=false;_error=quiet?'Reconnecting · showing last verified data':'Automation status could not be verified.';
+      setState((){_loading=false;_verifiedAt=null;_error=quiet?'Reconnecting · showing last verified data':'Automation status could not be verified.';
         if(!quiet){_state=null;}});
     }
   }
 
   Future<void> _confirmToggle() async {
     final state=_state;final id=_roomId;
-    if(state==null || id==null || _toggling)return;
+    if(state==null || id==null || _toggling || _stale || !_visible)return;
     final stopping=state.enabled;
     final openCount=_open?.length;
     final ok=await showModalBottomSheet<bool>(
       context:context,backgroundColor:MindPalette.card,
       shape:const RoundedRectangleBorder(borderRadius:BorderRadius.vertical(top:Radius.circular(20))),
       builder:(context)=>_ConfirmSheet(stopping:stopping,openCount:openCount));
-    if(ok!=true || !mounted)return;
+    if(ok!=true || !mounted || !_visible || _stale || _error!=null || _roomId!=id || _state?.enabled!=stopping)return;
+    ++_generation;
+    _loading=false;
     setState(()=>_toggling=true);
     try {
       final next=await widget.repository.setEnabled(id,!stopping).timeout(const Duration(seconds:10));
-      if(mounted)setState((){_state=next;_toggling=false;});
+      if(mounted)setState((){_state=next;_toggling=false;_verifiedAt=null;});
       await _load();
     } catch(_) {
-      if(mounted)setState((){_toggling=false;_state=null;_error='Control outcome not confirmed. Refresh before retrying.';});
+      if(mounted)setState((){_toggling=false;_state=null;_verifiedAt=null;_error='Control outcome not confirmed. Refresh before retrying.';});
     }
   }
 
@@ -129,17 +136,16 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      key:const ValueKey('mind-auto-options-screen'),
-      backgroundColor:MindPalette.background,
-      body:SafeArea(bottom:false,child:Column(children:[
+    final content=Column(children:[
         _header(),
+        if(widget.embedded) _nav(),
+        if(_optionalStale) const Padding(padding:EdgeInsets.symmetric(horizontal:12,vertical:3),child:Text('Some analytics or marks unavailable · last known values',style:TextStyle(color:MindPalette.yellow,fontSize:11))),
         Expanded(child:RefreshIndicator(
           color:MindPalette.mint,backgroundColor:MindPalette.card,
           onRefresh:()=>_load(),
           child:ListView(
             key:PageStorageKey('mind-auto-options-${_tab.name}'),
-            padding:const EdgeInsets.fromLTRB(16,14,16,24),
+            padding:EdgeInsets.fromLTRB(widget.embedded?12:16,10,widget.embedded?12:16,20),
             children:switch(_tab){
               _Tab.home=>_home(),
               _Tab.positions=>_positions(),
@@ -148,9 +154,10 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
             },
           ),
         )),
-        _nav(),
-      ])),
-    );
+        if(!widget.embedded) _nav(),
+      ]);
+    if(widget.embedded)return ColoredBox(key:const ValueKey('mind-auto-options-screen'),color:MindPalette.background,child:content);
+    return Scaffold(key:const ValueKey('mind-auto-options-screen'),backgroundColor:MindPalette.background,body:SafeArea(bottom:false,child:content));
   }
 
   // ───────────────────────────── header ─────────────────────────────
@@ -165,14 +172,14 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
       decoration:const BoxDecoration(border:Border(bottom:BorderSide(color:MindPalette.border))),
       child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
         Row(children:[
-          if(Navigator.of(context).canPop())IconButton(
+          if(!widget.embedded && Navigator.of(context).canPop())IconButton(
             tooltip:'Back',onPressed:()=>Navigator.of(context).maybePop(),
             icon:const Icon(Icons.arrow_back,color:MindPalette.text)),
           Container(width:32,height:32,decoration:BoxDecoration(color:MindPalette.mint,borderRadius:BorderRadius.circular(9)),
             child:const Icon(Icons.trending_up,color:MindPalette.background,size:19)),
           const SizedBox(width:10),
           Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-            const Text('MintTick Mind · Auto options',style:TextStyle(color:MindPalette.text,fontSize:15,fontWeight:FontWeight.w800)),
+            Text(widget.embedded?'Auto Options':'MintTick Mind · Auto options',style:TextStyle(color:MindPalette.text,fontSize:15,fontWeight:FontWeight.w800)),
             Text(_roomName()??'Select a funded F&O PAPER room',overflow:TextOverflow.ellipsis,
               style:const TextStyle(color:MindPalette.muted,fontSize:11)),
           ])),
@@ -185,7 +192,7 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
             initialValue:_roomId,isExpanded:true,dropdownColor:MindPalette.panel,
             decoration:const InputDecoration(labelText:'F&O PAPER room',isDense:true),
             items:[for(final r in _rooms!)DropdownMenuItem(value:r.id,child:Text(r.name,overflow:TextOverflow.ellipsis))],
-            onChanged:_loading?null:(id){if(id!=null&&id!=_roomId){setState((){_roomId=id;_state=null;_events=const [];_open=null;_analytics=null;});unawaited(_load());}},
+            onChanged:_toggling?null:(id){if(id!=null&&id!=_roomId){setState((){++_generation;_loading=false;_verifiedAt=null;_roomId=id;_state=null;_events=const [];_open=null;_analytics=null;_intel=null;});unawaited(_load());}},
           ),
         ],
         const SizedBox(height:10),
@@ -495,15 +502,15 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
       return Expanded(child:Semantics(selected:selected,button:true,label:label,child:InkWell(
         key:ValueKey('mind-auto-options-tab-${t.name}'),
         onTap:()=>setState(()=>_tab=t),
-        child:SizedBox(height:62,child:Column(mainAxisAlignment:MainAxisAlignment.center,mainAxisSize:MainAxisSize.min,children:[
-          Icon(icon,size:22,color:selected?MindPalette.mint:MindPalette.muted),
-          const SizedBox(height:3),
+        child:SizedBox(height:widget.embedded?44:62,child:Column(mainAxisAlignment:MainAxisAlignment.center,mainAxisSize:MainAxisSize.min,children:[
+          if(!widget.embedded) Icon(icon,size:22,color:selected?MindPalette.mint:MindPalette.muted),
+          if(!widget.embedded) const SizedBox(height:3),
           Text(label,style:TextStyle(color:selected?MindPalette.mint:MindPalette.muted,fontSize:11,fontWeight:FontWeight.w700)),
         ])))));
     }
     return Container(
       decoration:const BoxDecoration(color:MindPalette.panel,border:Border(top:BorderSide(color:MindPalette.border))),
-      child:SafeArea(top:false,child:Row(children:[
+      child:SafeArea(top:false,bottom:!widget.embedded,child:Row(children:[
         item(_Tab.home,Icons.home_outlined,'Home'),
         item(_Tab.positions,Icons.view_list_outlined,'Positions'),
         item(_Tab.strategies,Icons.bar_chart,'Strategies'),
@@ -513,8 +520,8 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
 
   // ───────────────────────────── small pieces ─────────────────────────────
   Widget _card({required Widget child})=>Container(
-    padding:const EdgeInsets.all(16),
-    decoration:BoxDecoration(color:MindPalette.card,borderRadius:BorderRadius.circular(16),border:Border.all(color:MindPalette.border)),
+    padding:const EdgeInsets.all(12),
+    decoration:BoxDecoration(color:MindPalette.card,borderRadius:BorderRadius.circular(12),border:Border.all(color:MindPalette.border)),
     child:child);
   Widget _stat(String label,String value)=>Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
     Text(label,style:const TextStyle(color:MindPalette.muted,fontSize:11)),

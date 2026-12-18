@@ -1,13 +1,14 @@
 import 'dart:async';
+import 'mind_widgets.dart';
 import 'package:flutter/material.dart';
 import 'mind_live_format.dart';
 
 enum MindStockBarState {
-  completed('COMPLETED', 'Completed', Color(0xFF00E5A0)),
-  pending('PENDING', 'Pending', Color(0xFF00CFFF)),
-  failed('FAILED', 'Failed', Color(0xFFFF5268)),
-  notObserved('NOT_OBSERVED', 'Waiting for bar', Color(0xFF8EA7B8)),
-  noClosedBar('NO_CLOSED_BAR', 'No closed bar', Color(0xFF8EA7B8));
+  completed('COMPLETED', 'Completed', MindPalette.mint),
+  pending('PENDING', 'Pending', MindPalette.mint),
+  failed('FAILED', 'Failed', MindPalette.red),
+  notObserved('NOT_OBSERVED', 'Not observed', MindPalette.muted),
+  noClosedBar('NO_CLOSED_BAR', 'No closed bar', MindPalette.muted);
 
   const MindStockBarState(this.code, this.label, this.color);
   final String code, label;
@@ -103,8 +104,8 @@ class MindLiveStockScanner extends StatefulWidget {
 
 class _MindLiveStockScannerState extends State<MindLiveStockScanner>
     with WidgetsBindingObserver {
-  static const _panel = Color(0xFF102330), _text = Color(0xFFEAF4F8),
-      _muted = Color(0xFF8EA7B8), _cyan = Color(0xFF00CFFF);
+  static const _panel = MindPalette.card, _text = MindPalette.text,
+      _muted = MindPalette.muted, _cyan = MindPalette.mint;
   static const _pageSize = 20;
   MindStockActivitySnapshot? _snapshot;
   Timer? _timer;
@@ -229,7 +230,7 @@ class _MindLiveStockScannerState extends State<MindLiveStockScanner>
             style: const TextStyle(color: _text, fontWeight: FontWeight.w700))),
           Text(snapshot.freshAt(DateTime.now()) && !_unavailable ? '● LIVE' : '● STALE',
             style: TextStyle(color: snapshot.freshAt(DateTime.now()) && !_unavailable
-              ? mindLiveMint : const Color(0xFFFFB547), fontSize: 11)),
+              ? mindLiveMint : MindPalette.yellow, fontSize: 11)),
         ]),
         Text('Bar ${_at(snapshot.bar)} · updated ${_at(snapshot.asOf)}',
           style: const TextStyle(color: _muted, fontSize: 12)),
@@ -328,9 +329,9 @@ class _StockRuleReceiptsState extends State<_StockRuleReceipts> {
 
   @override
   Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-    const Text('Strategy research', style: TextStyle(color: Color(0xFFEAF4F8), fontWeight: FontWeight.w700)),
+    const Text('Strategy research', style: TextStyle(color: MindPalette.text, fontWeight: FontWeight.w700)),
     FutureBuilder<Object?>(future: _receipt, builder: (context, snapshot) {
-      const style = TextStyle(color: Color(0xFF8EA7B8));
+      const style = TextStyle(color: MindPalette.muted);
       if (snapshot.hasData) _last = snapshot.data;
       final raw = _last;
       if (raw == null) return const Text('Waiting for strategy evidence', style: style);
@@ -358,13 +359,13 @@ class _StockRuleReceiptsState extends State<_StockRuleReceipts> {
         return ExpansionTile(
           tilePadding: EdgeInsets.zero, childrenPadding: EdgeInsets.zero,
           title: Text('${observed.length} observations · $warming warming up',
-            style: const TextStyle(color: Color(0xFFEAF4F8), fontSize: 13)),
+            style: const TextStyle(color: MindPalette.text, fontSize: 13)),
           subtitle: Text(mindMarketTime(at), style: style),
           children: [
             for (final rule in rules)
               ListTile(dense: true, visualDensity: VisualDensity.compact, contentPadding: EdgeInsets.zero,
                 title: Text('${rule['strategyId']} · ${rule['direction']}',
-                  style: const TextStyle(color: Color(0xFFEAF4F8), fontSize: 12)),
+                  style: const TextStyle(color: MindPalette.text, fontSize: 12)),
                 trailing: Text('${rule['outcome']}', style: style)),
           ],
         );

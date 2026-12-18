@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'mind_widgets.dart';
 
 /// How stored Trendlyne evidence affects Mind: swing re-ranking, multibagger research
 /// and the measured result of intraday entries by Trendlyne effect. Local reads only;
@@ -14,7 +15,7 @@ class MindTrendlyneResearchPanel extends StatefulWidget {
 }
 
 class _MindTrendlyneResearchPanelState extends State<MindTrendlyneResearchPanel> {
-  static const _text = Color(0xFFEAF4F8), _muted = Color(0xFF8EA7B8), _panel = Color(0xFF102330);
+  static const _text = MindPalette.text, _muted = MindPalette.muted, _panel = MindPalette.card;
   final Map<String, Map<String, dynamic>> _data = {};
   final Set<String> _failed = {};
 
@@ -38,8 +39,8 @@ class _MindTrendlyneResearchPanelState extends State<MindTrendlyneResearchPanel>
   }
 
   static Color _color(String effect) => switch (effect) {
-        'SUPPORTS' || 'PROMOTED' => const Color(0xFF2EC27E),
-        'CAUTION' || 'DEMOTED' => const Color(0xFFFFB547),
+        'SUPPORTS' || 'PROMOTED' => MindPalette.mint,
+        'CAUTION' || 'DEMOTED' => MindPalette.yellow,
         _ => _muted,
       };
 

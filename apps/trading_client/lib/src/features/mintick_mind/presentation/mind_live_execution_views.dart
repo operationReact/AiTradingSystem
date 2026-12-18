@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'mind_widgets.dart';
 import 'package:flutter/material.dart';
 import '../data/mind_broker_preference_repository.dart';
 import '../data/mind_paper_portfolio_repository.dart';
@@ -25,8 +26,8 @@ class MindLiveExecutionViews extends StatefulWidget {
 }
 
 class _MindLiveExecutionViewsState extends State<MindLiveExecutionViews> with WidgetsBindingObserver {
-  static const _panel = Color(0xFF102330), _text = Color(0xFFEAF4F8),
-      _muted = Color(0xFF8EA7B8), _amber = Color(0xFFFFB547);
+  static const _panel = MindPalette.card, _text = MindPalette.text,
+      _muted = MindPalette.muted, _amber = MindPalette.yellow;
   Future<MindExecutionRouting>? _routing;
   Future<MindPaperPortfolio>? _portfolio;
   Future<MindPaperJournal>? _journal;

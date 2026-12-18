@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'mind_widgets.dart';
 
 /// Compact, local market time for operational receipts. The instant remains UTC in data.
 String mindMarketTime(DateTime? instant) {
@@ -8,4 +8,4 @@ String mindMarketTime(DateTime? instant) {
   return '${two(ist.day)}/${two(ist.month)} ${two(ist.hour)}:${two(ist.minute)} IST';
 }
 
-const mindLiveMint = Color(0xFF00E5A0);
+const mindLiveMint = MindPalette.mint;
