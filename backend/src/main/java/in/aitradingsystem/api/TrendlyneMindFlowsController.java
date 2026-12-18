@@ -62,6 +62,12 @@ public class TrendlyneMindFlowsController {
         return ok(flows.multibagger(Math.min(Math.max(limit, 1), 200)));
     }
 
+    @GetMapping("/api/customer/mind/v1/trendlyne/portfolio")
+    public ResponseEntity<TrendlyneMindResearchFlows.PortfolioView> portfolio(Authentication auth) {
+        requireOwner(auth);
+        return ok(flows.portfolio());
+    }
+
     @GetMapping("/api/customer/mind/v1/trendlyne/trade-effects")
     public ResponseEntity<TrendlyneMindResearchFlows.TradeEffects> tradeEffects(Authentication auth) {
         requireOwner(auth);
@@ -73,6 +79,12 @@ public class TrendlyneMindFlowsController {
     @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
     public ResponseEntity<TrendlyneMindResearchFlows.Evidence> adminStock(@PathVariable String symbol) {
         return ok(flows.evidence(code(symbol)));
+    }
+
+    @GetMapping("/api/admin/mind/trendlyne/portfolio")
+    @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
+    public ResponseEntity<TrendlyneMindResearchFlows.PortfolioView> adminPortfolio() {
+        return ok(flows.portfolio());
     }
 
     @GetMapping("/api/admin/mind/trendlyne/trade-effects")

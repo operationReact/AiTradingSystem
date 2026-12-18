@@ -4,9 +4,10 @@ import 'package:flutter/material.dart';
 /// and the measured result of intraday entries by Trendlyne effect. Local reads only;
 /// no Trendlyne quota is used here and nothing here places an order.
 class MindTrendlyneResearchPanel extends StatefulWidget {
-  const MindTrendlyneResearchPanel({required this.load, super.key});
+  const MindTrendlyneResearchPanel({required this.load, this.onOpenDashboard, super.key});
 
   final Future<Object?> Function(String view) load;
+  final VoidCallback? onOpenDashboard;
 
   @override
   State<MindTrendlyneResearchPanel> createState() => _MindTrendlyneResearchPanelState();
@@ -80,7 +81,12 @@ class _MindTrendlyneResearchPanelState extends State<MindTrendlyneResearchPanel>
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(color: _panel, borderRadius: BorderRadius.circular(18)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Text('Trendlyne in Mind', style: TextStyle(color: _text, fontSize: 18, fontWeight: FontWeight.w800)),
+        Row(children: [
+          const Expanded(child: Text('Trendlyne in Mind', style: TextStyle(color: _text, fontSize: 18, fontWeight: FontWeight.w800))),
+          if (widget.onOpenDashboard != null)
+            TextButton(key: const ValueKey('open-trendlyne-dashboard'), onPressed: widget.onOpenDashboard,
+                child: const Text('Open dashboard')),
+        ]),
         const Text('Source: Trendlyne (stored daily). Research context only; prices come from live quotes.',
             style: TextStyle(color: _muted, fontSize: 12)),
         _title('Intraday trades by Trendlyne effect'),

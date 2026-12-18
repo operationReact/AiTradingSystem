@@ -175,6 +175,46 @@ public class TrendlyneMindResearchFlows {
         return new TradeEffects(List.copyOf(groups.values()), trades);
     }
 
+    public record HoldingRow(String roomName, String roomFocus, String symbol, String stockCode, long quantity,
+                             BigDecimal avgCostInr, TrendlyneResearchVerdict.Verdict verdict,
+                             TrendlyneStockSnapshotService.Snapshot snapshot) {}
+    public record PortfolioView(String source, int holdings, int withEvidence, int supports, int caution,
+                                List<HoldingRow> rows) {}
+
+    /** Open PAPER holdings of the owner with Trendlyne evidence judged for each room's horizon. */
+    public PortfolioView portfolio() {
+        var raw = jdbc.query("""
+            SELECT r.name, r.focus, i.trading_symbol, SUM(p.quantity)::bigint,
+                   SUM(p.avg_cost_paise::numeric*p.quantity)/NULLIF(SUM(p.quantity),0)/100
+            FROM customer_paper_manual_position p
+            JOIN customer_trading_room r ON r.id=p.room_id AND r.user_id=p.user_id AND r.mode='PAPER'
+            JOIN instrument_master i ON i.instrument_id=p.instrument_id
+            WHERE p.quantity>0
+            GROUP BY r.name, r.focus, i.trading_symbol ORDER BY r.name, i.trading_symbol LIMIT 500
+            """, (rs, n) -> new Object[]{rs.getString(1), rs.getString(2), rs.getString(3), rs.getLong(4), rs.getBigDecimal(5)});
+        var codes = new LinkedHashSet<String>();
+        for (var r : raw) { var c = TrendlyneStockSnapshotService.code((String) r[2]); if (c != null) codes.add(c); }
+        var snaps = snapshots.snapshots(List.copyOf(codes));
+        var rows = new ArrayList<HoldingRow>();
+        int with = 0, sup = 0, cau = 0;
+        for (var r : raw) {
+            String focus = (String) r[1];
+            Horizon h = switch (focus == null ? "" : focus) {
+                case "INTRADAY" -> Horizon.INTRADAY;
+                case "LONG_TERM" -> Horizon.POSITIONAL;
+                default -> Horizon.SWING;
+            };
+            String code = TrendlyneStockSnapshotService.code((String) r[2]);
+            var snap = code == null ? null : snaps.get(code);
+            var v = snapshots.verdict(h, snap);
+            if (v.effect() != Effect.MISSING) with++;
+            if (v.effect() == Effect.SUPPORTS) sup++;
+            if (v.effect() == Effect.CAUTION) cau++;
+            rows.add(new HoldingRow((String) r[0], focus, (String) r[2], code, (Long) r[3], (BigDecimal) r[4], v, snap));
+        }
+        return new PortfolioView("TRENDLYNE_STORED", rows.size(), with, sup, cau, List.copyOf(rows));
+    }
+
     /** Pre-market: swing candidates, recent live-signal symbols and open PAPER positions. */
     @Scheduled(cron = "0 40 8 * * MON-FRI", zone = "Asia/Kolkata")
     public void preMarketRefresh() {
@@ -189,16 +229,16 @@ public class TrendlyneMindResearchFlows {
 
     public TrendlyneStockSnapshotService.RefreshResult refresh(int maxCalls, boolean includeSwing) {
         var codes = new LinkedHashSet<String>();
-        jdbc.queryForList("""
-            SELECT DISTINCT trading_symbol FROM mind_live_research_signal
-            WHERE evaluated_at > now() - interval '4 days' ORDER BY trading_symbol LIMIT 500
-            """, String.class).forEach(s -> { var c = TrendlyneStockSnapshotService.code(s); if (c != null) codes.add(c); });
+        // Priority: open PAPER holdings, then swing candidates (few, decision-relevant), then live-signal symbols.
         jdbc.queryForList("""
             SELECT DISTINCT i.trading_symbol FROM customer_paper_manual_position p
             JOIN instrument_master i ON i.instrument_id=p.instrument_id WHERE p.quantity>0 LIMIT 500
             """, String.class).forEach(s -> { var c = TrendlyneStockSnapshotService.code(s); if (c != null) codes.add(c); });
-        // Live-signal and position symbols first (intraday context), then swing candidates.
         if (includeSwing) for (var r : swing().rows()) if (r.stockCode() != null) codes.add(r.stockCode());
+        jdbc.queryForList("""
+            SELECT DISTINCT trading_symbol FROM mind_live_research_signal
+            WHERE evaluated_at > now() - interval '4 days' ORDER BY trading_symbol LIMIT 500
+            """, String.class).forEach(s -> { var c = TrendlyneStockSnapshotService.code(s); if (c != null) codes.add(c); });
         return snapshots.refreshMetrics(List.copyOf(codes), maxCalls);
     }
 }

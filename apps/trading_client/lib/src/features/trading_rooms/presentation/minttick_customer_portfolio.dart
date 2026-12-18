@@ -15,6 +15,7 @@ import '../data/customer_upstox_repository.dart';
 import '../domain/trading_room_draft.dart';
 import '../domain/trading_workspace_mode.dart';
 import 'minttick_customer_widgets.dart';
+import 'trendlyne_dashboard_page.dart';
 
 /// A broker-scoped snapshot. A failed read is never treated as a zero balance.
 class _BrokerPortfolio {
@@ -1099,6 +1100,11 @@ class _MintTickCustomerPortfolioPageState
         _row('Paper transaction ledger', 'By room',
           Icons.receipt_long_outlined, () => _openPaperBalances()),
       ], icon: Icons.pie_chart_outline_rounded),
+      const SizedBox(height: 4),
+      if (widget.marketRepository != null)
+        _row('Trendlyne view of holdings', 'Scores & effect',
+          Icons.insights_outlined,
+          () => TrendlyneDashboardPage.open(context, widget.marketRepository!)),
       const SizedBox(height: 4),
       _collapsed('Paper holdings', [
         for (final account in _paperAccounts) ...[

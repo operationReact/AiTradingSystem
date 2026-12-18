@@ -246,7 +246,7 @@ public final class AccountApiOnlyFilter extends OncePerRequestFilter {
             || (MIND_PAPER_JOURNAL.equals(path) && Set.of("GET", "OPTIONS").contains(method))
             || ("/api/customer/mind/v1/owner-trendlyne-verify".equals(path) && Set.of("POST", "OPTIONS").contains(method))
             || ("/api/customer/mind/v1/owner-trendlyne-research".equals(path) && Set.of("POST", "OPTIONS").contains(method))
-            || (Set.of("GET", "OPTIONS").contains(method) && path.matches("^/api/customer/mind/v1/trendlyne/(swing|multibagger|trade-effects|stocks/[A-Za-z0-9_.&-]{1,64})$"))
+            || (Set.of("GET", "OPTIONS").contains(method) && path.matches("^/api/customer/mind/v1/trendlyne/(swing|multibagger|trade-effects|portfolio|stocks/[A-Za-z0-9_.&-]{1,64})$"))
             || (Set.of("POST", "OPTIONS").contains(method) && path.matches("^/api/customer/mind/v1/trendlyne/stocks/[A-Za-z0-9_.&-]{1,64}/refresh$"))
             || (MIND_RESEARCH_READS.contains(path) && Set.of("GET", "OPTIONS").contains(method))
             || (Set.of("GET", "OPTIONS").contains(method) && path.matches("^/api/customer/mind/v1/live-processing/stocks/[1-9][0-9]{0,17}$"))

@@ -1607,7 +1607,7 @@ class HttpCustomerMarketRepository implements CustomerMarketRepository, Customer
 
   @override
   Future<Map<String, dynamic>> trendlyneMindView(String view) async {
-    if (!const {'swing', 'multibagger', 'trade-effects'}.contains(view)) throw ArgumentError('Invalid view');
+    if (!const {'swing', 'multibagger', 'trade-effects', 'portfolio'}.contains(view)) throw ArgumentError('Invalid view');
     final data = await api.getJson('/api/customer/mind/v1/trendlyne/$view');
     if (data is! Map<String, dynamic>) throw const FormatException('Invalid Trendlyne view');
     return data;
