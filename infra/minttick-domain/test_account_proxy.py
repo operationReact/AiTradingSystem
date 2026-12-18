@@ -649,6 +649,12 @@ class AccountProxyTest(unittest.TestCase):
         self.assertFalse(proxy.allowed("POST",base+"/history"))
         self.assertFalse(proxy.allowed("POST",base+"/live"))
         self.assertFalse(proxy.allowed("GET","/api/customer/trading-rooms/bad/mind/fno/paper-automation"))
+        for suffix in ("/performance","/strategy-analytics","/open-baskets"):
+            self.assertTrue(proxy.allowed("GET",base+suffix))
+            self.assertFalse(proxy.allowed("POST",base+suffix))
+        self.assertFalse(proxy.allowed("GET",base+"/open-baskets/x"))
+        self.assertTrue(proxy.allowed("GET","/api/customer/mind/v1/fno-intelligence"))
+        self.assertFalse(proxy.allowed("POST","/api/customer/mind/v1/fno-intelligence"))
         with mock.patch.object(proxy.urllib.request,"urlopen") as remote:
             denied=proxy.handler(event("POST",base+"/control",jwt={"claims":{}}),None)
         self.assertEqual(denied["statusCode"],401)
