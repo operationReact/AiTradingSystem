@@ -175,7 +175,7 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
     } else {
       _timer?.cancel();
       _motion.stop();
-      if (mounted) setState(() { _previous = null; _current = null; });
+      if (mounted) setState(() { _previous = null; });
     }
   }
 
