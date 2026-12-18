@@ -2,7 +2,7 @@ CREATE TABLE mind_swing_paper_trade (
     id UUID PRIMARY KEY,
     user_id UUID NOT NULL,
     room_id UUID NOT NULL REFERENCES customer_trading_room(id),
-    room_kind VARCHAR(32) NOT NULL CHECK (room_kind IN ('EQUITY_SWING','EQUITY_POSITIONAL')),
+    room_kind VARCHAR(32) NOT NULL CHECK (room_kind IN ('EQUITY_SWING','EQUITY_POSITIONAL','EQUITY_MULTIBAGGER')),
     candidate_id BIGINT NOT NULL REFERENCES research_scan_candidate(id),
     instrument_id BIGINT NOT NULL,
     signal_candle_at TIMESTAMPTZ NOT NULL,

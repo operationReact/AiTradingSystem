@@ -18,7 +18,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Long-only Swing and Positional PAPER execution from completed daily research. */
+/** Long-only daily equity PAPER execution from completed research. */
 @Service
 public class MindSwingPaperService {
     private static final Duration MAX_QUOTE_AGE = Duration.ofSeconds(15);
@@ -40,8 +40,8 @@ public class MindSwingPaperService {
         this.ownerId=ownerId;
     }
 
-    record Candidate(long id, long instrument, BigDecimal entry, BigDecimal stop,
-            BigDecimal target, Instant scanAt, Instant candleAt) {}
+    record Candidate(long id, long instrument, String symbol, String strategy,
+            BigDecimal entry, BigDecimal stop, BigDecimal target, Instant scanAt, Instant candleAt) {}
     record OpenTrade(UUID id, long instrument, int quantity, BigDecimal stop,
             BigDecimal target, Instant entryAt, Instant exitDueAt) {}
     record Room(UUID owner, UUID id, String kind) {}
@@ -53,12 +53,13 @@ public class MindSwingPaperService {
             SELECT r.user_id,r.id,r.room_kind FROM customer_trading_room r
             JOIN customer_paper_account a ON a.room_id=r.id AND a.user_id=r.user_id
             JOIN app_user u ON u.id=r.user_id
-            WHERE r.room_kind IN ('EQUITY_SWING','EQUITY_POSITIONAL') AND r.mode='PAPER'
+            WHERE r.room_kind IN ('EQUITY_SWING','EQUITY_POSITIONAL','EQUITY_MULTIBAGGER') AND r.mode='PAPER'
               AND r.status='PAPER_FUNDED' AND a.halted=FALSE
               AND u.status='ACTIVE' AND u.role='CUSTOMER'
               AND r.name=CASE r.room_kind
                 WHEN 'EQUITY_SWING' THEN 'Mind Auto · Equity Swing · PAPER'
-                ELSE 'Mind Auto · Equity Positional · PAPER' END
+                WHEN 'EQUITY_POSITIONAL' THEN 'Mind Auto · Equity Positional · PAPER'
+                ELSE 'Mind Auto · Multibagger · PAPER' END
               AND r.user_id=:owner
             """).param("owner",owner).query((rs,n)->new Room(rs.getObject(1,UUID.class),rs.getObject(2,UUID.class),rs.getString(3))).list();
     }
@@ -133,7 +134,7 @@ public class MindSwingPaperService {
             .findFirst();
         if(authorizedRoom.isEmpty()) return false;
         var rows=jdbc.sql("""
-            SELECT c.id,c.instrument_id,c.entry_price,c.stop_price,c.target_price,
+            SELECT c.id,c.instrument_id,c.trading_symbol,c.strategy,c.entry_price,c.stop_price,c.target_price,
                    run.completed_at,c.signal_candle_time
             FROM research_scan_candidate c JOIN research_scan_run run ON run.id=c.scan_run_id
             JOIN instrument_catalogue_state s ON s.singleton_id=1 AND s.active_version=c.catalogue_version
@@ -143,8 +144,8 @@ public class MindSwingPaperService {
               AND i.active=TRUE AND i.exchange='NSE' AND i.trading_symbol=c.trading_symbol
               AND c.data_cutoff_at IS NOT NULL
             """).param("id",candidateId).query((rs,n)->new Candidate(rs.getLong(1),rs.getLong(2),
-                rs.getBigDecimal(3),rs.getBigDecimal(4),rs.getBigDecimal(5),
-                rs.getTimestamp(6).toInstant(),rs.getTimestamp(7).toInstant())).list();
+                rs.getString(3),rs.getString(4),rs.getBigDecimal(5),rs.getBigDecimal(6),
+                rs.getBigDecimal(7),rs.getTimestamp(8).toInstant(),rs.getTimestamp(9).toInstant())).list();
         if(rows.size()!=1) return false;
         Candidate c=rows.getFirst();
         Instant now=clock.instant();
@@ -152,6 +153,12 @@ public class MindSwingPaperService {
                 ||!latestCompletedBar(c.candleAt(),now)
                 ||c.stop().signum()<=0||c.stop().compareTo(c.entry())>=0
                 ||c.target().compareTo(c.entry())<=0) return false;
+        boolean longTerm="EQUITY_MULTIBAGGER".equals(authorizedRoom.get().kind());
+        if(!eligibleResearchKind(authorizedRoom.get().kind(),c.strategy())
+                ||(longTerm&&!smallCapScreen(c.symbol()))) return false;
+        // This is a speculative small-cap breakout PAPER experiment, not a
+        // prediction of a multibagger outcome or a fundamental quality rating.
+        BigDecimal target=targetFor(authorizedRoom.get().kind(),c.entry(),c.target());
         if(jdbc.sql("""
             SELECT EXISTS(SELECT 1 FROM mind_swing_paper_trade
             WHERE room_id=:room AND (candidate_id=:candidate OR
@@ -165,14 +172,14 @@ public class MindSwingPaperService {
             """).param("room",room).param("owner",owner).param("instrument",c.instrument())
             .query(Boolean.class).single()) return false;
         BigDecimal price=freshPrice(c.instrument());
-        if(price==null||price.compareTo(c.stop())<=0||price.compareTo(c.target())>=0
+        if(price==null||price.compareTo(c.stop())<=0||price.compareTo(target)>=0
                 ||price.subtract(c.entry()).abs().divide(c.entry(),6,RoundingMode.HALF_UP)
                     .compareTo(new BigDecimal("0.03"))>0) return false;
         // The simulator enforces its own wallet and exposure caps. A marketable limit
         // cannot select the fill price: the server uses the verified tick again.
         BigDecimal limit=marketableLimit(c.instrument(),price,true);
         var fill=orders.submit(owner,room,"mind-swing-buy-"+candidateId,c.instrument(),"BUY",1,limit);
-        if(fill.fillPrice().compareTo(c.stop())<=0||fill.fillPrice().compareTo(c.target())>=0)
+        if(fill.fillPrice().compareTo(c.stop())<=0||fill.fillPrice().compareTo(target)>=0)
             throw new IllegalStateException("Swing protection invalid at fill");
         if(fill.fillPrice().subtract(c.entry()).abs().divide(c.entry(),6,RoundingMode.HALF_UP)
                 .compareTo(new BigDecimal("0.03"))>0)
@@ -185,7 +192,7 @@ public class MindSwingPaperService {
             .param("kind",authorizedRoom.get().kind())
             .param("candidate",candidateId).param("instrument",c.instrument())
             .param("candle",Timestamp.from(c.candleAt()))
-            .param("quantity",fill.quantity()).param("stop",c.stop()).param("target",c.target())
+            .param("quantity",fill.quantity()).param("stop",c.stop()).param("target",target)
             .param("order",fill.id()).param("at",Timestamp.from(fill.createdAt()))
             .param("due",Timestamp.from(exitDueAt(authorizedRoom.get().kind(),fill.createdAt()))).update();
         return true;
@@ -193,7 +200,29 @@ public class MindSwingPaperService {
 
     static Instant exitDueAt(String kind,Instant enteredAt) {
         // A bounded holding period complements the protective stop/target.
-        return enteredAt.plus(Duration.ofDays("EQUITY_POSITIONAL".equals(kind)?45:15));
+        return enteredAt.plus(Duration.ofDays("EQUITY_MULTIBAGGER".equals(kind)?365:
+            "EQUITY_POSITIONAL".equals(kind)?45:15));
+    }
+
+    static boolean eligibleResearchKind(String kind,String strategy) {
+        return !"EQUITY_MULTIBAGGER".equals(kind)
+            ||"SWING_52W_HIGH_BREAKOUT_V1".equals(strategy);
+    }
+
+    static BigDecimal targetFor(String kind,BigDecimal entry,BigDecimal researchTarget) {
+        return "EQUITY_MULTIBAGGER".equals(kind)?entry.multiply(new BigDecimal("2")):researchTarget;
+    }
+
+    private boolean smallCapScreen(String symbol) {
+        return jdbc.sql("""
+            SELECT EXISTS(SELECT 1 FROM market_cap_latest cap
+              WHERE cap.trading_symbol=:symbol AND cap.series='EQ'
+                AND upper(cap.category)='LISTED'
+                AND cap.report_date >= (now() AT TIME ZONE 'Asia/Kolkata')::date - 7
+                AND cap.last_trade_date >= cap.report_date - 7
+                AND cap.market_cap_inr BETWEEN 5000000000 AND 50000000000
+                AND upper(cap.security_name) !~ '(ETF|MUTUAL FUND|REIT|INVIT|EXCHANGE TRADED FUND|INDEX FUND)')
+            """).param("symbol",symbol).query(Boolean.class).single();
     }
 
     @Transactional

@@ -7,7 +7,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-/** Swing and Positional PAPER only. Each order remains subject to server gates. */
+/** Daily equity PAPER rooms only. Each order remains subject to server gates. */
 @Component
 public class MindSwingPaperScheduler {
     private static final Logger LOG=LoggerFactory.getLogger(MindSwingPaperScheduler.class);

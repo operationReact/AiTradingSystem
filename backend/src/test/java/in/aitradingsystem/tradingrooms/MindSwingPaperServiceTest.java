@@ -8,6 +8,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.math.BigDecimal;
 import org.junit.jupiter.api.Test;
 
 class MindSwingPaperServiceTest {
@@ -39,5 +40,17 @@ class MindSwingPaperServiceTest {
             .isEqualTo(entry.plusSeconds(15L*86400));
         assertThat(MindSwingPaperService.exitDueAt("EQUITY_POSITIONAL",entry))
             .isEqualTo(entry.plusSeconds(45L*86400));
+        assertThat(MindSwingPaperService.exitDueAt("EQUITY_MULTIBAGGER",entry))
+            .isEqualTo(entry.plusSeconds(365L*86400));
+    }
+
+    @Test void longTermPaperHypothesisRequiresBreakoutAndAnActualDoubleTarget() {
+        assertThat(MindSwingPaperService.eligibleResearchKind("EQUITY_MULTIBAGGER",
+            "SWING_52W_HIGH_BREAKOUT_V1")).isTrue();
+        assertThat(MindSwingPaperService.eligibleResearchKind("EQUITY_MULTIBAGGER",
+            "SWING_RSI_V1")).isFalse();
+        assertThat(MindSwingPaperService.targetFor("EQUITY_MULTIBAGGER",
+            new BigDecimal("100.00"),new BigDecimal("120.00")))
+            .isEqualByComparingTo("200.00");
     }
 }
