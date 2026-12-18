@@ -78,7 +78,7 @@ class MindLiveQualificationPanel extends StatefulWidget {
 
 class _MindLiveQualificationPanelState extends State<MindLiveQualificationPanel> {
   static const _text = Color(0xFFEAF4F8), _muted = Color(0xFF8EA7B8),
-      _amber = Color(0xFFFFB547), _cyan = Color(0xFF00CFFF);
+      _amber = Color(0xFFFFB547);
   late Future<List<MindDecisionReceipt>> _decisions;
   List<MindDecisionReceipt>? _lastDecisions;
   Timer? _timer;
