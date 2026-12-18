@@ -545,6 +545,7 @@ public final class CustomerUpstoxFnoLiveOrderService {
               ON b.room_id=r.id AND b.user_id=r.user_id
             WHERE r.id=:room AND r.user_id=:owner
               AND r.mode='LIVE' AND r.market_scope IN ('FNO','ALL')
+              AND (r.room_kind IS NULL OR r.room_kind IN ('OPTIONS_INTRADAY','OPTIONS_POSITIONAL'))
             """)
             .param("room", room).param("owner", owner)
             .query((rs,n) -> new Room(rs.getString("focus"),
