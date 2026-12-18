@@ -74,6 +74,9 @@ void main() {
     expect(find.text('Range'),findsOneWidget);
     expect(find.textContaining('RBI policy'),findsOneWidget);
     expect(find.text('Iron Condor'),findsOneWidget);
+    // The log sits below the fold of the lazily built list: scroll to it first.
+    await tester.scrollUntilVisible(find.text('Closed Long Straddle at the trailing stop.'),300,
+      scrollable:find.byType(Scrollable).first);
     expect(find.text('Closed Long Straddle at the trailing stop.'),findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
@@ -101,6 +104,8 @@ void main() {
     await _pump(tester,repo);
     await tester.scrollUntilVisible(find.byKey(const ValueKey('mind-auto-options-toggle')),300,
       scrollable:find.byType(Scrollable).first);
+    await tester.ensureVisible(find.byKey(const ValueKey('mind-auto-options-toggle')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('mind-auto-options-toggle')));
     await tester.pumpAndSettle();
     expect(find.text('Stop PAPER automation?'),findsOneWidget);

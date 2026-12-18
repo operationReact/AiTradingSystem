@@ -495,7 +495,7 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
       return Expanded(child:Semantics(selected:selected,button:true,label:label,child:InkWell(
         key:ValueKey('mind-auto-options-tab-${t.name}'),
         onTap:()=>setState(()=>_tab=t),
-        child:SizedBox(height:56,child:Column(mainAxisAlignment:MainAxisAlignment.center,children:[
+        child:SizedBox(height:62,child:Column(mainAxisAlignment:MainAxisAlignment.center,mainAxisSize:MainAxisSize.min,children:[
           Icon(icon,size:22,color:selected?MindPalette.mint:MindPalette.muted),
           const SizedBox(height:3),
           Text(label,style:TextStyle(color:selected?MindPalette.mint:MindPalette.muted,fontSize:11,fontWeight:FontWeight.w700)),
