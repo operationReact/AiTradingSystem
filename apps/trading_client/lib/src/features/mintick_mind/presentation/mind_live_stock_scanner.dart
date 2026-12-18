@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'mind_live_format.dart';
 
 enum MindStockBarState {
   completed('COMPLETED', 'Completed', Color(0xFF00E5A0)),
@@ -104,7 +105,7 @@ class _MindLiveStockScannerState extends State<MindLiveStockScanner>
     with WidgetsBindingObserver {
   static const _panel = Color(0xFF102330), _text = Color(0xFFEAF4F8),
       _muted = Color(0xFF8EA7B8), _cyan = Color(0xFF00CFFF);
-  static const _pageSize = 100;
+  static const _pageSize = 20;
   MindStockActivitySnapshot? _snapshot;
   Timer? _timer;
   bool _loading = false, _unavailable = false, _visible = true;
@@ -124,9 +125,6 @@ class _MindLiveStockScannerState extends State<MindLiveStockScanner>
     _timer?.cancel();
     unawaited(_refresh());
     _timer = Timer.periodic(widget.refreshInterval, (_) {
-      if (mounted && _snapshot != null && !_snapshot!.freshAt(DateTime.now())) {
-        setState(() => _snapshot = null);
-      }
       unawaited(_refresh());
     });
   }
@@ -150,7 +148,7 @@ class _MindLiveStockScannerState extends State<MindLiveStockScanner>
       });
     } catch (_) {
       if (mounted && _visible && generation == _generation) {
-        setState(() { _snapshot = null; _unavailable = true; });
+        setState(() { _unavailable = true; });
       }
     } finally {
       if (generation == _generation) _loading = false;
@@ -185,7 +183,7 @@ class _MindLiveStockScannerState extends State<MindLiveStockScanner>
         style: const TextStyle(color: _text))),
     ]),
   );
-  String _at(DateTime? at) => at?.toIso8601String() ?? 'Not reported';
+  String _at(DateTime? at) => mindMarketTime(at);
   Widget _surface(Widget child) => Container(
     padding: const EdgeInsets.all(12),
     decoration: BoxDecoration(color: _panel, borderRadius: BorderRadius.circular(12)),
@@ -195,13 +193,13 @@ class _MindLiveStockScannerState extends State<MindLiveStockScanner>
   @override
   Widget build(BuildContext context) {
     final snapshot = _snapshot;
-    if (snapshot == null || !snapshot.freshAt(DateTime.now())) {
+    if (snapshot == null) {
       return _surface(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         const Text('Market scanner', style: TextStyle(color: _text, fontSize: 18)),
         const SizedBox(height: 8),
         Text(_unavailable ? 'Stock telemetry unavailable' : 'Waiting for fresh stock telemetry',
           style: const TextStyle(color: _muted)),
-        TextButton(onPressed: () => unawaited(_refresh()), child: const Text('Retry')),
+        const Text('Updates resume automatically', style: TextStyle(color: _muted)),
       ]));
     }
     final stocks = snapshot.stocks;
@@ -220,14 +218,18 @@ class _MindLiveStockScannerState extends State<MindLiveStockScanner>
     for (final stock in stocks) { counts[stock.state] = counts[stock.state]! + 1; }
 
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      const Text('Market scanner', style: TextStyle(color: _text, fontSize: 18, fontWeight: FontWeight.w800)),
+      const Text('Market scanner', style: TextStyle(color: _text, fontSize: 17, fontWeight: FontWeight.w800)),
       const SizedBox(height: 8),
       _surface(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        _line('Verified roster', '${stocks.length}'),
-        _line('Latest closed bar (UTC)', _at(snapshot.bar)),
-        _line('Server snapshot (UTC)', _at(snapshot.asOf)),
-        const Text('Completion is a processing receipt, not a trade signal.',
-          style: TextStyle(color: _muted, fontSize: 12)),
+        Row(children: [
+          Expanded(child: Text('${stocks.length} tracked · ${counts[MindStockBarState.completed]} completed',
+            style: const TextStyle(color: _text, fontWeight: FontWeight.w700))),
+          Text(snapshot.freshAt(DateTime.now()) && !_unavailable ? '● LIVE' : '● STALE',
+            style: TextStyle(color: snapshot.freshAt(DateTime.now()) && !_unavailable
+              ? mindLiveMint : const Color(0xFFFFB547), fontSize: 11)),
+        ]),
+        Text('Bar ${_at(snapshot.bar)} · updated ${_at(snapshot.asOf)}',
+          style: const TextStyle(color: _muted, fontSize: 12)),
         const SizedBox(height: 10),
         Wrap(spacing: 6, runSpacing: 6, children: [
           ChoiceChip(label: Text('All ${stocks.length}'), selected: _filter == null,
@@ -252,9 +254,9 @@ class _MindLiveStockScannerState extends State<MindLiveStockScanner>
             style: const TextStyle(color: _text, fontWeight: FontWeight.w800, fontSize: 17)),
           _line('Instrument ID', '${selected.id}'),
           _line('Latest bar', selected.state.label),
-          _line('Last accepted (UTC)', _at(selected.accepted)),
-          _line('Last completed (UTC)', _at(selected.completed)),
-          _line('Last failed (UTC)', _at(selected.failed)),
+          _line('Accepted', _at(selected.accepted)),
+          _line('Completed', _at(selected.completed)),
+          if (selected.failed != null) _line('Failed', _at(selected.failed)),
           if (widget.loadResearch != null)
             _StockRuleReceipts(
               key: ValueKey('research-${selected.id}-${snapshot.startedAt}-${snapshot.bar}-${selected.state.code}'),
@@ -273,26 +275,16 @@ class _MindLiveStockScannerState extends State<MindLiveStockScanner>
         _surface(const Text('No active verified roster reported.', style: TextStyle(color: _muted)))
       else if (visible.isEmpty)
         _surface(const Text('No matching stocks.', style: TextStyle(color: _muted)))
-      else
-        LayoutBuilder(builder: (context, constraints) => GridView.builder(
-          shrinkWrap: true, physics: const NeverScrollableScrollPhysics(),
-          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: constraints.maxWidth >= 800 ? 8 : constraints.maxWidth >= 500 ? 5 : 3,
-            childAspectRatio: 2.5, crossAxisSpacing: 5, mainAxisSpacing: 5),
-          itemCount: visible.length,
-          itemBuilder: (context, index) {
-            final stock = visible[index];
-            return Semantics(button: true, label: '${stock.symbol}, ${stock.state.label}',
-              child: Material(color: _panel, shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(6), side: BorderSide(color: stock.state.color)),
-                child: InkWell(key: ValueKey('mind-stock-${stock.id}'),
-                  onTap: () => setState(() => _selected = stock.id),
-                  child: Padding(padding: const EdgeInsets.all(4),
-                    child: Center(child: Text(stock.symbol, overflow: TextOverflow.ellipsis,
-                      maxLines: 1, style: TextStyle(color: stock.state.color, fontSize: 11,
-                        fontWeight: FontWeight.w700)))))));
-          },
-        )),
+      else _surface(Column(children: [
+        for (final stock in visible)
+          ListTile(dense: true, visualDensity: VisualDensity.compact,
+            key: ValueKey('mind-stock-${stock.id}'),
+            onTap: () => setState(() => _selected = stock.id),
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.circle, size: 9, color: stock.state.color),
+            title: Text(stock.symbol, style: const TextStyle(color: _text, fontWeight: FontWeight.w600)),
+            trailing: Text(stock.state.label, style: TextStyle(color: stock.state.color, fontSize: 12))),
+      ])),
       if (maxPage > 0) Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
         TextButton(onPressed: page == 0 ? null : () => setState(() => _page = page - 1),
           child: const Text('Previous')),
@@ -317,21 +309,28 @@ class _StockRuleReceipts extends StatefulWidget {
 
 class _StockRuleReceiptsState extends State<_StockRuleReceipts> {
   late Future<Object?> _receipt;
+  Timer? _timer;
+  Object? _last;
   @override
-  void initState() { super.initState(); _refresh(); }
+  void initState() {
+    super.initState();
+    _refresh();
+    _timer = Timer.periodic(const Duration(seconds: 10), (_) {
+      if (mounted && ModalRoute.of(context)?.isCurrent != false) setState(_refresh);
+    });
+  }
+  @override
+  void dispose() { _timer?.cancel(); super.dispose(); }
   void _refresh() { _receipt = widget.load(widget.id).timeout(const Duration(seconds:8)); }
 
   @override
   Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-    Row(children: [
-      const Expanded(child: Text('Strategy research receipts', style: TextStyle(color: Color(0xFFEAF4F8), fontWeight: FontWeight.w700))),
-      IconButton(onPressed: () => setState(_refresh), tooltip: 'Refresh strategy receipts',
-        icon: const Icon(Icons.refresh, color: Color(0xFF00CFFF))),
-    ]),
+    const Text('Strategy research', style: TextStyle(color: Color(0xFFEAF4F8), fontWeight: FontWeight.w700)),
     FutureBuilder<Object?>(future: _receipt, builder: (context, snapshot) {
       const style = TextStyle(color: Color(0xFF8EA7B8));
-      if (snapshot.connectionState != ConnectionState.done) return const Text('Loading strategy evidence', style: style);
-      final raw = snapshot.data;
+      if (snapshot.hasData) _last = snapshot.data;
+      final raw = _last;
+      if (raw == null) return const Text('Waiting for strategy evidence', style: style);
       if (snapshot.hasError || raw is! Map || raw['instrumentId'] != widget.id) {
         return const Text('Strategy evidence unavailable', style: style);
       }
@@ -351,14 +350,21 @@ class _StockRuleReceiptsState extends State<_StockRuleReceipts> {
             !const ['WARMING_UP','NO_OBSERVATION','OBSERVATION'].contains(r['outcome']))) {
           throw const FormatException('Invalid research rules');
         }
-        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(at == widget.expectedBar ? 'Latest closed-bar research' : 'Research for a different bar', style: style),
-          Text('Bar (UTC): ${at.toIso8601String()}', style: style),
-          for (final rule in rules)
-            ListTile(dense: true, contentPadding: EdgeInsets.zero,
-              title: Text('${rule['strategyId']} · ${rule['direction']}', style: const TextStyle(color: Color(0xFFEAF4F8))),
-              subtitle: Text('${rule['outcome']}', style: style)),
-        ]);
+        final observed = rules.where((r) => (r as Map)['outcome'] == 'OBSERVATION').toList();
+        final warming = rules.where((r) => (r as Map)['outcome'] == 'WARMING_UP').length;
+        return ExpansionTile(
+          tilePadding: EdgeInsets.zero, childrenPadding: EdgeInsets.zero,
+          title: Text('${observed.length} observations · $warming warming up',
+            style: const TextStyle(color: Color(0xFFEAF4F8), fontSize: 13)),
+          subtitle: Text(mindMarketTime(at), style: style),
+          children: [
+            for (final rule in rules)
+              ListTile(dense: true, visualDensity: VisualDensity.compact, contentPadding: EdgeInsets.zero,
+                title: Text('${rule['strategyId']} · ${rule['direction']}',
+                  style: const TextStyle(color: Color(0xFFEAF4F8), fontSize: 12)),
+                trailing: Text('${rule['outcome']}', style: style)),
+          ],
+        );
       } catch (_) {
         return const Text('Invalid strategy evidence', style: style);
       }
