@@ -47,6 +47,7 @@ public final class CustomerFnoDiscoveryController {
     private final boolean displayRightsVerified;
     private final boolean contractDiscoveryVerified;
     private final boolean restLastPriceRightsVerified;
+    private final boolean paperRightsVerified;
     private volatile RestPriceCache restPriceCache;
     private record RestPriceCache(LocalDate expiry, Instant obtainedAt,
         java.util.Map<String, CustomerFnoLastTradeSnapshotStore.LastTrade> values) {}
@@ -87,6 +88,8 @@ public final class CustomerFnoDiscoveryController {
         // imply it; prices, OI, IV and Greeks still require displayRightsVerified.
         this.contractDiscoveryVerified = displayRightsVerified || env.getProperty(
             "minttick.upstox-fno.contract-discovery-verified", Boolean.class, false);
+        this.paperRightsVerified = env.getProperty("minttick.upstox-fno.paper-enabled", Boolean.class, false)
+            && env.getProperty("minttick.upstox-fno.paper-usage-rights-verified", Boolean.class, false);
         this.restLastPriceRightsVerified = displayRightsVerified && env.getProperty(
             "minttick.upstox-fno.rest-last-price-display-rights-verified",
             Boolean.class, false);
@@ -191,6 +194,26 @@ public final class CustomerFnoDiscoveryController {
             LocalDate expiry, Authentication auth) {
         requireDisplay(auth);
         return noStore(internalMarket(expiry));
+    }
+
+    /** Internal execution-priced view. Only called by an owner-authorized PAPER worker. */
+    CustomerPaperFnoMarketController.Market internalPaperMarket(LocalDate expiry) {
+        Instant now=clock.instant();
+        if(!paperRightsVerified||!displayRightsVerified||!contractDiscoveryVerified||!source.enabled()
+                ||!feedConfigured||!sessionCalendar.isInsideFnoSession(now)||expiry==null
+                ||expiry.isBefore(now.atZone(IST).toLocalDate())||expiry.isAfter(now.atZone(IST).toLocalDate().plusDays(90)))
+            throw new ResponseStatusException(HttpStatus.CONFLICT,"F&O PAPER quote source unavailable");
+        var stream=feed.getIfAvailable();
+        if(stream==null)throw new ResponseStatusException(HttpStatus.CONFLICT,"F&O PAPER feed unavailable");
+        var metadata=metadataFor(expiry,now);
+        var chain=metadata.chain();
+        if(chain==null||!"UPSTOX_ANALYTICS".equals(chain.source())||chain.retrievedAt()==null||chain.exchangeQuoteTimeVerified()
+                ||chain.strikes()==null||chain.strikes().isEmpty())
+            throw new ResponseStatusException(HttpStatus.CONFLICT,"F&O PAPER chain unavailable");
+        var strikes=CustomerPaperFnoMarketController.select(metadata.contracts(),chain,stream,true,true);
+        boolean fresh=strikes.stream().anyMatch(s->s.call().paperEligible()||s.put().paperEligible());
+        return CustomerPaperFnoMarketController.marketResponse(expiry,chain.retrievedAt(),
+            fresh?"FRESH_QUOTES":"NO_FRESH_QUOTES",true,true,strikes,chain.strikes().getFirst().underlyingSpotPrice());
     }
 
     CustomerPaperFnoMarketController.Market internalMarket(LocalDate expiry) {

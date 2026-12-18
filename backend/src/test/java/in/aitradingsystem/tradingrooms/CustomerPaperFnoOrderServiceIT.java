@@ -85,6 +85,53 @@ class CustomerPaperFnoOrderServiceIT extends AbstractPostgresIT {
         return id;
     }
     @Test
+    void multiLegBasketReservesAndReleasesSharedCashAtomically() {
+        UUID owner=customer(); UUID paper=room(owner,"PAPER");
+        wallets.activate(owner,paper); wallets.setPaused(owner,paper,false);
+        Instant at=Instant.parse("2026-11-16T04:00:00Z"); // day 320: debit-spread experiment
+        LocalDate expiry=LocalDate.of(2026,11,17);
+        var lease=jdbc.sql("""
+            INSERT INTO mind_fno_paper_automation(room_id,user_id,enabled,lease_until)
+            VALUES(:room,:owner,TRUE,clock_timestamp()+INTERVAL '90 seconds') RETURNING lease_until
+            """).param("room",paper).param("owner",owner).query((rs,n)->rs.getTimestamp(1).toInstant()).single();
+        var discovery=mock(CustomerFnoDiscoveryController.class);
+        var research=mock(CustomerMindFnoResearchController.class);
+        var cal=mock(MarketSessionCalendar.class);when(cal.isInsideFnoSession(any())).thenReturn(true);
+        var decision=mock(CustomerMindFnoResearchController.FnoResearch.class);
+        when(decision.status()).thenReturn("RESEARCH_CANDIDATE");
+        when(decision.contractVersion()).thenReturn(FnoIntradayOptionResearchV1.CONTRACT);
+        when(decision.latestCompletedCloseAt()).thenReturn(at.minusSeconds(60));
+        when(decision.strike()).thenReturn(new BigDecimal("26000"));
+        when(decision.signal()).thenReturn("BUY_CALL_RESEARCH");
+        when(research.inspectForOwnedPaperWorker()).thenReturn(decision);
+        when(discovery.internalExpiries()).thenReturn(new CustomerPaperFnoMarketController.Expiries(UNDERLYING,"VERIFIED",at,List.of(expiry)));
+        var strikes=new java.util.ArrayList<CustomerPaperFnoMarketController.Strike>();
+        for(int i=-2;i<=2;i++){
+            var strike=BigDecimal.valueOf(26000+i*50L);
+            var call=new CustomerPaperFnoMarketController.Leg("NSE_FO|C"+strike,"CALL","CE",65,new BigDecimal(".05"),new BigDecimal("99"),new BigDecimal("100"),at.minusSeconds(2),at.minusSeconds(1),true,true,null,null,null,null,null,null,null,null);
+            var put=new CustomerPaperFnoMarketController.Leg("NSE_FO|P"+strike,"PUT","PE",65,new BigDecimal(".05"),new BigDecimal("99"),new BigDecimal("100"),at.minusSeconds(2),at.minusSeconds(1),true,true,null,null,null,null,null,null,null,null);
+            strikes.add(new CustomerPaperFnoMarketController.Strike(strike,call,put));
+        }
+        when(discovery.internalPaperMarket(expiry)).thenReturn(CustomerPaperFnoMarketController.marketResponse(expiry,at,"FRESH_QUOTES",true,true,strikes));
+        when(live.eligiblePaperQuote("NSE_FO|C26000")).thenReturn(java.util.Optional.of(new UpstoxFnoV3LiveFeedService.PaperQuote("NSE_FO|C26000",new BigDecimal("99"),new BigDecimal("100"),at.minusSeconds(2),at.minusSeconds(1))));
+        when(live.eligiblePaperQuote("NSE_FO|C26050")).thenReturn(java.util.Optional.empty());
+        var basket=new MindOptionBasketService(jdbc,discovery,live,cal,research,Clock.fixed(at,ZoneOffset.UTC),true);
+        assertThat(tx(()->basket.run(owner,paper,lease)).reasonCode()).isEqualTo("BASKET_LEG_QUOTE_UNAVAILABLE");
+        assertThat(wallets.get(owner,paper).availableCashPaise()).isEqualTo(2_000_000L);
+        when(live.eligiblePaperQuote("NSE_FO|C26050")).thenReturn(java.util.Optional.of(new UpstoxFnoV3LiveFeedService.PaperQuote("NSE_FO|C26050",new BigDecimal("90"),new BigDecimal("91"),at.minusSeconds(2),at.minusSeconds(1))));
+        var entry=tx(()->basket.run(owner,paper,lease));
+        assertThat(entry.action()).isEqualTo("ENTER");
+        assertThat(wallets.get(owner,paper).availableCashPaise()).isLessThan(2_000_000L);
+        assertThat(new CustomerPaperSharedWalletAuditService(jdbc).inspect(owner,paper).cashAndRealizedPnlReconciled()).isTrue();
+        when(live.eligiblePaperQuote("NSE_FO|C26000")).thenReturn(java.util.Optional.of(new UpstoxFnoV3LiveFeedService.PaperQuote("NSE_FO|C26000",new BigDecimal("110"),new BigDecimal("111"),at.minusSeconds(2),at.minusSeconds(1))));
+        var exit=tx(()->basket.run(owner,paper,lease));
+        assertThat(exit.action()).isEqualTo("EXIT");
+        assertThat(exit.realizedPnlDeltaPaise()).isPositive();
+        assertThat(wallets.get(owner,paper).availableCashPaise()).isEqualTo(2_000_000L+exit.realizedPnlDeltaPaise());
+        assertThat(new CustomerPaperSharedWalletAuditService(jdbc).inspect(owner,paper).cashAndRealizedPnlReconciled()).isTrue();
+    }
+
+    @Test
     void automatedEntryRechecksSpreadAtFillButNeverBlocksExitOnSpread() {
         UUID owner=customer();
         UUID paper=room(owner,"PAPER");

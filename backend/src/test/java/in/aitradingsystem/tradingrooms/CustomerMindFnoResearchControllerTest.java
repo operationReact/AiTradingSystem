@@ -228,7 +228,7 @@ class CustomerMindFnoResearchControllerTest {
                 FnoLongOptionCrossoverV1.UNDERLYING, "VERIFIED", NOW, List.of(EXPIRY)));
         quotes(true, true);
         var market = discovery.market(EXPIRY, auth).getBody();
-        when(discovery.internalMarket(EXPIRY)).thenReturn(market);
+        when(discovery.internalPaperMarket(EXPIRY)).thenReturn(market);
         LocalDate today = NOW.atZone(IST).toLocalDate();
         Instant open = today.atTime(9, 15).atZone(IST).toInstant();
         List<UpstoxAnalyticsSource.Candle> session = new ArrayList<>();

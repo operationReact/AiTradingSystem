@@ -216,7 +216,7 @@ public final class CustomerMindFnoResearchController {
         // visible in Markets. No REST chain prices or synthesized order quotes.
         CustomerPaperFnoMarketController.Market market;
         try {
-            market = worker ? discovery.internalMarket(expiry.get())
+            market = worker ? discovery.internalPaperMarket(expiry.get())
                 : discovery.market(expiry.get(), authentication).getBody();
         } catch (ResponseStatusException ex) {
             if (ex.getStatusCode().value() == 401 || ex.getStatusCode().value() == 403) throw ex;
@@ -252,6 +252,29 @@ public final class CustomerMindFnoResearchController {
             leg.instrumentKey(), leg.lotSize(), leg.bid(), leg.ask(), leg.ltp(), leg.openInterest(),
             leg.iv(), leg.delta(), leg.theta(), leg.gamma(), leg.vega(),
             leg.exchangeAt(), leg.observedAt(), false, false);
+    }
+
+    record BasketRegime(String kind,Instant bar,BigDecimal anchor) {}
+    /** Experimental same-session regime observations, not calibrated predictions. */
+    BasketRegime basketRegime(Instant now) {
+        var snapshot=fetchIntradayBars(now);
+        var bars=FnoIntradayOptionResearchV1.completed(snapshot.bars(),snapshot.fetchedAt(),clock.instant());
+        if(bars.size()<12)return null;
+        var window=bars.subList(bars.size()-12,bars.size());
+        var old=window.subList(0,6); var recent=window.subList(6,12);
+        BigDecimal first=window.getFirst().close(),last=window.getLast().close();
+        BigDecimal oldRange=range(old),recentRange=range(recent);
+        BigDecimal total=range(window).divide(first,MC);
+        if(total.compareTo(new BigDecimal("0.003"))<=0)
+            return new BasketRegime("RANGE",window.getLast().exchangeCloseAt(),last);
+        if(recentRange.compareTo(oldRange.multiply(BigDecimal.valueOf(2)))>=0
+                &&recentRange.divide(first,MC).compareTo(new BigDecimal("0.004"))>=0)
+            return new BasketRegime("EXPANSION",window.getLast().exchangeCloseAt(),last);
+        return null;
+    }
+    private static BigDecimal range(List<FnoLongOptionCrossoverV1.CompletedBar> bars) {
+        var prices=bars.stream().map(FnoLongOptionCrossoverV1.CompletedBar::close).toList();
+        return java.util.Collections.max(prices).subtract(java.util.Collections.min(prices));
     }
 
     /** Shared, bounded intraday request. Retry incomplete provider snapshots at most every 30s. */
