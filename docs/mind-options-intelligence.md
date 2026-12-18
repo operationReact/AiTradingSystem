@@ -47,3 +47,27 @@ Not executable, and reported as such:
 ### Still not implemented in this continuation
 
 Delta-neutral hedging trades, gamma scalping, dynamic strike adjustment/rolling and portfolio hedging; stock options, physical settlement and inventory reservation; dynamic multi-index coverage (BANKNIFTY, FINNIFTY, MIDCPNIFTY, stocks); full-chain PCR and max pain; volatility surface; event awareness and the Trendlyne integration; regime-specific analytics (the regime is not stored on basket rows); risk-aware capital allocation; Flutter screens for the new analytics endpoint; and the end-to-end lifecycle, restart and expiry validation. Maven Central is blocked in the workspace used for this change, so the JUnit suite was not run here. Pure-logic checks were run with a standalone `javac` harness, and CI is the authority.
+
+## Position management (B, 2026-12-19): option-leg adjustments on open PAPER baskets
+
+Off by default: `APP_MIND_FNO_ADJUSTMENTS_ENABLED=true` (property `app.mind.fno-adjustments.enabled`) turns it on within the existing basket worker, and it also needs `app.mind.fno-intelligence.enabled`. Brokerage per executed order is `app.mind.fno-adjustments.brokerage-per-order-paise` (default 2000 = Rs 20). No LIVE path, no futures or underlying trades.
+
+`MindOptionPositionManager` decides at most one adjustment per cycle, only for a basket that is not exiting, inside the F&O session before 15:00 IST, using fresh, coherent chain quotes and Greeks of the basket's own expiry:
+
+| Basket | Trigger | Action |
+|---|---|---|
+| Short straddle/strangle (STR-194/195) | a short leg at or beyond 0.50 delta | **Roll**: buy it back, sell the same type at the listed strike nearest 0.25 delta (0.15–0.40) |
+| Short straddle/strangle | net delta 0.35–0.65 lots | **Delta hedge**: buy one lot of the opposite-delta option (0.20–0.60 delta) that best re-centres it |
+| Long straddle/strangle (STR-192/193) | net delta beyond 0.35 lots and the winning leg bid above its entry | **Gamma scalp**: sell the winning leg, buy the same type nearest 0.50 delta |
+
+Every adjustment must reduce absolute net delta, keep at most four open legs, never reopen a contract the basket held before, and is capped at three per basket. Above 0.65 lots the existing delta-drift exit still closes the basket. Iron condors/butterflies and other structures are not adjusted.
+
+Execution: each traded contract is re-quoted and must match the observation the decision used. The resulting basket is checked by `FnoBasketPayoff.requiredLock` (worst expiry value plus everything already realised) or, for margin structures, by a fresh broker margin estimate. Extra lock comes from virtual cash; if cash is short, nothing is adjusted. The lock is never released mid-life. Each adjustment writes an immutable `mind_option_paper_basket_adjustment` receipt (kind, reason, delta before/after, cash flow, itemised charges, charge-schedule id, lock before/after), marks closed legs with `closed_by_adjustment` and new legs with `opened_by_adjustment`, and updates basket running totals. Cycle events use the new action `ADJUST`.
+
+Charges (`MindOptionChargeSchedule`, id `nse-index-options.2026-04-01`) apply to adjustments only: STT 0.15% of sell premium, exchange 0.03553% of premium (to be checked against NSE/FA/73061), SEBI Rs 10/crore, stamp 0.003% of buy premium, GST 18% on brokerage + exchange + SEBI. Entries and exits still use the existing legacy virtual fee so that historical receipts and the audit stay comparable. Exercise STT and physical delivery are not modelled.
+
+Wallet audit (`CustomerPaperSharedWalletAuditService`): entry and exit arithmetic is checked on original legs only. Adjustment cash flow is re-derived from adjustment-opened and adjustment-closed legs and must equal both the basket totals and the sum of receipts. Realized P&L = entry + exit + adjustment flow − all fees.
+
+Portfolio hedge gate: with adjustments enabled and baskets open, a new entry is refused (`OPTIONS_PORTFOLIO_DELTA_LIMIT`) if it would push the room's net delta beyond one lot and further from zero. If any open leg's delta is unobservable, the entry is refused with `OPTIONS_PORTFOLIO_DELTA_UNAVAILABLE`.
+
+Not done: expiry rolling (cross-expiry baskets still close by the near cutoff), futures-based hedging, stock physical settlement and inventory, adjustments for four-leg structures, and Flutter display of adjustment receipts. No live-market adjustment has been observed.

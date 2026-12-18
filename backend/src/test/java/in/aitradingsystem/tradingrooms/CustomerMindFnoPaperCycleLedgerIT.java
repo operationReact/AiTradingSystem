@@ -287,6 +287,78 @@ class CustomerMindFnoPaperCycleLedgerIT extends AbstractPostgresIT {
     }
 
     @Test
+    void adjustedBasketSettlesAndReconcilesWithAdjustmentReceipts() {
+        UUID room=fundedRoom();
+        UUID owner=jdbc.sql("SELECT user_id FROM customer_trading_room WHERE id=:room")
+            .param("room",room).query(UUID.class).single();
+        UUID basket=UUID.randomUUID(),adjustment=UUID.randomUUID();
+        Instant after=Instant.parse("2026-11-19T12:00:00Z");
+        LocalDate expiry=LocalDate.of(2026,11,19);
+        Instant lease=jdbc.sql("""
+            INSERT INTO mind_fno_paper_automation(room_id,user_id,enabled,lease_until)
+            VALUES(:room,:owner,TRUE,NOW()+INTERVAL '90 seconds') RETURNING lease_until
+            """).param("room",room).param("owner",owner)
+            .query((rs,i)->rs.getTimestamp(1).toInstant()).single();
+        var at=java.sql.Timestamp.from(NOW);
+        // Long straddle: +10 CE100 and +10 PE100 at Rs 10, entry flow -Rs 200, legacy entry fees 10 paise.
+        jdbc.sql("""
+            INSERT INTO mind_option_paper_basket(id,room_id,user_id,strategy_id,signal_at,expiry,
+                locked_paise,entry_flow_paise,entry_fees_paise,created_at)
+            VALUES(:id,:room,:owner,'strategy.STR-192',:at,:expiry,20020,-20000,10,:at)
+            """).param("id",basket).param("room",room).param("owner",owner).param("at",at).param("expiry",expiry).update();
+        // Gamma scalp: sell CE100 at Rs 15 (+15000), buy CE110 at Rs 8 (-8000); statutory charges 40 paise.
+        jdbc.sql("""
+            INSERT INTO mind_option_paper_basket_adjustment(id,basket_id,kind,reason,decided_at,net_delta_before,net_delta_after,
+              flow_paise,fees_paise,brokerage_paise,stt_paise,exchange_paise,sebi_paise,stamp_paise,gst_paise,charge_schedule,
+              locked_before_paise,locked_after_paise)
+            VALUES(:id,:basket,'GAMMA_SCALP','WINNING_LEG_REBALANCED_TO_ATM',:at,4.5,0.5,7000,40,20,10,6,0,0,4,'nse-index-options.2026-04-01',20020,20020)
+            """).param("id",adjustment).param("basket",basket).param("at",at).update();
+        jdbc.sql("""
+            INSERT INTO mind_option_paper_basket_leg(basket_id,instrument_key,option_type,strike,signed_quantity,entry_price,
+                entry_exchange_at,entry_observed_at,expiry,exit_price,exit_exchange_at,exit_observed_at,closed_by_adjustment,opened_by_adjustment)
+            VALUES(:id,'NSE_FO|ADJCE100','CE',100,10,10,:at,:at,:expiry,15,:at,:at,:adj,NULL),
+                  (:id,'NSE_FO|ADJPE100','PE',100,10,10,:at,:at,:expiry,NULL,NULL,NULL,NULL,NULL),
+                  (:id,'NSE_FO|ADJCE110','CE',110,10,8,:at,:at,:expiry,NULL,NULL,NULL,NULL,:adj)
+            """).param("id",basket).param("at",at).param("expiry",expiry).param("adj",adjustment).update();
+        jdbc.sql("UPDATE mind_option_paper_basket SET adjustment_flow_paise=7000,adjustment_fees_paise=40,adjustment_count=1 WHERE id=:id")
+            .param("id",basket).update();
+        jdbc.sql("UPDATE customer_paper_account SET available_cash_paise=available_cash_paise-20020 WHERE room_id=:room")
+            .param("room",room).update();
+        var audit=new CustomerPaperSharedWalletAuditService(jdbc);
+        assertThat(audit.inspect(owner,room).cashAndRealizedPnlReconciled()).isTrue();
+        var live=mock(UpstoxFnoV3LiveFeedService.class);
+        var discovery=mock(CustomerFnoDiscoveryController.class);
+        var research=mock(CustomerMindFnoResearchController.class);
+        var service=new MindOptionBasketService(jdbc,discovery,live,calendar,research,
+            Clock.fixed(after,ZoneOffset.UTC),false);
+        var operator=new MindOptionSettlementController(jdbc,Clock.fixed(after,ZoneOffset.UTC));
+        var auth=mock(org.springframework.security.core.Authentication.class);
+        when(auth.getName()).thenReturn("test-operator");
+        assertThat(operator.attest(new MindOptionSettlementController.Input(expiry,new BigDecimal("105"),
+            "FOSett_prce_19112026.csv","b".repeat(64)),auth).status()).isEqualTo("ATTESTED");
+        var result=tx(()->service.run(owner,room,lease));
+        assertThat(result.reasonCode()).isEqualTo("BASKET_ATTESTED_EXPIRY_SETTLEMENT");
+        // -20000 - 10 entry, +7000 - 40 adjustment, both remaining legs expire worthless at 105.
+        assertThat(result.realizedPnlDeltaPaise()).isEqualTo(-13050L);
+        assertThat(wallets.get(owner,room).availableCashPaise()).isEqualTo(INITIAL-13050);
+        assertThat(jdbc.sql("SELECT exit_price FROM mind_option_paper_basket_leg WHERE basket_id=:id AND instrument_key='NSE_FO|ADJCE100'")
+            .param("id",basket).query(BigDecimal.class).single()).isEqualByComparingTo("15");
+        assertThat(audit.inspect(owner,room).cashAndRealizedPnlReconciled()).isTrue();
+        var aggregation=new CustomerMindFnoPaperAutomationService(jdbc,
+            mock(CustomerPaperFnoCapabilityController.class),mock(CustomerMindFnoPaperCycleService.class),
+            Clock.fixed(after,ZoneOffset.UTC),calendar);
+        var analytics=aggregation.analytics(owner,room);
+        assertThat(analytics.strategies()).singleElement().satisfies(m->{
+            assertThat(m.netPnlPaise()).isEqualTo(-13050L);
+            assertThat(m.sampleStatus()).isEqualTo("EXPLORING_INSUFFICIENT_SAMPLE");
+        });
+        // A receipt that disagrees with the basket totals must be caught.
+        jdbc.sql("UPDATE mind_option_paper_basket SET adjustment_fees_paise=41 WHERE id=:id").param("id",basket).update();
+        assertThat(audit.inspect(owner,room).cashAndRealizedPnlReconciled()).isFalse();
+        verifyNoInteractions(live,discovery,research);
+    }
+
+    @Test
     void expiredBasketSettlesOnceFromAttestedEvidenceWithoutAnyQuote() {
         UUID room=fundedRoom();
         UUID owner=jdbc.sql("SELECT user_id FROM customer_trading_room WHERE id=:room")

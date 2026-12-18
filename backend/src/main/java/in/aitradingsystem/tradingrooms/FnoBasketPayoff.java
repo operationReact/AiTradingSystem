@@ -64,6 +64,24 @@ final class FnoBasketPayoff {
         }
         return v;
     }
+    /** Capital to hold for a basket that has already realised {@code realisedNetPaise}
+     * (entry and adjustment cash after fees): its worst expiry value over the
+     * listed strikes plus a closing-fee allowance. Net short calls are unbounded. */
+    static long requiredLock(List<Leg> legs,long realisedNetPaise) {
+        validate(legs);
+        long calls=legs.stream().filter(l->"CE".equals(l.type())).mapToLong(Leg::quantity).sum();
+        if(calls<0) throw new IllegalArgumentException("UNBOUNDED_CALL_RISK");
+        BigDecimal worst=payoff(legs,BigDecimal.ZERO);
+        for(Leg l:legs) worst=worst.min(payoff(legs,l.strike()));
+        long closeFees=0;
+        for(Leg l:legs){
+            BigDecimal price=l.quantity()>0?l.bid():l.ask();
+            long n=paise(price.multiply(BigDecimal.valueOf(Math.abs(l.quantity()))));
+            closeFees=Math.addExact(closeFees,Math.max(1,Math.addExact(n,1999)/2000));
+        }
+        long minimum=Math.addExact(realisedNetPaise,paise(worst));
+        return Math.max(1,Math.addExact(Math.max(0,Math.negateExact(minimum)),closeFees));
+    }
     static void validate(List<Leg> legs) {
         if(legs==null||legs.isEmpty()||legs.size()>4) throw new IllegalArgumentException("INVALID_BASKET_SIZE");
         var keys=new HashSet<String>();
