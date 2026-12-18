@@ -39,6 +39,24 @@ final class FnoBasketPlan {
             default -> List.of();
         };
     }
+    /** Choose actual fresh OTM shorts near 25 delta, with bounded listed
+     * protective wings. Missing delta is not replaced with an ATM guess. */
+    static List<Part> selectIntelligent(String strategy,List<CustomerPaperFnoMarketController.Strike> rows,BigDecimal anchor,java.time.Instant now){
+        if(!List.of("strategy.STR-195","strategy.STR-196").contains(strategy))return select(strategy,rows,anchor);
+        if(rows==null||anchor==null||anchor.signum()<=0)return List.of();
+        var sorted=rows.stream().filter(r->r!=null&&r.strikePrice()!=null&&r.strikePrice().signum()>0)
+            .sorted(java.util.Comparator.comparing(CustomerPaperFnoMarketController.Strike::strikePrice)).toList();
+        var call=MindOptionIntelligence.deltaRow(sorted,true,anchor,now);
+        var put=MindOptionIntelligence.deltaRow(sorted,false,anchor,now);
+        if(call==null||put==null)return List.of();
+        if("strategy.STR-195".equals(strategy))return List.of(ce(call,-1),pe(put,-1));
+        int c=sorted.indexOf(call),p=sorted.indexOf(put);
+        if(c+1>=sorted.size()||p<1)return List.of();
+        var upper=sorted.get(c+1); var lower=sorted.get(p-1);
+        if(upper.strikePrice().compareTo(call.strikePrice())<=0||lower.strikePrice().compareTo(put.strikePrice())>=0)return List.of();
+        return List.of(pe(lower,1),pe(put,-1),ce(call,-1),ce(upper,1));
+    }
+
     /** Near short and farther long of the same option type, matched by listed strikes.
      * No fabricated contract key or inferred far-expiry identity. */
     static List<Part> crossExpiry(String strategy,List<CustomerPaperFnoMarketController.Strike> near,

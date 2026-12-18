@@ -52,6 +52,46 @@ public final class CustomerMindFnoResearchController {
     private volatile IndexHistory cachedIntradayHistory;
     @org.springframework.beans.factory.annotation.Value("${app.mind.fno-intraday-experimental.enabled:false}")
     private boolean intradayExperimental;
+    private FnoIvRankResearchService ivRank;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    void setIvRank(FnoIvRankResearchService service){this.ivRank=service;}
+
+    @org.springframework.beans.factory.annotation.Value("${minttick.fno-research.india-vix-rights-verified:false}")
+    private boolean indiaVixRights;
+    private Instant vixCheckedAt;
+    private UpstoxAnalyticsSource.IndiaVix latestVix;
+    private synchronized UpstoxAnalyticsSource.IndiaVix indiaVix(Instant now){
+        if(!indiaVixRights)return null;
+        if(vixCheckedAt!=null&&!now.isBefore(vixCheckedAt)&&now.isBefore(vixCheckedAt.plusSeconds(30)))
+            return latestVix;
+        vixCheckedAt=now;latestVix=null;
+        try{latestVix=analytics.indiaVix(now).orElse(null);}catch(RuntimeException unavailable){/* unavailable, not zero */}
+        return latestVix;
+    }
+    public record OptionsIntelligence(MindOptionIntelligence.Snapshot market, String regime, Instant regimeBar,
+                                     UpstoxAnalyticsSource.IndiaVix indiaVix, boolean liveMoney) {}
+
+    /** Existing authenticated display gate, no PAPER control or broker order authority. */
+    @GetMapping("/fno-intelligence")
+    public ResponseEntity<OptionsIntelligence> intelligence(Authentication authentication){
+        Instant now=clock.instant();
+        var cap=discovery.capability(authentication).getBody();
+        if(cap==null||!cap.displayRightsVerified()||!cap.contractDiscoveryVerified()||!cap.sourceReady()||!cap.marketOpen())
+            return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new OptionsIntelligence(null,"UNAVAILABLE",null,null,false));
+        var expiry=discovery.expiries(authentication).getBody();
+        var today=now.atZone(IST).toLocalDate();
+        if(expiry==null||!"VERIFIED".equals(expiry.status())||!UNDERLYING.equals(expiry.underlyingKey())||expiry.expiries()==null)
+            return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new OptionsIntelligence(null,"UNAVAILABLE",null,null,false));
+        var nearest=expiry.expiries().stream().filter(d->d!=null&&!d.isBefore(today)&&!d.isAfter(today.plusDays(45))).min(LocalDate::compareTo);
+        if(nearest.isEmpty())return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new OptionsIntelligence(null,"UNAVAILABLE",null,null,false));
+        var market=discovery.market(nearest.get(),authentication).getBody();
+        BasketRegime regime=null;
+        try{regime=basketRegime(now);}catch(RuntimeException unavailable){/* report unknown regime */}
+        var mark=MindOptionIntelligence.inspect(market,regime==null?market==null?null:market.underlyingReferenceSpot():regime.anchor(),
+            ivRank==null?null:ivRank.context(clock.instant()),clock.instant());
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new OptionsIntelligence(mark,
+            regime==null?"UNCLASSIFIED":regime.kind(),regime==null?null:regime.bar(),indiaVix(clock.instant()),false));
+    }
 
     private record IndexHistory(Instant fetchedAt, List<UpstoxAnalyticsSource.Candle> bars) {}
 
@@ -267,6 +307,15 @@ public final class CustomerMindFnoResearchController {
         BigDecimal total=range(window).divide(first,MC);
         if(total.compareTo(new BigDecimal("0.003"))<=0)
             return new BasketRegime("RANGE",window.getLast().exchangeCloseAt(),last);
+        // Trend persistence, distinct from a one-bar crossover. Efficiency
+        // requires a directional path, not merely a large volatile range.
+        BigDecimal travel=BigDecimal.ZERO;
+        for(int i=1;i<window.size();i++)travel=travel.add(window.get(i).close().subtract(window.get(i-1).close()).abs());
+        BigDecimal move=last.subtract(first);
+        if(travel.signum()>0&&move.abs().divide(first,MC).compareTo(new BigDecimal("0.0035"))>=0
+                &&move.abs().divide(travel,MC).compareTo(new BigDecimal("0.60"))>=0
+                &&move.signum()==recent.getLast().close().subtract(recent.getFirst().close()).signum())
+            return new BasketRegime(move.signum()>0?"TREND_UP":"TREND_DOWN",window.getLast().exchangeCloseAt(),last);
         if(recentRange.compareTo(oldRange.multiply(BigDecimal.valueOf(2)))>=0
                 &&recentRange.divide(first,MC).compareTo(new BigDecimal("0.004"))>=0)
             return new BasketRegime("EXPANSION",window.getLast().exchangeCloseAt(),last);

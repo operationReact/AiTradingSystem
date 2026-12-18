@@ -212,8 +212,14 @@ public final class CustomerFnoDiscoveryController {
             throw new ResponseStatusException(HttpStatus.CONFLICT,"F&O PAPER chain unavailable");
         var strikes=CustomerPaperFnoMarketController.select(metadata.contracts(),chain,stream,true,true);
         boolean fresh=strikes.stream().anyMatch(s->s.call().paperEligible()||s.put().paperEligible());
-        return CustomerPaperFnoMarketController.marketResponse(expiry,chain.retrievedAt(),
+        var base=CustomerPaperFnoMarketController.marketResponse(expiry,chain.retrievedAt(),
             fresh?"FRESH_QUOTES":"NO_FRESH_QUOTES",true,true,strikes,chain.strikes().getFirst().underlyingSpotPrice());
+        // Reference OI/IV and previous OI are not executable prices; reuse the
+        // already verified identity join and cached chain without another API call.
+        return new CustomerPaperFnoMarketController.Market(base.underlyingKey(),base.expiry(),base.source(),
+            base.status(),base.snapshotAt(),base.exchangeSpotTimeVerified(),base.displayRightsVerified(),
+            base.trainingRightsVerified(),base.liveOrderEnabled(),base.strikes(),base.underlyingReferenceSpot(),
+            chainSnapshotIndicators(strikes,chain));
     }
 
     CustomerPaperFnoMarketController.Market internalMarket(LocalDate expiry) {

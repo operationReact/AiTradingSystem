@@ -17,6 +17,7 @@ class _MindFnoAutoPaperPanelState extends State<MindFnoAutoPaperPanel> with Widg
   FnoPaperAutomationState? _status;
   List<FnoPaperCycleEvent> _events=const [];
   List<FnoPaperStrategyPerformance>? _performance;
+  FnoOptionsIntelligence? _intelligence;
   bool _loading=false;
   bool _quietRefresh=false;
   String? _error;
@@ -42,7 +43,7 @@ class _MindFnoAutoPaperPanelState extends State<MindFnoAutoPaperPanel> with Widg
     _visible=state==AppLifecycleState.resumed;
     if(!_visible && mounted) {
       _generation++;
-      setState((){_status=null;_verifiedAt=null;_events=const [];_performance=null;});
+      setState((){_status=null;_verifiedAt=null;_events=const [];_performance=null;_intelligence=null;});
     } else if(_visible && _selected!=null && !_loading) {
       unawaited(_load(_selected!));
     }
@@ -59,8 +60,10 @@ class _MindFnoAutoPaperPanelState extends State<MindFnoAutoPaperPanel> with Widg
     if(_loading || !_visible) return;
     final generation=++_generation;
     setState((){_selected=id;_loading=true;_quietRefresh=quiet;_error=null;
-      if(!quiet) {_status=null;_events=const [];_performance=null;_verifiedAt=null;}
+      if(!quiet) {_status=null;_events=const [];_performance=null;_intelligence=null;_verifiedAt=null;}
     });
+    if(widget.repository is MindFnoIntelligenceRepository)
+      unawaited(_loadIntelligence(generation));
     try {
       final results=await Future.wait<Object?>([
         widget.repository.state(id).timeout(const Duration(seconds:8)),
@@ -73,17 +76,28 @@ class _MindFnoAutoPaperPanelState extends State<MindFnoAutoPaperPanel> with Widg
       final performance=results[2] as List<FnoPaperStrategyPerformance>?;
       if(mounted && _selected==id) { setState((){
         final valid=_visible && generation==_generation;
-        _status=valid?state:null;_events=valid?events:const [];_performance=valid?performance:null;_loading=false;_quietRefresh=false;
+        _status=valid?state:null;_events=valid?events:const [];_performance=valid?performance:null;
+        _loading=false;_quietRefresh=false;
         _verifiedAt=valid?DateTime.now():null;
       }); }
     } catch(_) {
       if(mounted && _selected==id) { setState((){
         _loading=false;_quietRefresh=false;_verifiedAt=null;
         if(!quiet || !_visible || generation!=_generation) {
-          _status=null;_events=const [];_performance=null;
+          _status=null;_events=const [];_performance=null;_intelligence=null;
         }
         _error=quiet?'Last known status · reconnecting':'Cannot verify PAPER automation status.';
       }); }
+    }
+  }
+
+  Future<void> _loadIntelligence(int generation) async {
+    try {
+      final result=await (widget.repository as MindFnoIntelligenceRepository)
+        .intelligence().timeout(const Duration(seconds:8));
+      if(mounted&&_visible&&generation==_generation)setState(()=>_intelligence=result);
+    } catch(_) {
+      if(mounted&&_visible&&generation==_generation)setState(()=>_intelligence=null);
     }
   }
 
@@ -98,7 +112,7 @@ class _MindFnoAutoPaperPanelState extends State<MindFnoAutoPaperPanel> with Widg
         await _load(id);
       }
     } catch(_) {
-      if(mounted && id==_selected) { setState((){_loading=false;_status=null;_verifiedAt=null;_events=const [];_performance=null;_error=
+      if(mounted && id==_selected) { setState((){_loading=false;_status=null;_verifiedAt=null;_events=const [];_performance=null;_intelligence=null;_error=
         'Control outcome not confirmed. Refresh status before retrying.';}); }
     }
   }
@@ -183,6 +197,8 @@ class _MindFnoAutoPaperPanelState extends State<MindFnoAutoPaperPanel> with Widg
             style:const TextStyle(color:MindPalette.muted,fontSize:10)),
         if(_error!=null)Text(_error!,style:const TextStyle(color:MindPalette.red,fontSize:11)),
         const SizedBox(height:8),
+        if(widget.repository is MindFnoIntelligenceRepository)
+          _OptionsIntelligenceCard(value:_intelligence),
         if(_performance!=null && _performance!.isNotEmpty) ...[
           const Text('BASKET STRATEGY RESULTS · REALIZED ONLY',
             style:TextStyle(color:MindPalette.muted,fontSize:10,fontWeight:FontWeight.w800)),
@@ -221,4 +237,49 @@ class _MindFnoAutoPaperPanelState extends State<MindFnoAutoPaperPanel> with Widg
       ],
     ]),
   );
+}
+
+class _OptionsIntelligenceCard extends StatelessWidget {
+  const _OptionsIntelligenceCard({required this.value});
+  final FnoOptionsIntelligence? value;
+  String fmt(num? n,{String suffix=''})=>n==null?'—':'${n.toStringAsFixed(2)}$suffix';
+  @override
+  Widget build(BuildContext context){
+    final v=value;
+    final fresh=v?.at!=null && DateTime.now().difference(v!.at!).abs()<const Duration(seconds:45);
+    final available=fresh&&v?.status=='OBSERVED';
+    return Padding(
+      padding:const EdgeInsets.only(bottom:10),
+      child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Row(children:[
+          const Expanded(child:Text('OPTIONS INTELLIGENCE',style:TextStyle(
+            color:MindPalette.text,fontSize:12,fontWeight:FontWeight.w800))),
+          MindTag(available?'OBSERVED':fresh?'PARTIAL':'UNAVAILABLE',color:available?MindPalette.mint:MindPalette.yellow),
+        ]),
+        if(fresh&&v!=null) ...[
+          Text('${v.regime.replaceAll('_',' ')} · ${v.expiry??'Expiry unknown'}',
+            style:const TextStyle(color:MindPalette.muted,fontSize:11)),
+          const SizedBox(height:5),
+          Wrap(spacing:12,runSpacing:6,children:[
+            _metric('ATM IV',fmt(v.atmIv,suffix:'%')),
+            _metric('IV rank',fmt(v.ivRank,suffix:'%')),
+            _metric('IV percentile',fmt(v.ivPercentile,suffix:'%')),
+            _metric('India VIX',fmt(v.vix)),
+            _metric('25Δ skew',fmt(v.skew)),
+            _metric('Sample PCR',fmt(v.pcr)),
+            _metric('Sample max pain',fmt(v.maxPain)),
+            _metric('Max call OI strike',fmt(v.callOiStrike)),
+            _metric('Max put OI strike',fmt(v.putOiStrike)),
+          ]),
+          Text('OI: ${v.oiRows}/${v.totalRows} observed strikes · IV history: ${v.ivSessions} sessions',
+            style:const TextStyle(color:MindPalette.muted,fontSize:10)),
+        ] else const Text('No fresh provider observations.',style:TextStyle(color:MindPalette.muted,fontSize:11)),
+      ]),
+    );
+  }
+  Widget _metric(String label,String data)=>SizedBox(width:105,child:Column(
+    crossAxisAlignment:CrossAxisAlignment.start,children:[
+      Text(label,style:const TextStyle(color:MindPalette.muted,fontSize:10)),
+      Text(data,style:const TextStyle(color:MindPalette.text,fontSize:13,fontWeight:FontWeight.w700)),
+    ]));
 }

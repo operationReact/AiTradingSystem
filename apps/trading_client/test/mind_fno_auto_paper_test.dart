@@ -33,6 +33,20 @@ class _FakeRepo implements MindFnoAutoPaperRepository {
 }
 
 void main() {
+  test('options intelligence retains missing fields and rejects any LIVE authority',(){
+    final market=<String,dynamic>{'liveMoney':false,'evaluatedAt':'2026-12-18T05:00:00Z',
+      'status':'OBSERVED','atmIv':14.5,'completeOiStrikes':5,'listedSampleStrikes':7,
+      'sampledPcr':1.2,'normalizedIv':{'sessions':200,'rank':64}};
+    final raw=<String,dynamic>{'regime':'RANGE','liveMoney':false,'market':market};
+    final result=FnoOptionsIntelligence.parse(raw);
+    expect(result.atmIv,14.5);expect(result.ivRank,64);
+    expect(result.ivPercentile,isNull);expect(result.vix,isNull);
+    expect(result.oiRows,5);
+    expect(()=>FnoOptionsIntelligence.parse({...raw,'liveMoney':true}),throwsFormatException);
+    expect(()=>FnoOptionsIntelligence.parse({...raw,'market':{...market,'liveMoney':true}}),throwsFormatException);
+    expect(FnoOptionsIntelligence.parse({'liveMoney':false,'regime':'UNAVAILABLE','market':null}).status,'UNAVAILABLE');
+  });
+
   test('strategy totals retain signed net and reject inconsistent or live results',(){
     final raw=<String,dynamic>{'strategyId':'strategy.STR-183','openCount':1,
       'closedCount':2,'wins':1,'losses':1,'realizedPnlPaise':-300,

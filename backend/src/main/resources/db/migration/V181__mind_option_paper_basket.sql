@@ -27,6 +27,10 @@ CREATE TABLE mind_option_paper_basket (
     entry_flow_paise BIGINT NOT NULL,
     entry_fees_paise BIGINT NOT NULL CHECK (entry_fees_paise > 0),
     created_at TIMESTAMPTZ NOT NULL,
+    high_water_pnl_paise BIGINT CHECK(high_water_pnl_paise>=0),
+    intelligence_version VARCHAR(40),
+    selection_score INTEGER CHECK(selection_score BETWEEN 1 AND 100),
+    CHECK ((intelligence_version IS NULL)=(selection_score IS NULL)),
     closed_at TIMESTAMPTZ,
     settlement_expiry DATE REFERENCES mind_option_nifty_settlement(expiry),
     exit_flow_paise BIGINT,
@@ -59,3 +63,5 @@ CREATE TABLE mind_option_paper_basket_leg (
     CHECK (settlement_expiry IS NULL OR (settlement_expiry=expiry AND exit_price IS NOT NULL AND exit_exchange_at IS NULL)),
     PRIMARY KEY(basket_id,instrument_key)
 );
+
+CREATE INDEX ix_mind_option_basket_closed_rank ON mind_option_paper_basket(room_id,user_id,closed_at DESC,id) WHERE closed_at IS NOT NULL;

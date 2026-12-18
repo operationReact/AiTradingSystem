@@ -110,6 +110,47 @@ class FnoPaperStrategyPerformance {
   }
 }
 
+class FnoOptionsIntelligence {
+  const FnoOptionsIntelligence({required this.regime,required this.status,
+    this.at,this.expiry,this.atmIv,this.ivRank,this.ivPercentile,this.skew,
+    this.pcr,this.maxPain,this.callOiStrike,this.putOiStrike,this.vix,this.oiRows=0,
+    this.totalRows=0,this.ivSessions=0});
+  final String regime,status;
+  final DateTime? at;
+  final String? expiry;
+  final num? atmIv,ivRank,ivPercentile,skew,pcr,maxPain,callOiStrike,putOiStrike,vix;
+  final int oiRows,totalRows,ivSessions;
+  factory FnoOptionsIntelligence.parse(Object? raw){
+    if(raw is! Map<String,dynamic> || raw['liveMoney']!=false ||
+        raw['regime'] is! String)throw const FormatException('Invalid options intelligence');
+    final m=raw['market'];
+    if(m==null)return FnoOptionsIntelligence(regime:raw['regime'] as String,status:'UNAVAILABLE');
+    if(m is! Map<String,dynamic> || m['liveMoney']!=false ||
+        m['status'] is! String || m['evaluatedAt'] is! String)
+      throw const FormatException('Invalid market intelligence');
+    final at=DateTime.tryParse(m['evaluatedAt'] as String);
+    if(at==null)throw const FormatException('Invalid intelligence timestamp');
+    final iv=m['normalizedIv'];
+    final vix=raw['indiaVix'];
+    num? value(Object? x)=>x is num && x.isFinite?x:null;
+    int count(Object? x)=>x is int && x>=0?x:0;
+    return FnoOptionsIntelligence(regime:raw['regime'] as String,status:m['status'] as String,
+      at:at,expiry:m['expiry'] is String?m['expiry'] as String:null,
+      atmIv:value(m['atmIv']),skew:value(m['putCallSkew']),pcr:value(m['sampledPcr']),
+      maxPain:value(m['sampledMaxPain']),callOiStrike:value(m['maxCallOiStrike']),
+      putOiStrike:value(m['maxPutOiStrike']),oiRows:count(m['completeOiStrikes']),
+      totalRows:count(m['listedSampleStrikes']),ivRank:iv is Map?value(iv['rank']):null,
+      ivPercentile:iv is Map?value(iv['percentile']):null,ivSessions:iv is Map?count(iv['sessions']):0,
+      vix:vix is Map?value(vix['value']):null);
+  }
+}
+
+/// Optional capability so existing test doubles and older clients need no new
+/// mutation surface. Intelligence is a read-only authenticated snapshot.
+abstract interface class MindFnoIntelligenceRepository {
+  Future<FnoOptionsIntelligence> intelligence();
+}
+
 abstract interface class MindFnoAutoPaperRepository {
   Future<List<FnoPaperRoom>> rooms();
   Future<FnoPaperAutomationState> state(String roomId);
@@ -118,7 +159,7 @@ abstract interface class MindFnoAutoPaperRepository {
   Future<List<FnoPaperStrategyPerformance>> performance(String roomId);
 }
 
-class HttpMindFnoAutoPaperRepository implements MindFnoAutoPaperRepository {
+class HttpMindFnoAutoPaperRepository implements MindFnoAutoPaperRepository, MindFnoIntelligenceRepository {
   const HttpMindFnoAutoPaperRepository(this.api);
   final AuthenticatedApiClient api;
   static String path(String id) {
@@ -127,6 +168,10 @@ class HttpMindFnoAutoPaperRepository implements MindFnoAutoPaperRepository {
     }
     return '/api/customer/trading-rooms/$id/mind/fno/paper-automation';
   }
+
+  @override
+  Future<FnoOptionsIntelligence> intelligence() async =>
+    FnoOptionsIntelligence.parse(await api.getJson('/api/customer/mind/v1/fno-intelligence'));
 
   @override
   Future<List<FnoPaperRoom>> rooms() async => [
