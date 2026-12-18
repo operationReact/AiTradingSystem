@@ -115,6 +115,7 @@ public class CustomerPaperFnoOrderService {
             WHERE a.room_id=:room AND a.user_id=:owner
               AND r.mode='PAPER' AND r.status='PAPER_FUNDED'
               AND r.market_scope IN ('FNO','ALL')
+              AND (r.room_kind IS NULL OR r.room_kind IN ('OPTIONS_INTRADAY','OPTIONS_POSITIONAL'))
             FOR UPDATE OF a
             """).param("room",room).param("owner",owner)
             .query((rs,n)->new Wallet(rs.getLong("initial_cash_paise"),

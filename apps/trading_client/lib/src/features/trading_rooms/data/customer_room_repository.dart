@@ -10,6 +10,19 @@ class HttpCustomerRoomRepository implements RoomDraftPersistence, RoomDraftRenam
 
   static const _path = '/api/customer/trading-rooms';
 
+  Future<List<Map<String, dynamic>>> futuresPaperHistory(String roomId) async {
+    _validateRoomId(roomId);
+    final value = await api.getJson('$_path/$roomId/mind/futures/paper-history');
+    if (value is! List) throw const FormatException('Invalid futures PAPER history');
+    return value.map((row) {
+      if (row is! Map<String, dynamic> || row['id'] is! String ||
+          row['instrumentKey'] is! String || row['open'] is! bool) {
+        throw const FormatException('Invalid futures PAPER receipt');
+      }
+      return row;
+    }).toList(growable: false);
+  }
+
   @override
   Future<List<TradingRoomDraft>> list() async {
     final json = await api.getJson(_path);
@@ -26,9 +39,10 @@ class HttpCustomerRoomRepository implements RoomDraftPersistence, RoomDraftRenam
       'riskPreference': draft.riskPreference.toUpperCase(),
       'mode': draft.mode,
       'marketScope': draft.marketScope,
+      if (draft.roomKind != null) 'roomKind': draft.roomKind,
     });
     final saved = _decode(data);
-    if (saved.marketScope != draft.marketScope ||
+    if (saved.marketScope != draft.marketScope || saved.roomKind != draft.roomKind ||
         saved.focus != draft.focus ||
         saved.riskPreference != draft.riskPreference ||
         saved.mode != draft.mode ||
@@ -175,6 +189,7 @@ class HttpCustomerRoomRepository implements RoomDraftPersistence, RoomDraftRenam
       },
       mode: mode,
       marketScope: scope as String,
+      roomKind: data['roomKind'] as String?,
       status: status as String,
     );
   }

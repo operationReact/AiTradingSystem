@@ -18,7 +18,18 @@ import 'minttick_room_rename_dialog.dart';
 
 
 /// Stable user-facing room type, including existing legacy ALL rooms.
-String _roomTypeLabel(TradingRoomDraft room) => switch (
+String _roomTypeLabel(TradingRoomDraft room) => switch (room.roomKind) {
+  'EQUITY_INTRADAY' => 'Equity · Intraday',
+  'EQUITY_SWING' => 'Equity · Swing',
+  'EQUITY_POSITIONAL' => 'Equity · Positional',
+  'EQUITY_MULTIBAGGER' => 'Equity · Multibagger',
+  'OPTIONS_INTRADAY' => 'Options · Intraday',
+  'OPTIONS_POSITIONAL' => 'Options · Positional',
+  'FUTURES_INTRADAY' => 'Futures · Intraday',
+  'FUTURES_POSITIONAL' => 'Futures · Positional',
+  _ => _legacyRoomTypeLabel(room),
+};
+String _legacyRoomTypeLabel(TradingRoomDraft room) => switch (
     (room.marketScope, room.focus)) {
   ('EQUITY', 'Intraday') => 'Equity · Intraday',
   ('EQUITY', 'Swing') => 'Equity · Swing',
@@ -336,10 +347,10 @@ class _MintTickRoomCreationPageState extends State<MintTickRoomCreationPage> {
 
   /// A single visible room type maps to the existing independent server fields.
   /// Never persist the presentation label or use a room name for authorization.
-  String get _marketScope => _roomType.startsWith('FNO_') ? 'FNO' : 'EQUITY';
+  String get _marketScope => _roomType.startsWith('EQUITY_') ? 'EQUITY' : 'FNO';
   String get _focus => switch (_roomType) {
-    'EQUITY_SWING' || 'FNO_POSITIONAL' => 'Swing',
-    'EQUITY_LONG_TERM' => 'Long-term',
+    'EQUITY_SWING' || 'EQUITY_POSITIONAL' || 'OPTIONS_POSITIONAL' || 'FUTURES_POSITIONAL' => 'Swing',
+    'EQUITY_MULTIBAGGER' => 'Long-term',
     _ => 'Intraday',
   };
 
@@ -364,6 +375,7 @@ class _MintTickRoomCreationPageState extends State<MintTickRoomCreationPage> {
     riskPreference: _risk,
     mode: _mode,
     marketScope: _marketScope,
+    roomKind: _roomType,
   );
 
   void _createRoom() {
@@ -376,8 +388,8 @@ class _MintTickRoomCreationPageState extends State<MintTickRoomCreationPage> {
   String get _availabilityNote => switch ((_marketScope, _mode, _roomType)) {
     ('FNO', 'LIVE', _) =>
       'LIVE F&O execution remains blocked until independently verified.',
-    ('FNO', 'PAPER', 'FNO_POSITIONAL') =>
-      'Positional F&O is a plan only; the current PAPER pilot does not execute it.',
+    ('FNO', 'PAPER', 'FUTURES_INTRADAY' || 'FUTURES_POSITIONAL') =>
+      'Futures PAPER execution is not yet available.',
     ('FNO', 'PAPER', _) =>
       'PAPER pilot: NIFTY long options only; no futures or stock options.',
     ('EQUITY', 'LIVE', _) =>
@@ -459,12 +471,12 @@ class _MintTickRoomCreationPageState extends State<MintTickRoomCreationPage> {
                           child: Text('Equity · Intraday')),
                         DropdownMenuItem(value: 'EQUITY_SWING',
                           child: Text('Equity · Swing')),
-                        DropdownMenuItem(value: 'EQUITY_LONG_TERM',
-                          child: Text('Equity · Long-term')),
-                        DropdownMenuItem(value: 'FNO_INTRADAY',
-                          child: Text('F&O · Intraday')),
-                        DropdownMenuItem(value: 'FNO_POSITIONAL',
-                          child: Text('F&O · Positional')),
+                        DropdownMenuItem(value: 'EQUITY_POSITIONAL', child: Text('Equity · Positional')),
+                        DropdownMenuItem(value: 'EQUITY_MULTIBAGGER', child: Text('Equity · Multibagger')),
+                        DropdownMenuItem(value: 'OPTIONS_INTRADAY', child: Text('Options · Intraday')),
+                        DropdownMenuItem(value: 'OPTIONS_POSITIONAL', child: Text('Options · Positional')),
+                        DropdownMenuItem(value: 'FUTURES_INTRADAY', child: Text('Futures · Intraday')),
+                        DropdownMenuItem(value: 'FUTURES_POSITIONAL', child: Text('Futures · Positional')),
                       ],
                       onChanged: (value) {
                         if (value != null) setState(() => _roomType = value);

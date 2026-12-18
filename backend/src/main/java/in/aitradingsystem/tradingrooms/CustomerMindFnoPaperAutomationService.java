@@ -102,6 +102,7 @@ public class CustomerMindFnoPaperAutomationService {
             SELECT EXISTS(SELECT 1 FROM customer_trading_room
               WHERE id=:room AND user_id=:owner AND mode='PAPER'
                 AND status='PAPER_FUNDED' AND market_scope='FNO'
+                AND (room_kind IS NULL OR room_kind IN ('OPTIONS_INTRADAY','OPTIONS_POSITIONAL'))
                 AND focus IN ('INTRADAY','SWING'))
             """).param("room",room).param("owner",owner)
             .query(Boolean.class).single();
@@ -199,6 +200,7 @@ public class CustomerMindFnoPaperAutomationService {
                   WHERE w.room_id=:room AND w.user_id=:owner AND w.enabled=TRUE
                     AND r.mode='PAPER' AND r.status='PAPER_FUNDED'
                     AND r.market_scope='FNO' AND r.focus IN ('INTRADAY','SWING')
+                    AND (r.room_kind IS NULL OR r.room_kind IN ('OPTIONS_INTRADAY','OPTIONS_POSITIONAL'))
                     AND w.lease_until=:lease AND w.lease_until>NOW())
                 """).param("owner",due.owner()).param("room",due.room())
                 .param("lease",java.sql.Timestamp.from(due.leaseUntil())).query(Boolean.class).single();

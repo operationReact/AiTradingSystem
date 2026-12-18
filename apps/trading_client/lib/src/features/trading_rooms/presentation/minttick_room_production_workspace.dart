@@ -80,8 +80,9 @@ class _MintTickRoomProductionWorkspaceState
     extends State<MintTickRoomProductionWorkspace> {
   String _tab = 'Trade';
   String _tradeMarket = 'EQUITY';
+  bool get _futuresRoom => widget.room.roomKind?.startsWith('FUTURES_') == true;
   String get _roomScopeLabel => switch (widget.room.marketScope) {
-    'FNO' => 'NIFTY Options',
+    'FNO' => _futuresRoom ? 'NIFTY Futures' : 'NIFTY Options',
     'ALL' => 'Equity + F&O',
     _ => 'NSE/BSE equities',
   };
@@ -104,6 +105,7 @@ class _MintTickRoomProductionWorkspaceState
   List<CustomerPaperOrder> _paperOrders = const [];
   List<CustomerPaperPosition> _positions = const [];
   List<CustomerFnoPosition> _fnoPositions = const [];
+  List<Map<String, dynamic>> _futuresHistory = const [];
   bool _fnoInventoryVerified = false;
   Map<int, CustomerLiveQuote> _positionQuotes = const {};
   int _historyGeneration = 0;
@@ -182,6 +184,25 @@ class _MintTickRoomProductionWorkspaceState
 
   Future<void> _loadHistory() async {
     final request = ++_historyGeneration;
+    if (_futuresRoom && widget.room.mode == 'PAPER') {
+      setState(() { _historyLoading = true; _historyError = null; });
+      try {
+        final rows = await widget.roomRepository!.futuresPaperHistory(widget.room.id);
+        if (mounted && request == _historyGeneration) {
+          setState(() => _futuresHistory = rows);
+        }
+      } catch (_) {
+        if (mounted && request == _historyGeneration) {
+          setState(() { _futuresHistory = const [];
+            _historyError = 'Futures PAPER receipts could not be verified.'; });
+        }
+      } finally {
+        if (mounted && request == _historyGeneration) {
+          setState(() => _historyLoading = false);
+        }
+      }
+      return;
+    }
     // F&O has a separate owner-scoped positions ledger. Never count cash
     // equities in the option KPI ribbon, and never present failed reads as 0.
     if (widget.room.marketScope == 'FNO' &&
@@ -673,7 +694,41 @@ class _MintTickRoomProductionWorkspaceState
       ));
   }
 
+  Widget _futuresPaperView({bool openOnly = false}) {
+    if (widget.room.mode == 'LIVE') {
+      return const Center(child: Text(
+        'LIVE futures orders are not enabled. This room is a plan only.'));
+    }
+    if (_historyLoading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_historyError != null) {
+      return Center(child: Text(_historyError!));
+    }
+    final rows = openOnly
+        ? _futuresHistory.where((r) => r['open'] == true).toList()
+        : _futuresHistory;
+    return ListView(shrinkWrap: true, children: [
+      ListTile(title: Text(openOnly ? 'Open futures PAPER positions'
+          : 'Automatic futures PAPER receipts'),
+        subtitle: const Text('NIFTY long only · exchange bid/ask · virtual margin'),
+        trailing: IconButton(icon: const Icon(Icons.refresh),
+          onPressed: _loadHistory)),
+      if (rows.isEmpty) const ListTile(title: Text('No verified futures PAPER trades')),
+      for (final row in rows) Card(child: ListTile(
+        title: Text('${row['instrumentKey']} · ${row['open'] == true ? 'OPEN' : 'CLOSED'}'),
+        subtitle: Text('Expiry ${row['expiry']} · ${row['lotSize']} units · '
+            'Entry ₹${row['entryPrice']} · Stop ₹${row['stopPrice']} · '
+            'Target ₹${row['targetPrice']}'),
+        trailing: row['open'] == true ? null
+            : Text(row['realizedPnlPaise'] is num
+                ? '₹${(row['realizedPnlPaise'] as num) / 100}' : 'P&L —'),
+      )),
+    ]);
+  }
+
   Widget _fnoTrade(BuildContext context) {
+    if (_futuresRoom) return _futuresPaperView();
     if (widget.room.mode == 'LIVE') {
       if (widget.readiness?.selectedBroker != 'UPSTOX') {
         return const Center(child: Text(
@@ -799,6 +854,7 @@ class _MintTickRoomProductionWorkspaceState
   }
 
   Widget _positionsPage(BuildContext context) {
+    if (_futuresRoom) return _futuresPaperView(openOnly: true);
     // Strict F&O room: never display an equity holdings desk or its generic
     // cash-equity BUY/SELL shortcuts. Existing recorded F&O positions remain
     // reachable through the dedicated options panel.
@@ -929,6 +985,7 @@ class _MintTickRoomProductionWorkspaceState
   }
 
   Widget _ordersPage(BuildContext context) {
+    if (_futuresRoom) return _futuresPaperView();
     if (widget.room.marketScope == 'FNO') {
       if (widget.room.mode != 'PAPER' || widget.fno == null) {
         return const Center(child: Text(

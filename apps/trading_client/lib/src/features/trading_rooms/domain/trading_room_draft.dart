@@ -11,6 +11,7 @@ class TradingRoomDraft {
     required this.riskPreference,
     this.mode = 'PAPER',
     this.marketScope = 'EQUITY',
+    this.roomKind,
     this.status = 'DRAFT',
   });
 
@@ -24,6 +25,7 @@ class TradingRoomDraft {
   final String mode;
   /// EQUITY, FNO or ALL. Never a market-data or broker-rights grant.
   final String marketScope;
+  final String? roomKind;
   final String status;
 
   /// Unknown and unsupported legacy horizons must never become Positional.
@@ -116,7 +118,7 @@ class TradingRoomDraftStore extends ChangeNotifier {
         renamed.focus != old.focus ||
         renamed.riskPreference != old.riskPreference ||
         renamed.paperBudget != old.paperBudget ||
-        renamed.marketScope != old.marketScope) {
+        renamed.marketScope != old.marketScope || renamed.roomKind != old.roomKind) {
       throw const FormatException('Unexpected room rename response');
     }
     // Concurrent list refreshes may replace the collection during the write.
