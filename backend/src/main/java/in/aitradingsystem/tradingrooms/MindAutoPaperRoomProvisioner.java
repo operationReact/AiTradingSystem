@@ -19,7 +19,7 @@ import org.springframework.stereotype.Component;
 @Component
 @ConditionalOnProperty(
     name={"minttick.upstox-fno.paper-enabled","minttick.upstox-fno.v3-feed-enabled",
-          "minttick.mind.auto-paper-rooms.enabled"},
+          "minttick.mind.auto-paper-rooms.legacy-enabled"},
     havingValue="true")
 public class MindAutoPaperRoomProvisioner {
     private static final Logger LOG=LoggerFactory.getLogger(MindAutoPaperRoomProvisioner.class);
