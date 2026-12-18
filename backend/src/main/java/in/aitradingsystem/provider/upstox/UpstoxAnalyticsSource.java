@@ -159,6 +159,15 @@ public final class UpstoxAnalyticsSource {
         return parseHistoricalCandleBatch(root,from,through);
     }
 
+    /** Completed-session NIFTY index five-minute bars (warm-up for intraday research). Index-only, bounded. */
+    public List<Candle> completedNiftyIndexFiveMinuteCandles(LocalDate from, LocalDate through) {
+        if (!enabled || from == null || through == null || from.isAfter(through)
+                || ChronoUnit.DAYS.between(from, through) > 10
+                || !through.isBefore(LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"))))
+            throw new IllegalArgumentException("Invalid completed NIFTY intraday window");
+        return readValidatedHistoricalCandles("NSE_INDEX|Nifty 50", "minutes", 5, from, through);
+    }
+
     /** Canonical NIFTY current-session five-minute bars; caller validates completed slots. */
     public List<Candle> intradayNiftyIndexFiveMinuteCandles(LocalDate session) {
         if (!enabled || session == null || !session.equals(LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"))))

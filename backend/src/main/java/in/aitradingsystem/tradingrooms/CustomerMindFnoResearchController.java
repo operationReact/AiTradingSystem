@@ -140,9 +140,13 @@ public final class CustomerMindFnoResearchController {
         if (experimental) {
             try {
                 var snapshot=fetchIntradayBars(now);
-                completed.addAll(FnoIntradayOptionResearchV1.completed(snapshot.bars(),snapshot.fetchedAt(),clock.instant()));
+                var session=FnoIntradayOptionResearchV1.completed(snapshot.bars(),snapshot.fetchedAt(),clock.instant());
+                // Warm the EMAs with the previous completed session so signals are
+                // available from the first bars of the day, not only after ~3 hours.
+                if(!session.isEmpty())completed.addAll(previousSessionWarmup(now));
+                completed.addAll(session);
                 candleSource=FnoIntradayOptionResearchV1.SOURCE;
-                latestClose=completed.isEmpty()?null:completed.getLast().exchangeCloseAt();
+                latestClose=session.isEmpty()?null:session.getLast().exchangeCloseAt();
             } catch(RuntimeException unavailable) {
                 return blocked(now,"NIFTY_INTRADAY_PROVIDER_UNAVAILABLE",0,null,null);
             }
@@ -251,6 +255,39 @@ public final class CustomerMindFnoResearchController {
     }
 
     /** Shared, bounded intraday request. Retry incomplete provider snapshots at most every 30s. */
+    private volatile Warmup cachedWarmup;
+    private record Warmup(LocalDate session, Instant fetchedAt, List<FnoLongOptionCrossoverV1.CompletedBar> bars) {}
+
+    /** Previous completed NIFTY session's 5-minute closes, fetched once per day. Empty if unavailable. */
+    private synchronized List<FnoLongOptionCrossoverV1.CompletedBar> previousSessionWarmup(Instant now) {
+        LocalDate today=now.atZone(IST).toLocalDate();
+        var cached=cachedWarmup;
+        if(cached!=null&&cached.session().equals(today)&&(!cached.bars().isEmpty()
+                ||Duration.between(cached.fetchedAt(),now).compareTo(Duration.ofMinutes(5))<0))return cached.bars();
+        List<FnoLongOptionCrossoverV1.CompletedBar> bars=List.of();
+        try {
+            Instant fetchedAt=clock.instant();
+            var rows=new ArrayList<>(analytics.completedNiftyIndexFiveMinuteCandles(today.minusDays(10),today.minusDays(1)));
+            rows.removeIf(r->r==null||r.time()==null||r.close()==null||r.close().signum()<=0);
+            rows.sort(java.util.Comparator.comparing(UpstoxAnalyticsSource.Candle::time));
+            if(!rows.isEmpty()){
+                LocalDate last=rows.getLast().time().atZone(IST).toLocalDate();
+                var out=new ArrayList<FnoLongOptionCrossoverV1.CompletedBar>();
+                for(var r:rows){
+                    if(!r.time().atZone(IST).toLocalDate().equals(last))continue;
+                    Instant end=r.time().plusSeconds(300);
+                    if(end.isAfter(fetchedAt))continue;
+                    out.add(new FnoLongOptionCrossoverV1.CompletedBar(end,fetchedAt,r.close()));
+                }
+                if(out.size()>=35)bars=List.copyOf(out);
+            }
+        } catch(RuntimeException unavailable) {
+            // Without warm-up the strategy falls back to same-day bars only.
+        }
+        cachedWarmup=new Warmup(today,now,bars);
+        return bars;
+    }
+
     private synchronized IndexHistory fetchIntradayBars(Instant now) {
         var cached=cachedIntradayHistory;
         if(cached!=null&&!now.isBefore(cached.fetchedAt())
