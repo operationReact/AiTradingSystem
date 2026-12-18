@@ -74,7 +74,7 @@ class MindScheduledReadinessTest {
         verify(swing).runSelected(1,List.of(instrument));
         verifyNoInteractions(intraday);
     }
-    @Test void dailyOnlyDoesNotRunOnHolidayOrDuplicateLegacyTier() {
+    @Test void premarketDoesNotRunOnHolidayOrWhenDisabled() {
         var repo=mock(ResearchScanRepository.class);
         var swing=mock(DailySwingScanService.class);
         var calendar=mock(MarketSessionCalendar.class);
@@ -85,9 +85,22 @@ class MindScheduledReadinessTest {
         new MindTieredResearchScheduler(repo,mock(ResearchScanService.class),swing,calendar,
             Clock.fixed(now,ZoneOffset.UTC),false,true).premarketSwing();
         new MindTieredResearchScheduler(repo,mock(ResearchScanService.class),swing,calendar,
-            Clock.fixed(now,ZoneOffset.UTC),true,true).premarketSwing();
-        new MindTieredResearchScheduler(repo,mock(ResearchScanService.class),swing,calendar,
             Clock.fixed(now,ZoneOffset.UTC),false,false).premarketSwing();
         verifyNoInteractions(swing);
+    }
+    @Test void premarketRunsWhenTieredAndSwingResearchAreBothEnabled() {
+        var repo=mock(ResearchScanRepository.class);
+        var swing=mock(DailySwingScanService.class);
+        var calendar=mock(MarketSessionCalendar.class);
+        var now=Instant.parse("2026-12-18T03:15:00Z");
+        var day=LocalDate.of(2026,12,18);
+        var zone=ZoneId.of("Asia/Kolkata");
+        when(repo.mindUniverseEnforced()).thenReturn(true);
+        when(calendar.session(day)).thenReturn(new MarketSession(day,day.atTime(9,15).atZone(zone),
+            day.atTime(15,30).atZone(zone),true));
+        when(swing.swingStrategies()).thenReturn(List.of());
+        new MindTieredResearchScheduler(repo,mock(ResearchScanService.class),swing,calendar,
+            Clock.fixed(now,ZoneOffset.UTC),true,true).premarketSwing();
+        verify(swing).swingStrategies();
     }
 }

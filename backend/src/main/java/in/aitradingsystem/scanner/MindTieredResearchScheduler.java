@@ -66,10 +66,10 @@ public class MindTieredResearchScheduler {
         if (!session.tradingDay() || now.toInstant().isBefore(session.close().toInstant())) return;
         runDaily(now.toInstant());
     }
-    /** Daily-only research ahead of the next cash session; no duplicate intraday polling. */
+    /** Research the latest closed daily bars ahead of the next cash session. */
     @Scheduled(cron="0 45 8 * * MON-FRI",zone="Asia/Kolkata")
     public synchronized void premarketSwing() {
-        if (enabled || !dailyOnly || !repository.mindUniverseEnforced()) return;
+        if (!dailyOnly || !repository.mindUniverseEnforced()) return;
         var now=clock.instant().atZone(IST);
         var session=calendar.session(now.toLocalDate());
         if (!session.tradingDay() || !now.toInstant().isBefore(session.open().toInstant())) return;
