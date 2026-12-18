@@ -110,6 +110,53 @@ class FnoPaperStrategyPerformance {
   }
 }
 
+/// Operator-attested market or corporate event (each recorded with an https source).
+class FnoMarketEvent {
+  const FnoMarketEvent(this.date,this.kind,this.title,this.underlying);
+  final String date,kind,title;
+  final String? underlying;
+}
+
+class FnoOpenLeg {
+  const FnoOpenLeg(this.instrument,this.type,this.strike,this.quantity,this.entryPrice,this.bid,this.ask,this.adjustment);
+  final String instrument,type;
+  final num strike,entryPrice;
+  final int quantity;
+  final num? bid,ask;
+  final bool adjustment;
+}
+
+/// Open PAPER basket marked to what closing it now would realise; null mark when any quote is missing.
+class FnoOpenBasket {
+  const FnoOpenBasket(this.id,this.strategyId,this.underlying,this.expiry,this.lockedPaise,
+    this.adjustments,this.legs,this.unrealizedPaise,this.markStatus,{this.regime});
+  final String id,strategyId,underlying,expiry,markStatus;
+  final String? regime;
+  final int lockedPaise,adjustments;
+  final List<FnoOpenLeg> legs;
+  final int? unrealizedPaise;
+  factory FnoOpenBasket.parse(Object? raw){
+    if(raw is! Map<String,dynamic> || raw['liveMoney']!=false || raw['id'] is! String ||
+        raw['strategyId'] is! String || raw['underlyingKey'] is! String || raw['expiry'] is! String ||
+        raw['lockedPaise'] is! int || raw['markStatus'] is! String || raw['legs'] is! List ||
+        (raw['unrealizedPaise']!=null && raw['unrealizedPaise'] is! int))
+      throw const FormatException('Invalid open PAPER basket');
+    num? value(Object? x)=>x is num && x.isFinite?x:null;
+    final legs=<FnoOpenLeg>[];
+    for(final l in raw['legs'] as List){
+      if(l is! Map<String,dynamic> || l['instrumentKey'] is! String || !const {'CE','PE'}.contains(l['type']) ||
+          l['strike'] is! num || l['quantity'] is! int || l['entryPrice'] is! num)
+        throw const FormatException('Invalid open PAPER leg');
+      legs.add(FnoOpenLeg(l['instrumentKey'] as String,l['type'] as String,l['strike'] as num,l['quantity'] as int,
+        l['entryPrice'] as num,value(l['bid']),value(l['ask']),l['openedByAdjustment']==true));
+    }
+    return FnoOpenBasket(raw['id'] as String,raw['strategyId'] as String,raw['underlyingKey'] as String,
+      raw['expiry'] as String,raw['lockedPaise'] as int,raw['adjustments'] is int?raw['adjustments'] as int:0,
+      legs,raw['unrealizedPaise'] as int?,raw['markStatus'] as String,
+      regime:raw['entryRegime'] is String?raw['entryRegime'] as String:null);
+  }
+}
+
 /// One expiry of the IV surface: ATM IV and 25-delta skew from provider Greeks.
 class FnoSurfaceSlice {
   const FnoSurfaceSlice(this.expiry,this.daysToExpiry,this.atmIv,this.skew25);
@@ -126,7 +173,7 @@ class FnoOptionsIntelligence {
     this.fullStrikes=0,this.fullOiStrikes=0,this.termStructure,this.surface=const [],
     this.daysToExpiry,this.expiryDay=false,this.impliedMovePercent,this.expectedLow,this.expectedHigh,
     this.liquidityStatus,this.medianSpreadBps,this.paperEligibleLegs=0,this.quotedLegs=0,
-    this.realizedVol,this.ivPremium,this.ivVersusRealized,this.ivTrend,this.events});
+    this.realizedVol,this.ivPremium,this.ivVersusRealized,this.ivTrend,this.events,this.upcomingEvents=const []});
   final String regime,status;
   final DateTime? at;
   final String? expiry;
@@ -146,6 +193,7 @@ class FnoOptionsIntelligence {
   final int paperEligibleLegs,quotedLegs;
   final num? realizedVol,ivPremium;
   final String? ivVersusRealized,ivTrend,events;
+  final List<FnoMarketEvent> upcomingEvents;
   factory FnoOptionsIntelligence.parse(Object? raw){
     if(raw is! Map<String,dynamic> || raw['liveMoney']!=false ||
         raw['regime'] is! String)throw const FormatException('Invalid options intelligence');
@@ -183,6 +231,10 @@ class FnoOptionsIntelligence {
       realizedVol:vol is Map?value(vol['realized20dPercent']):null,ivPremium:vol is Map?value(vol['ivPremium']):null,
       ivVersusRealized:vol is Map?text(vol['ivVersusRealized']):null,ivTrend:vol is Map?text(vol['ivTrend']):null,
       events:text(raw['events']),
+      upcomingEvents:[for(final e in (raw['upcomingEvents'] is List?raw['upcomingEvents'] as List:const []))
+        if(e is Map<String,dynamic> && e['eventDate'] is String && e['kind'] is String && e['title'] is String)
+          FnoMarketEvent(e['eventDate'] as String,e['kind'] as String,e['title'] as String,
+            e['underlyingKey'] is String?e['underlyingKey'] as String:null)],
       at:at,expiry:m['expiry'] is String?m['expiry'] as String:null,
       atmIv:value(m['atmIv']),skew:value(m['putCallSkew']),pcr:value(m['sampledPcr']),
       maxPain:value(m['sampledMaxPain']),callOiStrike:value(m['maxCallOiStrike']),
@@ -282,6 +334,11 @@ abstract interface class MindFnoStrategyAnalyticsRepository {
   Future<FnoStrategyAnalytics> strategyAnalytics(String roomId);
 }
 
+/// Optional read-only capability for open baskets and their unrealized P&L.
+abstract interface class MindFnoOpenBasketRepository {
+  Future<List<FnoOpenBasket>> openBaskets(String roomId);
+}
+
 /// Optional capability so existing test doubles and older clients need no new
 /// mutation surface. Intelligence is a read-only authenticated snapshot.
 abstract interface class MindFnoIntelligenceRepository {
@@ -297,7 +354,7 @@ abstract interface class MindFnoAutoPaperRepository {
 }
 
 class HttpMindFnoAutoPaperRepository implements MindFnoAutoPaperRepository, MindFnoIntelligenceRepository,
-    MindFnoStrategyAnalyticsRepository {
+    MindFnoStrategyAnalyticsRepository, MindFnoOpenBasketRepository {
   const HttpMindFnoAutoPaperRepository(this.api);
   final AuthenticatedApiClient api;
   static String path(String id) {
@@ -305,6 +362,13 @@ class HttpMindFnoAutoPaperRepository implements MindFnoAutoPaperRepository, Mind
       throw const FormatException('Invalid F&O PAPER room');
     }
     return '/api/customer/trading-rooms/$id/mind/fno/paper-automation';
+  }
+
+  @override
+  Future<List<FnoOpenBasket>> openBaskets(String roomId) async {
+    final response=await api.getJson('${path(roomId)}/open-baskets');
+    if(response is! List)throw const FormatException('Invalid open PAPER baskets');
+    return [for(final item in response)FnoOpenBasket.parse(item)];
   }
 
   @override

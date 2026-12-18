@@ -74,23 +74,52 @@ public final class CustomerMindFnoResearchController {
                                      List<MindOptionMarketAnalytics.ExpirySlice> surface, String termStructure,
                                      MindOptionMarketAnalytics.ExpiryDay expiryDay,
                                      MindOptionMarketAnalytics.Liquidity liquidity,
-                                     MindOptionMarketAnalytics.Volatility volatility, String events) {
+                                     MindOptionMarketAnalytics.Volatility volatility, String events,
+                                     List<MindOptionEventGate.Event> upcomingEvents) {
         public OptionsIntelligence(MindOptionIntelligence.Snapshot market, String regime, Instant regimeBar,
                                    UpstoxAnalyticsSource.IndiaVix indiaVix, boolean liveMoney) {
-            this(market,regime,regimeBar,indiaVix,liveMoney,null,List.of(),"UNAVAILABLE",null,null,null,EVENTS_UNAVAILABLE);
+            this(market,regime,regimeBar,indiaVix,liveMoney,null,List.of(),"UNAVAILABLE",null,null,null,EVENTS_UNAVAILABLE,List.of());
         }
     }
-    /** No validated, time-stamped economic/corporate event feed is wired; never inferred. */
+    /** No automatic event feed exists; events come only from the operator-attested calendar. */
     static final String EVENTS_UNAVAILABLE="UNAVAILABLE_NO_VALIDATED_EVENT_FEED";
-    /** Process-local ATM IV observations (one per minute, last two hours) for the IV trend label. */
+    static final String EVENTS_ATTESTED="OPERATOR_ATTESTED_CALENDAR";
+    static final String EVENTS_NONE="NO_ATTESTED_EVENTS_IN_WINDOW";
+    /** In-memory fallback of the persisted ATM IV observations (see recordIv). */
     private final java.util.ArrayDeque<Double> ivHistory=new java.util.ArrayDeque<>();
     private Instant lastIvAt=Instant.EPOCH;
-    private synchronized List<Double> recordIv(BigDecimal atmIv,Instant now){
-        if(atmIv!=null&&atmIv.signum()>0&&!now.isBefore(lastIvAt.plusSeconds(60))){
+    private org.springframework.jdbc.core.simple.JdbcClient ivStore;
+    static String eventStatus(List<MindOptionEventGate.Event> events){
+        return events==null?EVENTS_UNAVAILABLE:events.isEmpty()?EVENTS_NONE:EVENTS_ATTESTED;
+    }
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    void setIvStore(org.springframework.jdbc.core.simple.JdbcClient jdbc){this.ivStore=jdbc;}
+    /**
+     * One ATM IV observation per minute, persisted when a database is available
+     * (survives restarts), and the last 120 observations of the current session
+     * window for the trend label. Without a store the history is process-local.
+     */
+    private synchronized List<Double> recordIv(BigDecimal atmIv,LocalDate expiry,Instant now){
+        boolean due=atmIv!=null&&atmIv.signum()>0&&atmIv.compareTo(BigDecimal.valueOf(500))<=0&&!now.isBefore(lastIvAt.plusSeconds(60));
+        if(due){
             ivHistory.addLast(atmIv.doubleValue());lastIvAt=now;
             while(ivHistory.size()>120)ivHistory.removeFirst();
         }
-        return List.copyOf(ivHistory);
+        var store=ivStore;
+        if(store==null)return List.copyOf(ivHistory);
+        try{
+            if(due&&expiry!=null)store.sql("""
+                INSERT INTO mind_option_iv_observation(underlying_key,observed_at,expiry,atm_iv) VALUES(:u,:at,:e,:iv)
+                ON CONFLICT DO NOTHING
+                """).param("u",UNDERLYING).param("at",java.sql.Timestamp.from(now)).param("e",expiry).param("iv",atmIv).update();
+            var rows=store.sql("""
+                SELECT atm_iv FROM (SELECT atm_iv,observed_at FROM mind_option_iv_observation
+                  WHERE underlying_key=:u AND observed_at<=:now AND observed_at>=:since ORDER BY observed_at DESC LIMIT 120) r
+                ORDER BY observed_at
+                """).param("u",UNDERLYING).param("now",java.sql.Timestamp.from(now))
+                .param("since",java.sql.Timestamp.from(now.minus(Duration.ofHours(8)))).query(BigDecimal.class).list();
+            return rows.stream().map(BigDecimal::doubleValue).toList();
+        }catch(RuntimeException unavailable){return List.copyOf(ivHistory);}
     }
 
     /** Existing authenticated display gate, no PAPER control or broker order authority. */
@@ -132,11 +161,15 @@ public final class CustomerMindFnoResearchController {
         try{closes=fetchIndexBars(now).stream().filter(c->c!=null&&c.close()!=null&&c.time()!=null)
                 .sorted(Comparator.comparing(UpstoxAnalyticsSource.Candle::time)).map(c->c.close().doubleValue()).toList();}
         catch(RuntimeException unavailable){/* realized volatility stays null */}
-        var volatility=MindOptionMarketAnalytics.volatility(closes,mark.atmIv(),recordIv(mark.atmIv(),now));
+        List<MindOptionEventGate.Event> events=null;
+        if(ivStore!=null){
+            try{events=MindOptionEventGate.load(ivStore,now,14);}catch(RuntimeException unavailable){events=null;}
+        }
+        var volatility=MindOptionMarketAnalytics.volatility(closes,mark.atmIv(),recordIv(mark.atmIv(),nearest.get(),now));
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new OptionsIntelligence(mark,
             regime==null?"UNCLASSIFIED":regime.kind(),regime==null?null:regime.bar(),indiaVix(clock.instant()),false,
             full,List.copyOf(slices),MindOptionMarketAnalytics.termStructure(slices),expiryDay,
-            MindOptionMarketAnalytics.liquidity(nearAtm),volatility,EVENTS_UNAVAILABLE));
+            MindOptionMarketAnalytics.liquidity(nearAtm),volatility,eventStatus(events),events==null?List.of():List.copyOf(events)));
     }
 
     private record IndexHistory(Instant fetchedAt, List<UpstoxAnalyticsSource.Candle> bars) {}

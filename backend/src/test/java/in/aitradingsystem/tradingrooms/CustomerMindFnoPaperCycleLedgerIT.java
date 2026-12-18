@@ -1,6 +1,7 @@
 package in.aitradingsystem.tradingrooms;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.*;
 
 import in.aitradingsystem.marketdata.MarketSessionCalendar;
@@ -284,6 +285,60 @@ class CustomerMindFnoPaperCycleLedgerIT extends AbstractPostgresIT {
         assertThat(replay.action()).isEqualTo("NONE");
         assertThat(orderEngine.orders(owner,room)).hasSize(2);
         verify(source,atLeastOnce()).currentFnoOptionContracts(UNDERLYING,EXPIRY);
+    }
+
+    @Test
+    void openBasketIsMarkedFromLiveQuotesWithoutAnyLedgerMutation() {
+        UUID room=fundedRoom();
+        UUID owner=jdbc.sql("SELECT user_id FROM customer_trading_room WHERE id=:room")
+            .param("room",room).query(UUID.class).single();
+        UUID basket=UUID.randomUUID();
+        var at=java.sql.Timestamp.from(NOW);
+        LocalDate expiry=LocalDate.of(2026,12,24);
+        jdbc.sql("""
+            INSERT INTO mind_option_paper_basket(id,room_id,user_id,strategy_id,signal_at,expiry,
+                locked_paise,entry_flow_paise,entry_fees_paise,created_at,entry_regime)
+            VALUES(:id,:room,:owner,'strategy.STR-181',:at,:expiry,10010,-10000,5,:at,'TREND_UP')
+            """).param("id",basket).param("room",room).param("owner",owner).param("at",at).param("expiry",expiry).update();
+        jdbc.sql("""
+            INSERT INTO mind_option_paper_basket_leg(basket_id,instrument_key,option_type,strike,signed_quantity,entry_price,
+                entry_exchange_at,entry_observed_at,expiry)
+            VALUES(:id,'NSE_FO|MARKCE','CE',100,10,10,:at,:at,:expiry)
+            """).param("id",basket).param("at",at).param("expiry",expiry).update();
+        var live=mock(UpstoxFnoV3LiveFeedService.class);
+        when(live.eligiblePaperQuote("NSE_FO|MARKCE")).thenReturn(java.util.Optional.of(
+            new UpstoxFnoV3LiveFeedService.PaperQuote("NSE_FO|MARKCE",new BigDecimal("12"),new BigDecimal("12.5"),NOW,NOW)));
+        var service=new MindOptionBasketService(jdbc,mock(CustomerFnoDiscoveryController.class),live,calendar,
+            mock(CustomerMindFnoResearchController.class),Clock.fixed(NOW,ZoneOffset.UTC),false);
+        long cashBefore=wallets.get(owner,room).availableCashPaise();
+        var open=service.openBaskets(owner,room);
+        assertThat(open).singleElement().satisfies(b->{
+            assertThat(b.markStatus()).isEqualTo("MARKED_TO_EXECUTABLE_QUOTES");
+            // Entry -10000-5; close sells 10 at Rs 12 (+12000) less the 6-paise virtual fee.
+            assertThat(b.unrealizedPaise()).isEqualTo(-10005L+12000L-6L);
+            assertThat(b.entryRegime()).isEqualTo("TREND_UP");
+            assertThat(b.liveMoney()).isFalse();
+        });
+        assertThat(wallets.get(owner,room).availableCashPaise()).isEqualTo(cashBefore);
+        when(live.eligiblePaperQuote("NSE_FO|MARKCE")).thenReturn(java.util.Optional.empty());
+        assertThat(service.openBaskets(owner,room).getFirst().unrealizedPaise()).isNull();
+    }
+
+    @Test
+    void operatorEventAttestationIsIdempotentAndRefusesConflicts() {
+        var clock=Clock.fixed(NOW,ZoneOffset.UTC);
+        var controller=new MindOptionEventController(jdbc,clock);
+        var auth=mock(org.springframework.security.core.Authentication.class);
+        when(auth.getName()).thenReturn("test-operator");
+        LocalDate day=NOW.atZone(java.time.ZoneId.of("Asia/Kolkata")).toLocalDate().plusDays(2);
+        var input=new MindOptionEventController.Input(day,null,"RBI_POLICY",null,"RBI policy decision","https://www.rbi.org.in/policy");
+        var first=controller.attest(input,auth);
+        assertThat(first.status()).isEqualTo("RECORDED");
+        assertThat(controller.attest(input,auth)).isEqualTo(new MindOptionEventController.Receipt(first.id(),"ALREADY_RECORDED"));
+        assertThatThrownBy(()->controller.attest(new MindOptionEventController.Input(day,null,"RBI_POLICY",null,"Different title",
+            "https://www.rbi.org.in/policy"),auth)).isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
+        assertThat(controller.upcoming(7)).anySatisfy(e->assertThat(e.id()).isEqualTo(first.id()));
+        assertThat(MindOptionEventGate.blocking("strategy.STR-195","NSE_INDEX|Nifty 50",day.minusDays(1),day,controller.upcoming(7))).isNotNull();
     }
 
     @Test

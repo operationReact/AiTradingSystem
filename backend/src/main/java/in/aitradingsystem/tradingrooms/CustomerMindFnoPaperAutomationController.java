@@ -62,6 +62,18 @@ public final class CustomerMindFnoPaperAutomationController {
         return noStore(automation.performance(owner(auth),roomId));
     }
 
+    private MindOptionBasketService baskets;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    void setBaskets(MindOptionBasketService baskets){this.baskets=baskets;}
+
+    /** Open option baskets with legs marked to current executable quotes (unrealized P&L). Read-only. */
+    @GetMapping("/open-baskets")
+    public ResponseEntity<List<MindOptionBasketService.OpenBasket>> openBaskets(@PathVariable UUID roomId,Authentication auth) {
+        UUID owner=owner(auth);
+        automation.verifyRoom(owner,roomId);
+        return noStore(baskets==null?List.of():baskets.openBaskets(owner,roomId));
+    }
+
     @GetMapping("/strategy-analytics")
     public ResponseEntity<CustomerMindFnoPaperAutomationService.StrategyAnalytics> strategyAnalytics(
             @PathVariable UUID roomId,Authentication auth) {

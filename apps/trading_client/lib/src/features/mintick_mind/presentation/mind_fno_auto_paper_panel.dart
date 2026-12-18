@@ -19,6 +19,7 @@ class _MindFnoAutoPaperPanelState extends State<MindFnoAutoPaperPanel> with Widg
   List<FnoPaperStrategyPerformance>? _performance;
   FnoOptionsIntelligence? _intelligence;
   FnoStrategyAnalytics? _analytics;
+  List<FnoOpenBasket>? _open;
   bool _loading=false;
   bool _quietRefresh=false;
   String? _error;
@@ -44,7 +45,7 @@ class _MindFnoAutoPaperPanelState extends State<MindFnoAutoPaperPanel> with Widg
     _visible=state==AppLifecycleState.resumed;
     if(!_visible && mounted) {
       _generation++;
-      setState((){_status=null;_verifiedAt=null;_events=const [];_performance=null;_intelligence=null;_analytics=null;});
+      setState((){_status=null;_verifiedAt=null;_events=const [];_performance=null;_intelligence=null;_analytics=null;_open=null;});
     } else if(_visible && _selected!=null && !_loading) {
       unawaited(_load(_selected!));
     }
@@ -61,12 +62,14 @@ class _MindFnoAutoPaperPanelState extends State<MindFnoAutoPaperPanel> with Widg
     if(_loading || !_visible) return;
     final generation=++_generation;
     setState((){_selected=id;_loading=true;_quietRefresh=quiet;_error=null;
-      if(!quiet) {_status=null;_events=const [];_performance=null;_intelligence=null;_analytics=null;_verifiedAt=null;}
+      if(!quiet) {_status=null;_events=const [];_performance=null;_intelligence=null;_analytics=null;_open=null;_verifiedAt=null;}
     });
     if(widget.repository is MindFnoIntelligenceRepository)
       unawaited(_loadIntelligence(generation));
     if(widget.repository is MindFnoStrategyAnalyticsRepository)
       unawaited(_loadAnalytics(id,generation));
+    if(widget.repository is MindFnoOpenBasketRepository)
+      unawaited(_loadOpen(id,generation));
     try {
       final results=await Future.wait<Object?>([
         widget.repository.state(id).timeout(const Duration(seconds:8)),
@@ -87,7 +90,7 @@ class _MindFnoAutoPaperPanelState extends State<MindFnoAutoPaperPanel> with Widg
       if(mounted && _selected==id) { setState((){
         _loading=false;_quietRefresh=false;_verifiedAt=null;
         if(!quiet || !_visible || generation!=_generation) {
-          _status=null;_events=const [];_performance=null;_intelligence=null;_analytics=null;
+          _status=null;_events=const [];_performance=null;_intelligence=null;_analytics=null;_open=null;
         }
         _error=quiet?'Last known status · reconnecting':'Cannot verify PAPER automation status.';
       }); }
@@ -101,6 +104,15 @@ class _MindFnoAutoPaperPanelState extends State<MindFnoAutoPaperPanel> with Widg
       if(mounted&&_visible&&generation==_generation)setState(()=>_intelligence=result);
     } catch(_) {
       if(mounted&&_visible&&generation==_generation)setState(()=>_intelligence=null);
+    }
+  }
+
+  Future<void> _loadOpen(String id,int generation) async {
+    try {
+      final result=await (widget.repository as MindFnoOpenBasketRepository).openBaskets(id).timeout(const Duration(seconds:8));
+      if(mounted&&_visible&&generation==_generation&&_selected==id)setState(()=>_open=result);
+    } catch(_) {
+      // Keep the last verified marks; each basket shows its own mark status.
     }
   }
 
@@ -126,7 +138,7 @@ class _MindFnoAutoPaperPanelState extends State<MindFnoAutoPaperPanel> with Widg
         await _load(id);
       }
     } catch(_) {
-      if(mounted && id==_selected) { setState((){_loading=false;_status=null;_verifiedAt=null;_events=const [];_performance=null;_intelligence=null;_analytics=null;_error=
+      if(mounted && id==_selected) { setState((){_loading=false;_status=null;_verifiedAt=null;_events=const [];_performance=null;_intelligence=null;_analytics=null;_open=null;_error=
         'Control outcome not confirmed. Refresh status before retrying.';}); }
     }
   }
@@ -213,6 +225,8 @@ class _MindFnoAutoPaperPanelState extends State<MindFnoAutoPaperPanel> with Widg
         const SizedBox(height:8),
         if(widget.repository is MindFnoIntelligenceRepository)
           _OptionsIntelligenceCard(value:_intelligence),
+        if(widget.repository is MindFnoOpenBasketRepository)
+          _OpenBasketsCard(value:_open),
         if(widget.repository is MindFnoStrategyAnalyticsRepository)
           _StrategyAnalyticsCard(value:_analytics),
         if(_performance!=null && _performance!.isNotEmpty) ...[
@@ -321,6 +335,9 @@ class _OptionsIntelligenceCard extends StatelessWidget {
           ]),
           Text('Events: ${(v.events??'UNAVAILABLE').replaceAll('_',' ').toLowerCase()}',
             style:const TextStyle(color:MindPalette.muted,fontSize:10)),
+          for(final e in v.upcomingEvents.take(5))Text(
+            '${e.date} · ${e.kind.replaceAll('_',' ')} · ${e.title}${e.underlying==null?'':' · ${e.underlying}'}',
+            style:const TextStyle(color:MindPalette.yellow,fontSize:10.5)),
         ] else const Text('No fresh provider observations.',style:TextStyle(color:MindPalette.muted,fontSize:11)),
       ]),
     );
@@ -402,6 +419,49 @@ class _StrategyAnalyticsCard extends StatelessWidget {
               style:const TextStyle(color:MindPalette.muted,fontSize:10)),
           ],
         ],
+      ]),
+    );
+  }
+}
+
+
+/// Open PAPER baskets: individual legs, live executable marks and unrealized P&L.
+class _OpenBasketsCard extends StatelessWidget {
+  const _OpenBasketsCard({required this.value});
+  final List<FnoOpenBasket>? value;
+  static String rupees(int paise)=>'₹${(paise/100).toStringAsFixed(2)}';
+  @override
+  Widget build(BuildContext context){
+    final v=value;
+    final total=v==null||v.any((b)=>b.unrealizedPaise==null)?null:v.fold<int>(0,(sum,b)=>sum+b.unrealizedPaise!);
+    return Padding(
+      padding:const EdgeInsets.only(bottom:10),
+      child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Row(children:[
+          const Expanded(child:Text('OPEN PAPER BASKETS · UNREALIZED',style:TextStyle(
+            color:MindPalette.text,fontSize:12,fontWeight:FontWeight.w800))),
+          if(total!=null)Text(rupees(total),key:const ValueKey('mind-fno-open-total'),
+            style:TextStyle(color:total<0?MindPalette.red:MindPalette.mint,fontSize:12,fontWeight:FontWeight.w800)),
+        ]),
+        if(v==null)const Text('Open baskets not verified yet.',style:TextStyle(color:MindPalette.muted,fontSize:11))
+        else if(v.isEmpty)const Text('No open baskets.',style:TextStyle(color:MindPalette.muted,fontSize:11))
+        else for(final b in v)Padding(
+          padding:const EdgeInsets.only(top:5),
+          child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+            Row(children:[
+              Expanded(child:Text('${b.strategyId.replaceFirst('strategy.','').replaceFirst('experimental.','')} · ${b.underlying.split('|').last} · ${b.expiry}'
+                '${b.regime==null?'':' · ${b.regime!.replaceAll('_',' ')}'}${b.adjustments>0?' · ${b.adjustments} adj':''}',
+                style:const TextStyle(color:MindPalette.text,fontSize:11))),
+              Text(b.unrealizedPaise==null?'Mark unavailable':rupees(b.unrealizedPaise!),
+                style:TextStyle(color:b.unrealizedPaise==null?MindPalette.yellow:b.unrealizedPaise!<0?MindPalette.red:MindPalette.mint,fontSize:11)),
+            ]),
+            for(final l in b.legs)Text(
+              '${l.quantity>0?'BUY':'SELL'} ${l.quantity.abs()} × ${l.strike} ${l.type} · ₹${l.entryPrice.toStringAsFixed(2)}'
+              ' → ${l.bid==null||l.ask==null?'no quote':'₹${l.bid!.toStringAsFixed(2)}/${l.ask!.toStringAsFixed(2)}'}${l.adjustment?' · hedge leg':''}',
+              style:const TextStyle(color:MindPalette.muted,fontSize:10)),
+            Text('Locked ${rupees(b.lockedPaise)} · ${b.markStatus.replaceAll('_',' ').toLowerCase()}',
+              style:const TextStyle(color:MindPalette.muted,fontSize:10)),
+          ])),
       ]),
     );
   }

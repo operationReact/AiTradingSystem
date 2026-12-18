@@ -80,6 +80,26 @@ void main() {
     expect(v.events,'UNAVAILABLE_NO_VALIDATED_EVENT_FEED');
   });
 
+  test('open baskets keep unavailable marks null and refuse LIVE',(){
+    final raw=<String,dynamic>{'id':'b1','strategyId':'strategy.STR-195','underlyingKey':'NSE_INDEX|Nifty Bank',
+      'expiry':'2026-12-24','lockedPaise':900000,'adjustments':1,'entryRegime':'RANGE','markStatus':'MARKED_TO_EXECUTABLE_QUOTES',
+      'unrealizedPaise':-4200,'liveMoney':false,'legs':[
+        {'instrumentKey':'NSE_FO|1','type':'CE','strike':52000,'quantity':-30,'entryPrice':210.5,'bid':230,'ask':231,'openedByAdjustment':false},
+        {'instrumentKey':'NSE_FO|2','type':'CE','strike':52200,'quantity':30,'entryPrice':150,'bid':null,'ask':null,'openedByAdjustment':true}]};
+    final b=FnoOpenBasket.parse(raw);
+    expect(b.unrealizedPaise,-4200);expect(b.legs[1].bid,isNull);expect(b.legs[1].adjustment,isTrue);
+    expect(FnoOpenBasket.parse({...raw,'unrealizedPaise':null}).unrealizedPaise,isNull);
+    expect(()=>FnoOpenBasket.parse({...raw,'liveMoney':true}),throwsFormatException);
+  });
+
+  test('attested events are parsed into the intelligence snapshot',(){
+    final raw=<String,dynamic>{'regime':'RANGE','liveMoney':false,'market':<String,dynamic>{'liveMoney':false,
+      'evaluatedAt':'2026-12-18T05:00:00Z','status':'OBSERVED'},'events':'OPERATOR_ATTESTED_CALENDAR',
+      'upcomingEvents':[{'eventDate':'2026-12-19','kind':'RBI_POLICY','title':'RBI MPC','underlyingKey':null},{'kind':'x'}]};
+    final v=FnoOptionsIntelligence.parse(raw);
+    expect(v.upcomingEvents.single.kind,'RBI_POLICY');
+  });
+
   testWidgets('panel shows strategy analytics, adjustments and non-executable reasons',(tester) async {
     await tester.pumpWidget(MaterialApp(home:Scaffold(body:SingleChildScrollView(
       child:MindFnoAutoPaperPanel(repository:_AnalyticsRepo())))));
