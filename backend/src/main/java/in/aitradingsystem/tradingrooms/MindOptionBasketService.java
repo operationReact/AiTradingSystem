@@ -52,7 +52,6 @@ public class MindOptionBasketService {
             FROM customer_paper_account a JOIN customer_trading_room r ON r.id=a.room_id AND r.user_id=a.user_id
             WHERE a.room_id=:room AND a.user_id=:owner AND r.mode='PAPER' AND r.status='PAPER_FUNDED'
               AND r.market_scope='FNO' AND r.focus IN ('INTRADAY','SWING')
-              AND (r.room_kind IS NULL OR r.room_kind IN ('OPTIONS_INTRADAY','OPTIONS_POSITIONAL'))
             FOR UPDATE OF a
             """).param("room",room).param("owner",owner).query((rs,i)->new Wallet(rs.getLong(1),rs.getLong(2),rs.getBoolean(3),rs.getString(4))).optional();
         if(wallet.isEmpty()||lease==null)return result(now,room,"BLOCKED","BASKET_ROOM_OR_LEASE_REQUIRED",null,null,null,null);
@@ -130,7 +129,7 @@ public class MindOptionBasketService {
     private Signal signal(Instant now){
         var d=research.inspectForOwnedPaperWorker();
         if(d!=null&&"RESEARCH_CANDIDATE".equals(d.status())&&FnoIntradayOptionResearchV1.CONTRACT.equals(d.contractVersion())
-                &&FnoIntradayOptionResearchV1.freshClose(d.latestCompletedCloseAt(),clock.instant())&&d.strike()!=null){
+                &&FnoIntradayOptionResearchV1.freshClose(d.latestCompletedCloseAt(),clock.instant())&&d.strike()!=null&&d.signal()!=null){
             int trial=Math.floorMod(now.atZone(IST).toLocalDate().getDayOfYear(),4);
             String strategy=switch(d.signal()){
                 case "BUY_CALL_RESEARCH" -> List.of("strategy.STR-183","strategy.STR-185","experimental.CALL_BACKSPREAD","strategy.STR-181").get(trial);

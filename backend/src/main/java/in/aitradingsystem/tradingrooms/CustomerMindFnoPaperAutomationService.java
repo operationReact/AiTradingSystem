@@ -29,10 +29,13 @@ public class CustomerMindFnoPaperAutomationService {
 
     public record State(UUID roomId,boolean enabled,Instant nextRunAt,
         Instant lastRunAt,String lastStatus,String lastReason,boolean liveMoney) {}
+    public record BasketLeg(String instrumentKey,String optionType,java.math.BigDecimal strike,
+        int signedQuantity,java.math.BigDecimal entryPrice,java.math.BigDecimal exitPrice) {}
+    private record BasketLegRow(UUID basketId,BasketLeg leg) {}
     public record History(UUID id,Instant evaluatedAt,String status,String reasonCode,
         String action,String strategyId,String instrumentKey,UUID fillId,
         Long realizedPnlDeltaPaise,Long cashAfterPaise,
-        String orderReconciliation,String walletReconciliation,boolean liveMoney) {}
+        String orderReconciliation,String walletReconciliation,boolean liveMoney,List<BasketLeg> basketLegs) {}
     // Exact database lease token fences stale workers after reassignment.
     private record Due(UUID room,UUID owner,Instant leaseUntil) {}
 
@@ -77,6 +80,17 @@ public class CustomerMindFnoPaperAutomationService {
 
     public List<History> history(UUID owner,UUID room) {
         verifyRoom(owner,room);
+        var legs=jdbc.sql("""
+            SELECT b.id,l.instrument_key,l.option_type,l.strike,l.signed_quantity,l.entry_price,l.exit_price
+            FROM mind_option_paper_basket b JOIN mind_option_paper_basket_leg l ON l.basket_id=b.id
+            WHERE b.room_id=:room AND b.user_id=:owner AND b.id IN (
+                SELECT fill_id FROM (SELECT fill_id FROM mind_fno_paper_cycle_event
+                    WHERE room_id=:room AND user_id=:owner ORDER BY created_at DESC,id DESC LIMIT 40) recent)
+            ORDER BY b.id,l.instrument_key
+            """).param("room",room).param("owner",owner).query((rs,i)->new BasketLegRow(rs.getObject(1,UUID.class),
+                new BasketLeg(rs.getString(2),rs.getString(3),rs.getBigDecimal(4),rs.getInt(5),rs.getBigDecimal(6),rs.getBigDecimal(7)))).list();
+        var byBasket=legs.stream().collect(java.util.stream.Collectors.groupingBy(BasketLegRow::basketId,
+            java.util.stream.Collectors.mapping(BasketLegRow::leg,java.util.stream.Collectors.toList())));
         return jdbc.sql("""
             SELECT id,evaluated_at,status,reason_code,action,strategy_id,
                 instrument_key,fill_id,realized_pnl_delta_paise,cash_after_paise,

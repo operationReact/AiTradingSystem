@@ -53,6 +53,23 @@ void main() {
     }),throwsFormatException);
   });
 
+  test('basket history retains strategy and signed leg quantities',(){
+    final event=FnoPaperCycleEvent.parse({
+      'evaluatedAt':'2026-11-20T05:00:00Z','liveMoney':false,
+      'status':'FILLED_RECONCILED','reasonCode':'BASKET_ATOMIC_EXIT',
+      'action':'EXIT','fillId':'basket1','strategyId':'strategy.STR-183',
+      'realizedPnlDeltaPaise':1200,'basketLegs':[
+        {'instrumentKey':'NSE_FO|A','optionType':'CE','strike':26000,
+         'signedQuantity':65,'entryPrice':100.0,'exitPrice':110.0},
+        {'instrumentKey':'NSE_FO|B','optionType':'CE','strike':26050,
+         'signedQuantity':-65,'entryPrice':90.0,'exitPrice':95.0},
+      ],
+    });
+    expect(event.strategyId,'strategy.STR-183');
+    expect(event.basketLegs.last.quantity,-65);
+    expect(event.basketLegs.first.exitPrice,110);
+  });
+
   test('all endpoints stay under strict room-scoped PAPER path',(){
     expect(HttpMindFnoAutoPaperRepository.path(
       '12345678-1234-1234-1234-123456789012'),contains('/mind/fno/paper-automation'));

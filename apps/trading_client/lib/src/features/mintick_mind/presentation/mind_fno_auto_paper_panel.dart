@@ -183,6 +183,11 @@ class _MindFnoAutoPaperPanelState extends State<MindFnoAutoPaperPanel> with Widg
             Text('${e.reason}${e.fillId==null?'':' · Fill ${e.fillId!}'}',
               maxLines:2,overflow:TextOverflow.ellipsis,
               style:const TextStyle(color:MindPalette.muted,fontSize:10)),
+            if(e.strategyId!=null)Text(e.strategyId!.replaceFirst('strategy.',''),
+              style:const TextStyle(color:MindPalette.mint,fontSize:11)),
+            for(final leg in e.basketLegs)Text(
+              '${leg.quantity>0?'BUY':'SELL'} ${leg.quantity.abs()} × ${leg.strike} ${leg.type} · ₹${leg.entryPrice.toStringAsFixed(2)}${leg.exitPrice==null?'':' → ₹${leg.exitPrice!.toStringAsFixed(2)}'}',
+              style:const TextStyle(color:MindPalette.text,fontSize:10.5)),
             if(e.realizedPnlPaise!=null)Text(
               'Virtual realized P&L: ₹${(e.realizedPnlPaise!/100).toStringAsFixed(2)}',
               style:const TextStyle(color:MindPalette.mint,fontSize:10)),

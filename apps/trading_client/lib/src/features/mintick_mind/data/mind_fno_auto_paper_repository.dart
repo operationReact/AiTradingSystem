@@ -30,12 +30,34 @@ class FnoPaperAutomationState {
   }
 }
 
+class FnoPaperBasketLeg {
+  const FnoPaperBasketLeg(this.instrument,this.type,this.strike,this.quantity,
+      this.entryPrice,this.exitPrice);
+  final String instrument,type;
+  final num strike,entryPrice;
+  final int quantity;
+  final num? exitPrice;
+  factory FnoPaperBasketLeg.parse(Object? raw) {
+    if(raw is! Map<String,dynamic> || raw['instrumentKey'] is! String ||
+        !const {'CE','PE'}.contains(raw['optionType']) || raw['strike'] is! num ||
+        raw['signedQuantity'] is! int || raw['entryPrice'] is! num ||
+        (raw['exitPrice']!=null && raw['exitPrice'] is! num)) {
+      throw const FormatException('Invalid PAPER basket leg');
+    }
+    return FnoPaperBasketLeg(raw['instrumentKey'] as String, raw['optionType'] as String,
+      raw['strike'] as num, raw['signedQuantity'] as int, raw['entryPrice'] as num,
+      raw['exitPrice'] as num?);
+  }
+}
+
 class FnoPaperCycleEvent {
   const FnoPaperCycleEvent(this.at,this.status,this.reason,this.action,
-      this.instrument,this.fillId,this.realizedPnlPaise,this.cashPaise);
+      this.instrument,this.fillId,this.realizedPnlPaise,this.cashPaise,
+      {this.strategyId,this.basketLegs=const []});
   final DateTime at;
   final String status,reason,action;
-  final String? instrument,fillId;
+  final String? instrument,fillId,strategyId;
+  final List<FnoPaperBasketLeg> basketLegs;
   final int? realizedPnlPaise,cashPaise;
   factory FnoPaperCycleEvent.parse(Object? raw) {
     if(raw is! Map<String,dynamic> || raw['liveMoney']!=false ||
@@ -43,6 +65,8 @@ class FnoPaperCycleEvent {
         !const {'NONE','ENTER','EXIT'}.contains(raw['action']) ||
         raw['evaluatedAt'] is! String ||
         (raw['fillId']!=null && raw['fillId'] is! String) ||
+        (raw['strategyId']!=null && raw['strategyId'] is! String) ||
+        (raw['basketLegs']!=null && raw['basketLegs'] is! List) ||
         (raw['realizedPnlDeltaPaise']!=null &&
             raw['realizedPnlDeltaPaise'] is! int)) {
       throw const FormatException('Unrecognized PAPER F&O cycle event');
@@ -56,7 +80,10 @@ class FnoPaperCycleEvent {
     return FnoPaperCycleEvent(at,raw['status'] as String,
         raw['reasonCode'] as String,raw['action'] as String,
         raw['instrumentKey'] as String?,raw['fillId'] as String?,
-        raw['realizedPnlDeltaPaise'] as int?,raw['cashAfterPaise'] as int?);
+        raw['realizedPnlDeltaPaise'] as int?,raw['cashAfterPaise'] as int?,
+        strategyId:raw['strategyId'] as String?,
+        basketLegs:[for(final leg in (raw['basketLegs'] as List? ?? const []))
+          FnoPaperBasketLeg.parse(leg)]);
   }
 }
 
