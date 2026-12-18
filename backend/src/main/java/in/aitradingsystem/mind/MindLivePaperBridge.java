@@ -241,7 +241,7 @@ public class MindLivePaperBridge {
         Instant filledAt=clock.instant();
         if(!entryPriceValid(fill.fillPrice(),s.reference(),s.stop(),s.target())||fill.quantity()!=qty
                 ||!filledAt.isBefore(s.expires())||!calendar.isInsideCashSession(filledAt)
-                ||!eligibility.executableForPaper("strategy."+s.strategy())||!contractValid(s,filledAt)
+                ||(requireCertification&&(!eligibility.executableForPaper("strategy."+s.strategy())||!contractValid(s,filledAt)))
                 ||!rights.isPermitted(s.provider(),"live_equity",GoldenSourceRightsRepository.Use.MODEL_INFERENCE,filledAt)
                 ||!rights.isPermitted(s.provider(),"live_equity",GoldenSourceRightsRepository.Use.RAW_RETENTION,filledAt))
             throw new IllegalStateException("Entry fill no longer qualified");
