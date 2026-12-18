@@ -139,14 +139,16 @@ class FnoOpenBasket {
     if(raw is! Map<String,dynamic> || raw['liveMoney']!=false || raw['id'] is! String ||
         raw['strategyId'] is! String || raw['underlyingKey'] is! String || raw['expiry'] is! String ||
         raw['lockedPaise'] is! int || raw['markStatus'] is! String || raw['legs'] is! List ||
-        (raw['unrealizedPaise']!=null && raw['unrealizedPaise'] is! int))
+        (raw['unrealizedPaise']!=null && raw['unrealizedPaise'] is! int)) {
       throw const FormatException('Invalid open PAPER basket');
+    }
     num? value(Object? x)=>x is num && x.isFinite?x:null;
     final legs=<FnoOpenLeg>[];
     for(final l in raw['legs'] as List){
       if(l is! Map<String,dynamic> || l['instrumentKey'] is! String || !const {'CE','PE'}.contains(l['type']) ||
-          l['strike'] is! num || l['quantity'] is! int || l['entryPrice'] is! num)
+          l['strike'] is! num || l['quantity'] is! int || l['entryPrice'] is! num) {
         throw const FormatException('Invalid open PAPER leg');
+      }
       legs.add(FnoOpenLeg(l['instrumentKey'] as String,l['type'] as String,l['strike'] as num,l['quantity'] as int,
         l['entryPrice'] as num,value(l['bid']),value(l['ask']),l['openedByAdjustment']==true));
     }
@@ -196,12 +198,15 @@ class FnoOptionsIntelligence {
   final List<FnoMarketEvent> upcomingEvents;
   factory FnoOptionsIntelligence.parse(Object? raw){
     if(raw is! Map<String,dynamic> || raw['liveMoney']!=false ||
-        raw['regime'] is! String)throw const FormatException('Invalid options intelligence');
+        raw['regime'] is! String) {
+      throw const FormatException('Invalid options intelligence');
+    }
     final m=raw['market'];
     if(m==null)return FnoOptionsIntelligence(regime:raw['regime'] as String,status:'UNAVAILABLE');
     if(m is! Map<String,dynamic> || m['liveMoney']!=false ||
-        m['status'] is! String || m['evaluatedAt'] is! String)
+        m['status'] is! String || m['evaluatedAt'] is! String) {
       throw const FormatException('Invalid market intelligence');
+    }
     final at=DateTime.tryParse(m['evaluatedAt'] as String);
     if(at==null)throw const FormatException('Invalid intelligence timestamp');
     final iv=m['normalizedIv'];
@@ -259,8 +264,9 @@ class FnoStrategyMetric {
     if(raw is! Map<String,dynamic> || raw['liveMoney']!=false || raw['strategyId'] is! String ||
         raw['sampleStatus'] is! String ||
         ['closed','wins','losses','netPnlPaise','feesPaise','maxDrawdownPaise'].any((k)=>raw[k] is! int) ||
-        (raw['closed'] as int)<0 || (raw['wins'] as int)+(raw['losses'] as int)>(raw['closed'] as int))
+        (raw['closed'] as int)<0 || (raw['wins'] as int)+(raw['losses'] as int)>(raw['closed'] as int)) {
       throw const FormatException('Invalid virtual strategy analytics');
+    }
     num? value(Object? x)=>x is num && x.isFinite?x:null;
     return FnoStrategyMetric(raw['strategyId'] as String,raw['closed'] as int,raw['wins'] as int,
       raw['losses'] as int,raw['netPnlPaise'] as int,raw['feesPaise'] as int,
@@ -304,8 +310,9 @@ class FnoStrategyAnalytics {
   final List<FnoCatalogEntry> catalog;
   final int minimumSample;
   factory FnoStrategyAnalytics.parse(Object? raw){
-    if(raw is! Map<String,dynamic> || raw['liveMoney']!=false || raw['strategies'] is! List)
+    if(raw is! Map<String,dynamic> || raw['liveMoney']!=false || raw['strategies'] is! List) {
       throw const FormatException('Invalid virtual strategy analytics');
+    }
     List<Object?> list(Object? x)=>x is List?x:const [];
     num? value(Object? x)=>x is num && x.isFinite?x:null;
     return FnoStrategyAnalytics(

@@ -64,18 +64,21 @@ class _MindFnoAutoPaperPanelState extends State<MindFnoAutoPaperPanel> with Widg
     setState((){_selected=id;_loading=true;_quietRefresh=quiet;_error=null;
       if(!quiet) {_status=null;_events=const [];_performance=null;_intelligence=null;_analytics=null;_open=null;_verifiedAt=null;}
     });
-    if(widget.repository is MindFnoIntelligenceRepository)
+    if(widget.repository is MindFnoIntelligenceRepository) {
       unawaited(_loadIntelligence(generation));
-    if(widget.repository is MindFnoStrategyAnalyticsRepository)
+    }
+    if(widget.repository is MindFnoStrategyAnalyticsRepository) {
       unawaited(_loadAnalytics(id,generation));
-    if(widget.repository is MindFnoOpenBasketRepository)
+    }
+    if(widget.repository is MindFnoOpenBasketRepository) {
       unawaited(_loadOpen(id,generation));
+    }
     try {
       final results=await Future.wait<Object?>([
         widget.repository.state(id).timeout(const Duration(seconds:8)),
         widget.repository.history(id).timeout(const Duration(seconds:8)),
         widget.repository.performance(id).timeout(const Duration(seconds:8))
-            .then<List<FnoPaperStrategyPerformance>?>((value)=>value,onError:(_,__)=>null),
+            .then<List<FnoPaperStrategyPerformance>?>((value)=>value,onError:(_,_)=>null),
       ]);
       final state=results[0] as FnoPaperAutomationState;
       final events=results[1] as List<FnoPaperCycleEvent>;
@@ -277,7 +280,7 @@ class _OptionsIntelligenceCard extends StatelessWidget {
   Widget build(BuildContext context){
     final v=value;
     final fresh=v?.at!=null && DateTime.now().difference(v!.at!).abs()<const Duration(seconds:45);
-    final available=fresh&&v?.status=='OBSERVED';
+    final available=fresh&&v.status=='OBSERVED';
     return Padding(
       padding:const EdgeInsets.only(bottom:10),
       child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
@@ -286,7 +289,7 @@ class _OptionsIntelligenceCard extends StatelessWidget {
             color:MindPalette.text,fontSize:12,fontWeight:FontWeight.w800))),
           MindTag(available?'OBSERVED':fresh?'PARTIAL':'UNAVAILABLE',color:available?MindPalette.mint:MindPalette.yellow),
         ]),
-        if(fresh&&v!=null) ...[
+        if(fresh) ...[
           Text('${v.regime.replaceAll('_',' ')} · ${v.expiry??'Expiry unknown'}',
             style:const TextStyle(color:MindPalette.muted,fontSize:11)),
           const SizedBox(height:5),

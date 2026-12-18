@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' show FontFeature;
 import 'package:flutter/material.dart';
 import '../data/mind_fno_auto_paper_repository.dart';
 import 'mind_widgets.dart';
@@ -329,7 +328,7 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
           ])),
           Text(b.unrealizedPaise==null?'Mark unavailable':_rupees(b.unrealizedPaise!,sign:true),
             style:TextStyle(color:b.unrealizedPaise==null?MindPalette.yellow:_pnlColor(b.unrealizedPaise!),fontSize:14,fontWeight:FontWeight.w700)),
-        ])))));
+        ]))));
 
   Widget _basketCard(FnoOpenBasket b,num? spot){
     final expanded=_expanded==b.id;
