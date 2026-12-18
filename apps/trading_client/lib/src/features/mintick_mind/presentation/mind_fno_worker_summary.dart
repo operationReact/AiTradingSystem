@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../data/mind_fno_auto_paper_repository.dart';
 import 'mind_live_command_center.dart' show MindLivePalette;
+import 'mind_live_format.dart';
 
 /// Read-only visibility of existing room-scoped PAPER workers.
 class MindFnoWorkerSummary extends StatefulWidget {
@@ -93,7 +94,7 @@ class _MindFnoWorkerSummaryState extends State<MindFnoWorkerSummary>
       });
     } catch (_) {
       if (!mounted || generation != _generation) return;
-      setState(_invalidate);
+      setState(() => _loading = false);
     }
   }
 
@@ -114,7 +115,7 @@ class _MindFnoWorkerSummaryState extends State<MindFnoWorkerSummary>
         ? _rows : null;
     return Container(
       key: const ValueKey('mind-fno-worker-summary'),
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: MindLivePalette.panel,
         borderRadius: BorderRadius.circular(16),
@@ -133,19 +134,21 @@ class _MindFnoWorkerSummaryState extends State<MindFnoWorkerSummary>
         else if (rows.isEmpty)
           const Text('No eligible funded F&O PAPER rooms reported.',
             style: TextStyle(color: MindLivePalette.muted))
-        else for (final row in rows) ...[
-          const Divider(color: MindLivePalette.border),
-          Text(row.room.name, style: const TextStyle(color: MindLivePalette.text,
-            fontWeight: FontWeight.w700)),
-          Text(row.state == null ? 'Status unverified' :
-            row.state!.enabled ? 'Enabled · ${_human(row.state!.lastStatus)}' : 'Stopped',
-            style: const TextStyle(color: MindLivePalette.amber)),
-          if (row.state?.lastRunAt != null)
-            Text('Last cycle: ${row.state!.lastRunAt!.toLocal().toString().split('.').first}',
-              style: const TextStyle(color: MindLivePalette.muted, fontSize: 12)),
-          if (row.state?.lastReason != null)
-            Text(_human(row.state!.lastReason), style: const TextStyle(
-              color: MindLivePalette.muted, fontSize: 12)),
+        else ...[
+          Text('${rows.where((r) => r.state?.enabled == true).length} enabled · '
+            '${rows.where((r) => r.state?.lastStatus == 'NO_TRADE').length} no trade',
+            style: const TextStyle(color: MindLivePalette.muted, fontSize: 12)),
+          ExpansionTile(tilePadding: EdgeInsets.zero, childrenPadding: EdgeInsets.zero,
+            title: const Text('Room activity', style: TextStyle(color: MindLivePalette.text, fontSize: 13)),
+            children: [for (final row in rows) ListTile(
+              dense: true, visualDensity: VisualDensity.compact, contentPadding: EdgeInsets.zero,
+              title: Text(row.room.name, style: const TextStyle(color: MindLivePalette.text)),
+              subtitle: Text(row.state?.lastReason == null ? 'No recent reason' : _human(row.state!.lastReason),
+                maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: MindLivePalette.muted, fontSize: 11)),
+              trailing: Text(row.state?.lastRunAt == null ? '—' : mindMarketTime(row.state!.lastRunAt),
+                style: const TextStyle(color: MindLivePalette.amber, fontSize: 11)),
+            )]),
         ],
         if (rows != null && _truncated)
           const Text('Showing the first 10 funded rooms. Open details for more.',
