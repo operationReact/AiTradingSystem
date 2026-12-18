@@ -6,6 +6,7 @@ import 'mind_trendlyne_panel.dart';
 import 'mind_research_runtime_evidence_panel.dart';
 import 'mind_history_ingestion_panel.dart';
 import 'mind_live_execution_views.dart';
+import 'mind_paper_runtime_evidence_panel.dart';
 import 'mind_live_format.dart';
 import 'mind_fno_worker_summary.dart';
 import '../data/mind_fno_auto_paper_repository.dart';
@@ -324,7 +325,7 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
       _heading('Stock coverage'), const SizedBox(height: 10),
       _metrics([
         _metric('Requested', _n('subscriptions','feed')),
-        _metric('Fresh stocks', '${_number(fresh)} / ${_number(target)}'),
+        _metric('Receiving prices', '${_number(fresh)} / ${_number(target)}'),
         _metric('Observed', _n('observed','feed')),
         _metric('Evaluated this run', _n('instrumentsEvaluated','processing')),
       ]),
@@ -423,8 +424,17 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
       ]),
       _label(_flowing ? 'Receiving verified market data' : 'No recent equity feed activity demonstrated'),
       _label('Provider: ${_fresh ? _broker(_current?.provider) : 'Not verified'}'),
-      _label('Fresh stocks ${_n('fresh','feed')} · rule evaluations ${_n('evaluatedRules')}'),
+      _label('Receiving prices ${_n('fresh','feed')} · rule evaluations ${_n('evaluatedRules')}'),
     ])),
+    if (widget.broker != null) ...[
+      const SizedBox(height: 10),
+      // Today's automatic PAPER trades, visible on the Live tab (same evidence as Execution).
+      MindPaperRuntimeEvidencePanel(
+        key: const ValueKey('mind-live-automatic-paper-trades'),
+        load: (room) => widget.broker!.api.getJson('/api/customer/mind/v1/paper-runtime-evidence',
+          query: room == null ? const <String,String>{} : {'roomId':room}),
+      ),
+    ],
     if (widget.fnoAutomation != null) ...[
       const SizedBox(height: 10),
       MindFnoWorkerSummary(repository: widget.fnoAutomation!,
@@ -432,8 +442,8 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
     ],
     const SizedBox(height: 10),
     _metrics([
-      _metric('Fresh stocks', '${_n('fresh','feed')} / ${_n('target')}',color: MindLivePalette.cyan),
-      _metric('Latest closed bar', '${_n('completed','latestClosedBarCoverage')} / ${_n('rosterSize','latestClosedBarCoverage')}'),
+      _metric('Receiving prices', '${_n('fresh','feed')} / ${_n('target')}',color: MindLivePalette.cyan),
+      _metric('Evaluated on latest 5-min bar', '${_n('completed','latestClosedBarCoverage')} / ${_n('rosterSize','latestClosedBarCoverage')}'),
       _metric('Rule evaluations', _n('evaluatedRules'),color: MindLivePalette.violet),
       _metric('Persisted signals', _n('persistedSignals')),
     ]),

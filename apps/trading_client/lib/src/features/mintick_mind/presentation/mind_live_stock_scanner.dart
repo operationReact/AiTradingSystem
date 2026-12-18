@@ -6,7 +6,7 @@ enum MindStockBarState {
   completed('COMPLETED', 'Completed', Color(0xFF00E5A0)),
   pending('PENDING', 'Pending', Color(0xFF00CFFF)),
   failed('FAILED', 'Failed', Color(0xFFFF5268)),
-  notObserved('NOT_OBSERVED', 'Not observed', Color(0xFF8EA7B8)),
+  notObserved('NOT_OBSERVED', 'Waiting for bar', Color(0xFF8EA7B8)),
   noClosedBar('NO_CLOSED_BAR', 'No closed bar', Color(0xFF8EA7B8));
 
   const MindStockBarState(this.code, this.label, this.color);
@@ -205,7 +205,11 @@ class _MindLiveStockScannerState extends State<MindLiveStockScanner>
     final filtered = stocks.where((s) =>
       (_filter == null || s.state == _filter) &&
       (s.symbol.toUpperCase().contains(_query) || s.id.toString().contains(_query)),
-    ).toList()..sort((a,b) => a.symbol.compareTo(b.symbol));
+    ).toList()..sort((a,b) {
+      // Active stocks first (completed, pending, failed), quiet ones last; then by symbol.
+      final byState = a.state.index.compareTo(b.state.index);
+      return byState != 0 ? byState : a.symbol.compareTo(b.symbol);
+    });
     final maxPage = filtered.isEmpty ? 0 : (filtered.length - 1) ~/ _pageSize;
     final page = _page.clamp(0, maxPage).toInt();
     final visible = filtered.skip(page * _pageSize).take(_pageSize).toList();
@@ -221,7 +225,7 @@ class _MindLiveStockScannerState extends State<MindLiveStockScanner>
       const SizedBox(height: 8),
       _surface(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          Expanded(child: Text('${stocks.length} tracked · ${counts[MindStockBarState.completed]} completed',
+          Expanded(child: Text('${counts[MindStockBarState.completed]} evaluated on latest 5-min bar · ${stocks.length} tracked',
             style: const TextStyle(color: _text, fontWeight: FontWeight.w700))),
           Text(snapshot.freshAt(DateTime.now()) && !_unavailable ? '● LIVE' : '● STALE',
             style: TextStyle(color: snapshot.freshAt(DateTime.now()) && !_unavailable
