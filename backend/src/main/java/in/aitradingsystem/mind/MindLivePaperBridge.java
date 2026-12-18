@@ -215,7 +215,8 @@ public class MindLivePaperBridge {
             SELECT count(*)::integer FROM mind_live_paper_trade
             WHERE user_id=? AND room_id=? AND exit_order_id IS NULL
             """,Integer.class,owner,room);
-        if(open==null||open>=20)return result("OPEN_TRADE_LIMIT",signalId);
+        // PAPER automation has no open-trade cap; paper cash and per-trade sizing still apply.
+        if(open==null)return result("OPEN_TRADE_LIMIT",signalId);
         BigDecimal quote=quote(s.instrument(),now);
         if(!entryPriceValid(quote,s.reference(),s.stop(),s.target()))return result("QUOTE_OR_PROTECTION_INVALID",signalId);
         // Use a marketable tick-aligned limit no higher than the observed quote.
@@ -358,8 +359,8 @@ public class MindLivePaperBridge {
         return price.divide(tick,0,mode).multiply(tick).stripTrailingZeros();
     }
     static int quantity(Wallet wallet,BigDecimal price,BigDecimal stop){
-        if(wallet.initial()<=0||wallet.cash()<=0||BigDecimal.valueOf(wallet.realized()).compareTo(BigDecimal.valueOf(wallet.initial()).multiply(new BigDecimal("-0.03")))<=0
-                ||price.compareTo(stop)<=0)return 0;
+        // PAPER automation has no daily-loss stop; only paper cash and per-trade sizing apply.
+        if(wallet.initial()<=0||wallet.cash()<=0||price.compareTo(stop)<=0)return 0;
         var initial=BigDecimal.valueOf(wallet.initial(),2);
         var cash=BigDecimal.valueOf(wallet.cash(),2);
         // Include conservative fee reserve; exact wallet and exposure checks are also in the order service.

@@ -19,7 +19,7 @@ class MindLivePaperBridgeTest {
         assertFalse(MindLivePaperBridge.entryPriceValid(b("104"),b("100"),b("95"),b("110")));
     }
 
-    @Test void sizesWithinRiskExposureAndCashAndHaltsAtDrawdown(){
+    @Test void sizesWithinRiskExposureAndCashWithoutDrawdownHalt(){
         var wallet=new MindLivePaperBridge.Wallet(1_000_000,1_000_000,0);
         int qty=MindLivePaperBridge.quantity(wallet,b("100"),b("95"));
         assertTrue(qty>0);
@@ -27,8 +27,9 @@ class MindLivePaperBridgeTest {
         assertTrue(b("100").multiply(BigDecimal.valueOf(qty)).compareTo(b("2000"))<=0);
         assertEquals(0,MindLivePaperBridge.quantity(
             new MindLivePaperBridge.Wallet(1_000_000,100,0),b("100"),b("95")));
-        assertEquals(0,MindLivePaperBridge.quantity(
-            new MindLivePaperBridge.Wallet(1_000_000,1_000_000,-30_000),b("100"),b("95")));
+        // PAPER automation keeps trading after a losing day.
+        assertTrue(MindLivePaperBridge.quantity(
+            new MindLivePaperBridge.Wallet(1_000_000,1_000_000,-30_000),b("100"),b("95"))>0);
         assertEquals(0,MindLivePaperBridge.quantity(wallet,b("95"),b("95")));
     }
 
