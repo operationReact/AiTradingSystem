@@ -76,12 +76,16 @@ class _MindFnoWorkerSummaryState extends State<MindFnoWorkerSummary>
     setState(() => _loading = true);
     try {
       final rooms = await repo.rooms().timeout(const Duration(seconds: 7));
+      var partial = false;
       final rows = await Future.wait(rooms.take(10).map((room) async {
         FnoPaperAutomationState? state;
         try {
           state = await repo.state(room.id).timeout(const Duration(seconds: 7));
         } catch (_) {
-          // A failed room stays explicitly unverified, not disabled.
+          partial = true;
+          for (final previous in _rows ?? <({FnoPaperRoom room, FnoPaperAutomationState? state})>[]) {
+            if (previous.room.id == room.id) { state = previous.state; break; }
+          }
         }
         return (room: room, state: state);
       }));
@@ -90,7 +94,7 @@ class _MindFnoWorkerSummaryState extends State<MindFnoWorkerSummary>
         _rows = rows;
         _checkedAt = DateTime.now();
         _truncated = rooms.length > 10;
-        _unavailable = false;
+        _unavailable = partial;
         _loading = false;
       });
     } catch (_) {
@@ -114,14 +118,12 @@ class _MindFnoWorkerSummaryState extends State<MindFnoWorkerSummary>
     final rows = checked != null &&
         DateTime.now().difference(checked) <= const Duration(seconds: 30)
         ? _rows : null;
-    return Container(
+    return Material(
       key: const ValueKey('mind-fno-worker-summary'),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: MindLivePalette.panel,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: MindLivePalette.border),
-      ),
+      color: MindLivePalette.panel,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16),
+        side: const BorderSide(color: MindLivePalette.border)),
+      child: Padding(padding: const EdgeInsets.all(12),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           const Expanded(child: Text('Options PAPER scanner',
@@ -159,7 +161,7 @@ class _MindFnoWorkerSummaryState extends State<MindFnoWorkerSummary>
         const SizedBox(height: 4),
         const Text('Enabled is not proof of recent execution. Virtual trading only.',
           style: TextStyle(color: MindLivePalette.muted, fontSize: 11)),
-      ]),
+      ])),
     );
   }
 }
