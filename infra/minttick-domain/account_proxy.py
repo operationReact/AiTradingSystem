@@ -188,7 +188,7 @@ def allowed(method, path):
             or (method == "GET" and READINESS.fullmatch(path))
             or (method == "POST" and LIVE_BROKER_SELECTION.fullmatch(path))
             or (method == "GET" and re.fullmatch(r"/api/customer/mind/v1/live-processing/stocks/[1-9][0-9]{0,17}", path))
-            or (method == "GET" and re.fullmatch(r"/api/customer/mind/v1/trendlyne/(swing|multibagger|trade-effects|stocks/[A-Za-z0-9_.&-]{1,64})", path))
+            or (method == "GET" and re.fullmatch(r"/api/customer/mind/v1/trendlyne/(swing|multibagger|trade-effects|portfolio|stocks/[A-Za-z0-9_.&-]{1,64})", path))
             or (method == "POST" and re.fullmatch(r"/api/customer/mind/v1/trendlyne/stocks/[A-Za-z0-9_.&-]{1,64}/refresh", path))
             or (method == "GET" and re.fullmatch(r"/api/customer/mind/v1/live-decisions/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/qualification", path))
             or (method == "GET" and MIND_PROGRESS_ITEM.fullmatch(path) and len(path) <= 160)

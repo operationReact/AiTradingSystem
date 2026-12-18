@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:trading_client/src/features/mintick_mind/presentation/mind_trendlyne_research_panel.dart';
 import 'package:trading_client/src/features/trading_rooms/data/customer_market_repository.dart';
+import 'package:trading_client/src/features/trading_rooms/presentation/trendlyne_dashboard_page.dart';
 import 'package:trading_client/src/features/trading_rooms/presentation/trendlyne_evidence_card.dart';
 
 class _FakeEvidence implements CustomerTrendlyneEvidenceRepository {
@@ -32,7 +33,17 @@ class _FakeEvidence implements CustomerTrendlyneEvidenceRepository {
   }
 
   @override
-  Future<Map<String, dynamic>> trendlyneMindView(String view) async => const {};
+  Future<Map<String, dynamic>> trendlyneMindView(String view) async => view == 'portfolio'
+      ? {
+          'holdings': 2, 'withEvidence': 1, 'supports': 1, 'caution': 0,
+          'rows': [
+            {'roomName': 'Intraday', 'roomFocus': 'INTRADAY', 'symbol': 'RELIANCE-EQ', 'stockCode': 'RELIANCE',
+              'quantity': 1, 'verdict': {'effect': 'SUPPORTS', 'reasons': ['Momentum 60 and durability 70']}},
+            {'roomName': 'Swing Trade', 'roomFocus': 'SWING', 'symbol': 'APLAPOLLO-EQ', 'stockCode': 'APLAPOLLO',
+              'quantity': 1, 'verdict': {'effect': 'MISSING', 'reasons': ['No Trendlyne evidence stored']}},
+          ],
+        }
+      : const {};
 }
 
 void main() {
@@ -100,5 +111,18 @@ void main() {
         child: MindTrendlyneResearchPanel(load: load)))));
     await tester.pumpAndSettle();
     expect(find.text('Unavailable'), findsNWidgets(3));
+  });
+
+  testWidgets('dedicated dashboard shows Trendlyne view of paper holdings', (tester) async {
+    await tester.pumpWidget(MaterialApp(home: TrendlyneDashboardPage(repository: _FakeEvidence())));
+    await tester.pumpAndSettle();
+    expect(find.text('My holdings'), findsOneWidget);
+    expect(find.text('2 paper holdings · 1 supported · 0 caution · 1 no data yet'), findsOneWidget);
+    expect(find.text('RELIANCE'), findsOneWidget);
+    expect(find.text('Supports'), findsOneWidget);
+    expect(find.text('No data yet'), findsOneWidget);
+    await tester.tap(find.text('RELIANCE'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('trendlyne-evidence-card')), findsOneWidget);
   });
 }

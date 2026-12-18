@@ -8,6 +8,8 @@ import 'mind_history_ingestion_panel.dart';
 import 'mind_live_execution_views.dart';
 import 'mind_paper_runtime_evidence_panel.dart';
 import 'mind_trendlyne_research_panel.dart';
+import '../../trading_rooms/data/customer_market_repository.dart' show HttpCustomerMarketRepository;
+import '../../trading_rooms/presentation/trendlyne_dashboard_page.dart';
 import 'mind_live_format.dart';
 import 'mind_fno_worker_summary.dart';
 import '../data/mind_fno_auto_paper_repository.dart';
@@ -438,6 +440,7 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
       const SizedBox(height: 10),
       MindTrendlyneResearchPanel(
         load: (view) => widget.broker!.api.getJson('/api/customer/mind/v1/trendlyne/$view'),
+        onOpenDashboard: () => TrendlyneDashboardPage.open(context, HttpCustomerMarketRepository(widget.broker!.api)),
       ),
     ],
     if (widget.fnoAutomation != null) ...[
