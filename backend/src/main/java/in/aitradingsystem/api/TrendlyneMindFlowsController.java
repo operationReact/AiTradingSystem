@@ -22,12 +22,12 @@ import org.springframework.web.server.ResponseStatusException;
  * context only: nothing here places, sizes or prices an order.
  */
 @RestController
-public class TrendlyneMindResearchController {
+public class TrendlyneMindFlowsController {
     private final String ownerSubject;
     private final TrendlyneMindResearchFlows flows;
     private final TrendlyneStockSnapshotService snapshots;
 
-    public TrendlyneMindResearchController(@Value("${MINTTICK_ANGEL_ONE_OWNER_SUB:}") String ownerSubject,
+    public TrendlyneMindFlowsController(@Value("${MINTTICK_ANGEL_ONE_OWNER_SUB:}") String ownerSubject,
             TrendlyneMindResearchFlows flows, TrendlyneStockSnapshotService snapshots) {
         this.ownerSubject = ownerSubject; this.flows = flows; this.snapshots = snapshots;
     }
