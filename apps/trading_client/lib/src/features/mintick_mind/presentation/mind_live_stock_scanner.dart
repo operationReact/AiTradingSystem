@@ -164,7 +164,7 @@ class _MindLiveStockScannerState extends State<MindLiveStockScanner>
       _generation++;
       _timer?.cancel();
       _loading = false;
-      if (mounted) setState(() { _snapshot = null; _selected = null; });
+      if (mounted) setState(() {});
     }
   }
 
@@ -331,7 +331,7 @@ class _StockRuleReceiptsState extends State<_StockRuleReceipts> {
       if (snapshot.hasData) _last = snapshot.data;
       final raw = _last;
       if (raw == null) return const Text('Waiting for strategy evidence', style: style);
-      if (snapshot.hasError || raw is! Map || raw['instrumentId'] != widget.id) {
+      if (raw is! Map || raw['instrumentId'] != widget.id) {
         return const Text('Strategy evidence unavailable', style: style);
       }
       try {
