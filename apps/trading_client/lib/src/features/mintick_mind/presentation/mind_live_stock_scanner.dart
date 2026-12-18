@@ -184,10 +184,9 @@ class _MindLiveStockScannerState extends State<MindLiveStockScanner>
     ]),
   );
   String _at(DateTime? at) => mindMarketTime(at);
-  Widget _surface(Widget child) => Container(
-    padding: const EdgeInsets.all(12),
-    decoration: BoxDecoration(color: _panel, borderRadius: BorderRadius.circular(12)),
-    child: child,
+  Widget _surface(Widget child) => Material(
+    color: _panel, borderRadius: BorderRadius.circular(12),
+    child: Padding(padding: const EdgeInsets.all(12), child: child),
   );
 
   @override
