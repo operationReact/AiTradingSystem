@@ -15,7 +15,7 @@ class MindRoomProvisionerTest {
     @Test void invalidOwnerNeverCreatesRooms() {
         var jdbc=mock(JdbcClient.class);
         new MindRoomProvisioner(jdbc,mock(CustomerPaperWalletService.class),
-            mock(CustomerMindFnoPaperAutomationService.class),"").ensure();
+            mock(org.springframework.beans.factory.ObjectProvider.class),"").ensure();
         verifyNoInteractions(jdbc);
     }
 }
