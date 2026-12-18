@@ -88,13 +88,13 @@ class _MindLiveExecutionViewsState extends State<MindLiveExecutionViews> with Wi
       Flexible(child: Text(value, textAlign: TextAlign.end, style: const TextStyle(color: _text))),
     ]),
   );
-  Widget _section(String title, List<Widget> rows) => Container(
-    margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.all(12),
-    decoration: BoxDecoration(color: _panel, borderRadius: BorderRadius.circular(12)),
-    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+  Widget _section(String title, List<Widget> rows) => Padding(
+    padding: const EdgeInsets.only(bottom: 8), child: Material(
+    color: _panel, borderRadius: BorderRadius.circular(12),
+    child: Padding(padding: const EdgeInsets.all(12), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Text(title, style: const TextStyle(color: _text, fontSize: 16, fontWeight: FontWeight.w800)),
       const SizedBox(height: 8), ...rows,
-    ]),
+    ]))),
   );
 
   Widget _loadSection<T>(String title, Future<T>? future, List<Widget> Function(T) rows) {
