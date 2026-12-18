@@ -111,6 +111,7 @@ class CustomerMindFnoPaperCycleLedgerIT extends AbstractPostgresIT {
         when(candidate.observedAt()).thenReturn(NOW.minusSeconds(1));
         when(candidate.latestCompletedCloseAt()).thenReturn(PREVIOUS_CLOSE);
         when(candidate.ask()).thenReturn(new BigDecimal("100"));
+        when(candidate.bid()).thenReturn(new BigDecimal("99"));
         when(candidate.lotSize()).thenReturn(65);
         when(candidate.instrumentKey()).thenReturn(CONTRACT);
         when(candidate.expiry()).thenReturn(EXPIRY);
@@ -193,6 +194,7 @@ class CustomerMindFnoPaperCycleLedgerIT extends AbstractPostgresIT {
         when(candidate.observedAt()).thenReturn(NOW.minusSeconds(1));
         when(candidate.latestCompletedCloseAt()).thenReturn(PREVIOUS_CLOSE);
         when(candidate.ask()).thenReturn(new BigDecimal("100"));
+        when(candidate.bid()).thenReturn(new BigDecimal("99"));
         when(candidate.lotSize()).thenReturn(65);
         when(candidate.instrumentKey()).thenReturn(CONTRACT);
         when(candidate.expiry()).thenReturn(EXPIRY);

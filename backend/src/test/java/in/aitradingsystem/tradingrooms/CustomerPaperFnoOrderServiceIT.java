@@ -85,6 +85,30 @@ class CustomerPaperFnoOrderServiceIT extends AbstractPostgresIT {
         return id;
     }
     @Test
+    void automatedEntryRechecksSpreadAtFillButNeverBlocksExitOnSpread() {
+        UUID owner=customer();
+        UUID paper=room(owner,"PAPER");
+        wallets.activate(owner,paper);
+        wallets.setPaused(owner,paper,false);
+        var engine=engine(true);
+        prepareMarket("90.00","100.00");
+        assertThatThrownBy(()->tx(()->engine.submit(owner,paper,"mindfno_entry_spread01",
+            CONTRACT,EXPIRY,"BUY",1,new BigDecimal("100.00"))))
+            .hasMessageContaining("automated entry spread too wide");
+        assertThat(engine.orders(owner,paper)).isEmpty();
+        assertThat(wallets.get(owner,paper).availableCashPaise()).isEqualTo(2_000_000L);
+
+        prepareMarket("99.00","100.00");
+        var buy=tx(()->engine.submit(owner,paper,"mindfno_entry_spread01",
+            CONTRACT,EXPIRY,"BUY",1,new BigDecimal("100.00")));
+        assertThat(buy.fillPrice()).isEqualByComparingTo("100.00");
+        prepareMarket("80.00","100.00");
+        var sell=tx(()->engine.submit(owner,paper,"mindfno_exit_spread01",
+            CONTRACT,EXPIRY,"SELL",1,new BigDecimal("80.00")));
+        assertThat(sell.fillPrice()).isEqualByComparingTo("80.00");
+        assertThat(engine.positions(owner,paper)).isEmpty();
+    }
+    @Test
     void equityOnlyPaperRoomCannotSubmitFnoBuy() {
         UUID owner = customer();
         UUID paper = room(owner, "PAPER");

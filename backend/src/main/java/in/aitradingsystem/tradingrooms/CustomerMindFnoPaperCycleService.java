@@ -164,6 +164,10 @@ public class CustomerMindFnoPaperCycleService {
             return abstain(now,room,"BLOCKED","FNO_RESEARCH_QUOTE_STALE",
                 decision.strategyId(),decision.instrumentKey(),books.status(),audit.status());
         }
+        if (!FnoPaperOptionEntrySpread.acceptable(decision.bid(),decision.ask())) {
+            return abstain(now,room,"NO_TRADE","FNO_OPTION_ENTRY_SPREAD_TOO_WIDE",
+                decision.strategyId(),decision.instrumentKey(),books.status(),audit.status());
+        }
         String key=entryKey(room,experimental?decision.strategyId()+"|INTRADAY_5M_V1":decision.strategyId(),decision.latestCompletedCloseAt());
         if (alreadyUsed(owner,room,key)) {
             return abstain(now,room,"NO_TRADE","MIND_FNO_SIGNAL_ALREADY_TRADED",
