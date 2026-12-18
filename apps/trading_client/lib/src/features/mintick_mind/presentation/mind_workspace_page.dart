@@ -831,7 +831,8 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> with WidgetsBi
 
   Widget _topbar(bool wide) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-    decoration: const BoxDecoration(color: MindPalette.background, border: Border(bottom: BorderSide(color: MindPalette.border))),
+    // Flat header: no divider bar; it blends with the page.
+    decoration: const BoxDecoration(color: MindPalette.background),
     child: Row(children: [
       if (!wide)
         IconButton(tooltip:'All MintTick Mind screens', onPressed:_showRouteSheet,
@@ -839,6 +840,11 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> with WidgetsBi
       const Icon(Icons.stacked_line_chart, color: MindPalette.mint, size: 20),
       const SizedBox(width: 7),
       const Text('MintTick', style: TextStyle(color: MindPalette.text, fontSize: 17, fontWeight: FontWeight.w800)),
+      if (!wide) ...[
+        const SizedBox(width: 8),
+        Flexible(child: Text(_label(_route), maxLines: 1,
+          overflow: TextOverflow.ellipsis, style: const TextStyle(color: MindPalette.muted, fontSize: 14))),
+      ],
       if (wide) ...[
         const SizedBox(width: 16),
         Flexible(child: Text('Mind / ' + _label(_route),
