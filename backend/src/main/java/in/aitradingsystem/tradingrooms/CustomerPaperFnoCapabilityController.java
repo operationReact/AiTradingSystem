@@ -65,6 +65,7 @@ public final class CustomerPaperFnoCapabilityController {
                 SELECT focus FROM customer_trading_room
                 WHERE id=:id AND user_id=:owner AND mode='PAPER'
                   AND market_scope IN ('FNO','ALL')
+                  AND (room_kind IS NULL OR room_kind IN ('OPTIONS_INTRADAY','OPTIONS_POSITIONAL'))
                 """)
             .param("id", roomId).param("owner", owner)
             .query(String.class).optional().orElseThrow(() ->
