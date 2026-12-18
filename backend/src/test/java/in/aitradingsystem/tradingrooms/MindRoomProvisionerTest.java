@@ -14,7 +14,8 @@ class MindRoomProvisionerTest {
     }
     @Test void invalidOwnerNeverCreatesRooms() {
         var jdbc=mock(JdbcClient.class);
-        new MindRoomProvisioner(jdbc,mock(CustomerPaperWalletService.class),"").ensure();
+        new MindRoomProvisioner(jdbc,mock(CustomerPaperWalletService.class),
+            mock(CustomerMindFnoPaperAutomationService.class),"").ensure();
         verifyNoInteractions(jdbc);
     }
 }
