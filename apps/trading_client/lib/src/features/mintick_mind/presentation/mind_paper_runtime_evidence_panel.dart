@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../data/mind_paper_portfolio_repository.dart';
+import 'mind_live_format.dart';
 
 /// Read-only evidence, deliberately separate from legacy manual PAPER cycles.
 /// Polls persisted server evidence while visible; never polls a broker.
@@ -14,6 +15,7 @@ class MindPaperRuntimeEvidencePanel extends StatefulWidget {
 class _MindPaperRuntimeEvidencePanelState extends State<MindPaperRuntimeEvidencePanel> with WidgetsBindingObserver {
   String? _room;
   late Future<Map<String, dynamic>> _request;
+  Map<String, dynamic>? _last;
   Timer? _timer;
   bool _visible=true, _loading=false;
   static const _text = Color(0xFFEAF4F8), _muted = Color(0xFF8EA7B8), _amber = Color(0xFFFFB547);
@@ -23,8 +25,8 @@ class _MindPaperRuntimeEvidencePanelState extends State<MindPaperRuntimeEvidence
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _reload();
-    _timer=Timer.periodic(const Duration(seconds:15), (_) {
-      if(mounted && _visible && !_loading && ModalRoute.of(context)?.isCurrent!=false) setState(_reload);
+    _timer=Timer.periodic(const Duration(seconds:5), (_) {
+      if(mounted && _visible && !_loading && ModalRoute.of(context)?.isCurrent!=false) _reload();
     });
   }
   @override
@@ -52,6 +54,7 @@ class _MindPaperRuntimeEvidencePanelState extends State<MindPaperRuntimeEvidence
           (room != null && raw['lifecycle'] is! Map<String, dynamic>)) {
         throw const FormatException('Invalid PAPER evidence');
       }
+      if (mounted && room == _room) setState(() => _last = raw);
       return raw;
     }).whenComplete(() { if(mounted) setState(() => _loading=false); });
   }
@@ -66,30 +69,32 @@ class _MindPaperRuntimeEvidencePanelState extends State<MindPaperRuntimeEvidence
   );
   Widget _notice(String text) => Text(text, style: const TextStyle(color: _amber));
   @override
-  Widget build(BuildContext context) => Container(
-    margin: const EdgeInsets.only(bottom: 10), padding: const EdgeInsets.all(14),
-    decoration: BoxDecoration(color: const Color(0xFF102330), borderRadius: BorderRadius.circular(12)),
-    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Row(children: [
-        const Expanded(child: Text('Automated PAPER evidence', style: TextStyle(color: _text, fontSize: 16, fontWeight: FontWeight.w800))),
-        IconButton(onPressed: () => setState(_reload), tooltip: 'Refresh automated PAPER evidence',
-          icon: const Icon(Icons.refresh, color: _text)),
-      ]),
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 8), child: Material(
+    color: const Color(0xFF102330), borderRadius: BorderRadius.circular(12),
+    child: Padding(padding: const EdgeInsets.all(12), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      const Text('Automated PAPER evidence', style: TextStyle(color: _text, fontSize: 16, fontWeight: FontWeight.w800)),
       FutureBuilder<Map<String, dynamic>>(future: _request, builder: (context, snapshot) {
         if (!_visible) return _notice('Evidence paused while app is inactive');
-        if (snapshot.connectionState != ConnectionState.done && (snapshot.data == null || snapshot.data!['selectedRoomId'] != _room)) return _notice('Loading persisted evidence');
-        if (snapshot.hasError || snapshot.data == null) return _notice('Automated PAPER evidence unavailable');
-        final data = snapshot.data!;
+        final data = snapshot.data ?? _last;
+        if (data == null || data['selectedRoomId'] != _room) {
+          return _notice(snapshot.hasError ? 'Automated PAPER evidence unavailable' : 'Waiting for PAPER evidence');
+        }
         final risk = data['risk'] as Map<String, dynamic>;
         final rooms = (data['rooms'] as List).whereType<Map<String, dynamic>>().toList();
         final blockers = risk['blockers'];
         final approval = risk['approval'];
         final lifecycle = data['lifecycle'];
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          _line('Snapshot (UTC)', _value(data['asOf'])),
-          if(snapshot.connectionState != ConnectionState.done) _notice('Refreshing persisted evidence…'),
+          _line('Updated', mindMarketTime(DateTime.tryParse('${data['asOf']}'))),
           if(DateTime.now().toUtc().difference(DateTime.parse(data['asOf'] as String).toUtc())>const Duration(seconds:45))
-            _notice('Snapshot is old; do not infer current execution state.'),
+            _notice('STALE · waiting for server'),
+          _line('Automatic trades', '${rooms.fold<int>(0,(n,r)=>n+(r['openTrades'] is int ? r['openTrades'] as int : 0))} open · ${rooms.fold<int>(0,(n,r)=>n+(r['closedTrades'] is int ? r['closedTrades'] as int : 0))} closed'),
+          if (blockers is List && blockers.isNotEmpty)
+            _notice(blockers.whereType<String>().take(3).join(' · ')),
+          ExpansionTile(tilePadding: EdgeInsets.zero, childrenPadding: EdgeInsets.zero,
+            title: const Text('Risk, rooms & receipts', style: TextStyle(color: _text, fontSize: 13)),
+            children: [
           _line('Risk policy version', _value(risk['policyVersion'])),
           _line('Owner approval record', approval is Map ? 'Present · see blockers' : 'Not recorded'),
           _line('Reserved virtual cash', _cash(risk['reservedPaise'])),
@@ -98,8 +103,6 @@ class _MindPaperRuntimeEvidencePanelState extends State<MindPaperRuntimeEvidence
             _line('Approved gross cap', _cash(approval['maxAccountGrossPaise'])),
             _line('Approved sector cap (%)', _value(approval['maxSectorPercent'])),
           ],
-          if (blockers is List && blockers.isNotEmpty)
-            _notice(blockers.whereType<String>().take(10).join(' · ')),
           if (risk['sectorExposureInr'] is Map)
             for (final entry in (risk['sectorExposureInr'] as Map).entries.take(10))
               _line('Sector: ${entry.key} (INR)', _value(entry.value)),
@@ -138,8 +141,10 @@ class _MindPaperRuntimeEvidencePanelState extends State<MindPaperRuntimeEvidence
               ],
           ],
           _notice('Observation only. No order authorization or LIVE money.'),
+            ],
+          ),
         ]);
       }),
-    ]),
+    ]))),
   );
 }

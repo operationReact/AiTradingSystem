@@ -85,9 +85,9 @@ void main() {
       onNavigate:(_){},onDesignLab:(){},
     ))));
     await tester.pump();
-    expect(find.text('MintTick Mind Live'),findsOneWidget);
+    expect(find.text('Mind Live'),findsOneWidget);
     expect(find.text('STOPPED'),findsOneWidget);
-    expect(find.text('No recent flow demonstrated'),findsOneWidget);
+    expect(find.text('Awaiting verified market activity'),findsOneWidget);
     expect(find.text('Automatic research · waiting for market session'),findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('mind-live-view-2')));
     await tester.pump();

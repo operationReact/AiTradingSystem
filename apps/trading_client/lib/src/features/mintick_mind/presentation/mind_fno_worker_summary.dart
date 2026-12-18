@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../data/mind_fno_auto_paper_repository.dart';
 import 'mind_live_command_center.dart' show MindLivePalette;
+import 'mind_live_format.dart';
 
 /// Read-only visibility of existing room-scoped PAPER workers.
 class MindFnoWorkerSummary extends StatefulWidget {
@@ -20,7 +21,7 @@ class _MindFnoWorkerSummaryState extends State<MindFnoWorkerSummary>
   List<({FnoPaperRoom room, FnoPaperAutomationState? state})>? _rows;
   Timer? _timer;
   DateTime? _checkedAt;
-  bool _visible = true, _loading = false, _truncated = false;
+  bool _visible = true, _loading = false, _truncated = false, _unavailable = false;
   int _generation = 0;
 
   @override
@@ -75,12 +76,16 @@ class _MindFnoWorkerSummaryState extends State<MindFnoWorkerSummary>
     setState(() => _loading = true);
     try {
       final rooms = await repo.rooms().timeout(const Duration(seconds: 7));
+      var partial = false;
       final rows = await Future.wait(rooms.take(10).map((room) async {
         FnoPaperAutomationState? state;
         try {
           state = await repo.state(room.id).timeout(const Duration(seconds: 7));
         } catch (_) {
-          // A failed room stays explicitly unverified, not disabled.
+          partial = true;
+          for (final previous in _rows ?? <({FnoPaperRoom room, FnoPaperAutomationState? state})>[]) {
+            if (previous.room.id == room.id) { state = previous.state; break; }
+          }
         }
         return (room: room, state: state);
       }));
@@ -89,11 +94,12 @@ class _MindFnoWorkerSummaryState extends State<MindFnoWorkerSummary>
         _rows = rows;
         _checkedAt = DateTime.now();
         _truncated = rooms.length > 10;
+        _unavailable = partial;
         _loading = false;
       });
     } catch (_) {
       if (!mounted || generation != _generation) return;
-      setState(_invalidate);
+      setState(() { _loading = false; _unavailable = true; });
     }
   }
 
@@ -112,14 +118,12 @@ class _MindFnoWorkerSummaryState extends State<MindFnoWorkerSummary>
     final rows = checked != null &&
         DateTime.now().difference(checked) <= const Duration(seconds: 30)
         ? _rows : null;
-    return Container(
+    return Material(
       key: const ValueKey('mind-fno-worker-summary'),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: MindLivePalette.panel,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: MindLivePalette.border),
-      ),
+      color: MindLivePalette.panel,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16),
+        side: const BorderSide(color: MindLivePalette.border)),
+      child: Padding(padding: const EdgeInsets.all(12),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           const Expanded(child: Text('Options PAPER scanner',
@@ -133,19 +137,23 @@ class _MindFnoWorkerSummaryState extends State<MindFnoWorkerSummary>
         else if (rows.isEmpty)
           const Text('No eligible funded F&O PAPER rooms reported.',
             style: TextStyle(color: MindLivePalette.muted))
-        else for (final row in rows) ...[
-          const Divider(color: MindLivePalette.border),
-          Text(row.room.name, style: const TextStyle(color: MindLivePalette.text,
-            fontWeight: FontWeight.w700)),
-          Text(row.state == null ? 'Status unverified' :
-            row.state!.enabled ? 'Enabled · ${_human(row.state!.lastStatus)}' : 'Stopped',
-            style: const TextStyle(color: MindLivePalette.amber)),
-          if (row.state?.lastRunAt != null)
-            Text('Last cycle: ${row.state!.lastRunAt!.toLocal().toString().split('.').first}',
-              style: const TextStyle(color: MindLivePalette.muted, fontSize: 12)),
-          if (row.state?.lastReason != null)
-            Text(_human(row.state!.lastReason), style: const TextStyle(
-              color: MindLivePalette.muted, fontSize: 12)),
+        else ...[
+          if (_unavailable) const Text('Last known state · reconnecting',
+            style: TextStyle(color: MindLivePalette.amber, fontSize: 12)),
+          Text('${rows.where((r) => r.state?.enabled == true).length} enabled · '
+            '${rows.where((r) => r.state?.lastStatus == 'NO_TRADE').length} no trade',
+            style: const TextStyle(color: MindLivePalette.muted, fontSize: 12)),
+          ExpansionTile(tilePadding: EdgeInsets.zero, childrenPadding: EdgeInsets.zero,
+            title: const Text('Room activity', style: TextStyle(color: MindLivePalette.text, fontSize: 13)),
+            children: [for (final row in rows) ListTile(
+              dense: true, visualDensity: VisualDensity.compact, contentPadding: EdgeInsets.zero,
+              title: Text(row.room.name, style: const TextStyle(color: MindLivePalette.text)),
+              subtitle: Text(row.state?.lastReason == null ? 'No recent reason' : _human(row.state!.lastReason),
+                maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: MindLivePalette.muted, fontSize: 11)),
+              trailing: Text(row.state?.lastRunAt == null ? '—' : mindMarketTime(row.state!.lastRunAt),
+                style: const TextStyle(color: MindLivePalette.amber, fontSize: 11)),
+            )]),
         ],
         if (rows != null && _truncated)
           const Text('Showing the first 10 funded rooms. Open details for more.',
@@ -153,7 +161,7 @@ class _MindFnoWorkerSummaryState extends State<MindFnoWorkerSummary>
         const SizedBox(height: 4),
         const Text('Enabled is not proof of recent execution. Virtual trading only.',
           style: TextStyle(color: MindLivePalette.muted, fontSize: 11)),
-      ]),
+      ])),
     );
   }
 }

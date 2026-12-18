@@ -6,6 +6,7 @@ import 'mind_trendlyne_panel.dart';
 import 'mind_research_runtime_evidence_panel.dart';
 import 'mind_history_ingestion_panel.dart';
 import 'mind_live_execution_views.dart';
+import 'mind_live_format.dart';
 import 'mind_fno_worker_summary.dart';
 import '../data/mind_fno_auto_paper_repository.dart';
 import '../data/mind_broker_preference_repository.dart';
@@ -161,10 +162,7 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
     unawaited(_refresh());
     _timer = Timer.periodic(widget.refreshInterval, (_) {
       // A hanging network request must not leave the last pulse running.
-      if (mounted && _current != null && !_fresh) {
-        _motion.stop();
-        setState(() { _previous = null; });
-      }
+      if (mounted && _current != null && !_fresh) _motion.stop();
       if (mounted && ModalRoute.of(context)?.isCurrent!=false) unawaited(_refresh());
     });
   }
@@ -177,7 +175,7 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
     } else {
       _timer?.cancel();
       _motion.stop();
-      if (mounted) setState(() { _previous = null; _current = null; });
+      if (mounted) setState(() { _previous = null; });
     }
   }
 
@@ -199,7 +197,7 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
       });
     } catch (_) {
       if (!mounted || !_visible) return;
-      setState(() { _current = null; _previous = null; _error = true; });
+      setState(() { _previous = null; _error = true; });
     } finally {
       _loading = false;
       if (mounted) {
@@ -439,12 +437,19 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
       _metric('Rule evaluations', _n('evaluatedRules'),color: MindLivePalette.violet),
       _metric('Persisted signals', _n('persistedSignals')),
     ]),
-    const SizedBox(height: 16), _pipeline(),
+    const SizedBox(height: 12),
+    _panel(ExpansionTile(
+      tilePadding: EdgeInsets.zero, childrenPadding: EdgeInsets.zero,
+      iconColor: MindLivePalette.mint, collapsedIconColor: MindLivePalette.muted,
+      title: _heading('Live data flow'),
+      subtitle: _label('Feed → candles → rules → signals → PAPER qualification'),
+      children: [_pipeline()],
+    )),
     if (widget.loadTrendlyneStatus != null) ...[
       const SizedBox(height: 16),
       MindTrendlynePanel(load: widget.loadTrendlyneStatus!, verify: widget.verifyTrendlyne),
     ],
-    const SizedBox(height: 16), _heading('Intelligence & execution'), const SizedBox(height: 10),
+    const SizedBox(height: 12), _heading('Explore'), const SizedBox(height: 8),
     _link('Strategies & models','Audited strategy inventory','strategies',Icons.layers_outlined),
     _link('News intelligence','Existing news analysis','news-analyzer',Icons.newspaper),
     _link('Decisions','Evidence and decision history','decisions',Icons.track_changes),
@@ -503,15 +508,15 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
       child: ListView(key: const ValueKey('mind-live-command-center'),
         padding: const EdgeInsets.fromLTRB(14,16,14,28), children: [
         Row(children: [
-          const Icon(Icons.psychology_outlined,color:MindLivePalette.mint,size:31),
-          const SizedBox(width:9),
-          const Expanded(child: Text('MintTick Mind Live', style: TextStyle(
-              color:MindLivePalette.text,fontSize:25,fontWeight:FontWeight.w800,letterSpacing:-.7))),
-          if (_view != 8) IconButton(onPressed: () => unawaited(_refresh()), tooltip:'Refresh runtime',
-              icon:const Icon(Icons.refresh,color:MindLivePalette.cyan)),
+          const Icon(Icons.psychology_outlined,color:MindLivePalette.mint,size:25),
+          const SizedBox(width:8),
+          const Expanded(child: Text('Mind Live', style: TextStyle(
+              color:MindLivePalette.text,fontSize:22,fontWeight:FontWeight.w800,letterSpacing:-.7))),
+          if (_view != 8) Text(_fresh ? '● LIVE' : '● WAITING',
+            style: TextStyle(color:_fresh ? MindLivePalette.mint : MindLivePalette.amber,
+              fontSize:11,fontWeight:FontWeight.w800)),
         ]),
-        _label('Central market intelligence · read-only live observability'),
-        const SizedBox(height:12),
+        const SizedBox(height:8),
         if (_view != 8) _panel(Row(children: [
           Icon(_flowing ? Icons.sensors : Icons.pause_circle_outline,
               color: _flowing ? MindLivePalette.mint : MindLivePalette.amber),
@@ -519,11 +524,11 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
           Expanded(child: Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
             Text(state,key:const ValueKey('mind-live-state'),style:TextStyle(
                 color:_flowing?MindLivePalette.mint:MindLivePalette.amber,fontWeight:FontWeight.w800)),
-            _label(_flowing ? 'Measured incoming activity' : 'No recent flow demonstrated'),
+            _label(_flowing ? 'Market feed updating' : 'Awaiting verified market activity'),
             if (automatic != null)
               Text(automatic, key: const ValueKey('mind-auto-research-state'),
                 style: const TextStyle(color:MindLivePalette.text,fontSize:12)),
-            if(_current != null) _label('Server: ${_current!.asOf.toIso8601String()}'),
+            if(_current != null) _label('Last server receipt ${mindMarketTime(_current!.asOf)}'),
           ])),
         ])),
         const SizedBox(height:12),

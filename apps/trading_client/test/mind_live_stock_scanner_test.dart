@@ -68,6 +68,8 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('mind-stock-1')));
     await tester.pump();
     await tester.pump();
+    await tester.tap(find.text('0 observations · 1 warming up'));
+    await tester.pumpAndSettle();
     expect(find.text('STR-002 · LONG'), findsOneWidget);
     expect(find.text('WARMING_UP'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());

@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../data/mind_paper_portfolio_repository.dart';
+import 'mind_live_format.dart';
 
 class MindDecisionReceipt {
   const MindDecisionReceipt(this.id, this.symbol, this.strategy, this.direction,
@@ -76,12 +78,21 @@ class MindLiveQualificationPanel extends StatefulWidget {
 
 class _MindLiveQualificationPanelState extends State<MindLiveQualificationPanel> {
   static const _text = Color(0xFFEAF4F8), _muted = Color(0xFF8EA7B8),
-      _amber = Color(0xFFFFB547), _cyan = Color(0xFF00CFFF);
+      _amber = Color(0xFFFFB547);
   late Future<List<MindDecisionReceipt>> _decisions;
+  List<MindDecisionReceipt>? _lastDecisions;
+  Timer? _timer;
   Future<MindQualificationReceipt>? _plan;
   String? _room, _signal;
   @override
-  void initState() { super.initState(); _reload(); }
+  void initState() {
+    super.initState(); _reload();
+    _timer = Timer.periodic(const Duration(seconds: 10), (_) {
+      if (mounted && ModalRoute.of(context)?.isCurrent != false) setState(_reload);
+    });
+  }
+  @override
+  void dispose() { _timer?.cancel(); super.dispose(); }
   @override
   void didUpdateWidget(covariant MindLiveQualificationPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -91,8 +102,6 @@ class _MindLiveQualificationPanelState extends State<MindLiveQualificationPanel>
     }
   }
   void _reload() {
-    _signal = null;
-    _plan = null;
     _decisions = Future.sync(widget.loadDecisions).timeout(const Duration(seconds:10))
         .then(MindDecisionReceipt.parse);
   }
@@ -109,12 +118,8 @@ class _MindLiveQualificationPanelState extends State<MindLiveQualificationPanel>
         MindDecisionReceipt.uuid.hasMatch(r.roomId)).toList();
     final room = rooms.any((r) => r.roomId == _room) ? _room : null;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Row(children: [
-        const Expanded(child: Text('Research → execution qualification',
-          style: TextStyle(color: _text, fontWeight: FontWeight.w800))),
-        IconButton(onPressed: () => setState(_reload), tooltip: 'Refresh research decisions',
-          icon: const Icon(Icons.refresh, color: _cyan)),
-      ]),
+      const Text('Research → execution qualification',
+        style: TextStyle(color: _text, fontWeight: FontWeight.w800)),
       const Text('Read-only preflight. No orders are dispatched.', style: TextStyle(color: _amber)),
       const SizedBox(height: 8),
       DropdownButton<String>(isExpanded: true, value: room, dropdownColor: const Color(0xFF102330),
@@ -123,13 +128,9 @@ class _MindLiveQualificationPanelState extends State<MindLiveQualificationPanel>
         items: [for (final r in rooms) DropdownMenuItem(value:r.roomId, child:Text(r.name, overflow:TextOverflow.ellipsis))],
         onChanged: (v) => setState(() { _room = v; _plan = null; })),
       FutureBuilder<List<MindDecisionReceipt>>(future:_decisions, builder:(context,snapshot) {
-        if (snapshot.connectionState != ConnectionState.done) {
-          return const Text('Loading research ledger', style:TextStyle(color:_muted));
-        }
-        final rows = snapshot.data;
-        if (snapshot.hasError || rows == null) {
-          return const Text('Research evidence unavailable', style:TextStyle(color:_amber));
-        }
+        if (snapshot.hasData) _lastDecisions = snapshot.data;
+        final rows = snapshot.data ?? _lastDecisions;
+        if (rows == null) return const Text('Waiting for research ledger', style:TextStyle(color:_muted));
         if (rows.isEmpty) return const Text('No display-authorized research observations returned.', style:TextStyle(color:_muted));
         final selected = rows.where((r) => r.id == _signal).firstOrNull;
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children:[
@@ -140,7 +141,7 @@ class _MindLiveQualificationPanelState extends State<MindLiveQualificationPanel>
             onChanged:(v)=>setState((){_signal=v;_plan=null;})),
           if(selected!=null) ...[
             Text('Source: ${selected.provider} · Server freshness: ${selected.freshness}',style:const TextStyle(color:_muted)),
-            Text('Expires (UTC): ${selected.expiresAt.toIso8601String()}',style:const TextStyle(color:_muted)),
+            Text('Expires ${mindMarketTime(selected.expiresAt)}',style:const TextStyle(color:_muted)),
           ],
           OutlinedButton(onPressed:room==null||selected==null?null:()=>_qualify(selected.id,room),
             child:const Text('Check execution qualification')),
@@ -158,7 +159,7 @@ class _MindLiveQualificationPanelState extends State<MindLiveQualificationPanel>
           Text('Selected broker: ${p.broker}',style:const TextStyle(color:_text)),
           Text('Destination: ${p.destination}',style:const TextStyle(color:_text)),
           Text('Registry PAPER certification: ${p.certified?"Present":"Not present"}',style:const TextStyle(color:_text)),
-          Text('Checked (UTC): ${p.asOf.toIso8601String()}',style:const TextStyle(color:_muted)),
+          Text('Checked ${mindMarketTime(p.asOf)}',style:const TextStyle(color:_muted)),
           const Text('Dispatch not authorized',style:TextStyle(color:_amber,fontWeight:FontWeight.w700)),
           for(final reason in p.reasons) Text(reason,style:const TextStyle(color:_amber)),
         ]);
