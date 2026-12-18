@@ -27,10 +27,12 @@ public class MindRoomProvisioner {
         new Spec("FUTURES_POSITIONAL","Futures Positional","FNO","SWING"));
     private final JdbcClient jdbc;
     private final CustomerPaperWalletService wallets;
+    private final CustomerMindFnoPaperAutomationService options;
     private final String ownerId;
     public MindRoomProvisioner(JdbcClient jdbc,CustomerPaperWalletService wallets,
+            CustomerMindFnoPaperAutomationService options,
             @Value("${minttick.owner-feed.user-id:}") String ownerId) {
-        this.jdbc=jdbc;this.wallets=wallets;this.ownerId=ownerId;
+        this.jdbc=jdbc;this.wallets=wallets;this.options=options;this.ownerId=ownerId;
     }
     @Scheduled(initialDelay=45000,fixedDelay=300000)
     public void ensure() {
@@ -55,12 +57,21 @@ public class MindRoomProvisioner {
         if(room==null) {
             room=jdbc.sql("""
                 INSERT INTO customer_trading_room(id,user_id,name,focus,planned_budget_inr,risk_preference,mode,market_scope,status,room_kind)
-                VALUES(:id,:owner,:name,:focus,20000,'BALANCED',:mode,:scope,'DRAFT',:kind)
+                VALUES(:id,:owner,:name,:focus,:budget,'BALANCED',:mode,:scope,'DRAFT',:kind)
                 ON CONFLICT DO NOTHING RETURNING id
                 """).param("id",UUID.randomUUID()).param("owner",owner).param("name",name)
                 .param("focus",spec.focus()).param("mode",mode).param("scope",spec.scope())
-                .param("kind",spec.kind()).query(UUID.class).optional().orElse(null);
+                .param("kind",spec.kind()).param("budget",spec.kind().startsWith("OPTIONS_")?1_000_000:20_000)
+                .query(UUID.class).optional().orElse(null);
         }
-        if(room!=null && "PAPER".equals(mode)) wallets.activate(owner,room);
+        if(room!=null && "PAPER".equals(mode)) {
+            wallets.activate(owner,room);
+            if(spec.kind().startsWith("OPTIONS_") && !Boolean.TRUE.equals(jdbc.sql("""
+                SELECT EXISTS(SELECT 1 FROM mind_fno_paper_automation WHERE room_id=:room)
+                """).param("room",room).query(Boolean.class).single())) {
+                wallets.setPaused(owner,room,false);
+                options.setEnabled(owner,room,true);
+            }
+        }
     }
 }
