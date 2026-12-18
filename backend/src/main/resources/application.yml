@@ -233,6 +233,8 @@ app:
       instrument-master-min-retained-percent: 80
 minttick:
   mind:
+    room-provisioning:
+      enabled: ${MINTTICK_MIND_ROOM_PROVISIONING_ENABLED:true}
     auto-paper-rooms:
       # Owner F&O PAPER rooms kept funded and opted into Mind automation (virtual money only).
       enabled: ${MINTTICK_MIND_AUTO_PAPER_ROOMS_ENABLED:true}
