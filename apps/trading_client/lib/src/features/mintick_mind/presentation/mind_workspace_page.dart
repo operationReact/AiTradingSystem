@@ -691,7 +691,8 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> with WidgetsBi
         if (!didPop && _route != 'overview') _backMindScreen();
       },
       child: Scaffold(
-      backgroundColor: MindPalette.background,
+      // Mind Live paints navy; match it so the header is not a separate black bar.
+      backgroundColor: _liveOverview ? _liveCanvas : MindPalette.background,
       // The product shell owns the phone-level More navigation. Keep the Mind
       // screen switcher in its own header, but do not stack a second launcher
       // over the bottom navigation when this workspace is embedded.
@@ -829,10 +830,12 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> with WidgetsBi
     );
   }
 
+  static const _liveCanvas = Color(0xFF08121C);
+
   Widget _topbar(bool wide) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-    // Flat header: no divider bar; it blends with the page.
-    decoration: const BoxDecoration(color: MindPalette.background),
+    // Flat header: no divider bar; same colour as the page below it.
+    decoration: BoxDecoration(color: _liveOverview ? _liveCanvas : MindPalette.background),
     child: Row(children: [
       if (!wide)
         IconButton(tooltip:'All MintTick Mind screens', onPressed:_showRouteSheet,
