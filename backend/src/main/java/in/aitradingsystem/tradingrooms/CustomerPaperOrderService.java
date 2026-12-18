@@ -68,7 +68,21 @@ public class CustomerPaperOrderService {
             String side, int qty, BigDecimal limit) {
         if(key!=null&&key.startsWith(HOLD_KEY_PREFIX))
             throw reject(HttpStatus.BAD_REQUEST,"Reserved internal idempotency namespace");
-        return submitCore(owner,roomId,key,instrumentId,side,qty,limit);
+        return submitCore(owner,roomId,key,instrumentId,side,qty,limit,null);
+    }
+
+    /**
+     * PAPER-only protective SELL priced from a server-verified completed bar when no fresh live
+     * tick exists (owner live feed outage). The caller has already proved the bar touched the
+     * stop or target after entry; this never buys and never uses a caller-chosen price.
+     */
+    @Transactional
+    public Receipt submitProtectiveExitAtVerifiedBar(UUID owner, UUID roomId, String key, long instrumentId,
+            int qty, BigDecimal price, Instant barEnd) {
+        if (price == null || price.signum() <= 0 || barEnd == null)
+            throw reject(HttpStatus.BAD_REQUEST, "Verified bar price required");
+        return submitCore(owner,roomId,key,instrumentId,"SELL",qty,price,
+                new MarketLastTickStore.LastTick(price,null,barEnd));
     }
 
     private record ReservedWallet(long cash,long reserved,boolean halted) {}
@@ -134,7 +148,7 @@ public class CustomerPaperOrderService {
             WHERE user_id=:owner AND room_id=:room AND reserved_cash_paise>=:amount AND halted=FALSE
             """).param("amount",hold.amount()).param("owner",owner).param("room",roomId).update();
         if(moved!=1)throw new IllegalStateException("Reservation cash transfer failed");
-        Receipt fill=submitCore(owner,roomId,key,instrumentId,"BUY",qty,limit);
+        Receipt fill=submitCore(owner,roomId,key,instrumentId,"BUY",qty,limit,null);
         if(fill==null||Math.addExact(fill.notionalPaise(),fill.feesPaise())>hold.amount()
                 ||!clock.instant().isBefore(hold.expires()))
             throw new IllegalStateException("Reserved fill outside approved cash or validity");
@@ -148,7 +162,7 @@ public class CustomerPaperOrderService {
     }
 
     private Receipt submitCore(UUID owner, UUID roomId, String key, long instrumentId,
-            String side, int qty, BigDecimal limit) {
+            String side, int qty, BigDecimal limit, MarketLastTickStore.LastTick protectiveBar) {
         if (owner == null || roomId == null || key == null
                 || !key.matches("[A-Za-z0-9_-]{8,64}") || instrumentId <= 0
                 || !("BUY".equals(side) || "SELL".equals(side))
@@ -211,12 +225,15 @@ public class CustomerPaperOrderService {
         if (!marketCalendar.isInsideCashSession(now)) {
             throw reject(HttpStatus.CONFLICT, "Market session is closed for Paper fills");
         }
-        MarketLastTickStore.LastTick tick = ticks.lastFor(List.of(instrumentId)).get(instrumentId);
+        boolean barExit = protectiveBar != null && "SELL".equals(side);
+        MarketLastTickStore.LastTick tick = barExit ? protectiveBar
+                : ticks.lastFor(List.of(instrumentId)).get(instrumentId);
         if (tick == null || tick.ltp() == null || tick.ltp().signum() <= 0
                 || tick.exchangeAt() == null
-                || !marketCalendar.isInsideCashSession(tick.exchangeAt())
                 || tick.exchangeAt().isAfter(now.plusSeconds(2))
-                || Duration.between(tick.exchangeAt(), now).compareTo(MAX_TICK_AGE) > 0) {
+                || (!barExit && (!marketCalendar.isInsideCashSession(tick.exchangeAt())
+                    || Duration.between(tick.exchangeAt(), now).compareTo(MAX_TICK_AGE) > 0))
+                || (barExit && Duration.between(tick.exchangeAt(), now).compareTo(Duration.ofMinutes(20)) > 0)) {
             throw reject(HttpStatus.CONFLICT, "Fresh verified broker quote unavailable");
         }
         if (!crossesLimit(side, tick.ltp(), limit)) {

@@ -272,7 +272,7 @@ public class MindLivePaperBridge {
         Instant now=clock.instant();
         if(!calendar.isInsideCashSession(now))return result("MARKET_CLOSED",signalId);
         BigDecimal quote=quote(trade.instrument(),now);
-        if(quote==null)return result("FRESH_QUOTE_UNAVAILABLE",signalId);
+        if(quote==null)return barExit(trade,signalId,now);
         String reason=exitReason(quote,trade.stop(),trade.target(),sessionExitRequired(now,trade.enteredAt(),sessionClose(now)));
         if(reason==null)return result("HOLD",signalId);
         var instrument=instruments.requireActiveInstrument(trade.instrument());
@@ -285,6 +285,42 @@ public class MindLivePaperBridge {
             """,fill.id(),reason,Timestamp.from(fill.createdAt()),owner,room,signalId);
         if(changed!=1)throw new IllegalStateException("Exit reconciliation failed");
         return new Outcome(reason,signalId,fill.id());
+    }
+
+    /**
+     * Live feed outage fallback: use the latest completed 5-minute bar that ended after entry
+     * (any verified source, at most 20 minutes old). Stop is checked before target (conservative).
+     * Session exit uses that bar's close. Exits at the protective level itself, never better.
+     */
+    private Outcome barExit(Trade trade,UUID signalId,Instant now){
+        record Bar(BigDecimal high,BigDecimal low,BigDecimal close,Instant end){}
+        var bars=jdbc.query("""
+            SELECT high_price,low_price,close_price,candle_time + interval '5 minutes'
+            FROM market_candle WHERE instrument_id=? AND interval='FIVE_MINUTE'
+              AND candle_time + interval '5 minutes' <= ? AND candle_time + interval '5 minutes' > ?
+              AND candle_time + interval '5 minutes' > ?
+            ORDER BY candle_time DESC LIMIT 1
+            """,(rs,n)->new Bar(rs.getBigDecimal(1),rs.getBigDecimal(2),rs.getBigDecimal(3),rs.getTimestamp(4).toInstant()),
+            trade.instrument(),Timestamp.from(now),Timestamp.from(trade.enteredAt()),
+            Timestamp.from(now.minusSeconds(1200)));
+        if(bars.isEmpty())return result("FRESH_QUOTE_UNAVAILABLE",signalId);
+        Bar bar=bars.getFirst();
+        String reason;BigDecimal price;
+        if(bar.low().compareTo(trade.stop())<=0){reason="STOP_LOSS";price=trade.stop();}
+        else if(bar.high().compareTo(trade.target())>=0){reason="TARGET";price=trade.target();}
+        else if(sessionExitRequired(now,trade.enteredAt(),sessionClose(now))){reason="SESSION_EXIT";price=bar.close();}
+        else return result("HOLD",signalId);
+        var instrument=instruments.requireActiveInstrument(trade.instrument());
+        var limit=aligned(price,instrument.tickSize(),RoundingMode.DOWN);
+        var fill=orders.submitProtectiveExitAtVerifiedBar(owner,room,"mind-exit-"+signalId,trade.instrument(),
+                trade.quantity(),limit,bar.end());
+        if(fill.quantity()!=trade.quantity())throw new IllegalStateException("Exit quantity mismatch");
+        int changed=jdbc.update("""
+            UPDATE mind_live_paper_trade SET exit_order_id=?,exit_reason=?,exit_at=?
+            WHERE user_id=? AND room_id=? AND signal_id=? AND exit_order_id IS NULL
+            """,fill.id(),reason,Timestamp.from(fill.createdAt()),owner,room,signalId);
+        if(changed!=1)throw new IllegalStateException("Exit reconciliation failed");
+        return new Outcome(reason+"_BAR",signalId,fill.id());
     }
 
     private boolean contractValid(Signal s,Instant now){
