@@ -30,7 +30,7 @@ public class CustomerMindFnoPaperAutomationService {
     public record State(UUID roomId,boolean enabled,Instant nextRunAt,
         Instant lastRunAt,String lastStatus,String lastReason,boolean liveMoney) {}
     public record BasketLeg(String instrumentKey,String optionType,java.math.BigDecimal strike,
-        int signedQuantity,java.math.BigDecimal entryPrice,java.math.BigDecimal exitPrice) {}
+        int signedQuantity,java.math.BigDecimal entryPrice,java.math.BigDecimal exitPrice,java.time.LocalDate expiry,java.time.LocalDate settlementExpiry) {}
     private record BasketLegRow(UUID basketId,BasketLeg leg) {}
     public record History(UUID id,Instant evaluatedAt,String status,String reasonCode,
         String action,String strategyId,String instrumentKey,UUID fillId,
@@ -81,14 +81,14 @@ public class CustomerMindFnoPaperAutomationService {
     public List<History> history(UUID owner,UUID room) {
         verifyRoom(owner,room);
         var legs=jdbc.sql("""
-            SELECT b.id,l.instrument_key,l.option_type,l.strike,l.signed_quantity,l.entry_price,l.exit_price
+            SELECT b.id,l.instrument_key,l.option_type,l.strike,l.signed_quantity,l.entry_price,l.exit_price,l.expiry,l.settlement_expiry
             FROM mind_option_paper_basket b JOIN mind_option_paper_basket_leg l ON l.basket_id=b.id
             WHERE b.room_id=:room AND b.user_id=:owner AND b.id IN (
                 SELECT fill_id FROM (SELECT fill_id FROM mind_fno_paper_cycle_event
                     WHERE room_id=:room AND user_id=:owner ORDER BY created_at DESC,id DESC LIMIT 40) recent)
             ORDER BY b.id,l.instrument_key
             """).param("room",room).param("owner",owner).query((rs,i)->new BasketLegRow(rs.getObject(1,UUID.class),
-                new BasketLeg(rs.getString(2),rs.getString(3),rs.getBigDecimal(4),rs.getInt(5),rs.getBigDecimal(6),rs.getBigDecimal(7)))).list();
+                new BasketLeg(rs.getString(2),rs.getString(3),rs.getBigDecimal(4),rs.getInt(5),rs.getBigDecimal(6),rs.getBigDecimal(7),rs.getObject(8,java.time.LocalDate.class),rs.getObject(9,java.time.LocalDate.class)))).list();
         var byBasket=legs.stream().collect(java.util.stream.Collectors.groupingBy(BasketLegRow::basketId,
             java.util.stream.Collectors.mapping(BasketLegRow::leg,java.util.stream.Collectors.toList())));
         return jdbc.sql("""
@@ -157,7 +157,10 @@ public class CustomerMindFnoPaperAutomationService {
                 AND (:sessionOpen OR EXISTS (
                   SELECT 1 FROM mind_option_paper_basket b JOIN mind_option_nifty_settlement s ON s.expiry=b.expiry
                   WHERE b.room_id=mind_fno_paper_automation.room_id AND b.user_id=mind_fno_paper_automation.user_id
-                    AND b.closed_at IS NULL AND s.recorded_at<=NOW()))
+                    AND b.closed_at IS NULL AND s.recorded_at<=NOW()
+                    AND NOT EXISTS(SELECT 1 FROM mind_option_paper_basket_leg l
+                       LEFT JOIN mind_option_nifty_settlement ls ON ls.expiry=l.expiry
+                       WHERE l.basket_id=b.id AND (ls.expiry IS NULL OR ls.recorded_at>NOW()))))
               ORDER BY next_run_at,room_id FOR UPDATE SKIP LOCKED LIMIT 10
             )
             UPDATE mind_fno_paper_automation w

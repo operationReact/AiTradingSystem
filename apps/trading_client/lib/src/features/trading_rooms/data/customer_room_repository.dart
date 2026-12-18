@@ -232,6 +232,7 @@ class CustomerPaperWallet {
     required this.halted,
     required this.executionEnabled,
     required this.updatedAt,
+    this.optionDebtPaise=0,
   });
 
   final String roomId;
@@ -240,6 +241,7 @@ class CustomerPaperWallet {
   final int availableCashPaise;
   final int reservedCashPaise;
   final int realizedPnlPaise;
+  final int optionDebtPaise;
   final bool halted;
   final bool executionEnabled;
   final DateTime updatedAt;
@@ -255,13 +257,16 @@ class CustomerPaperWallet {
         raw['realizedPnlPaise'] is! int ||
         raw['halted'] is! bool ||
         raw['executionEnabled'] is! bool ||
-        raw['updatedAt'] is! String) {
+        raw['updatedAt'] is! String ||
+        (raw['optionDebtPaise']!=null && raw['optionDebtPaise'] is! int)) {
       throw const FormatException('Unrecognized Paper account');
     }
     final updated = DateTime.tryParse(raw['updatedAt'] as String);
     if (updated == null ||
         (raw['availableCashPaise'] as int) < 0 ||
-        (raw['initialCashPaise'] as int) < 100000) {
+        (raw['initialCashPaise'] as int) < 100000 ||
+        (raw['optionDebtPaise'] as int? ?? 0)<0 ||
+        ((raw['optionDebtPaise'] as int? ?? 0)>0 && (raw['halted']!=true || raw['executionEnabled']!=false))) {
       throw const FormatException('Invalid Paper account values');
     }
     return CustomerPaperWallet(
@@ -274,6 +279,7 @@ class CustomerPaperWallet {
       halted: raw['halted'] as bool,
       executionEnabled: raw['executionEnabled'] as bool,
       updatedAt: updated,
+      optionDebtPaise:raw['optionDebtPaise'] as int? ?? 0,
     );
   }
 }

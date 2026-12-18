@@ -32,21 +32,24 @@ class FnoPaperAutomationState {
 
 class FnoPaperBasketLeg {
   const FnoPaperBasketLeg(this.instrument,this.type,this.strike,this.quantity,
-      this.entryPrice,this.exitPrice);
+      this.entryPrice,this.exitPrice,{this.expiry,this.settlementExpiry});
   final String instrument,type;
   final num strike,entryPrice;
   final int quantity;
   final num? exitPrice;
+  final String? expiry,settlementExpiry;
   factory FnoPaperBasketLeg.parse(Object? raw) {
     if(raw is! Map<String,dynamic> || raw['instrumentKey'] is! String ||
         !const {'CE','PE'}.contains(raw['optionType']) || raw['strike'] is! num ||
         raw['signedQuantity'] is! int || raw['entryPrice'] is! num ||
-        (raw['exitPrice']!=null && raw['exitPrice'] is! num)) {
+        (raw['exitPrice']!=null && raw['exitPrice'] is! num) ||
+        (raw['expiry']!=null && raw['expiry'] is! String) ||
+        (raw['settlementExpiry']!=null && raw['settlementExpiry'] is! String)) {
       throw const FormatException('Invalid PAPER basket leg');
     }
     return FnoPaperBasketLeg(raw['instrumentKey'] as String, raw['optionType'] as String,
       raw['strike'] as num, raw['signedQuantity'] as int, raw['entryPrice'] as num,
-      raw['exitPrice'] as num?);
+      raw['exitPrice'] as num?,expiry:raw['expiry'] as String?,settlementExpiry:raw['settlementExpiry'] as String?);
   }
 }
 

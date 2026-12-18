@@ -308,9 +308,9 @@ class CustomerMindFnoPaperCycleLedgerIT extends AbstractPostgresIT {
             .param("at",java.sql.Timestamp.from(NOW)).param("expiry",expiry).update();
         jdbc.sql("""
             INSERT INTO mind_option_paper_basket_leg(basket_id,instrument_key,option_type,strike,
-                signed_quantity,entry_price,entry_exchange_at,entry_observed_at)
-            VALUES(:id,:key,'CE',100,10,10,:at,:at)
-            """).param("id",basket).param("key",CONTRACT).param("at",java.sql.Timestamp.from(NOW)).update();
+                signed_quantity,entry_price,entry_exchange_at,entry_observed_at,expiry)
+            VALUES(:id,:key,'CE',100,10,10,:at,:at,:expiry)
+            """).param("id",basket).param("key",CONTRACT).param("at",java.sql.Timestamp.from(NOW)).param("expiry",expiry).update();
         jdbc.sql("UPDATE customer_paper_account SET available_cash_paise=available_cash_paise-10010 WHERE room_id=:room")
             .param("room",room).update();
         var live=mock(UpstoxFnoV3LiveFeedService.class);
@@ -340,5 +340,95 @@ class CustomerMindFnoPaperCycleLedgerIT extends AbstractPostgresIT {
         assertThat(aggregation.performance(owner,room)).containsExactly(
             new CustomerMindFnoPaperAutomationService.StrategyPerformance("strategy.STR-181",0,1,0,1,-10,10,false));
         verifyNoInteractions(live,discovery,research);
+    }
+
+    @Test
+    void uncoveredLossBeyondVirtualCashRecordsDebtAndHaltsWithoutLosingExit() {
+        UUID room=fundedRoom();
+        UUID owner=jdbc.sql("SELECT user_id FROM customer_trading_room WHERE id=:room")
+            .param("room",room).query(UUID.class).single();
+        UUID basket=UUID.randomUUID();
+        var expiry=LocalDate.of(2026,11,24);
+        var after=Instant.parse("2026-11-24T12:00:00Z");
+        Instant lease=jdbc.sql("""
+            INSERT INTO mind_fno_paper_automation(room_id,user_id,enabled,lease_until)
+            VALUES(:room,:owner,TRUE,NOW()+INTERVAL '90 seconds') RETURNING lease_until
+            """).param("room",room).param("owner",owner).query((rs,i)->rs.getTimestamp(1).toInstant()).single();
+        jdbc.sql("""
+            INSERT INTO mind_option_paper_basket(id,room_id,user_id,strategy_id,signal_at,expiry,
+                locked_paise,entry_flow_paise,entry_fees_paise,created_at,margin_required_paise,margin_observed_at)
+            VALUES(:id,:room,:owner,'strategy.STR-194',:at,:expiry,1000000,130000,66,:at,800000,:at)
+            """).param("id",basket).param("room",room).param("owner",owner)
+            .param("at",java.sql.Timestamp.from(NOW)).param("expiry",expiry).update();
+        jdbc.sql("""
+            INSERT INTO mind_option_paper_basket_leg(basket_id,instrument_key,option_type,strike,
+                signed_quantity,entry_price,entry_exchange_at,entry_observed_at,expiry)
+            VALUES(:id,:key,'CE',100,-65,10,:at,:at,:expiry),
+                  (:id,'NSE_FO|876','PE',100,-65,10,:at,:at,:expiry)
+            """).param("id",basket).param("key",CONTRACT).param("at",java.sql.Timestamp.from(NOW)).param("expiry",expiry).update();
+        jdbc.sql("UPDATE customer_paper_account SET available_cash_paise=available_cash_paise-1000000 WHERE room_id=:room")
+            .param("room",room).update();
+        var operator=new MindOptionSettlementController(jdbc,Clock.fixed(after,ZoneOffset.UTC));
+        var auth=mock(org.springframework.security.core.Authentication.class);
+        when(auth.getName()).thenReturn("test-operator");
+        operator.attest(new MindOptionSettlementController.Input(expiry,new BigDecimal("30000"),
+            "FOSett_prce_24112026.csv","b".repeat(64)),auth);
+        var live=mock(UpstoxFnoV3LiveFeedService.class);
+        var service=new MindOptionBasketService(jdbc,mock(CustomerFnoDiscoveryController.class),live,calendar,
+            mock(CustomerMindFnoResearchController.class),Clock.fixed(after,ZoneOffset.UTC),false);
+        var result=tx(()->service.run(owner,room,lease));
+        assertThat(result.reasonCode()).isEqualTo("BASKET_EXIT_VIRTUAL_DEBT");
+        var wallet=wallets.get(owner,room);
+        assertThat(wallet.availableCashPaise()).isZero();
+        assertThat(wallet.optionDebtPaise()).isPositive();
+        assertThat(wallet.halted()).isTrue();
+        assertThat(wallet.realizedPnlPaise()).isEqualTo(result.realizedPnlDeltaPaise());
+        assertThat(wallet.optionDebtPaise()).isEqualTo(-INITIAL-wallet.realizedPnlPaise());
+        assertThat(new CustomerPaperSharedWalletAuditService(jdbc).inspect(owner,room).cashAndRealizedPnlReconciled()).isTrue();
+        org.assertj.core.api.Assertions.assertThatThrownBy(()->wallets.setPaused(owner,room,false))
+            .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
+        verifyNoInteractions(live);
+    }
+
+    @Test
+    void crossExpiryUsesEachIndependentSettlementRatherThanNearPriceForBothLegs(){
+        UUID room=fundedRoom();
+        UUID owner=jdbc.sql("SELECT user_id FROM customer_trading_room WHERE id=:room")
+            .param("room",room).query(UUID.class).single();
+        UUID basket=UUID.randomUUID();
+        var near=LocalDate.of(2026,11,25);var far=LocalDate.of(2026,12,1);
+        var after=Instant.parse("2026-12-01T12:00:00Z");
+        Instant lease=jdbc.sql("""
+            INSERT INTO mind_fno_paper_automation(room_id,user_id,enabled,lease_until)
+            VALUES(:room,:owner,TRUE,NOW()+INTERVAL '90 seconds') RETURNING lease_until
+            """).param("room",room).param("owner",owner).query((rs,i)->rs.getTimestamp(1).toInstant()).single();
+        jdbc.sql("""
+            INSERT INTO mind_option_paper_basket(id,room_id,user_id,strategy_id,signal_at,expiry,
+                locked_paise,entry_flow_paise,entry_fees_paise,created_at,margin_required_paise,margin_observed_at)
+            VALUES(:id,:room,:owner,'strategy.STR-199',:at,:expiry,100000,-10000,15,:at,80000,:at)
+            """).param("id",basket).param("room",room).param("owner",owner)
+            .param("at",java.sql.Timestamp.from(NOW)).param("expiry",near).update();
+        jdbc.sql("""
+            INSERT INTO mind_option_paper_basket_leg(basket_id,instrument_key,option_type,strike,
+                signed_quantity,entry_price,entry_exchange_at,entry_observed_at,expiry)
+            VALUES(:id,'NSE_FO|901','CE',100,-10,10,:at,:at,:near),
+                  (:id,'NSE_FO|902','CE',100,10,20,:at,:at,:far)
+            """).param("id",basket).param("at",java.sql.Timestamp.from(NOW)).param("near",near).param("far",far).update();
+        jdbc.sql("UPDATE customer_paper_account SET available_cash_paise=available_cash_paise-100000 WHERE room_id=:room")
+            .param("room",room).update();
+        var operator=new MindOptionSettlementController(jdbc,Clock.fixed(after,ZoneOffset.UTC));
+        var auth=mock(org.springframework.security.core.Authentication.class);
+        when(auth.getName()).thenReturn("test-operator");
+        operator.attest(new MindOptionSettlementController.Input(near,new BigDecimal("110"),"FOSett_prce_25112026.csv","c".repeat(64)),auth);
+        var live=mock(UpstoxFnoV3LiveFeedService.class);
+        var service=new MindOptionBasketService(jdbc,mock(CustomerFnoDiscoveryController.class),live,calendar,
+            mock(CustomerMindFnoResearchController.class),Clock.fixed(after,ZoneOffset.UTC),false);
+        assertThat(tx(()->service.run(owner,room,lease)).reasonCode()).isEqualTo("BASKET_EXPIRY_SETTLEMENT_REQUIRED");
+        operator.attest(new MindOptionSettlementController.Input(far,new BigDecimal("150"),"FOSett_prce_01122026.csv","d".repeat(64)),auth);
+        var result=tx(()->service.run(owner,room,lease));
+        assertThat(result.realizedPnlDeltaPaise()).isEqualTo(29955L);
+        assertThat(wallets.get(owner,room).availableCashPaise()).isEqualTo(INITIAL+29955);
+        assertThat(new CustomerPaperSharedWalletAuditService(jdbc).inspect(owner,room).cashAndRealizedPnlReconciled()).isTrue();
+        verifyNoInteractions(live);
     }
 }
