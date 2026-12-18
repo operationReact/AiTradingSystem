@@ -587,7 +587,9 @@ class _MintTickCustomerPortfolioPageState
           const SizedBox(width: 8),
           Expanded(child: Text(title, style: Theme.of(context).textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600))),
           const SizedBox(width: 5),
-          Flexible(child: Text(trailing,
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.42),
+            child: Text(trailing,
               textAlign: TextAlign.end,
               style: Theme.of(context).textTheme.labelMedium?.copyWith(
                 color: scheme.onSurfaceVariant,
@@ -663,9 +665,10 @@ class _MintTickCustomerPortfolioPageState
     if (amounts.isEmpty || total <= 0 || amounts.any((item) => item.value < 0)) {
       return const SizedBox.shrink();
     }
-    final scheme = Theme.of(context).colorScheme;
-    final colors = [scheme.primary, scheme.tertiary, scheme.secondary,
-      scheme.onSurfaceVariant];
+    // One distinct colour per room so the bar and legend can be read.
+    const colors = [Color(0xFF2EC27E), Color(0xFF4DA3FF), Color(0xFFFFB547),
+      Color(0xFFB57BFF), Color(0xFFFF6B8A), Color(0xFF2DD4BF),
+      Color(0xFFE2E8F0), Color(0xFFF97316)];
     return Padding(
       padding: const EdgeInsets.only(top: 8, bottom: 4),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -712,9 +715,8 @@ class _MintTickCustomerPortfolioPageState
       if (!mounted) return;
       setState(() {
         _history[scope] = result;
-        if (observe && !result.captured) {
-          _historyErrors[scope] = 'Latest observation unavailable. Stored values are unchanged.';
-        }
+        // Outside market hours a new observation is not taken; the stored
+        // value is still correct, so no error is shown.
       });
     } catch (_) {
       if (mounted) setState(() => _historyErrors[scope] = 'History unavailable. Retry when connected.');
@@ -1064,7 +1066,8 @@ class _MintTickCustomerPortfolioPageState
             _metric('Indicative unrealized P&L', unrealized == null ? '—' : _formatPaise(unrealized), color: _pnlColor(unrealized)),
             _metric('Starting virtual cash', _formatPaise(_paperAccounts.fold<int>(0, (sum, a) => sum + a.wallet.initialCashPaise))),
           ]),
-          if (unrealized == null) _notice('Open-position marks or inventory unavailable. Refresh during market hours.'),
+          if (unrealized == null && _paperAccounts.any((a) => (a.positions ?? const []).isNotEmpty))
+            _notice('Unrealized P&L updates during market hours.'),
         ]),
       ),
       const SizedBox(height: 4),
@@ -1108,20 +1111,17 @@ class _MintTickCustomerPortfolioPageState
             Padding(padding: const EdgeInsets.symmetric(vertical: 6),
               child: Text('${account.room.name}: Holdings unavailable. '
                 'Refresh to retry.')),
-          if (account.positions != null && account.positions!.isEmpty)
-            Padding(padding: const EdgeInsets.symmetric(vertical: 6),
-              child: Text('${account.room.name}: No open positions.')),
           for (final position in account.positions ?? const <CustomerPaperPosition>[])
             _row(
-              '${account.symbol(position.instrumentId)} · ${account.room.name}',
-              '${position.quantity} shares · avg '
-                '${_formatPaise(position.avgCostPaise)}',
+              '${_symbol(account.symbol(position.instrumentId))}\n${account.room.name}',
+              _shares(position.quantity, position.avgCostPaise),
               Icons.candlestick_chart_rounded,
               () => _openPaperRoom(account)),
         ],
-        if (_paperAccounts.isEmpty)
+        if (_paperAccounts.every((a) => a.positions != null && a.positions!.isEmpty
+            && (a.fnoPositions ?? const []).isEmpty))
           const Padding(padding: EdgeInsets.symmetric(vertical: 6),
-            child: Text('No funded Paper rooms.')),
+            child: Text('No open Paper positions.')),
       ], icon: Icons.list_alt_rounded),
       const SizedBox(height: 4),
       _collapsed('Recent Paper orders', [
@@ -1136,7 +1136,7 @@ class _MintTickCustomerPortfolioPageState
             Padding(padding: const EdgeInsets.symmetric(vertical: 5),
               child: Text('${account.room.name}: Order history unavailable.')),
           for (final order in (account.orders ?? const <CustomerPaperOrder>[]).take(10))
-            _row('${order.side} ${order.tradingSymbol} · ${account.room.name}',
+            _row('${order.side} ${_symbol(order.tradingSymbol)}\n${account.room.name} · ${_when(order.exchangeAt)}',
               '${order.quantity} × ${portfolioRupees(order.fillPrice)}',
               Icons.receipt_long_outlined, () => _openPaperRoom(account)),
         ],
@@ -1144,12 +1144,19 @@ class _MintTickCustomerPortfolioPageState
           const Padding(padding: EdgeInsets.symmetric(vertical: 6),
             child: Text('No virtual fills recorded.')),
       ], icon: Icons.history_rounded),
-      const SizedBox(height: 4),
-      _notice('Paper cash, fills and positions are simulated and isolated from live accounts.'),
     ]);
   }
 
   String _formatPaise(int paise) => portfolioRupees(paise / 100);
+  String _symbol(String s) => s.endsWith('-EQ') ? s.substring(0, s.length - 3) : s;
+  String _shares(int qty, int avgPaise) =>
+      '$qty ${qty == 1 ? 'share' : 'shares'} · avg ${_formatPaise(avgPaise)}';
+  String _when(DateTime t) {
+    final l = t.toLocal();
+    const m = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${l.day} ${m[l.month - 1]} ${two(l.hour)}:${two(l.minute)}';
+  }
 
   void _open(String title, List<Widget> content) {
     Navigator.of(context).push(MaterialPageRoute<void>(
@@ -1297,8 +1304,8 @@ class _MintTickCustomerPortfolioPageState
       if (account.positions != null && account.positions!.isEmpty)
         const Text('No Paper holdings in this room.'),
       for (final position in account.positions ?? const <CustomerPaperPosition>[])
-        _row(account.symbol(position.instrumentId),
-          '${position.quantity} shares · avg ${_formatPaise(position.avgCostPaise)}',
+        _row(_symbol(account.symbol(position.instrumentId)),
+          _shares(position.quantity, position.avgCostPaise),
           Icons.candlestick_chart_outlined, () {}),
       const SizedBox(height: 12),
       const Text('Recent Paper fills', style: TextStyle(fontWeight: FontWeight.w800)),
@@ -1317,7 +1324,7 @@ class _MintTickCustomerPortfolioPageState
       if (account.orders != null && account.orders!.isEmpty)
         const Text('No confirmed virtual fills.'),
       for (final order in (account.orders ?? const <CustomerPaperOrder>[]).take(20))
-        _row('${order.side} ${order.tradingSymbol}',
+        _row('${order.side} ${_symbol(order.tradingSymbol)}\n${_when(order.exchangeAt)}',
           '${order.quantity} × ${portfolioRupees(order.fillPrice)}',
           Icons.receipt_long_outlined, () {}),
       const SizedBox(height: 12),
