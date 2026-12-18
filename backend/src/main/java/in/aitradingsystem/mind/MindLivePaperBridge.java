@@ -134,7 +134,10 @@ public class MindLivePaperBridge {
         var mode=jdbc.query("""
             SELECT active_mode,order_execution_mode FROM trading_execution_mode WHERE id=1 FOR SHARE
             """,(rs,n)->rs.getString(1)+":"+rs.getString(2));
-        if(!mode.equals(List.of("PAPER:AUTOMATED")))return null;
+        // Manual mode stops new automated entries. An already owned PAPER trade
+        // still needs its protective stop, target and session exit reconciled.
+        if(!mode.equals(List.of("PAPER:AUTOMATED"))
+                && (entry||!mode.equals(List.of("PAPER:MANUAL"))))return null;
         var halt=jdbc.query("SELECT new_orders_halted FROM trading_control WHERE id=1 FOR SHARE",
             (rs,n)->rs.getBoolean(1));
         // The global control halts new entries, not liquidation of an existing
