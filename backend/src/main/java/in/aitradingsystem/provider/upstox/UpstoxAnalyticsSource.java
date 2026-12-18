@@ -182,7 +182,7 @@ public final class UpstoxAnalyticsSource {
     public List<Candle> intradayFiveMinuteCandles(String underlyingKey, LocalDate session) {
         if (!enabled || session == null || !session.equals(LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")))
                 || underlyingKey == null || !underlyingKey.matches(
-                    "(NSE_INDEX\\|[A-Za-z0-9 ._-]{1,80}|NSE_EQ\\|[A-Z0-9]{12})"))
+                    "((NSE|BSE)_INDEX\\|[A-Za-z0-9 ._-]{1,80}|(NSE|BSE)_EQ\\|[A-Z0-9]{12})"))
             throw new IllegalArgumentException("Invalid intraday underlying or session");
         var batch=parseHistoricalCandleBatch(get("/v3/historical-candle/intraday/{key}/minutes/5",
                 underlyingKey),session,session);

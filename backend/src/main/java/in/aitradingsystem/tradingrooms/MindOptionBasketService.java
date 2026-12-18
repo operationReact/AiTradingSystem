@@ -59,13 +59,13 @@ public class MindOptionBasketService {
         for(var part:raw.split(",")){
             var key=part.strip();
             if(key.isEmpty()||FnoLongOptionCrossoverV1.UNDERLYING.equals(key))continue;
-            if(!key.matches("NSE_INDEX\\|[A-Za-z0-9 ._-]{1,80}|NSE_EQ\\|[A-Z0-9]{12}"))continue;
+            if(!key.matches("(NSE|BSE)_INDEX\\|[A-Za-z0-9 ._-]{1,80}|(NSE|BSE)_EQ\\|[A-Z0-9]{12}"))continue;
             out.add(key);
             if(out.size()>=8)break;
         }
         return List.copyOf(out);
     }
-    static boolean stockUnderlying(String key){return key!=null&&key.startsWith("NSE_EQ|");}
+    static boolean stockUnderlying(String key){return key!=null&&(key.startsWith("NSE_EQ|")||key.startsWith("BSE_EQ|"));}
     // NIFTY keeps calling the original discovery methods (and their existing gates/caches).
     private CustomerPaperFnoMarketController.Expiries expiriesFor(String underlying){
         return FnoLongOptionCrossoverV1.UNDERLYING.equals(underlying)?discovery.internalExpiries():discovery.internalExpiries(underlying);
@@ -291,6 +291,8 @@ public class MindOptionBasketService {
                 if(!coherent(quoted,clock.instant())||!signalFresh(signal))
                     return result(now,room,"BLOCKED","BASKET_QUOTES_STALE_AFTER_MARGIN",signal.strategy(),null,null,null);
             }else risk=FnoBasketPayoff.maxLoss(legs);
+            // Physically settled stock options also reserve part of any uncovered put delivery value.
+            if(stock)risk=Math.max(risk,MindOptionPhysicalSettlement.deliveryReserve(legs));
         } catch(IllegalArgumentException|ArithmeticException invalid){return result(now,room,"BLOCKED","BASKET_RISK_INVALID",signal.strategy(),null,null,null);}
         // Do not trade an uneconomic debit/credit structure with the wrong cash-flow sign.
         boolean credit=List.of("strategy.STR-185","strategy.STR-186","strategy.STR-194","strategy.STR-195","strategy.STR-196","strategy.STR-197").contains(signal.strategy());
@@ -732,7 +734,7 @@ public class MindOptionBasketService {
             var priced=new ArrayList<OpenLeg>();
             for(var l:legs){
                 BigDecimal bid=null,ask=null;
-                if(l.instrumentKey()!=null&&l.instrumentKey().matches("NSE_FO\\|[A-Za-z0-9._-]{1,64}")){
+                if(l.instrumentKey()!=null&&l.instrumentKey().matches("(NSE|BSE)_FO\\|[A-Za-z0-9._-]{1,64}")){
                     var q=feed.eligiblePaperQuote(l.instrumentKey());
                     if(q.isPresent()&&l.instrumentKey().equals(q.get().instrumentKey())){bid=q.get().bid();ask=q.get().ask();}
                 }
@@ -789,7 +791,7 @@ public class MindOptionBasketService {
         return largest>0&&delta.abs().compareTo(BigDecimal.valueOf(largest).multiply(new BigDecimal("0.65")))>0;
     }
     private Quoted quote(Holding h,boolean entering){
-        if(h.key()==null||!h.key().matches("NSE_FO\\|[A-Za-z0-9._-]{1,64}"))return null;
+        if(h.key()==null||!h.key().matches("(NSE|BSE)_FO\\|[A-Za-z0-9._-]{1,64}"))return null;
         var got=feed.eligiblePaperQuote(h.key());if(got.isEmpty())return null;var q=got.get();
         if(!h.key().equals(q.instrumentKey())||q.bid()==null||q.ask()==null||q.bid().signum()<=0||q.ask().compareTo(q.bid())<0
             ||entering&&!FnoPaperOptionEntrySpread.acceptable(q.bid(),q.ask()))return null;

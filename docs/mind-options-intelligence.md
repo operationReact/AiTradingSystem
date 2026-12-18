@@ -118,3 +118,22 @@ Not verified: the actual Upstox master values for these indices (keys, `underlyi
 - Persisted IV history for IV expansion.
 - BSE index execution.
 - Partial-fill modelling: baskets fill all legs atomically or not at all.
+
+## Remaining items implemented (2026-12-19, later)
+
+- **Expiry rolling** (`app.mind.fno-rolling.enabled`, default off; SWING rooms only). From 14:40 IST on a single-expiry, cash-settled basket's expiry day, the basket is closed normally (`BASKET_EXPIRY_ROLL_EXIT`) and a one-time `mind_option_roll_intent` is recorded. Until 14:55 the same strategy and underlying re-enters on the next listed expiry (`BASKET_EXPIRY_ROLL_ENTRY`), re-centred on the new chain's reference spot and subject to every normal entry gate (quotes, Greeks, depth, budget, events, Trendlyne). The new basket records `rolled_from` and is never rolled again. Cross-expiry and physically settled baskets are not rolled.
+- **Event calendar.** Operators post events with `POST /api/operator/mind/options/events` (kind, date, optional start time, optional underlying, title, https source; idempotent, conflicts refused) and list them with `GET`. Short-premium and tail-risk structures (short straddle/strangle, put ratio, credit spreads, iron condor/butterfly) are not opened when a market-wide event, or one for the same underlying, falls between today and the basket's expiry (`OPTIONS_EVENT_RISK_WINDOW`). The intelligence endpoint lists the next 14 days of attested events, with status `OPERATOR_ATTESTED_CALENDAR` or `NO_ATTESTED_EVENTS_IN_WINDOW`. No events are scraped or inferred.
+- **Depth-aware fills (partial top-of-book liquidity).** Quote closes use the displayed bid/ask size of the same observation. Quantity beyond it walks a synthetic book one tick worse per further displayed-size chunk (one tick worse overall when size is unknown), rounded against the trader. The shortfall is stored per leg (`exit_depth_shortfall`). Baskets still close atomically; entries already require full displayed depth.
+- **Persisted IV history.** One ATM IV observation per minute is stored in `mind_option_iv_observation`. The IV trend uses the last 120 observations within 8 hours, so it survives restarts.
+- **Unrealized P&L.** `GET …/paper-automation/open-baskets` returns each open basket's legs (hedge legs flagged), current bid/ask and the P&L of closing now at executable quotes after the close fee. Any missing quote makes the mark null, never partial.
+- **Stock delivery reservation.** Stock-option baskets reserve 50% (configured, not an exchange margin quote) of uncovered short-put delivery value in addition to the payoff risk. They are still force-closed before expiry, and if still open after expiry they remain BLOCKED rather than simulating delivery.
+- **BSE indices.** Well-formed `BSE_FO` rows (`BSE_INDEX|…`/`BSE_EQ|…` underlyings, exchange BSE) are now included in the BOD catalog. Malformed BSE rows are skipped and never fail the NSE catalog. Discovery, expiries, contracts and chains, live-feed subscription, PAPER quotes, candles and regime work for BSE underlyings. Settlement of BSE index options is operator-attested only (`underlyingKey`/`underlyingSymbol`), since the archive importer stays NSE-only. Upstox BSE F&O entitlement and the actual master/V3 behaviour for BSE are unverified.
+- **Flutter:** open baskets with per-leg marks, a total unrealized P&L line, and the attested upcoming events in the options card.
+- **Tests:** `MindOptionLifecycleModelsTest` (fill model, roll window, event gate, event validation, open marks, delivery reserve); IT cases for open-basket marks without ledger mutation and for idempotent event attestation feeding the gate; a universe test for BSE inclusion; Flutter parsing tests.
+
+Still not done:
+- Futures-based hedging.
+- Adjustments for four-leg structures (iron condor, iron butterfly).
+- Simulating actual stock delivery after expiry.
+- Partial basket fills, by design.
+- Running the test suites and web/Android/iOS builds, which this workspace cannot do.

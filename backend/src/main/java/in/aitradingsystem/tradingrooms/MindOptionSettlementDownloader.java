@@ -39,7 +39,7 @@ class MindOptionSettlementDownloader {
             SELECT DISTINCT b.underlying_key,b.underlying_symbol,l.expiry FROM mind_option_paper_basket_leg l
             JOIN mind_option_paper_basket b ON b.id=l.basket_id
             LEFT JOIN mind_option_nifty_settlement s ON s.underlying_key=b.underlying_key AND s.expiry=l.expiry
-            WHERE b.closed_at IS NULL AND b.settlement_kind='CASH' AND s.expiry IS NULL AND l.expiry<=:through
+            WHERE b.closed_at IS NULL AND b.settlement_kind='CASH' AND b.underlying_key LIKE 'NSE\\_INDEX|%' AND s.expiry IS NULL AND l.expiry<=:through
             ORDER BY l.expiry,b.underlying_key LIMIT 6
             """).param("through",through).query((rs,i)->new Pending(rs.getString(1),rs.getString(2),rs.getObject(3,LocalDate.class))).list();
         for(var item:pending){

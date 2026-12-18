@@ -324,7 +324,7 @@ public class CustomerPaperFnoMarketController {
                     && expiry.equals(c.expiry())
                     && ("CE".equals(c.side())||"PE".equals(c.side()))
                     && c.instrumentKey()!=null
-                    && c.instrumentKey().matches("NSE_FO\\|[A-Za-z0-9._-]{1,64}")
+                    && c.instrumentKey().matches("(NSE|BSE)_FO\\|[A-Za-z0-9._-]{1,64}")
                     && c.lotSize()>0 && c.lotSize()<=10000
                     && c.tickSize()!=null && c.tickSize().signum()>0
                     && c.strikePrice()!=null && c.strikePrice().signum()>0)

@@ -40,7 +40,7 @@ public class MindOptionSettlementController {
             &&("FOSett_prce_"+input.expiry().format(DateTimeFormatter.ofPattern("ddMMyyyy"))+".csv").equals(input.sourceFile())
             &&input.sourceSha256()!=null&&input.sourceSha256().matches("[0-9a-f]{64}")
             // Only index options are cash settled; stock options settle physically.
-            &&input.key().matches("NSE_INDEX\\|[A-Za-z0-9 ._-]{1,80}")&&input.symbol().matches("[A-Z0-9&_-]{1,40}")
+            &&input.key().matches("(NSE|BSE)_INDEX\\|[A-Za-z0-9 ._-]{1,80}")&&input.symbol().matches("[A-Z0-9&_-]{1,40}")
             &&(input.underlyingKey()==null)==(input.underlyingSymbol()==null);
     }
     @PostMapping

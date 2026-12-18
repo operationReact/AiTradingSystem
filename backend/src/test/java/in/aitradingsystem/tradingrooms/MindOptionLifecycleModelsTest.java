@@ -78,4 +78,14 @@ class MindOptionLifecycleModelsTest {
         var missing=MindOptionOpenMarks.mark(0,List.of(new MindOptionOpenMarks.LegMark("a","CE",BigDecimal.TEN,65,BigDecimal.ONE,null,null)));
         assertEquals("QUOTE_UNAVAILABLE",missing.status());assertNull(missing.unrealizedPaise());
     }
+
+    @Test void stockBasketsReserveUncoveredPutDeliveryValue(){
+        var shortPut=new FnoBasketPayoff.Leg("p1","PE",BigDecimal.valueOf(1500),-500,BigDecimal.TEN,BigDecimal.valueOf(11));
+        var longPut=new FnoBasketPayoff.Leg("p2","PE",BigDecimal.valueOf(1400),500,BigDecimal.ONE,BigDecimal.valueOf(2));
+        var call=new FnoBasketPayoff.Leg("c1","CE",BigDecimal.valueOf(1600),500,BigDecimal.ONE,BigDecimal.valueOf(2));
+        // Uncovered put notional (1500-1400) x 500 = Rs 50,000; half reserved = Rs 25,000.
+        assertEquals(2_500_000,MindOptionPhysicalSettlement.deliveryReserve(List.of(shortPut,longPut)));
+        assertEquals(37_500_000,MindOptionPhysicalSettlement.deliveryReserve(List.of(shortPut,call)));
+        assertEquals(0,MindOptionPhysicalSettlement.deliveryReserve(List.of(longPut,call)));
+    }
 }

@@ -181,7 +181,7 @@ public class UpstoxFnoV3LiveFeedService {
         if (verifiedKeys == null || verifiedKeys.isEmpty()
                 || verifiedKeys.size() > MAX_INCREMENTAL_KEYS
                 || verifiedKeys.stream().anyMatch(
-                    k -> k == null || !k.matches("NSE_FO\\|[A-Za-z0-9._-]{1,64}"))
+                    k -> k == null || !k.matches("(NSE|BSE)_FO\\|[A-Za-z0-9._-]{1,64}"))
                 || verifiedKeys.stream().distinct().count() != verifiedKeys.size()) {
             throw new IllegalArgumentException("UPSTOX_FNO_INVALID_LISTED_SUBSCRIPTIONS");
         }

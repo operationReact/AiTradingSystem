@@ -178,4 +178,20 @@ class UpstoxFnoInstrumentUniverseTest {
         assertEquals(1, result.size());
         assertEquals(1, result.futures());
     }
+
+    @Test
+    void wellFormedBseIndexOptionsAreAddedWithoutRiskingTheNseCatalog() throws Exception {
+        var expiry = LocalDate.of(2026, 12, 1);
+        var nse = row("NSE_FO|101", "NSE_INDEX|Nifty 50", "FUT", expiry, 65, 0);
+        var bse = row("BSE_FO|201", "BSE_INDEX|SENSEX", "CE", expiry, 20, 85000);
+        bse.put("segment", "BSE_FO");
+        bse.put("exchange", "BSE");
+        var broken = row("BSE_FO|202", "BSE_INDEX|SENSEX", "PE", expiry, 0, 85000);
+        broken.put("segment", "BSE_FO");
+        broken.put("exchange", "BSE");
+        var result = parse(json(nse, bse, broken));
+        assertEquals(2, result.size());
+        assertEquals(1, result.calls());
+        assertEquals(1, result.byUnderlying().get("BSE_INDEX|SENSEX").size());
+    }
 }
