@@ -49,7 +49,7 @@ public class CustomerTradingRoomController {
     }
 
     public record RoomView(UUID id, String name, String focus, long plannedBudgetInr,
-                           String riskPreference, String mode, String marketScope, String status, Instant createdAt) {}
+                           String riskPreference, String mode, String marketScope, String status, Instant createdAt, String roomKind) {}
 
     public record RenameRoomRequest(@NotBlank @Size(max = 80) String name) {}
 
@@ -59,11 +59,14 @@ public class CustomerTradingRoomController {
             @NotNull @Min(1000) @Max(10000000) Long plannedBudgetInr,
             @NotBlank @Pattern(regexp = "CAUTIOUS|BALANCED|AGGRESSIVE") String riskPreference,
             @NotBlank @Pattern(regexp = "PAPER|LIVE") String mode,
-            @NotBlank @Pattern(regexp = "EQUITY|FNO") String marketScope) {
+            @NotBlank @Pattern(regexp = "EQUITY|FNO") String marketScope, String roomKind) {
+        public CreateRoomRequest(String name, String focus, Long budget, String risk, String mode, String scope) {
+            this(name, focus, budget, risk, mode, scope, null);
+        }
         // Internal equity-only callers select Equity explicitly; HTTP requests must supply a product.
         public CreateRoomRequest(String name, String focus, Long plannedBudgetInr,
                 String riskPreference, String mode) {
-            this(name, focus, plannedBudgetInr, riskPreference, mode, "EQUITY");
+            this(name, focus, plannedBudgetInr, riskPreference, mode, "EQUITY", null);
         }
     }
 
@@ -71,7 +74,7 @@ public class CustomerTradingRoomController {
     public List<RoomView> list(org.springframework.security.core.Authentication authentication) {
         UUID owner = customer(authentication);
         return jdbc.sql("""
-                SELECT id, name, focus, planned_budget_inr, risk_preference, mode, market_scope, status, created_at
+                SELECT id, name, focus, planned_budget_inr, risk_preference, mode, market_scope, status, created_at, room_kind
                 FROM customer_trading_room WHERE user_id = :user
                 ORDER BY created_at DESC, id DESC
                 LIMIT 100
@@ -86,7 +89,7 @@ public class CustomerTradingRoomController {
                         org.springframework.security.core.Authentication authentication) {
         UUID owner = customer(authentication);
         return jdbc.sql("""
-                SELECT id, name, focus, planned_budget_inr, risk_preference, mode, market_scope, status, created_at
+                SELECT id, name, focus, planned_budget_inr, risk_preference, mode, market_scope, status, created_at, room_kind
                 FROM customer_trading_room WHERE id = :id AND user_id = :user
                 """)
             .param("id", roomId).param("user", owner)
@@ -116,17 +119,29 @@ public class CustomerTradingRoomController {
         if (request.focus()==null || !supportedFocus.contains(request.focus())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Select an explicit supported room horizon");
         }
+        if (request.roomKind()!=null) {
+            var expected = switch (request.roomKind()) {
+                case "EQUITY_INTRADAY" -> "EQUITY:INTRADAY";
+                case "EQUITY_SWING", "EQUITY_POSITIONAL" -> "EQUITY:SWING";
+                case "EQUITY_MULTIBAGGER" -> "EQUITY:LONG_TERM";
+                case "OPTIONS_INTRADAY", "FUTURES_INTRADAY" -> "FNO:INTRADAY";
+                case "OPTIONS_POSITIONAL", "FUTURES_POSITIONAL" -> "FNO:SWING";
+                default -> "INVALID";
+            };
+            if (!expected.equals(marketScope+":"+request.focus()))
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Room type does not match product and horizon");
+        }
         UUID id = UUID.randomUUID();
         try {
             jdbc.sql("""
                     INSERT INTO customer_trading_room
-                        (id, user_id, name, focus, planned_budget_inr, risk_preference, mode, market_scope, status)
-                    VALUES (:id, :user, :name, :focus, :budget, :risk, :mode, :scope, 'DRAFT')
+                        (id, user_id, name, focus, planned_budget_inr, risk_preference, mode, market_scope, status, room_kind)
+                    VALUES (:id, :user, :name, :focus, :budget, :risk, :mode, :scope, 'DRAFT', :kind)
                     """)
                 .param("id", id).param("user", owner).param("name", name)
                 .param("focus", request.focus()).param("budget", request.plannedBudgetInr())
                 .param("risk", request.riskPreference()).param("mode", request.mode())
-                .param("scope", marketScope).update();
+                .param("scope", marketScope).param("kind", request.roomKind()).update();
         } catch (DataIntegrityViolationException conflict) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                 "A room with this name already exists or its settings are invalid");
@@ -235,7 +250,7 @@ public class CustomerTradingRoomController {
             rs.getString("mode"),
             rs.getString("market_scope"),
             rs.getString("status"),
-            rs.getTimestamp("created_at").toInstant()
+            rs.getTimestamp("created_at").toInstant(), rs.getString("room_kind")
         );
     }
 }
