@@ -5,6 +5,7 @@ import '../data/mind_paper_portfolio_repository.dart';
 import '../data/mind_paper_journal_repository.dart';
 import 'mind_live_qualification_panel.dart';
 import 'mind_paper_runtime_evidence_panel.dart';
+import 'mind_live_format.dart';
 
 enum MindLiveOperationalView { execution, risk, audit }
 
@@ -32,12 +33,13 @@ class _MindLiveExecutionViewsState extends State<MindLiveExecutionViews> with Wi
   Timer? _timer;
   bool _visible=true, _loading=false;
   int _generation=0;
+  final Map<String, Object> _lastSections = {};
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _load();
-    _timer=Timer.periodic(const Duration(seconds:15), (_) {
+    _timer=Timer.periodic(const Duration(seconds:5), (_) {
       if(mounted && _visible && !_loading && ModalRoute.of(context)?.isCurrent!=false) setState(_load);
     });
   }
@@ -80,14 +82,14 @@ class _MindLiveExecutionViewsState extends State<MindLiveExecutionViews> with Wi
     }));
   }
   Widget _line(String label, String value) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 5),
+    padding: const EdgeInsets.symmetric(vertical: 3),
     child: Row(children: [
       Expanded(child: Text(label, style: const TextStyle(color: _muted))),
       Flexible(child: Text(value, textAlign: TextAlign.end, style: const TextStyle(color: _text))),
     ]),
   );
   Widget _section(String title, List<Widget> rows) => Container(
-    margin: const EdgeInsets.only(bottom: 10), padding: const EdgeInsets.all(14),
+    margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.all(12),
     decoration: BoxDecoration(color: _panel, borderRadius: BorderRadius.circular(12)),
     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Text(title, style: const TextStyle(color: _text, fontSize: 16, fontWeight: FontWeight.w800)),
@@ -103,18 +105,14 @@ class _MindLiveExecutionViewsState extends State<MindLiveExecutionViews> with Wi
     }
     return FutureBuilder<T>(future: future, builder: (context, snapshot) {
       if (!_visible) return _section(title, const [Text('Evidence paused while app is inactive', style: TextStyle(color: _muted))]);
-      if (snapshot.connectionState != ConnectionState.done && snapshot.data == null) {
-        return _section(title, const [Text('Loading server evidence', style: TextStyle(color: _muted))]);
-      }
-      final data = snapshot.data;
-      if (snapshot.hasError || data == null) {
+      if (snapshot.hasData) _lastSections[title] = snapshot.data as Object;
+      final data = snapshot.data ?? _lastSections[title] as T?;
+      if (data == null) {
         return _section(title, const [
-          Text('Server evidence unavailable', style: TextStyle(color: _amber)),
+          Text('Waiting for server evidence', style: TextStyle(color: _amber)),
         ]);
       }
       return _section(title, [
-        if(snapshot.connectionState != ConnectionState.done)
-          const Text('Refreshing previous server evidence…',style:TextStyle(color:_amber)),
         ...rows(data),
       ]);
     });
@@ -128,20 +126,14 @@ class _MindLiveExecutionViewsState extends State<MindLiveExecutionViews> with Wi
       MindLiveOperationalView.audit => 'Performance & Audit',
     };
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Row(children: [
-        Expanded(child: Text(name, style: const TextStyle(color: _text, fontSize: 19, fontWeight: FontWeight.w800))),
-        IconButton(onPressed: () => setState(_load), tooltip: 'Refresh PAPER evidence',
-          icon: const Icon(Icons.refresh, color: _text)),
-      ]),
-      const Text('Virtual PAPER records only. Automated research-to-order dispatch is not certified by this view.',
-        style: TextStyle(color: _amber)),
-      const SizedBox(height: 12),
+      Text(name, style: const TextStyle(color: _text, fontSize: 18, fontWeight: FontWeight.w800)),
+      const SizedBox(height: 6),
+      const Text('PAPER only · automatic order dispatch unverified',
+        style: TextStyle(color: _amber, fontSize: 12)),
+      const SizedBox(height: 10),
       if(widget.view == MindLiveOperationalView.execution) ...[
-        TextButton.icon(onPressed: () => widget.onNavigate('derivatives'),
-          icon: const Icon(Icons.autorenew), label: const Text('Options PAPER automation')),
         if(widget.onEquityEvidence!=null) TextButton.icon(onPressed: widget.onEquityEvidence,
           icon:const Icon(Icons.insights_outlined),label:const Text('Equity experimental PAPER results')),
-        const Text('Positional (Swing) rooms hold across sessions until target, stop or expiry day.',style:TextStyle(color:_amber)),
       ],
       if (widget.broker != null) MindPaperRuntimeEvidencePanel(
         key: const ValueKey('mind-automatic-paper-evidence'),
@@ -162,14 +154,15 @@ class _MindLiveExecutionViewsState extends State<MindLiveExecutionViews> with Wi
           TextButton(onPressed: () => widget.onNavigate('trading-rooms'), child: const Text('Open trading rooms')),
         ]),
         _loadSection<MindPaperPortfolio>('Virtual execution rooms', _portfolio, (p) => [
-          _line('As of (UTC)', p.generatedAt.toUtc().toIso8601String()),
+          _line('Updated', mindMarketTime(p.generatedAt)),
           _line('Funded rooms', '${p.fundedRooms}'),
           if (p.rooms.isEmpty) const Text('No funded PAPER rooms reported', style: TextStyle(color: _muted)),
-          for (final room in p.rooms) ...[
-            _line(room.name, room.paused ? 'PAUSED' : 'NOT PAUSED'),
-            _line('Available virtual cash', formatPaise(room.availableCashPaise)),
-            _line('Open positions', '${p.roomPositionCount(room)}'),
-          ],
+          if (p.rooms.isNotEmpty) ExpansionTile(tilePadding: EdgeInsets.zero,
+            title: const Text('Room balances & positions', style: TextStyle(color:_text, fontSize:13)),
+            children: [for (final room in p.rooms) ...[
+              _line(room.name, room.paused ? 'Paused' : 'Active'),
+              _line('Cash · positions', '${formatPaise(room.availableCashPaise)} · ${p.roomPositionCount(room)}'),
+            ]]),
         ]),
         if (widget.broker != null)
           _loadSection<MindPaperPortfolio>('Decision qualification', _portfolio, (p) => [
@@ -181,7 +174,7 @@ class _MindLiveExecutionViewsState extends State<MindLiveExecutionViews> with Wi
           ]),
       ] else if (widget.view == MindLiveOperationalView.risk) ...[
         _loadSection<MindPaperPortfolio>('Cash-equity PAPER risk policy', _portfolio, (p) => [
-          _line('As of (UTC)', p.generatedAt.toUtc().toIso8601String()),
+          _line('Updated', mindMarketTime(p.generatedAt)),
           if (p.policy.isEmpty) const Text('Risk policy values not reported', style: TextStyle(color: _amber)),
           for (final (label,value) in p.policy) _line(label,value),
           TextButton(onPressed: () => widget.onNavigate('derivatives'), child: const Text('Options PAPER controls and risk evidence')),
@@ -191,7 +184,7 @@ class _MindLiveExecutionViewsState extends State<MindLiveExecutionViews> with Wi
         ]),
       ] else ...[
         _loadSection<MindPaperPortfolio>('Virtual positions and P&L', _portfolio, (p) => [
-          _line('As of (UTC)', p.generatedAt.toUtc().toIso8601String()),
+          _line('Updated', mindMarketTime(p.generatedAt)),
           _line('Available cash', formatPaise(p.availableCashPaise)),
           _line('Realized P&L', formatPaise(p.realizedPnlPaise)),
           _line('Unrealized P&L', p.unrealizedPnlPaise == null ? 'Not reported' : formatPaise(p.unrealizedPnlPaise!)),
@@ -205,7 +198,7 @@ class _MindLiveExecutionViewsState extends State<MindLiveExecutionViews> with Wi
           TextButton(onPressed: () => widget.onNavigate('portfolio'), child: const Text('Open full portfolio')),
         ]),
         _loadSection<MindPaperJournal>('Cash-equity decision and execution receipts', _journal, (j) => [
-          _line('As of (UTC)', j.generatedAt.toUtc().toIso8601String()),
+          _line('Updated', mindMarketTime(j.generatedAt)),
           TextButton(onPressed: () => widget.onNavigate('derivatives'), child: const Text('Options worker and fill receipts')),
           _line('Cycles', '${j.performance.cycles}'),
           _line('Fills', '${j.performance.fills}'),
