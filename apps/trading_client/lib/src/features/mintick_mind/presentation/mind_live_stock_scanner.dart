@@ -277,13 +277,13 @@ class _MindLiveStockScannerState extends State<MindLiveStockScanner>
         _surface(const Text('No matching stocks.', style: TextStyle(color: _muted)))
       else _surface(Column(children: [
         for (final stock in visible)
-          ListTile(dense: true, visualDensity: VisualDensity.compact,
+          Material(color: Colors.transparent, child: ListTile(dense: true, visualDensity: VisualDensity.compact,
             key: ValueKey('mind-stock-${stock.id}'),
             onTap: () => setState(() => _selected = stock.id),
             contentPadding: EdgeInsets.zero,
             leading: Icon(Icons.circle, size: 9, color: stock.state.color),
             title: Text(stock.symbol, style: const TextStyle(color: _text, fontWeight: FontWeight.w600)),
-            trailing: Text(stock.state.label, style: TextStyle(color: stock.state.color, fontSize: 12))),
+            trailing: Text(stock.state.label, style: TextStyle(color: stock.state.color, fontSize: 12)))),
       ])),
       if (maxPage > 0) Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
         TextButton(onPressed: page == 0 ? null : () => setState(() => _page = page - 1),
