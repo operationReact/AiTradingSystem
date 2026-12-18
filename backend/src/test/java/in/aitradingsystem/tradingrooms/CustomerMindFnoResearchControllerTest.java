@@ -212,4 +212,49 @@ class CustomerMindFnoResearchControllerTest {
             .hasMessageContaining("401");
         verifyNoInteractions(instruments, candles);
     }
+
+    private static UpstoxAnalyticsSource.Candle fiveMin(Instant start, String close) {
+        BigDecimal c = new BigDecimal(close);
+        return new UpstoxAnalyticsSource.Candle(start, c, c, c, c, 0L, 0L);
+    }
+
+    private void workerIntraday(String lastClose, boolean warmup) {
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "intradayExperimental", true);
+        when(discovery.internalCapability()).thenReturn(
+            new CustomerFnoDiscoveryController.Capability(
+                true, true, true, true, "LIVE_QUOTES", "CONNECTED", 2, NOW, true));
+        when(discovery.internalExpiries()).thenReturn(
+            new CustomerPaperFnoMarketController.Expiries(
+                FnoLongOptionCrossoverV1.UNDERLYING, "VERIFIED", NOW, List.of(EXPIRY)));
+        quotes(true, true);
+        var market = discovery.market(EXPIRY, auth).getBody();
+        when(discovery.internalMarket(EXPIRY)).thenReturn(market);
+        LocalDate today = NOW.atZone(IST).toLocalDate();
+        Instant open = today.atTime(9, 15).atZone(IST).toInstant();
+        List<UpstoxAnalyticsSource.Candle> session = new ArrayList<>();
+        for (int i = 0; i < 15; i++) session.add(fiveMin(open.plusSeconds(300L * i), i == 14 ? lastClose : "100"));
+        when(analytics.intradayNiftyIndexFiveMinuteCandles(today)).thenReturn(session);
+        List<UpstoxAnalyticsSource.Candle> previous = new ArrayList<>();
+        Instant prevOpen = today.minusDays(1).atTime(9, 15).atZone(IST).toInstant();
+        for (int i = 0; i < 75 && warmup; i++) previous.add(fiveMin(prevOpen.plusSeconds(300L * i), "100"));
+        when(analytics.completedNiftyIndexFiveMinuteCandles(today.minusDays(10), today.minusDays(1)))
+            .thenReturn(previous);
+    }
+
+    @Test
+    void intradayWorkerUsesPreviousSessionWarmupForEarlyCrossover() {
+        workerIntraday("125", true); // 10:30 IST: only 15 same-day bars
+        var result = controller.inspectForOwnedPaperWorker();
+        assertThat(result.status()).isEqualTo("RESEARCH_CANDIDATE");
+        assertThat(result.strategyId()).isEqualTo("strategy.STR-181");
+        assertThat(result.completedCandles()).isEqualTo(90);
+        assertThat(result.executable()).isFalse();
+    }
+
+    @Test
+    void intradayWorkerWithoutWarmupStillWaitsForSameDayBars() {
+        workerIntraday("125", false);
+        var result = controller.inspectForOwnedPaperWorker();
+        assertThat(result.reasonCode()).isEqualTo("NIFTY_INTRADAY_WARMUP_OR_INCOMPLETE");
+    }
 }
