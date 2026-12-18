@@ -13,6 +13,7 @@ import '../data/mind_fno_live_proposal_repository.dart';
 import 'mind_fno_live_proposal_panel.dart';
 import '../data/mind_fno_auto_paper_repository.dart';
 import 'mind_fno_auto_paper_panel.dart';
+import 'mind_auto_options_screen.dart';
 import 'mind_fno_research_panel.dart';
 import '../data/mind_evidence_repository.dart';
 import '../data/mind_decision_history_repository.dart';

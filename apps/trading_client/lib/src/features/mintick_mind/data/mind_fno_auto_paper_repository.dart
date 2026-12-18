@@ -280,8 +280,9 @@ class FnoAllocation {
 
 class FnoAdjustment {
   const FnoAdjustment(this.strategyId,this.underlying,this.kind,this.reason,this.at,
-    this.deltaBefore,this.deltaAfter,this.flowPaise,this.feesPaise);
+    this.deltaBefore,this.deltaAfter,this.flowPaise,this.feesPaise,{this.basketId});
   final String strategyId,underlying,kind,reason;
+  final String? basketId;
   final DateTime at;
   final num? deltaBefore,deltaAfter;
   final int flowPaise,feesPaise;
@@ -319,7 +320,8 @@ class FnoStrategyAnalytics {
             a['flowPaise'] is int && a['feesPaise'] is int)
           FnoAdjustment(a['strategyId'] as String,a['underlyingKey'] is String?a['underlyingKey'] as String:'',
             a['kind'] as String,a['reason'] as String,DateTime.parse(a['decidedAt'] as String),
-            value(a['deltaBefore']),value(a['deltaAfter']),a['flowPaise'] as int,a['feesPaise'] as int)],
+            value(a['deltaBefore']),value(a['deltaAfter']),a['flowPaise'] as int,a['feesPaise'] as int,
+            basketId:a['basketId'] is String?a['basketId'] as String:null)],
       catalog:[for(final c in list(raw['catalog']))
         if(c is Map<String,dynamic> && c['strategyId'] is String && c['name'] is String && c['status'] is String)
           FnoCatalogEntry(c['strategyId'] as String,c['name'] as String,c['status'] as String,

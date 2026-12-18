@@ -136,3 +136,24 @@ Still not done:
 - Simulating actual stock delivery after expiry.
 - Partial basket fills, by design.
 - Running the test suites and web/Android/iOS builds, which this workspace cannot do.
+
+## Auto options screen (Flutter, 2026-12-19)
+
+`MindAutoOptionsScreen` (`apps/trading_client/lib/src/features/mintick_mind/presentation/mind_auto_options_screen.dart`) is a full-screen experience. It opens from the new "Auto options · PAPER" launcher at the top of Mind › Futures & Options, and the existing panel stays below it. It follows the clickable design prototype and uses only `MindPalette`/`MintTickPalette` tokens.
+
+- **Header:** PAPER badge, automation ON/STOPPED, last server check, and a stale/reconnecting notice. A room picker appears when there are several rooms.
+- **Home:**
+  - today's virtual P&L: realized EXIT P&L today from the cycle history, plus the open-basket marks
+  - a realized-then-open P&L path
+  - context chips: regime, IV vs realized, VIX, days to expiry, term structure, liquidity
+  - banners for attested events
+  - open-position previews and the latest plain-language actions
+  - a Start/Stop button behind a confirm sheet that states that stopping also stops automated exits
+- **Positions:** each open basket shows its marked P&L, locked capital and an expiry payoff chart drawn from its actual legs and entry prices, with a NIFTY spot marker taken from the straddle range. Tapping it expands the legs (entry → current executable side), hedge legs, entry regime, mark status and its hedge adjustments.
+- **Strategies:** net P&L, win rate, profit factor, expectancy, max drawdown, costs (fees + spread), an exploring progress bar toward the 30-trade minimum, advisory weights (not applied), by-regime results, and the strategies that are not traded automatically, with reasons.
+- **Activity:** every cycle tagged ENTER, EXIT, HEDGE, SKIP or BLOCKED, with a plain-language explanation; unknown codes are humanised rather than hidden.
+- **Refresh behaviour:**
+  - Background refresh every 12 s plus pull-to-refresh.
+  - A failed optional read keeps the last verified data; data older than 45 s is marked STALE, and the control is disabled then.
+  - Missing marks show "—" or "Mark unavailable", never zero.
+- **Tests:** `test/mind_auto_options_screen_test.dart`.
