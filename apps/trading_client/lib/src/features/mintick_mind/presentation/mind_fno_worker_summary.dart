@@ -21,7 +21,7 @@ class _MindFnoWorkerSummaryState extends State<MindFnoWorkerSummary>
   List<({FnoPaperRoom room, FnoPaperAutomationState? state})>? _rows;
   Timer? _timer;
   DateTime? _checkedAt;
-  bool _visible = true, _loading = false, _truncated = false;
+  bool _visible = true, _loading = false, _truncated = false, _unavailable = false;
   int _generation = 0;
 
   @override
@@ -90,11 +90,12 @@ class _MindFnoWorkerSummaryState extends State<MindFnoWorkerSummary>
         _rows = rows;
         _checkedAt = DateTime.now();
         _truncated = rooms.length > 10;
+        _unavailable = false;
         _loading = false;
       });
     } catch (_) {
       if (!mounted || generation != _generation) return;
-      setState(() => _loading = false);
+      setState(() { _loading = false; _unavailable = true; });
     }
   }
 
@@ -135,6 +136,8 @@ class _MindFnoWorkerSummaryState extends State<MindFnoWorkerSummary>
           const Text('No eligible funded F&O PAPER rooms reported.',
             style: TextStyle(color: MindLivePalette.muted))
         else ...[
+          if (_unavailable) const Text('Last known state · reconnecting',
+            style: TextStyle(color: MindLivePalette.amber, fontSize: 12)),
           Text('${rows.where((r) => r.state?.enabled == true).length} enabled · '
             '${rows.where((r) => r.state?.lastStatus == 'NO_TRADE').length} no trade',
             style: const TextStyle(color: MindLivePalette.muted, fontSize: 12)),
