@@ -591,7 +591,7 @@ class _MintTickFnoDiscoveryPageState extends State<MintTickFnoDiscoveryPage>
       ]),
       const SizedBox(height: 4),
       _navigation(context),
-      if (_loading) const LinearProgressIndicator(minHeight: 2),
+      if (_loading && _market == null) const LinearProgressIndicator(minHeight: 2),
       if (_error != null)
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 7),

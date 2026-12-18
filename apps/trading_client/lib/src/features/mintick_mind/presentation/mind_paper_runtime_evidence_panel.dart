@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'mind_widgets.dart';
 import 'package:flutter/material.dart';
 import '../data/mind_paper_portfolio_repository.dart';
 import 'mind_live_format.dart';
@@ -18,7 +19,7 @@ class _MindPaperRuntimeEvidencePanelState extends State<MindPaperRuntimeEvidence
   Map<String, dynamic>? _last;
   Timer? _timer;
   bool _visible=true, _loading=false;
-  static const _text = Color(0xFFEAF4F8), _muted = Color(0xFF8EA7B8), _amber = Color(0xFFFFB547);
+  static const _text = MindPalette.text, _muted = MindPalette.muted, _amber = MindPalette.yellow;
 
   @override
   void initState() {
@@ -71,7 +72,7 @@ class _MindPaperRuntimeEvidencePanelState extends State<MindPaperRuntimeEvidence
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.only(bottom: 8), child: Material(
-    color: const Color(0xFF102330), borderRadius: BorderRadius.circular(12),
+    color: MindPalette.card, borderRadius: BorderRadius.circular(12),
     child: Padding(padding: const EdgeInsets.all(12), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       const Text('Automated PAPER evidence', style: TextStyle(color: _text, fontSize: 16, fontWeight: FontWeight.w800)),
       FutureBuilder<Map<String, dynamic>>(future: _request, builder: (context, snapshot) {
@@ -115,7 +116,7 @@ class _MindPaperRuntimeEvidencePanelState extends State<MindPaperRuntimeEvidence
           ],
           if (rooms.isNotEmpty) DropdownButton<String>(
             isExpanded: true,
-            dropdownColor: const Color(0xFF102330),
+            dropdownColor: MindPalette.card,
             style: const TextStyle(color: _text),
             value: rooms.any((r) => r['roomId'] == _room) ? _room : null,
             hint: const Text('Select room for trade receipts', style: TextStyle(color: _muted)),
@@ -130,7 +131,7 @@ class _MindPaperRuntimeEvidencePanelState extends State<MindPaperRuntimeEvidence
             if (lifecycle['truncated'] == true) _notice('Showing latest receipts only'),
             if (lifecycle['receipts'] is List)
               for (final receipt in (lifecycle['receipts'] as List).whereType<Map>()) ...[
-                const Divider(color: Color(0xFF284553)),
+                const Divider(color: MindPalette.border),
                 _line('Instrument ${_value(receipt['instrumentId'])}', '${_value(receipt['state'])} · qty ${_value(receipt['quantity'])}'),
                 _line('Entry / exit price', '${_value(receipt['entryPrice'])} / ${_value(receipt['exitPrice'])}'),
                 _line('Exit reason', _value(receipt['exitReason'])),

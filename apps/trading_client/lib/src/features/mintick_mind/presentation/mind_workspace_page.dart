@@ -55,6 +55,15 @@ import 'mind_prospective_outcomes_panel.dart';
 import '../data/mind_agent_fixtures.dart';
 import '../data/mind_research_engine_fixtures.dart';
 import 'mind_widgets.dart';
+import 'mind_today_panel.dart';
+import 'mind_listed_payoff_panel.dart';
+import 'mind_trendlyne_panel.dart';
+import 'mind_trendlyne_research_panel.dart';
+import 'mind_live_stock_scanner.dart';
+import 'mind_live_execution_views.dart';
+import '../../trading_rooms/data/customer_fno_discovery_repository.dart';
+import '../../trading_rooms/presentation/minttick_fno_discovery_page.dart';
+import '../../trading_rooms/presentation/trendlyne_dashboard_page.dart';
 import 'mintick_mind_page.dart';
 
 part 'mind_analytics_screens.dart';
@@ -64,6 +73,7 @@ part 'mind_research_screens.dart';
 part 'mind_agent_screens.dart';
 part 'mind_research_engine_screens.dart';
 part 'mind_news_screens.dart';
+part 'mind_compact_workspace.dart';
 
 /// All prototype surfaces run inside one signed-in Flutter route. This
 /// mock-only workspace does not import any broker, API or execution repository.
@@ -224,7 +234,7 @@ class MintickMindWorkspacePage extends StatefulWidget {
 class _MindWorkspaceState extends State<MintickMindWorkspacePage> with WidgetsBindingObserver {
   String _route = 'overview';
   bool _legacyOverview = false;
-  bool get _liveOverview => _route == 'overview' && !_legacyOverview &&
+  bool get _liveOverview => (_route == 'runtime' || (!_productNavigation && _route == 'overview' && !_legacyOverview)) &&
       widget.progressRepository is HttpMindProgressRepository;
   bool _showDataReadiness = false;
   static const _operationalRoutes = <String>{'overview','trading-rooms','decisions','derivatives','portfolio','risk','journal','performance','news-analyzer','strategies','settings'};
@@ -377,12 +387,14 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> with WidgetsBi
   String? _selectedCycleId;
   String _cycleFilter = 'All';
 
+  bool _journalLoading=false;
+  bool get _journalRoute=>const {'decisions','decision-detail','journal','performance'}.contains(_route);
   void _ensureJournal({bool force = false}) {
     final repository = widget.paperJournalRepository;
-    if (repository == null || (_journalRequested && !force)) return;
-    _journalRequested = true;
-    repository.load().then((j) => _updateMind(() { _journal = j; _journalFailed = false; }),
-        onError: (Object _) => _updateMind(() => _journalFailed = true));
+    if (repository == null || _journalLoading || !_portfolioVisible || (_journalRequested && !force)) return;
+    _journalRequested = true; _journalLoading=true;
+    repository.load().timeout(const Duration(seconds:10)).then((j) => _updateMind(() { _journal = j; _journalFailed = false; _journalLoading=false; }),
+        onError: (Object _) => _updateMind(() { _journalFailed = true; _journalLoading=false; }));
   }
 
   MindPaperPortfolio? _portfolio;
@@ -463,8 +475,9 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> with WidgetsBi
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    if(widget.paperPortfolioRepository!=null) {
+    if(widget.paperPortfolioRepository!=null || widget.paperJournalRepository!=null) {
       _portfolioTimer=Timer.periodic(const Duration(seconds:15), (_) {
+        if(mounted && _portfolioVisible && _journalRoute && ModalRoute.of(context)?.isCurrent!=false) _ensureJournal(force:true);
         if(mounted && _portfolioVisible && _portfolioRoute && _pausing.isEmpty &&
             ModalRoute.of(context)?.isCurrent!=false) {
           _ensurePortfolio(force:true);
@@ -479,8 +492,9 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> with WidgetsBi
     if(!_portfolioVisible) {
       _portfolioGeneration++; _portfolioLoading=false; _portfolioRequested=false;
       _updateMind(() { _portfolio=null; _portfolioFailed=false; });
-    } else if(_portfolioRoute && _pausing.isEmpty) {
-      _ensurePortfolio(force:true);
+    } else {
+      if(_portfolioRoute && _pausing.isEmpty) _ensurePortfolio(force:true);
+      if(_journalRoute) _ensureJournal(force:true);
     }
   }
 
@@ -504,7 +518,12 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> with WidgetsBi
   }
 
   void _go(String route) {
-    if (!MintickMindScreens.all.any((e) => e.id == route) || _route == route) {
+    if (_productNavigation) {
+      route = MindProductNavigation.canonical(route);
+      if (!MindProductNavigation.reachable(route)) return;
+    }
+    if ((!MintickMindScreens.all.any((e) => e.id == route) &&
+        !(_productNavigation && MindProductNavigation.reachable(route))) || _route == route) {
       return;
     }
     setState(() {
@@ -522,11 +541,13 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> with WidgetsBi
       if (route != 'coverage') _showDataReadiness = false;
     });
     if (_portfolioRoute && _pausing.isEmpty) _ensurePortfolio(force:true);
+    if (_journalRoute) _ensureJournal(force:true);
     if (route == 'news-analyzer') {
       _ensureMindNewsLoaded();
       _newsRefreshTimer ??= Timer.periodic(const Duration(seconds: 60), (_) {
-        if (mounted && _route == 'news-analyzer' && !_newsDetailOpen) {
-          unawaited(_loadMindNews(reset: true));
+        if (mounted && _portfolioVisible && _route == 'news-analyzer' && !_newsDetailOpen && !_newsLoading && !_newsLoadingMore) {
+          // Do not reset selection, filters, or the loaded page on a quiet refresh.
+          if (_newsPage == 0) unawaited(_loadMindNews(reset: true, quiet: true));
         }
       });
     } else {
@@ -540,7 +561,7 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> with WidgetsBi
     unawaited(_loadMindNews(reset: true));
   }
 
-  Future<void> _loadMindNews({required bool reset}) async {
+  Future<void> _loadMindNews({required bool reset, bool quiet = false}) async {
     final repository = widget.marketNewsRepository;
     if (repository == null ||
         (!reset && (_newsLoading || _newsLoadingMore))) {
@@ -550,7 +571,7 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> with WidgetsBi
     final requestedPage = reset ? 0 : _newsPage + 1;
     setState(() {
       _newsError = null;
-      if (reset) {
+      if (reset && !quiet) {
         _newsSources = const <MarketNewsSource>[];
         _newsSourceHealthError = null;
         _newsLoading = true;
@@ -561,11 +582,13 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> with WidgetsBi
         _newsTotalItems = 0;
         _newsHasNext = false;
         _newsPage = 0;
+      } else if (!reset) {
+        _newsLoadingMore = true;
       } else {
         _newsLoadingMore = true;
       }
     });
-    if (reset) unawaited(_loadMindNewsSources(repository, generation));
+    if (reset && !quiet) unawaited(_loadMindNewsSources(repository, generation));
     try {
       final result = await repository.articles(
         page: requestedPage,
@@ -575,7 +598,7 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> with WidgetsBi
       if (!mounted || generation != _newsRequestGeneration) return;
       setState(() {
         if (reset) {
-          _newsArticles.addAll(result.items);
+          _newsArticles..clear()..addAll(result.items);
         } else {
           final known = _newsArticles.map((article) => article.id).toSet();
           for (final article in result.items) {
@@ -634,6 +657,7 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> with WidgetsBi
   }
 
   void _openDataReadiness() {
+    if (_productNavigation) { _go('data-readiness'); return; }
     if (_route != 'coverage') _go('coverage');
     setState(() => _showDataReadiness = true);
   }
@@ -647,7 +671,15 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> with WidgetsBi
       setState(() => _route = 'overview');
       return;
     }
-    setState(() => _route = _mindRouteHistory.removeLast());
+    final previous = _mindRouteHistory.removeLast();
+    if (_productNavigation) {
+      if (_route == 'news-analyzer') { _newsRefreshTimer?.cancel(); _newsRefreshTimer = null; }
+      setState(() => _route = previous);
+      if (_portfolioRoute && _pausing.isEmpty) _ensurePortfolio(force:true);
+      if (previous == 'news-analyzer') _ensureMindNewsLoaded();
+    } else {
+      setState(() => _route = previous);
+    }
   }
 
   void _selectStrategy(String id) {
@@ -685,6 +717,7 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> with WidgetsBi
 
   @override
   Widget build(BuildContext context) {
+    if (_productNavigation) return _compactWorkspace();
     final wide = MediaQuery.sizeOf(context).width >= 870;
     return PopScope<void>(
       canPop: _route == 'overview',
@@ -831,7 +864,7 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> with WidgetsBi
     );
   }
 
-  static const _liveCanvas = Color(0xFF08121C);
+  static const _liveCanvas = MindPalette.background;
 
   Widget _topbar(bool wide) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
@@ -904,11 +937,13 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> with WidgetsBi
   );
 
   String _label(String id) {
+    if (_productNavigation && MindProductNavigation.labels.containsKey(id)) return MindProductNavigation.labels[id]!;
     for (final screen in MintickMindScreens.all) { if (screen.id == id) return screen.label; }
     return id;
   }
 
   void _showRouteSheet() {
+    if (_productNavigation) { _go('settings'); return; }
     var research=false;
     showModalBottomSheet<void>(
       context:context,isScrollControlled:true,showDragHandle:true,
@@ -957,7 +992,7 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> with WidgetsBi
   Widget _surface(String heading, String subtitle, List<Widget> children, {String? backTo}) =>
     Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:1120),
       child:ListView(key:ValueKey('mind-screen-' + _route),
-        padding: _route == 'news-analyzer'
+        padding: _productNavigation ? const EdgeInsets.fromLTRB(12,10,12,20) : _route == 'news-analyzer'
             ? const EdgeInsets.fromLTRB(16, 10, 16, 20)
             : const EdgeInsets.fromLTRB(14,16,14,30),
         children:[
@@ -966,7 +1001,7 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> with WidgetsBi
             child:MindPanel(key:const ValueKey('mind-design-reference'),child:const Text(
               'DESIGN REFERENCE · layout and visual mockups only. Nothing on this page is a working product feature.',
               style:TextStyle(color:MindPalette.purple,fontSize:12)))),
-          if (noBackendSourceRoutes.contains(_route)) Padding(
+          if (!_productNavigation && noBackendSourceRoutes.contains(_route)) Padding(
             padding:const EdgeInsets.only(bottom:10),
             child:MindPanel(key:const ValueKey('mind-no-backend-source'),child:const Text(
               'No backend data source for this screen yet. Everything shown is a labelled preview, not a signal or a result.',
@@ -976,22 +1011,23 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> with WidgetsBi
               icon:const Icon(Icons.arrow_back,size:16),
               label:const Text('Back'),
               style:TextButton.styleFrom(foregroundColor:MindPalette.mint))),
-          Text(_route=='news-analyzer'?'MINTTICK MIND · NEWS INTELLIGENCE':'MINTTICK MIND · PERSONAL TRADING INTELLIGENCE',
+          if (!_productNavigation) Text(_route=='news-analyzer'?'MINTTICK MIND · NEWS INTELLIGENCE':'MINTTICK MIND · PERSONAL TRADING INTELLIGENCE',
             style:const TextStyle(color:MindPalette.mint,fontSize:10,letterSpacing:1.0,fontWeight:FontWeight.w700)),
-          const SizedBox(height:5),
-          Text(heading,style:TextStyle(color:MindPalette.text,fontSize:_route=='news-analyzer'?24:28,fontWeight:FontWeight.w800,letterSpacing:-.8)),
+          if (!_productNavigation) const SizedBox(height:5),
+          Text(heading,style:TextStyle(color:MindPalette.text,fontSize:_productNavigation?20:_route=='news-analyzer'?24:28,fontWeight:FontWeight.w800,letterSpacing:-.8)),
           if (_route!='news-analyzer') ...[
             const SizedBox(height:3),
             Text(subtitle,style:const TextStyle(color:MindPalette.muted,fontSize:12)),
           ],
           SizedBox(height:_route=='news-analyzer'?7:13),
-          if (_route!='news-analyzer' && _showDataReadiness)
+          if(_productNavigation && _journalRoute && _journalFailed && _journal!=null) const Padding(padding:EdgeInsets.only(bottom:8),child:Text('Last recorded journal snapshot · refresh unavailable',style:TextStyle(color:MindPalette.yellow,fontSize:12))),
+          if (!_productNavigation && _route!='news-analyzer' && _showDataReadiness)
             const MindTag('READ-ONLY · DATASET COVERAGE NOT PROVEN')
-          else if (_route!='news-analyzer')
+          else if (!_productNavigation && _route!='news-analyzer')
             _productNavigation && const {'trading-rooms','portfolio','risk','room-detail'}.contains(_route)
               ? const MindTag('PAPER SERVER EVIDENCE')
               : const MindTag('ILLUSTRATIVE / OFFLINE · NO LIVE BROKER'),
-          if (_route!='news-analyzer') const SizedBox(height:17),
+          if (!_productNavigation && _route!='news-analyzer') const SizedBox(height:17),
           ...children,
         ],
       ),

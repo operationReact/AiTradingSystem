@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'mind_widgets.dart';
 import 'package:flutter/material.dart';
 import '../data/mind_paper_portfolio_repository.dart';
 import 'mind_live_format.dart';
@@ -77,8 +78,8 @@ class MindLiveQualificationPanel extends StatefulWidget {
 }
 
 class _MindLiveQualificationPanelState extends State<MindLiveQualificationPanel> {
-  static const _text = Color(0xFFEAF4F8), _muted = Color(0xFF8EA7B8),
-      _amber = Color(0xFFFFB547);
+  static const _text = MindPalette.text, _muted = MindPalette.muted,
+      _amber = MindPalette.yellow;
   late Future<List<MindDecisionReceipt>> _decisions;
   List<MindDecisionReceipt>? _lastDecisions;
   Timer? _timer;
@@ -122,7 +123,7 @@ class _MindLiveQualificationPanelState extends State<MindLiveQualificationPanel>
         style: TextStyle(color: _text, fontWeight: FontWeight.w800)),
       const Text('Read-only preflight. No orders are dispatched.', style: TextStyle(color: _amber)),
       const SizedBox(height: 8),
-      DropdownButton<String>(isExpanded: true, value: room, dropdownColor: const Color(0xFF102330),
+      DropdownButton<String>(isExpanded: true, value: room, dropdownColor: MindPalette.card,
         hint: const Text('Select a funded PAPER room', style: TextStyle(color: _muted)),
         style: const TextStyle(color: _text),
         items: [for (final r in rooms) DropdownMenuItem(value:r.roomId, child:Text(r.name, overflow:TextOverflow.ellipsis))],
@@ -134,7 +135,7 @@ class _MindLiveQualificationPanelState extends State<MindLiveQualificationPanel>
         if (rows.isEmpty) return const Text('No display-authorized research observations returned.', style:TextStyle(color:_muted));
         final selected = rows.where((r) => r.id == _signal).firstOrNull;
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children:[
-          DropdownButton<String>(isExpanded:true,value:selected?.id,dropdownColor:const Color(0xFF102330),
+          DropdownButton<String>(isExpanded:true,value:selected?.id,dropdownColor:MindPalette.card,
             hint:const Text('Select a research observation',style:TextStyle(color:_muted)),
             style:const TextStyle(color:_text),
             items:[for(final d in rows) DropdownMenuItem(value:d.id,child:Text('${d.symbol} · ${d.strategy} · ${d.direction}',overflow:TextOverflow.ellipsis))],

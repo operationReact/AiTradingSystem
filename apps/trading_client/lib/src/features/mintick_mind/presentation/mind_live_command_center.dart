@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'mind_widgets.dart';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'mind_live_stock_scanner.dart';
@@ -19,16 +20,16 @@ import '../data/mind_paper_journal_repository.dart';
 
 /// Operational palette, scoped to the new live workspace only.
 abstract final class MindLivePalette {
-  static const background = Color(0xFF08121C);
-  static const panel = Color(0xFF102330);
-  static const border = Color(0xFF284553);
-  static const mint = Color(0xFF00E5A0);
-  static const cyan = Color(0xFF00CFFF);
-  static const violet = Color(0xFF8B7CFF);
-  static const text = Color(0xFFEAF4F8);
-  static const muted = Color(0xFF8EA7B8);
-  static const amber = Color(0xFFFFB547);
-  static const red = Color(0xFFFF5268);
+  static const background = MindPalette.background;
+  static const panel = MindPalette.card;
+  static const border = MindPalette.border;
+  static const mint = MindPalette.mint;
+  static const cyan = MindPalette.mint;
+  static const violet = MindPalette.mint;
+  static const text = MindPalette.text;
+  static const muted = MindPalette.muted;
+  static const amber = MindPalette.yellow;
+  static const red = MindPalette.red;
 }
 
 /// Server evidence only. Missing fields remain null, not zero.
@@ -121,7 +122,7 @@ class MindLiveCommandCenter extends StatefulWidget {
     required this.onDesignLab, this.loadStocks, this.loadStockResearch, this.broker, this.portfolio, this.journal, this.ingestionEvents, this.startIngestion, this.loadResearchResult,
     this.loadTrendlyneStatus, this.verifyTrendlyne, this.loadResearchEvidence,
     this.fnoAutomation,
-    this.refreshInterval = const Duration(seconds: 2), this.compactNavigation = false,
+    this.refreshInterval = const Duration(seconds: 2), this.compactNavigation = false, this.diagnosticsOnly = false, this.showLegacyPreview = true,
     super.key});
   final Future<Object?> Function() load;
   final ValueChanged<String> onNavigate;
@@ -136,7 +137,7 @@ class MindLiveCommandCenter extends StatefulWidget {
   final MindPaperPortfolioRepository? portfolio;
   final MindPaperJournalRepository? journal;
   final Duration refreshInterval;
-  final bool compactNavigation;
+  final bool compactNavigation, diagnosticsOnly, showLegacyPreview;
   final Stream<Map<String, dynamic>> Function()? ingestionEvents;
   final Future<Object?> Function()? startIngestion;
   final Future<Object?> Function(int)? loadResearchResult;
@@ -158,6 +159,7 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (widget.diagnosticsOnly) _view = 3;
     _start();
   }
 
@@ -495,13 +497,13 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
     const primary=[0,4,5,6,7];
     return SingleChildScrollView(scrollDirection:Axis.horizontal,child:Row(children:[
       for(final (index,label) in labels.indexed)
-        if(!widget.compactNavigation || primary.contains(index))
+        if(widget.diagnosticsOnly ? const [1,2,3,8,9].contains(index) : !widget.compactNavigation || primary.contains(index))
           Padding(padding:const EdgeInsets.only(right:8),child:ChoiceChip(
             key:ValueKey('mind-live-view-$index'),label:Text(label),selected:_view==index,
             labelStyle:TextStyle(color:_view==index?MindLivePalette.background:MindLivePalette.text),
             selectedColor:MindLivePalette.mint,backgroundColor:MindLivePalette.panel,
             onSelected:(_)=>_selectView(index))),
-      if(widget.compactNavigation)
+      if(widget.compactNavigation && !widget.diagnosticsOnly)
         PopupMenuButton<int>(
           key:const ValueKey('mind-live-more-views'),tooltip:'Research and system diagnostics',
           color:MindLivePalette.panel,onSelected:_selectView,
@@ -575,7 +577,7 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
           _ => _overview(),
         },
         const SizedBox(height:12),
-        if (_view != 8) TextButton.icon(onPressed:widget.onDesignLab,icon:const Icon(Icons.science_outlined),
+        if (_view != 8 && widget.showLegacyPreview) TextButton.icon(onPressed:widget.onDesignLab,icon:const Icon(Icons.science_outlined),
             label:const Text('Open legacy research preview (mock-labelled)')),
       ]),
     )));

@@ -33,40 +33,43 @@ void main() {
       }
       expect(find.byKey(const ValueKey('product-mobile-navigation')), findsOneWidget);
       expect(find.byType(MintickMindWorkspacePage), findsOneWidget);
-      expect(find.byKey(const ValueKey('mind-live-command-center')), findsOneWidget);
-      expect(find.byTooltip('All MintTick Mind screens'), findsOneWidget);
+      expect(find.byKey(const ValueKey('mind-today')), findsOneWidget);
+      for(final id in MindProductNavigation.tabs) {
+        expect(find.byKey(ValueKey('mind-product-tab-$id')), findsOneWidget);
+      }
+      expect(find.byTooltip('Mind settings'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }
 
-  testWidgets('Mind route picker opens an intelligence page and keeps app navigation', (tester) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(390, 844);
+  testWidgets('Mind tabs expose compact destinations without developer pages', (tester) async {
+    tester.view.devicePixelRatio=1;
+    tester.view.physicalSize=const Size(390,844);
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-
-    await tester.pumpWidget(TradingApp(
-      repositoryFactory: _NoHealth.new,
-      session: OperatorSession()..markCustomerAuthenticated(),
-      initialRoute: '/mind',
-    ));
+    await tester.pumpWidget(TradingApp(repositoryFactory:_NoHealth.new,
+      session:OperatorSession()..markCustomerAuthenticated(),initialRoute:'/mind'));
     await tester.pumpAndSettle();
-
-    await tester.tap(find.byTooltip('All MintTick Mind screens'));
+    await tester.tap(find.byKey(const ValueKey('mind-product-tab-trade-hub')));
     await tester.pumpAndSettle();
-    final researchGroup=find.byKey(const ValueKey('mind-mobile-more-research-routes'));
-    expect(researchGroup.hitTestable(),findsOneWidget);
-    await tester.tap(researchGroup);
+    expect(find.text('Auto Options'),findsOneWidget);
+    expect(find.text('Payoff builder'),findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('mind-product-tab-research-hub')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('mind-research-sheet-list')),findsOneWidget);
-    final decision=find.byKey(const ValueKey('mind-sheet-route-intelligence-hub'));
-    expect(decision.hitTestable(),findsOneWidget);
-    await tester.tap(decision);
+    expect(find.text('Ideas'),findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('mind-product-tab-track-hub')));
     await tester.pumpAndSettle();
-
-    expect(find.byKey(const ValueKey('mind-screen-intelligence-hub')), findsOneWidget);
-    expect(find.byKey(const ValueKey('mobile-nav-mind')), findsOneWidget);
-    expect(find.byKey(const ValueKey('mobile-nav-more')), findsOneWidget);
-    expect(tester.takeException(), isNull);
+    expect(find.text('Decisions'),findsOneWidget);
+    expect(find.text('Performance'),findsOneWidget);
+    expect(find.byKey(const ValueKey('mobile-nav-mind')),findsOneWidget);
+    expect(find.text('Visual Mockup Gallery'),findsNothing);
+    expect(tester.takeException(),isNull);
+  });
+  test('legacy developer destinations are not reachable',(){
+    for(final id in MindProductNavigation.hidden) {
+      expect(MindProductNavigation.reachable(id),isFalse);
+    }
+    expect(MindProductNavigation.canonical('derivatives'),'auto-options');
+    expect(MindProductNavigation.canonical('coverage'),'data-readiness');
   });
 }

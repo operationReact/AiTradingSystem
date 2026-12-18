@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'mind_widgets.dart';
 
 /// Owner-only local quota evidence. Missing/error results never display zero.
 class MindTrendlynePanel extends StatefulWidget {
@@ -62,19 +63,19 @@ class _MindTrendlynePanelState extends State<MindTrendlynePanel> {
       };
       final loading = snap.connectionState != ConnectionState.done;
       final plan = data?['plan'];
-      const muted = Color(0xFF8EA7B8);
-      const text = Color(0xFFEAF4F8);
+      const muted = MindPalette.muted;
+      const text = MindPalette.text;
       return Container(
         key: const ValueKey('mind-trendlyne-panel'),
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          color: const Color(0xFF102330),
-          border: Border.all(color: const Color(0xFF284553)),
+          color: MindPalette.card,
+          border: Border.all(color: MindPalette.border),
           borderRadius: BorderRadius.circular(16),
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
-            const Icon(Icons.hub_outlined, color: Color(0xFF00CFFF)),
+            const Icon(Icons.hub_outlined, color: MindPalette.mint),
             const SizedBox(width: 8),
             const Expanded(child: Text('Trendlyne research',
                 style: TextStyle(color: text, fontWeight: FontWeight.w800, fontSize: 16))),
@@ -85,7 +86,7 @@ class _MindTrendlynePanelState extends State<MindTrendlynePanel> {
             ),
           ]),
           Text(loading ? 'Loading owner status…' : state,
-              style: const TextStyle(color: Color(0xFFFFB547), fontWeight: FontWeight.w700)),
+              style: const TextStyle(color: MindPalette.yellow, fontWeight: FontWeight.w700)),
           if (!loading && data == null)
             const Text('Owner status is unavailable. No usage or connection is verified.',
                 style: TextStyle(color: muted)),

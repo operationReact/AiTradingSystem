@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'mind_widgets.dart';
 import 'package:flutter/material.dart';
 
 /// Low-frequency evidence polling is separate from the two-second feed monitor.
@@ -12,7 +13,7 @@ class MindResearchRuntimeEvidencePanel extends StatefulWidget {
 
 class _MindResearchRuntimeEvidencePanelState extends State<MindResearchRuntimeEvidencePanel>
     with WidgetsBindingObserver {
-  static const _text=Color(0xFFEAF4F8), _muted=Color(0xFF8EA7B8), _amber=Color(0xFFFFB547);
+  static const _text=MindPalette.text, _muted=MindPalette.muted, _amber=MindPalette.yellow;
   Timer? _timer;
   Map<String,dynamic>? _data;
   bool _busy=false, _error=false, _visible=true;
@@ -112,7 +113,7 @@ class _MindResearchRuntimeEvidencePanelState extends State<MindResearchRuntimeEv
     final net=total('closed')==0?null:forwardRows.fold<num>(0,(sum,r)=>sum+(r['netPnlPerShareSum'] is num?r['netPnlPerShareSum'] as num:0));
     return Container(
       margin:const EdgeInsets.only(top:10,bottom:10),padding:const EdgeInsets.all(14),
-      decoration:BoxDecoration(color:const Color(0xFF102330),borderRadius:BorderRadius.circular(12)),
+      decoration:BoxDecoration(color:MindPalette.card,borderRadius:BorderRadius.circular(12)),
       child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
         Row(children:[
           const Expanded(child:Text('Research & delivery evidence',
@@ -125,7 +126,7 @@ class _MindResearchRuntimeEvidencePanelState extends State<MindResearchRuntimeEv
         else ...[
           _line('Snapshot (UTC)',_value(data['asOf'])),
           for(final row in (data['strategies'] as List).whereType<Map>()) ...[
-            const Divider(color:Color(0xFF284553)),
+            const Divider(color:MindPalette.border),
             _line(_value(row['assetClass']),'Intraday registry'),
             _line('Registered / in scope','${_count(row['registered'])} / ${_count(row['intradayScope'])}'),
             _line('Data ready',_count(row['dataReady'])),
@@ -133,13 +134,13 @@ class _MindResearchRuntimeEvidencePanelState extends State<MindResearchRuntimeEv
             _line('Unexpired certification flags',_count(row['currentCertified'])),
             _line('PAPER / LIVE readiness flags','${_count(row['paperReadyFlags'])} / ${_count(row['liveReadyFlags'])}'),
           ],
-          const Divider(color:Color(0xFF284553)),
+          const Divider(color:MindPalette.border),
           _line('Persisted research observations · 24h',_count(signals?['observations'])),
           _line('Distinct instruments / strategies','${_count(signals?['distinctInstruments'])} / ${_count(signals?['distinctStrategies'])}'),
           _line('Unexpired observations',_count(signals?['unexpired'])),
           _line('Active exact PAPER contract records',_count(data['activePaperContracts'])),
           _notice('Registry flags and contract records are not execution permission.'),
-          const Divider(color: Color(0xFF284553)),
+          const Divider(color: MindPalette.border),
           const Text('Experimental equity PAPER · separate simulation', style: TextStyle(color:_text,fontWeight:FontWeight.w800)),
           if(data['experimentalPaperModel']!='FORWARD_ONE_SHARE_V1_30D_ESTIMATED_COSTS' ||
               data['experimentalPaper'] is! List)
@@ -159,7 +160,7 @@ class _MindResearchRuntimeEvidencePanelState extends State<MindResearchRuntimeEv
                   style:const TextStyle(color:_text,fontSize:13)),
                 children:[
                   for(final row in (data['experimentalPaper'] as List).whereType<Map>().take(50)) ...[
-                    const Divider(color:Color(0xFF284553)),
+                    const Divider(color:MindPalette.border),
                     _line('${_value(row['strategy'])} · ${_value(row['direction'])}', _value(row['provider'])),
                     _line('Entries / open / closed', '${_count(row['entries'])} / ${_count(row['open'])} / ${_count(row['closed'])}'),
                     _line('Closed wins',_count(row['wins'])),
@@ -171,7 +172,7 @@ class _MindResearchRuntimeEvidencePanelState extends State<MindResearchRuntimeEv
               )),
             ],
           ],
-          const Divider(color:Color(0xFF284553)),
+          const Divider(color:MindPalette.border),
           _line('Trendlyne enrichment worker',_value(enrichment?['state'])),
           _line('Last worker check',_value(enrichment?['checkedAt'])),
           _line('Last batch metrics received / missing','${_count(enrichment?['receivedMetrics'])} / ${_count(enrichment?['missingMetrics'])}'),
@@ -180,7 +181,7 @@ class _MindResearchRuntimeEvidencePanelState extends State<MindResearchRuntimeEv
           _line('Deferred recent attempts',_count(reuse?['deferredRecentAttempts'])),
           _line('Last acquisition',_value(reuse?['lastAcquiredAt'])),
           _notice('Acquisition is not provider data freshness; counters reset on process restart.'),
-          const Divider(color:Color(0xFF284553)),
+          const Divider(color:MindPalette.border),
           _line('PostgreSQL delivery definitions',_count(delivery?['definitions'])),
           _line('Registered MM definitions',_count(delivery?['mmDefinitions'])),
           if(delivery?['mmDefinitions']==0)

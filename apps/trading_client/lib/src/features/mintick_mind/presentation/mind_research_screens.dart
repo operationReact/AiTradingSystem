@@ -32,7 +32,7 @@ extension _MindResearchScreens on _MindWorkspaceState {
             repository:widget.strategyReplayRepository!),
           const SizedBox(height:12),
         ],
-        const MindTag('EXPERIMENT CARDS BELOW: MOCK FIXTURES',color:MindPalette.yellow),
+        if(!_productNavigation) const MindTag('EXPERIMENT CARDS BELOW: MOCK FIXTURES',color:MindPalette.yellow),
         const SizedBox(height:10),
       ],
       _section('External research engines · roadmap',Icons.extension_outlined,[
@@ -41,6 +41,7 @@ extension _MindResearchScreens on _MindWorkspaceState {
           Icons.construction_outlined,route:'research-engines',
           trailing:'PLANNED',color:MindPalette.yellow),
       ]),
+      if(!_productNavigation) ...[
       _chips(['All','Backtests','Paper','Shadow','Walk-forward'],
         _researchMode,(v)=>_updateMind(()=>_researchMode=v)),
       const SizedBox(height:10),
@@ -100,6 +101,7 @@ extension _MindResearchScreens on _MindWorkspaceState {
           _value('Live','Not authorized',color:MindPalette.red),
         ]),
       ),
+      ],
     ]);
   }
 
@@ -168,6 +170,7 @@ extension _MindResearchScreens on _MindWorkspaceState {
     if(j==null) return _journalPending('Performance & Learning');
     final p=j.performance;
     return _surface('Performance & Learning','Measured from closed Mind PAPER round trips only',[
+      if(_productNavigation) ...[_tile('Strategy scorecard','Recorded outcomes',Icons.bar_chart,route:'signal-scorecard'),const SizedBox(height:7),_tile('Options analytics','Basket results by strategy',Icons.auto_graph,route:'auto-options'),const SizedBox(height:7),_tile('Calibration','Model evidence availability',Icons.tune,route:'confidence-lab'),const SizedBox(height:7),_tile('Shadow arena','Research evidence availability',Icons.science_outlined,route:'shadow-arena'),const SizedBox(height:7),_tile('Experiments','Server replay and walk-forward',Icons.biotech,route:'research')],
       const MindTag('PAPER · VIRTUAL MONEY',color:MindPalette.yellow),
       const SizedBox(height:10),
       _metricGrid([
@@ -369,7 +372,7 @@ extension _MindResearchScreens on _MindWorkspaceState {
 
   Widget _realDerivativesScreen()=>_surface('Futures & Options',
     'Long-option PAPER automation and verified research · no LIVE submission',[
-    if(widget.fnoAutoPaperRepository!=null)
+    if(!_productNavigation && widget.fnoAutoPaperRepository!=null)
       _autoOptionsLauncher(),
     if(widget.fnoAutoPaperRepository!=null)
       MindFnoAutoPaperPanel(repository:widget.fnoAutoPaperRepository!)

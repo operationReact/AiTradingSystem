@@ -11,6 +11,7 @@ extension _MindAnalyticsScreens on _MindWorkspaceState {
        s.family.toLowerCase().contains(_strategyQuery.toLowerCase()))).toList();
     _ensureRegistry();
     return _surface('Strategy Universe','All strategies, grouped by family and trading horizon',[
+      if(_productNavigation) ...[_tile('Models','Model registry and evidence',Icons.memory,route:'models'),const SizedBox(height:7),_tile('Backtests & replay','Server research evidence',Icons.science_outlined,route:'research'),const SizedBox(height:7)],
       _metricGrid([
         ('Catalog entries','232','20 families · names are not engines'),
         ('Tested code',_countOf('STRATEGY',(i)=>i.status==MindProgressStatus.tested),'Unit/IT evidence · '+_registryState),
@@ -127,7 +128,7 @@ extension _MindAnalyticsScreens on _MindWorkspaceState {
           _action('Open in coverage','coverage'),
         ])),
       ]),
-      _section('Historical Performance · Synthetic',Icons.show_chart,[
+      if(!_productNavigation) _section('Historical Performance · Synthetic',Icons.show_chart,[
         MindPanel(child:Column(children:[
           const MindTag('MOCK BACKTEST CURVE',color:MindPalette.purple),
           const SizedBox(height:9),
@@ -424,6 +425,7 @@ extension _MindAnalyticsScreens on _MindWorkspaceState {
     final filters=['All',for(final o in MindPaperOutcome.values) if(j.cycles.any((c)=>c.outcome==o)) o.label];
     final rows=j.cycles.where((c)=>_cycleFilter=='All'||c.outcome.label==_cycleFilter).toList();
     return _surface('Decision Explorer','Every Mind PAPER cycle: why it filled, held, waited or was blocked',[
+      if(_productNavigation) ...[_tile('Journal','Recorded cycles and audit',Icons.history,route:'journal'),const SizedBox(height:7),_tile('Agent evidence','Evidence records',Icons.fact_check_outlined,route:'agent-evidence'),const SizedBox(height:7),_tile('Options activity','Basket decisions and fills',Icons.timeline,route:'auto-options')],
       const MindTag('RECORDED PAPER DECISIONS · NO BROKER ORDERS',color:MindPalette.yellow),
       const SizedBox(height:10),
       _chips(filters,_cycleFilter,(v)=>_updateMind(()=>_cycleFilter=v)),

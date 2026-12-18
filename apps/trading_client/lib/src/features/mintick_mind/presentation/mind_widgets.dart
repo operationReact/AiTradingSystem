@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import '../../../brand/minttick_brand.dart';
 
 /// Visual tokens matched to the approved MintTick Mind HTML reference.
-/// Restricted to the mock-only Mind screens; existing app themes stay intact.
+/// Shared by the product Mind workspace and historical reference screens.
 abstract final class MindPalette {
   static const background = MintTickPalette.nearBlack;
   static const panel = Color(0xFF111512);
@@ -20,7 +20,7 @@ abstract final class MindPalette {
 }
 
 class MindPanel extends StatelessWidget {
-  const MindPanel({required this.child, super.key, this.padding = const EdgeInsets.all(14), this.highlight = false, this.onTap});
+  const MindPanel({required this.child, super.key, this.padding = const EdgeInsets.all(12), this.highlight = false, this.onTap});
   final Widget child;
   final EdgeInsets padding;
   final bool highlight;
@@ -34,7 +34,7 @@ class MindPanel extends StatelessWidget {
     return Material(
       color: highlight ? const Color(0xFF18231A) : MindPalette.card,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(12),
         side: BorderSide(
           color: highlight ? const Color(0xFF36533C) : MindPalette.border,
         ),
@@ -54,7 +54,7 @@ class MindTag extends StatelessWidget {
   final Color color;
   @override
   Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
     decoration: BoxDecoration(
       color: color.withValues(alpha: 0.10),
       border: Border.all(color: color.withValues(alpha: 0.45)),
@@ -76,7 +76,7 @@ class MindSectionTitle extends StatelessWidget {
       children: [
         Icon(icon, size: 19, color: MindPalette.mint),
         const SizedBox(width: 9),
-        Expanded(child: Text(title, style: const TextStyle(color: MindPalette.text, fontSize: 18, fontWeight: FontWeight.w800, letterSpacing: -.3))),
+        Expanded(child: Text(title, style: const TextStyle(color: MindPalette.text, fontSize: 16, fontWeight: FontWeight.w800, letterSpacing: -.3))),
         if (onSeeAll != null)
           TextButton(
             onPressed: onSeeAll,
@@ -154,5 +154,5 @@ class MindEmptyState extends StatelessWidget {
   const MindEmptyState(this.message, {super.key});
   final String message;
   @override
-  Widget build(BuildContext context)=> MindPanel(child:Padding(padding: const EdgeInsets.all(24),child:Center(child:Text(message,style:const TextStyle(color:MindPalette.muted),textAlign:TextAlign.center))));
+  Widget build(BuildContext context)=> MindPanel(child:Padding(padding: const EdgeInsets.all(12),child:Center(child:Text(message,style:const TextStyle(color:MindPalette.muted),textAlign:TextAlign.center))));
 }
