@@ -69,10 +69,10 @@ class _MindPaperRuntimeEvidencePanelState extends State<MindPaperRuntimeEvidence
   );
   Widget _notice(String text) => Text(text, style: const TextStyle(color: _amber));
   @override
-  Widget build(BuildContext context) => Container(
-    margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.all(12),
-    decoration: BoxDecoration(color: const Color(0xFF102330), borderRadius: BorderRadius.circular(12)),
-    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 8), child: Material(
+    color: const Color(0xFF102330), borderRadius: BorderRadius.circular(12),
+    child: Padding(padding: const EdgeInsets.all(12), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       const Text('Automated PAPER evidence', style: TextStyle(color: _text, fontSize: 16, fontWeight: FontWeight.w800)),
       FutureBuilder<Map<String, dynamic>>(future: _request, builder: (context, snapshot) {
         if (!_visible) return _notice('Evidence paused while app is inactive');
@@ -145,6 +145,6 @@ class _MindPaperRuntimeEvidencePanelState extends State<MindPaperRuntimeEvidence
           ),
         ]);
       }),
-    ]),
+    ]))),
   );
 }
