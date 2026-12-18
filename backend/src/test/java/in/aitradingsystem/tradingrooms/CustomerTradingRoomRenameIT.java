@@ -218,6 +218,27 @@ class CustomerTradingRoomRenameIT extends AbstractPostgresIT {
         assertThat(controller.list(authentication())).hasSize(10);
     }
 
+    @Test void eightRoomKindsPersistInPaperAndLiveWithoutCrossProductMapping() {
+        UUID owner=customer();
+        var controller=controller(owner);
+        var kinds=List.of("EQUITY_INTRADAY","EQUITY_SWING","EQUITY_POSITIONAL",
+            "EQUITY_MULTIBAGGER","OPTIONS_INTRADAY","OPTIONS_POSITIONAL",
+            "FUTURES_INTRADAY","FUTURES_POSITIONAL");
+        for(var mode:List.of("PAPER","LIVE")) for(var kind:kinds) {
+            String scope=kind.startsWith("EQUITY_")?"EQUITY":"FNO";
+            String focus=kind.endsWith("INTRADAY")?"INTRADAY":
+                kind.equals("EQUITY_MULTIBAGGER")?"LONG_TERM":"SWING";
+            var room=controller.create(new CustomerTradingRoomController.CreateRoomRequest(
+                mode+kind,focus,20000L,"BALANCED",mode,scope,kind),authentication()).getBody();
+            assertThat(room.roomKind()).isEqualTo(kind);
+            assertThat(controller.get(room.id(),authentication()).roomKind()).isEqualTo(kind);
+            assertThat(room.status()).isEqualTo(mode.equals("PAPER")?"PAPER_FUNDED":"DRAFT");
+        }
+        assertThatThrownBy(()->controller.create(new CustomerTradingRoomController.CreateRoomRequest(
+            "Wrong type","INTRADAY",20000L,"BALANCED","PAPER","FNO","FUTURES_POSITIONAL"),authentication()))
+            .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
+    }
+
     @Test
     void liveRoomRenameKeepsIdModeAndBudget() {
         UUID owner = customer();
