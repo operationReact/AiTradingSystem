@@ -5,6 +5,7 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -27,10 +28,10 @@ public class MindRoomProvisioner {
         new Spec("FUTURES_POSITIONAL","Futures Positional","FNO","SWING"));
     private final JdbcClient jdbc;
     private final CustomerPaperWalletService wallets;
-    private final CustomerMindFnoPaperAutomationService options;
+    private final ObjectProvider<CustomerMindFnoPaperAutomationService> options;
     private final String ownerId;
     public MindRoomProvisioner(JdbcClient jdbc,CustomerPaperWalletService wallets,
-            CustomerMindFnoPaperAutomationService options,
+            ObjectProvider<CustomerMindFnoPaperAutomationService> options,
             @Value("${minttick.owner-feed.user-id:}") String ownerId) {
         this.jdbc=jdbc;this.wallets=wallets;this.options=options;this.ownerId=ownerId;
     }
@@ -66,11 +67,11 @@ public class MindRoomProvisioner {
         }
         if(room!=null && "PAPER".equals(mode)) {
             wallets.activate(owner,room);
-            if(spec.kind().startsWith("OPTIONS_") && !Boolean.TRUE.equals(jdbc.sql("""
+            if(spec.kind().startsWith("OPTIONS_") && options.getIfAvailable()!=null && !Boolean.TRUE.equals(jdbc.sql("""
                 SELECT EXISTS(SELECT 1 FROM mind_fno_paper_automation WHERE room_id=:room)
                 """).param("room",room).query(Boolean.class).single())) {
                 wallets.setPaused(owner,room,false);
-                options.setEnabled(owner,room,true);
+                options.getObject().setEnabled(owner,room,true);
             }
         }
     }
