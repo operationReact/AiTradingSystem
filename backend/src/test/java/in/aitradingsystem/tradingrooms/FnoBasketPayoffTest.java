@@ -20,6 +20,20 @@ class FnoBasketPayoffTest {
         var legs=List.of(leg("a","PE",100,10,"1","2"),leg("b","PE",120,-10,"7","8"));
         assertEquals(15010,FnoBasketPayoff.maxLoss(legs));
     }
+    @Test void cashSettlementUsesIntrinsicAndHandlesWorthlessLegs() {
+        var legs=List.of(new FnoBasketPayoff.SettlementLeg("CE",BigDecimal.valueOf(100),10),
+            new FnoBasketPayoff.SettlementLeg("CE",BigDecimal.valueOf(120),-10));
+        var expiry=FnoBasketPayoff.settle(legs,BigDecimal.valueOf(110));
+        assertEquals(10000,expiry.flow());
+        assertEquals(5,expiry.fees());
+        assertEquals(new FnoBasketPayoff.Cash(0,0),FnoBasketPayoff.settle(legs,BigDecimal.valueOf(90)));
+        assertEquals(20000,FnoBasketPayoff.settle(legs,BigDecimal.valueOf(150)).flow());
+        assertThrows(IllegalArgumentException.class,()->FnoBasketPayoff.settle(legs,BigDecimal.ZERO));
+    }
+    @Test void shortPutSettlementIsDebit() {
+        var legs=List.of(new FnoBasketPayoff.SettlementLeg("PE",BigDecimal.valueOf(100),-10));
+        assertEquals(-10000,FnoBasketPayoff.settle(legs,BigDecimal.valueOf(90)).flow());
+    }
     @Test void uncoveredShortCallsAndDuplicateLegsFailClosed() {
         assertThrows(IllegalArgumentException.class,()->FnoBasketPayoff.maxLoss(List.of(leg("a","CE",100,-10,"9","10"))));
         assertThrows(IllegalArgumentException.class,()->FnoBasketPayoff.maxLoss(List.of(leg("a","CE",100,10,"9","10"),leg("a","CE",120,-10,"4","5"))));

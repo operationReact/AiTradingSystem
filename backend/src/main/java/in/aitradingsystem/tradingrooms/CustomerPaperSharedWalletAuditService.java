@@ -136,21 +136,26 @@ public class CustomerPaperSharedWalletAuditService {
                                COALESCE(SUM(SIGN(l.signed_quantity) * ROUND(l.exit_price*100*abs(l.signed_quantity))),0)::bigint AS exit_flow,
                                COUNT(l.instrument_key) AS leg_count,COUNT(l.exit_price) AS exit_count,
                                COALESCE(SUM(CASE WHEN l.instrument_key IS NOT NULL THEN GREATEST(1,CEIL(ROUND(l.entry_price*100*abs(l.signed_quantity))/2000)) END),0)::bigint AS entry_fee,
-                               COALESCE(SUM(CASE WHEN l.exit_price IS NOT NULL THEN GREATEST(1,CEIL(ROUND(l.exit_price*100*abs(l.signed_quantity))/2000)) END),0)::bigint AS exit_fee
+                               COALESCE(SUM(CASE WHEN ROUND(l.exit_price*100*abs(l.signed_quantity)) > 0 THEN GREATEST(1,CEIL(ROUND(l.exit_price*100*abs(l.signed_quantity))/2000)) END),0)::bigint AS exit_fee,
+                               COUNT(*) FILTER (WHERE l.exit_price IS NOT NULL AND (
+                                  (b.settlement_expiry IS NULL AND (l.exit_price<=0 OR l.exit_exchange_at IS NULL OR l.exit_observed_at IS NULL))
+                                  OR (b.settlement_expiry IS NOT NULL AND (l.exit_exchange_at IS NOT NULL OR l.exit_observed_at IS NOT NULL
+                                      OR s.underlying_price IS NULL OR l.exit_price<>GREATEST(0,CASE WHEN l.option_type='CE' THEN s.underlying_price-l.strike ELSE l.strike-s.underlying_price END))))) AS bad_exit
                         FROM mind_option_paper_basket b LEFT JOIN mind_option_paper_basket_leg l ON l.basket_id=b.id
+                        LEFT JOIN mind_option_nifty_settlement s ON s.expiry=b.settlement_expiry
                         WHERE b.room_id=:room AND b.user_id=:owner GROUP BY b.id
                         ORDER BY b.id LIMIT :limit
                         """).param("room",room).param("owner",owner).param("limit",MAX_ROWS+1)
                         .query((rs,n)->new long[]{rs.getLong("locked_paise"),rs.getTimestamp("closed_at")==null?0:1,
                             rs.getLong("entry_flow_paise"),rs.getLong("entry_fees_paise"),rs.getLong("exit_flow_paise"),rs.getLong("exit_fees_paise"),
-                            rs.getLong("realized_pnl_paise"),rs.getLong("entry_flow"),rs.getLong("exit_flow"),rs.getLong("leg_count"),rs.getLong("exit_count"),rs.getLong("entry_fee"),rs.getLong("exit_fee")}).list();
+                            rs.getLong("realized_pnl_paise"),rs.getLong("entry_flow"),rs.getLong("exit_flow"),rs.getLong("leg_count"),rs.getLong("exit_count"),rs.getLong("entry_fee"),rs.getLong("exit_fee"),rs.getLong("bad_exit")}).list();
                     if(basketRows.size()>MAX_ROWS) issues.add("AUDIT_ROW_LIMIT");
                     for(var b:basketRows){
                         if(b[2]!=b[7]||b[9]<1||b[9]>4||b[3]<=0||b[3]!=b[11]||b[1]==0&&b[10]!=0||b[1]==1&&b[10]!=b[9])issues.add("BASKET_LEG_LEDGER_MISMATCH");
                         if(b[1]==0)cash=Math.subtractExact(cash,b[0]);
                         else {
                             long net=Math.subtractExact(Math.addExact(b[2],b[4]),Math.addExact(b[3],b[5]));
-                            if(b[4]!=b[8]||b[5]!=b[12]||net!=b[6])issues.add("BASKET_REALIZED_PNL_MISMATCH");
+                            if(b[4]!=b[8]||b[5]!=b[12]||net!=b[6]||b[13]!=0)issues.add("BASKET_REALIZED_PNL_MISMATCH");
                             cash=Math.addExact(cash,net);realized=Math.addExact(realized,net);
                         }
                     }

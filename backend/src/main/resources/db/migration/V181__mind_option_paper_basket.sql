@@ -1,4 +1,13 @@
 -- Real-data virtual option baskets; atomic all-leg fills and separate immutable receipts.
+-- Operator-attested NIFTY cash settlement evidence from NSE Clearing.
+CREATE TABLE mind_option_nifty_settlement (
+    expiry DATE PRIMARY KEY,
+    underlying_price NUMERIC(18,4) NOT NULL CHECK (underlying_price > 0),
+    source_file VARCHAR(64) NOT NULL,
+    source_sha256 CHAR(64) NOT NULL CHECK (source_sha256 ~ '^[0-9a-f]{64}$'),
+    attested_by VARCHAR(200) NOT NULL,
+    recorded_at TIMESTAMPTZ NOT NULL
+);
 CREATE TABLE mind_option_paper_basket (
     id UUID PRIMARY KEY,
     room_id UUID NOT NULL REFERENCES customer_paper_account(room_id),
@@ -11,12 +20,14 @@ CREATE TABLE mind_option_paper_basket (
     entry_fees_paise BIGINT NOT NULL CHECK (entry_fees_paise > 0),
     created_at TIMESTAMPTZ NOT NULL,
     closed_at TIMESTAMPTZ,
+    settlement_expiry DATE REFERENCES mind_option_nifty_settlement(expiry),
     exit_flow_paise BIGINT,
     exit_fees_paise BIGINT,
     realized_pnl_paise BIGINT,
     UNIQUE(room_id,strategy_id,signal_at),
+    CHECK (settlement_expiry IS NULL OR (settlement_expiry=expiry AND closed_at IS NOT NULL)),
     CHECK ((closed_at IS NULL AND exit_flow_paise IS NULL AND exit_fees_paise IS NULL AND realized_pnl_paise IS NULL)
-        OR (closed_at IS NOT NULL AND exit_flow_paise IS NOT NULL AND exit_fees_paise > 0 AND realized_pnl_paise IS NOT NULL))
+        OR (closed_at IS NOT NULL AND exit_flow_paise IS NOT NULL AND exit_fees_paise >= 0 AND realized_pnl_paise IS NOT NULL))
 );
 CREATE UNIQUE INDEX ix_mind_option_basket_one_open ON mind_option_paper_basket(room_id) WHERE closed_at IS NULL;
 CREATE TABLE mind_option_paper_basket_leg (
@@ -28,8 +39,9 @@ CREATE TABLE mind_option_paper_basket_leg (
     entry_price NUMERIC(18,4) NOT NULL CHECK(entry_price > 0),
     entry_exchange_at TIMESTAMPTZ NOT NULL,
     entry_observed_at TIMESTAMPTZ NOT NULL,
-    exit_price NUMERIC(18,4) CHECK(exit_price > 0),
+    exit_price NUMERIC(18,4) CHECK(exit_price >= 0),
     exit_exchange_at TIMESTAMPTZ,
     exit_observed_at TIMESTAMPTZ,
+    CHECK ((exit_exchange_at IS NULL) = (exit_observed_at IS NULL)),
     PRIMARY KEY(basket_id,instrument_key)
 );

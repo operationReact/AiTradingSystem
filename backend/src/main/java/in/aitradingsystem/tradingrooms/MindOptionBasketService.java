@@ -59,13 +59,14 @@ public class MindOptionBasketService {
             SELECT enabled FROM mind_fno_paper_automation WHERE room_id=:room AND user_id=:owner
             AND enabled=TRUE AND lease_until=:lease AND lease_until>clock_timestamp() FOR UPDATE
             """).param("room",room).param("owner",owner).param("lease",java.sql.Timestamp.from(lease)).query(Boolean.class).optional().orElse(false);
-        if(!authorized||!calendar.isInsideFnoSession(now))return result(now,room,"BLOCKED","BASKET_LEASE_OR_SESSION_INVALID",null,null,null,null);
+        if(!authorized)return result(now,room,"BLOCKED","BASKET_LEASE_OR_SESSION_INVALID",null,null,null,null);
         var open=jdbc.sql("""
             SELECT id,strategy_id,expiry,locked_paise,entry_flow_paise-entry_fees_paise
             FROM mind_option_paper_basket WHERE room_id=:room AND user_id=:owner AND closed_at IS NULL
             FOR UPDATE
             """).param("room",room).param("owner",owner).query((rs,i)->new Basket(rs.getObject(1,UUID.class),rs.getString(2),rs.getObject(3,LocalDate.class),rs.getLong(4),rs.getLong(5))).optional();
         if(open.isPresent())return closeIfNeeded(owner,room,wallet.get(),open.get(),now,lease);
+        if(!calendar.isInsideFnoSession(now))return result(now,room,"NO_TRADE","BASKET_SESSION_CLOSED",null,null,null,null);
         if(!enabled||wallet.get().halted())return result(now,room,"NO_TRADE","BASKET_ENTRY_DISABLED_OR_PAUSED",null,null,null,null);
         if(!now.atZone(IST).toLocalTime().isBefore(LocalTime.of(14,55)))return result(now,room,"NO_TRADE","BASKET_ENTRY_CUTOFF",null,null,null,null);
         boolean single=jdbc.sql("""
@@ -148,7 +149,10 @@ public class MindOptionBasketService {
     private CustomerMindFnoPaperCycleService.CycleResult closeIfNeeded(UUID owner,UUID room,Wallet wallet,Basket b,Instant now,Instant lease){
         var rows=jdbc.sql("SELECT instrument_key,option_type,strike,signed_quantity FROM mind_option_paper_basket_leg WHERE basket_id=:id ORDER BY instrument_key")
             .param("id",b.id()).query((rs,i)->new Holding(rs.getString(1),rs.getString(2),rs.getBigDecimal(3),rs.getInt(4))).list();
-        if(b.expiry().isBefore(now.atZone(IST).toLocalDate()))return result(now,room,"BLOCKED","BASKET_EXPIRY_SETTLEMENT_REQUIRED",b.strategy(),null,null,null);
+        if(MindOptionSettlementController.expired(b.expiry(),now))
+            return settle(owner,room,wallet,b,rows,now,lease);
+        if(!calendar.isInsideFnoSession(now))
+            return result(now,room,"HOLD","BASKET_SESSION_CLOSED",b.strategy(),null,null,null);
         List<Quoted> quotes=new ArrayList<>();for(var row:rows){var q=quote(row,false);if(q==null)return result(now,room,"HOLD","BASKET_EXIT_QUOTE_UNAVAILABLE",b.strategy(),null,null,null);quotes.add(q);}
         if(!coherent(quotes,clock.instant()))return result(now,room,"HOLD","BASKET_EXIT_QUOTES_STALE",b.strategy(),null,null,null);
         var legs=quotes.stream().map(Quoted::leg).toList();FnoBasketPayoff.validate(legs);
@@ -169,6 +173,34 @@ public class MindOptionBasketService {
             """).param("id",b.id()).param("at",java.sql.Timestamp.from(now)).param("flow",exit.flow()).param("fees",exit.fees()).param("pnl",pnl).update();
         updateWallet(owner,room,cash,pnl);
         return result(now,room,"FILLED_PENDING_AUDIT","BASKET_ATOMIC_EXIT","EXIT",b.strategy(),b.id(),pnl,cash);
+    }
+    private CustomerMindFnoPaperCycleService.CycleResult settle(UUID owner,UUID room,Wallet wallet,Basket b,List<Holding> rows,Instant now,Instant lease){
+        var spot=jdbc.sql("SELECT underlying_price FROM mind_option_nifty_settlement WHERE expiry=:expiry AND recorded_at<=:now")
+            .param("expiry",b.expiry()).param("now",java.sql.Timestamp.from(now)).query(BigDecimal.class).optional();
+        if(spot.isEmpty())return result(now,room,"BLOCKED","BASKET_EXPIRY_SETTLEMENT_REQUIRED",b.strategy(),null,null,null);
+        var legs=rows.stream().map(h->new FnoBasketPayoff.SettlementLeg(h.type(),h.strike(),h.quantity())).toList();
+        var exit=FnoBasketPayoff.settle(legs,spot.get());
+        long pnl=Math.addExact(b.entryNet(),exit.net());
+        long cash=Math.addExact(wallet.cash(),Math.addExact(b.locked(),pnl));
+        if(cash<0)return result(now,room,"BLOCKED","BASKET_EXIT_CASH_DEFICIT",b.strategy(),null,null,null);
+        if(!leaseValid(owner,room,lease))return result(now,room,"BLOCKED","BASKET_LEASE_EXPIRED",b.strategy(),null,null,null);
+        for(var h:rows){
+            var price=FnoBasketPayoff.intrinsic(new FnoBasketPayoff.SettlementLeg(h.type(),h.strike(),h.quantity()),spot.get());
+            if(jdbc.sql("""
+                UPDATE mind_option_paper_basket_leg SET exit_price=:price
+                WHERE basket_id=:id AND instrument_key=:key AND exit_price IS NULL
+                """).param("id",b.id()).param("key",h.key()).param("price",price).update()!=1)
+                throw new IllegalStateException("BASKET_SETTLEMENT_LEG_MISMATCH");
+        }
+        if(jdbc.sql("""
+            UPDATE mind_option_paper_basket SET closed_at=:at,settlement_expiry=:expiry,
+              exit_flow_paise=:flow,exit_fees_paise=:fees,realized_pnl_paise=:pnl
+            WHERE id=:id AND closed_at IS NULL
+            """).param("id",b.id()).param("expiry",b.expiry()).param("at",java.sql.Timestamp.from(now))
+            .param("flow",exit.flow()).param("fees",exit.fees()).param("pnl",pnl).update()!=1)
+            throw new IllegalStateException("BASKET_SETTLEMENT_UPDATE_FAILED");
+        updateWallet(owner,room,cash,pnl);
+        return result(now,room,"FILLED_PENDING_AUDIT","BASKET_ATTESTED_EXPIRY_SETTLEMENT","EXIT",b.strategy(),b.id(),pnl,cash);
     }
     private Quoted quote(Holding h,boolean entering){
         if(h.key()==null||!h.key().matches("NSE_FO\\|[A-Za-z0-9._-]{1,64}"))return null;

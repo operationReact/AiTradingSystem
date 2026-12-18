@@ -36,6 +36,26 @@ final class FnoBasketPayoff {
         // Actual close costs are recorded separately, never capped to this estimate.
         return Math.max(1,Math.addExact(Math.max(0,Math.negateExact(minExpiry)),entry.fees()));
     }
+    /** Cash settlement is not a quote or a market order. Zero intrinsic is valid. */
+    record SettlementLeg(String type,BigDecimal strike,int quantity) {}
+    static BigDecimal intrinsic(SettlementLeg leg,BigDecimal spot) {
+        if(spot==null||spot.signum()<=0||leg.strike()==null||leg.strike().signum()<=0
+            ||leg.quantity()==0||Math.abs((long)leg.quantity())>20000
+            ||!("CE".equals(leg.type())||"PE".equals(leg.type())))
+            throw new IllegalArgumentException("INVALID_SETTLEMENT_INPUT");
+        return ("CE".equals(leg.type())?spot.subtract(leg.strike()):leg.strike().subtract(spot)).max(BigDecimal.ZERO);
+    }
+    static Cash settle(List<SettlementLeg> legs,BigDecimal spot) {
+        if(legs==null||legs.isEmpty()||legs.size()>4)throw new IllegalArgumentException("INVALID_BASKET_SIZE");
+        long flow=0,fees=0;
+        for(var leg:legs){
+            long n=paise(intrinsic(leg,spot).multiply(BigDecimal.valueOf(Math.abs(leg.quantity()))));
+            flow=Math.addExact(flow,leg.quantity()>0?n:-n);
+            // Same virtual fee estimate as quote closes, not a broker/exchange tax calculation.
+            if(n>0)fees=Math.addExact(fees,Math.max(1,Math.addExact(n,1999)/2000));
+        }
+        return new Cash(flow,fees);
+    }
     private static BigDecimal payoff(List<Leg> legs,BigDecimal spot) {
         BigDecimal v=BigDecimal.ZERO;
         for(Leg l:legs) {

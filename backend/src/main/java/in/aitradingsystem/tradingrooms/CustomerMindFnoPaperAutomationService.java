@@ -106,7 +106,7 @@ public class CustomerMindFnoPaperAutomationService {
                 (Long)rs.getObject("realized_pnl_delta_paise"),
                 (Long)rs.getObject("cash_after_paise"),
                 rs.getString("order_reconciliation"),
-                rs.getString("wallet_reconciliation"),false)).list();
+                rs.getString("wallet_reconciliation"),false,byBasket.getOrDefault(rs.getObject("fill_id",UUID.class),List.of()))).list();
     }
 
     void verifyRoom(UUID owner,UUID room) {
@@ -125,14 +125,19 @@ public class CustomerMindFnoPaperAutomationService {
 
     @Scheduled(fixedDelay=15000)
     public void poll() {
-        // Never poll outside official NSE F&O sessions, including holidays.
-        if (!sessionCalendar.isInsideFnoSession(clock.instant())) return;
+        // Off-session only claim expired baskets with attested settlement evidence.
+        // The basket service independently prohibits off-session quote fills and entries.
+        boolean sessionOpen=sessionCalendar.isInsideFnoSession(clock.instant());
         // DB claim serializes workers across application replicas.
         List<Due> claims=jdbc.sql("""
             WITH due AS (
               SELECT room_id FROM mind_fno_paper_automation
               WHERE enabled=TRUE AND next_run_at<=NOW()
                 AND (lease_until IS NULL OR lease_until<NOW())
+                AND (:sessionOpen OR EXISTS (
+                  SELECT 1 FROM mind_option_paper_basket b JOIN mind_option_nifty_settlement s ON s.expiry=b.expiry
+                  WHERE b.room_id=mind_fno_paper_automation.room_id AND b.user_id=mind_fno_paper_automation.user_id
+                    AND b.closed_at IS NULL AND s.recorded_at<=NOW()))
               ORDER BY next_run_at,room_id FOR UPDATE SKIP LOCKED LIMIT 10
             )
             UPDATE mind_fno_paper_automation w
@@ -140,7 +145,7 @@ public class CustomerMindFnoPaperAutomationService {
                 next_run_at=NOW()+INTERVAL '20 seconds',updated_at=NOW()
             FROM due WHERE w.room_id=due.room_id
             RETURNING w.room_id,w.user_id,w.lease_until
-            """).query((rs,i)->new Due(
+            """).param("sessionOpen",sessionOpen).query((rs,i)->new Due(
                 rs.getObject("room_id",UUID.class),
                 rs.getObject("user_id",UUID.class),
                 rs.getTimestamp("lease_until").toInstant())).list();
