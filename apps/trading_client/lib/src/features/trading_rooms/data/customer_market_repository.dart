@@ -543,6 +543,15 @@ abstract interface class CustomerTrendlyneResearchRepository {
   Future<CustomerTrendlyneResearch> trendlyneResearch(String category, String subject);
 }
 
+/// Stored Trendlyne evidence used by Mind (scores, fundamentals, broker consensus) and its
+/// effect on each research horizon. Reads use no quota; [refreshTrendlyneEvidence] uses at
+/// most two quota-reserved provider calls.
+abstract interface class CustomerTrendlyneEvidenceRepository {
+  Future<Map<String, dynamic>> trendlyneEvidence(String symbol);
+  Future<Map<String, dynamic>> refreshTrendlyneEvidence(String symbol);
+  Future<Map<String, dynamic>> trendlyneMindView(String view);
+}
+
 abstract interface class CustomerWatchlistRepository {
   Future<CustomerWatchlist> watchlist();
   Future<void> add(int instrumentId);
@@ -1323,6 +1332,7 @@ abstract interface class CustomerPaginatedMarketRepository {
 }
 
 class HttpCustomerMarketRepository implements CustomerMarketRepository, CustomerTrendlyneResearchRepository,
+    CustomerTrendlyneEvidenceRepository,
     CustomerLiveMarketRepository, CustomerSnapshotMarketRepository,
     CustomerPaginatedMarketRepository, CustomerCandleRepository,
     CustomerDetailRepository, CustomerCompanyProfileRepository, CustomerFundamentalsRepository,
@@ -1575,6 +1585,33 @@ class HttpCustomerMarketRepository implements CustomerMarketRepository, Customer
   static const trendlyneCategories = {
     'OVERVIEW', 'TECHNICAL', 'NEWS', 'EVENTS', 'SHAREHOLDING', 'INSIDER', 'BULK_BLOCK', 'DOCUMENTS',
   };
+
+  static final RegExp _trendlyneSymbol = RegExp(r'^[A-Za-z0-9_.&-]{1,64}$');
+
+  @override
+  Future<Map<String, dynamic>> trendlyneEvidence(String symbol) async {
+    if (!_trendlyneSymbol.hasMatch(symbol)) throw ArgumentError('Invalid symbol');
+    final data = await api.getJson('/api/customer/mind/v1/trendlyne/stocks/${Uri.encodeComponent(symbol)}');
+    if (data is! Map<String, dynamic>) throw const FormatException('Invalid Trendlyne evidence');
+    return data;
+  }
+
+  @override
+  Future<Map<String, dynamic>> refreshTrendlyneEvidence(String symbol) async {
+    if (!_trendlyneSymbol.hasMatch(symbol)) throw ArgumentError('Invalid symbol');
+    final data = await api.postJson('/api/customer/mind/v1/trendlyne/stocks/${Uri.encodeComponent(symbol)}/refresh',
+        body: const {}, timeout: const Duration(seconds: 60));
+    if (data is! Map<String, dynamic>) throw const FormatException('Invalid Trendlyne refresh');
+    return data;
+  }
+
+  @override
+  Future<Map<String, dynamic>> trendlyneMindView(String view) async {
+    if (!const {'swing', 'multibagger', 'trade-effects'}.contains(view)) throw ArgumentError('Invalid view');
+    final data = await api.getJson('/api/customer/mind/v1/trendlyne/$view');
+    if (data is! Map<String, dynamic>) throw const FormatException('Invalid Trendlyne view');
+    return data;
+  }
 
   @override
   Future<CustomerTrendlyneResearch> trendlyneResearch(String category, String subject) async {

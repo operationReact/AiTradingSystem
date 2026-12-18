@@ -56,6 +56,18 @@ public class MindLivePaperBridge {
                 enabled,ownerSubject,ownerId,roomId,null,false,true);
     }
 
+    private in.aitradingsystem.provider.trendlyne.TrendlyneMindResearchFlows trendlyne;
+    private boolean trendlyneFilter;
+
+    /** Optional Trendlyne research context. ANNOTATE (default) records the effect on each
+     * entry; FILTER additionally skips entries whose stored evidence is CAUTION. Trendlyne
+     * can never create an entry or set a price. */
+    @Autowired(required=false)
+    void setTrendlyne(in.aitradingsystem.provider.trendlyne.TrendlyneMindResearchFlows trendlyne,
+            @Value("${app.mind.live-paper.trendlyne-filter:false}") boolean filter){
+        this.trendlyne=trendlyne;this.trendlyneFilter=filter;
+    }
+
     @Autowired
     public MindLivePaperBridge(JdbcTemplate jdbc,CustomerPaperOrderService orders,
             InstrumentMasterService instruments,MarketLastTickStore ticks,MarketSessionCalendar calendar,
@@ -217,6 +229,12 @@ public class MindLivePaperBridge {
             """,Integer.class,owner,room);
         // PAPER automation has no open-trade cap; paper cash and per-trade sizing still apply.
         if(open==null)return result("OPEN_TRADE_LIMIT",signalId);
+        in.aitradingsystem.provider.trendlyne.TrendlyneResearchVerdict.Verdict tl=null;
+        if(trendlyne!=null){
+            try{tl=trendlyne.intraday(s.symbol());}catch(RuntimeException unavailable){tl=null;}
+            if(trendlyneFilter&&tl!=null&&tl.effect()==in.aitradingsystem.provider.trendlyne.TrendlyneResearchVerdict.Effect.CAUTION)
+                return result("TRENDLYNE_CAUTION",signalId);
+        }
         BigDecimal quote=quote(s.instrument(),now);
         if(!entryPriceValid(quote,s.reference(),s.stop(),s.target()))return result("QUOTE_OR_PROTECTION_INVALID",signalId);
         // Use a marketable tick-aligned limit no higher than the observed quote.
@@ -250,6 +268,12 @@ public class MindLivePaperBridge {
             INSERT INTO mind_live_paper_trade(user_id,room_id,signal_id,instrument_id,quantity,
                 stop_price,target_price,entry_order_id,entry_at) VALUES (?,?,?,?,?,?,?,?,?)
             """,owner,room,signalId,s.instrument(),qty,s.stop(),s.target(),fill.id(),Timestamp.from(fill.createdAt()));
+        if(tl!=null){
+            String reasons=String.join("; ",tl.reasons());
+            jdbc.update("UPDATE mind_live_paper_trade SET trendlyne_effect=?,trendlyne_reasons=?,trendlyne_as_of=? WHERE room_id=? AND signal_id=?",
+                (trendlyneFilter?"FILTER:":"ANNOTATE:")+tl.effect().name(),reasons.length()>500?reasons.substring(0,500):reasons,
+                tl.providerAsOf()==null?null:java.sql.Date.valueOf(tl.providerAsOf()),room,signalId);
+        }
         return new Outcome("ENTRY_FILLED",signalId,fill.id());
     }
 
