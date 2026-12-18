@@ -118,7 +118,7 @@ class TradingRoomDraftStore extends ChangeNotifier {
         renamed.focus != old.focus ||
         renamed.riskPreference != old.riskPreference ||
         renamed.paperBudget != old.paperBudget ||
-        renamed.marketScope != old.marketScope) {
+        renamed.marketScope != old.marketScope || renamed.roomKind != old.roomKind) {
       throw const FormatException('Unexpected room rename response');
     }
     // Concurrent list refreshes may replace the collection during the write.
