@@ -1,5 +1,5 @@
 {
-    "kind": "ec2-paper-ssm-release-v1",
+  "kind": "ec2-paper-ssm-release-v1",
     "operation": "deploy",
     "account": "098859530205",
     "region": "ap-south-1",
