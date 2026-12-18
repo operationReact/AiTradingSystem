@@ -47,6 +47,32 @@ public class MindFuturesPaperService {
     record Wallet(long initial,long cash,boolean halted) {}
     record Position(UUID id,String key,LocalDate expiry,int lotSize,BigDecimal entry,
             BigDecimal stop,BigDecimal target,long margin,long entryFee) {}
+    public record History(UUID id,String instrumentKey,LocalDate expiry,int lotSize,
+            BigDecimal entryPrice,BigDecimal stopPrice,BigDecimal targetPrice,
+            Instant entryExchangeAt,BigDecimal exitPrice,Instant exitExchangeAt,
+            Long realizedPnlPaise,boolean open) {}
+
+    public List<History> history(UUID owner,UUID room) {
+        if(owner==null||room==null) return List.of();
+        if(!jdbc.sql("""
+            SELECT EXISTS(SELECT 1 FROM customer_trading_room
+                WHERE id=:room AND user_id=:owner AND mode='PAPER'
+                  AND room_kind IN ('FUTURES_INTRADAY','FUTURES_POSITIONAL'))
+            """).param("room",room).param("owner",owner).query(Boolean.class).single())
+            throw new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.NOT_FOUND,"Futures PAPER room unavailable");
+        return jdbc.sql("""
+            SELECT id,instrument_key,expiry,lot_size,entry_price,stop_price,target_price,
+              entry_exchange_at,exit_price,exit_exchange_at,realized_pnl_paise,exit_at
+            FROM mind_futures_paper_position WHERE room_id=:room AND user_id=:owner
+            ORDER BY entry_at DESC,id DESC LIMIT 100
+            """).param("room",room).param("owner",owner)
+            .query((rs,n)->new History(rs.getObject(1,UUID.class),rs.getString(2),
+                rs.getDate(3).toLocalDate(),rs.getInt(4),rs.getBigDecimal(5),
+                rs.getBigDecimal(6),rs.getBigDecimal(7),rs.getTimestamp(8).toInstant(),
+                rs.getBigDecimal(9),rs.getTimestamp(10)==null?null:rs.getTimestamp(10).toInstant(),
+                (Long)rs.getObject(11),rs.getTimestamp(12)==null)).list();
+    }
 
     public List<Room> rooms() {
         UUID owner;

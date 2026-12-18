@@ -144,6 +144,9 @@ public final class AccountApiOnlyFilter extends OncePerRequestFilter {
     private static final java.util.regex.Pattern MIND_FNO_PAPER_AUTOMATION =
         java.util.regex.Pattern.compile(
             "^/api/customer/trading-rooms/[0-9a-fA-F-]{36}/mind/fno/paper-automation(/control|/history)?$");
+    private static final java.util.regex.Pattern MIND_FUTURES_PAPER_HISTORY =
+        java.util.regex.Pattern.compile(
+            "^/api/customer/trading-rooms/[0-9a-fA-F-]{36}/mind/futures/paper-history$");
     private static final java.util.regex.Pattern MIND_FNO_LIVE_PROPOSAL =
         java.util.regex.Pattern.compile(
             "^/api/customer/trading-rooms/[0-9a-fA-F-]{36}/mind/fno/live-proposal$");
@@ -232,6 +235,8 @@ public final class AccountApiOnlyFilter extends OncePerRequestFilter {
                 && ("OPTIONS".equals(method)
                     || ("POST".equals(method)&&path.endsWith("/control"))
                     || ("GET".equals(method)&&!path.endsWith("/control"))))
+            || (MIND_FUTURES_PAPER_HISTORY.matcher(path).matches()
+                && Set.of("GET","OPTIONS").contains(method))
             || (MIND_FNO_LIVE_PROPOSAL.matcher(path).matches()
                 && Set.of("GET","OPTIONS").contains(method))
             || (OWNER_LIVE_FNO.matcher(path).matches()
