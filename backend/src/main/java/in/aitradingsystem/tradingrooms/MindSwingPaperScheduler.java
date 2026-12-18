@@ -7,7 +7,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-/** PAPER only. Each order remains subject to the server quote, wallet and authority gates. */
+/** Swing and Positional PAPER only. Each order remains subject to server gates. */
 @Component
 public class MindSwingPaperScheduler {
     private static final Logger LOG=LoggerFactory.getLogger(MindSwingPaperScheduler.class);
@@ -25,11 +25,11 @@ public class MindSwingPaperScheduler {
         for(var room:service.rooms()) {
             for(UUID trade:service.openTrades(room.owner(),room.id())) {
                 try { service.exit(room.owner(),room.id(),trade); }
-                catch(RuntimeException ex) { LOG.warn("Swing PAPER exit deferred: {}",ex.getClass().getSimpleName()); }
+                catch(RuntimeException ex) { LOG.warn("Daily equity PAPER exit deferred: {}",ex.getClass().getSimpleName()); }
             }
             for(Long candidate:service.candidates()) {
                 try { service.enter(room.owner(),room.id(),candidate); }
-                catch(RuntimeException ex) { LOG.warn("Swing PAPER entry deferred: {}",ex.getClass().getSimpleName()); }
+                catch(RuntimeException ex) { LOG.warn("Daily equity PAPER entry deferred: {}",ex.getClass().getSimpleName()); }
             }
         }
     }

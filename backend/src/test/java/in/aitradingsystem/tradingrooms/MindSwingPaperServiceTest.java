@@ -32,4 +32,12 @@ class MindSwingPaperServiceTest {
         assertThat(service.latestCompletedBar(monday.minusDays(3).atStartOfDay(zone).toInstant(),now)).isTrue();
         assertThat(service.latestCompletedBar(monday.minusDays(4).atStartOfDay(zone).toInstant(),now)).isFalse();
     }
+
+    @Test void positionalAndSwingHoldWindowsRemainDistinct() {
+        var entry=Instant.parse("2026-12-18T04:30:00Z");
+        assertThat(MindSwingPaperService.exitDueAt("EQUITY_SWING",entry))
+            .isEqualTo(entry.plusSeconds(15L*86400));
+        assertThat(MindSwingPaperService.exitDueAt("EQUITY_POSITIONAL",entry))
+            .isEqualTo(entry.plusSeconds(45L*86400));
+    }
 }

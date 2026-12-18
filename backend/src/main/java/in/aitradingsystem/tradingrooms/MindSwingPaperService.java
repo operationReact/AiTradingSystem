@@ -17,7 +17,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Long-only Equity Swing PAPER execution from a completed daily research scan. */
+/** Long-only Swing and Positional PAPER execution from completed daily research. */
 @Service
 public class MindSwingPaperService {
     private static final Duration MAX_QUOTE_AGE = Duration.ofSeconds(15);
@@ -39,30 +39,36 @@ public class MindSwingPaperService {
     record Candidate(long id, long instrument, BigDecimal entry, BigDecimal stop,
             BigDecimal target, Instant scanAt, Instant candleAt) {}
     record OpenTrade(UUID id, long instrument, int quantity, BigDecimal stop,
-            BigDecimal target, Instant entryAt) {}
-    record Room(UUID owner, UUID id) {}
+            BigDecimal target, Instant entryAt, Instant exitDueAt) {}
+    record Room(UUID owner, UUID id, String kind) {}
 
     public List<Room> rooms() {
         UUID owner;
         try { owner=UUID.fromString(ownerId); } catch(RuntimeException invalid) { return List.of(); }
         return jdbc.sql("""
-            SELECT r.user_id,r.id FROM customer_trading_room r
+            SELECT r.user_id,r.id,r.room_kind FROM customer_trading_room r
             JOIN customer_paper_account a ON a.room_id=r.id AND a.user_id=r.user_id
             JOIN app_user u ON u.id=r.user_id
-            WHERE r.room_kind='EQUITY_SWING' AND r.mode='PAPER'
+            WHERE r.room_kind IN ('EQUITY_SWING','EQUITY_POSITIONAL') AND r.mode='PAPER'
               AND r.status='PAPER_FUNDED' AND a.halted=FALSE
               AND u.status='ACTIVE' AND u.role='CUSTOMER'
-              AND r.name='Mind Auto · Equity Swing · PAPER'
+              AND r.name=CASE r.room_kind
+                WHEN 'EQUITY_SWING' THEN 'Mind Auto · Equity Swing · PAPER'
+                ELSE 'Mind Auto · Equity Positional · PAPER' END
               AND r.user_id=:owner
-            """).param("owner",owner).query((rs,n)->new Room(rs.getObject(1,UUID.class),rs.getObject(2,UUID.class))).list();
+            """).param("owner",owner).query((rs,n)->new Room(rs.getObject(1,UUID.class),rs.getObject(2,UUID.class),rs.getString(3))).list();
     }
 
     public List<Long> candidates() {
         Instant now=clock.instant();
         return jdbc.sql("""
             SELECT c.id FROM research_scan_candidate c JOIN research_scan_run run ON run.id=c.scan_run_id
+            JOIN instrument_catalogue_state s ON s.singleton_id=1 AND s.active_version=c.catalogue_version
+            JOIN instrument_master i ON i.instrument_id=c.instrument_id AND i.catalogue_version=c.catalogue_version
             WHERE c.interval='ONE_DAY' AND run.status IN ('SUCCEEDED','PARTIAL')
               AND run.completed_at>=:since AND c.signal_candle_time>=:candleSince
+              AND i.active=TRUE AND i.exchange='NSE' AND i.trading_symbol=c.trading_symbol
+              AND c.data_cutoff_at IS NOT NULL
               AND c.exchange='NSE' AND c.stop_price>0 AND c.target_price>c.entry_price
               AND c.entry_price>c.stop_price
             ORDER BY run.completed_at DESC,c.score DESC,c.id DESC LIMIT 50
@@ -110,13 +116,19 @@ public class MindSwingPaperService {
     @Transactional
     public boolean enter(UUID owner,UUID room,long candidateId) {
         if(!authority(true)||!calendar.isInsideCashSession(clock.instant())) return false;
-        if(!rooms().contains(new Room(owner,room))) return false;
+        var authorizedRoom=rooms().stream().filter(r->r.owner().equals(owner)&&r.id().equals(room))
+            .findFirst();
+        if(authorizedRoom.isEmpty()) return false;
         var rows=jdbc.sql("""
             SELECT c.id,c.instrument_id,c.entry_price,c.stop_price,c.target_price,
                    run.completed_at,c.signal_candle_time
             FROM research_scan_candidate c JOIN research_scan_run run ON run.id=c.scan_run_id
+            JOIN instrument_catalogue_state s ON s.singleton_id=1 AND s.active_version=c.catalogue_version
+            JOIN instrument_master i ON i.instrument_id=c.instrument_id AND i.catalogue_version=c.catalogue_version
             WHERE c.id=:id AND c.interval='ONE_DAY' AND c.exchange='NSE'
               AND run.status IN ('SUCCEEDED','PARTIAL')
+              AND i.active=TRUE AND i.exchange='NSE' AND i.trading_symbol=c.trading_symbol
+              AND c.data_cutoff_at IS NOT NULL
             """).param("id",candidateId).query((rs,n)->new Candidate(rs.getLong(1),rs.getLong(2),
                 rs.getBigDecimal(3),rs.getBigDecimal(4),rs.getBigDecimal(5),
                 rs.getTimestamp(6).toInstant(),rs.getTimestamp(7).toInstant())).list();
@@ -150,32 +162,41 @@ public class MindSwingPaperService {
         if(fill.fillPrice().compareTo(c.stop())<=0||fill.fillPrice().compareTo(c.target())>=0)
             throw new IllegalStateException("Swing protection invalid at fill");
         jdbc.sql("""
-            INSERT INTO mind_swing_paper_trade(id,user_id,room_id,candidate_id,instrument_id,signal_candle_at,
-              quantity,stop_price,target_price,entry_order_id,entry_at)
-            VALUES(:id,:owner,:room,:candidate,:instrument,:candle,:quantity,:stop,:target,:order,:at)
+            INSERT INTO mind_swing_paper_trade(id,user_id,room_id,room_kind,candidate_id,instrument_id,signal_candle_at,
+              quantity,stop_price,target_price,entry_order_id,entry_at,exit_due_at)
+            VALUES(:id,:owner,:room,:kind,:candidate,:instrument,:candle,:quantity,:stop,:target,:order,:at,:due)
             """).param("id",UUID.randomUUID()).param("owner",owner).param("room",room)
+            .param("kind",authorizedRoom.get().kind())
             .param("candidate",candidateId).param("instrument",c.instrument())
             .param("candle",Timestamp.from(c.candleAt()))
             .param("quantity",fill.quantity()).param("stop",c.stop()).param("target",c.target())
-            .param("order",fill.id()).param("at",Timestamp.from(fill.createdAt())).update();
+            .param("order",fill.id()).param("at",Timestamp.from(fill.createdAt()))
+            .param("due",Timestamp.from(exitDueAt(authorizedRoom.get().kind(),fill.createdAt()))).update();
         return true;
+    }
+
+    static Instant exitDueAt(String kind,Instant enteredAt) {
+        // A bounded holding period complements the protective stop/target.
+        return enteredAt.plus(Duration.ofDays("EQUITY_POSITIONAL".equals(kind)?45:15));
     }
 
     @Transactional
     public boolean exit(UUID owner,UUID room,UUID tradeId) {
         if(!authority(false)||!calendar.isInsideCashSession(clock.instant())) return false;
         var rows=jdbc.sql("""
-            SELECT id,instrument_id,quantity,stop_price,target_price,entry_at
+            SELECT id,instrument_id,quantity,stop_price,target_price,entry_at,exit_due_at
             FROM mind_swing_paper_trade WHERE id=:id AND user_id=:owner AND room_id=:room
               AND exit_order_id IS NULL FOR UPDATE
             """).param("id",tradeId).param("owner",owner).param("room",room)
             .query((rs,n)->new OpenTrade(rs.getObject(1,UUID.class),rs.getLong(2),rs.getInt(3),
-                rs.getBigDecimal(4),rs.getBigDecimal(5),rs.getTimestamp(6).toInstant())).list();
+                rs.getBigDecimal(4),rs.getBigDecimal(5),rs.getTimestamp(6).toInstant(),
+                rs.getTimestamp(7).toInstant())).list();
         if(rows.size()!=1) return false;
         OpenTrade trade=rows.getFirst();
         BigDecimal price=freshPrice(trade.instrument());
-        if(price==null||(!trade.entryAt().isBefore(clock.instant())
-                ||(price.compareTo(trade.stop())>0&&price.compareTo(trade.target())<0))) return false;
+        if(price==null||!trade.entryAt().isBefore(clock.instant())
+                ||(price.compareTo(trade.stop())>0&&price.compareTo(trade.target())<0
+                    &&clock.instant().isBefore(trade.exitDueAt()))) return false;
         BigDecimal limit=price.subtract(new BigDecimal("0.05")).max(new BigDecimal("0.01"))
                 .setScale(0,RoundingMode.FLOOR).max(BigDecimal.ONE);
         var fill=orders.submit(owner,room,"mind-swing-sell-"+tradeId,trade.instrument(),
