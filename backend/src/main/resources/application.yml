@@ -50,6 +50,8 @@ app:
       enabled: ${MINTTICK_MIND_LIVE_PAPER_ENABLED:false}
       owner-id: ${MINTTICK_MIND_LIVE_PAPER_OWNER_ID:}
       room-id: ${MINTTICK_MIND_LIVE_PAPER_ROOM_ID:}
+      # PAPER only. Owner may run uncertified strategies on live data; LIVE stays gated.
+      require-certification: ${MINTTICK_MIND_LIVE_PAPER_REQUIRE_CERTIFICATION:true}
   research:
     artifact-worker:
       # Never opt in by accident; this client has no trading/order authority.

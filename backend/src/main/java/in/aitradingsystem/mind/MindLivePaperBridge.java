@@ -43,6 +43,8 @@ public class MindLivePaperBridge {
     private final UUID owner,room;
     private final MindPaperEntryCapitalService capital;
     private final boolean reservedEntry;
+    /** PAPER only: owner may run uncertified strategies on live data. Never affects LIVE execution. */
+    private boolean requireCertification=true;
 
     // Retain deterministic fixture constructor; production injects the adapter below.
     public MindLivePaperBridge(JdbcTemplate jdbc,CustomerPaperOrderService orders,
@@ -51,7 +53,7 @@ public class MindLivePaperBridge {
             MindBrokerPreferenceService preferences,Clock clock,boolean enabled,String ownerSubject,
             String ownerId,String roomId){
         this(jdbc,orders,instruments,ticks,calendar,rights,eligibility,preferences,clock,
-                enabled,ownerSubject,ownerId,roomId,null,false);
+                enabled,ownerSubject,ownerId,roomId,null,false,true);
     }
 
     @Autowired
@@ -64,12 +66,14 @@ public class MindLivePaperBridge {
             @Value("${app.mind.live-paper.owner-id:}") String ownerId,
             @Value("${app.mind.live-paper.room-id:}") String roomId,
             MindPaperEntryCapitalService capital,
-            @Value("${app.mind.live-paper.reserved-entry:false}") boolean reservedEntry){
+            @Value("${app.mind.live-paper.reserved-entry:false}") boolean reservedEntry,
+            @Value("${app.mind.live-paper.require-certification:true}") boolean requireCertification){
         this.jdbc=jdbc;this.orders=orders;this.instruments=instruments;this.ticks=ticks;
         this.calendar=calendar;this.rights=rights;this.eligibility=eligibility;
         this.preferences=preferences;this.clock=clock;this.enabled=enabled;
         this.ownerSubject=ownerSubject;
         this.capital=capital;this.reservedEntry=reservedEntry;
+        this.requireCertification=requireCertification;
         this.owner=ownerId.isBlank()?null:UUID.fromString(ownerId);
         this.room=roomId.isBlank()?null:UUID.fromString(roomId);
     }
@@ -106,6 +110,16 @@ public class MindLivePaperBridge {
     public List<UUID> candidates(){
         if(!configured())return List.of();
         Instant now=clock.instant();
+        if(!requireCertification){
+            return jdbc.query("""
+                SELECT s.signal_id FROM mind_live_research_signal s
+                WHERE s.direction='LONG' AND s.decision_posture='RESEARCH_ONLY'
+                  AND s.evaluated_at<=? AND s.expires_at>?
+                  AND NOT EXISTS(SELECT 1 FROM mind_live_paper_trade t
+                    WHERE t.user_id=? AND t.room_id=? AND t.signal_id=s.signal_id)
+                ORDER BY s.evaluated_at DESC,s.signal_id LIMIT 20
+                """,(rs,n)->rs.getObject(1,UUID.class),Timestamp.from(now),Timestamp.from(now),owner,room);
+        }
         return jdbc.query("""
             SELECT s.signal_id FROM mind_live_research_signal s
             JOIN mind_live_paper_contract c ON c.strategy_id='strategy.'||s.strategy_id
@@ -185,7 +199,7 @@ public class MindLivePaperBridge {
             return result("SIGNAL_INELIGIBLE",signalId);
         if(!calendar.isInsideCashSession(now)||!now.isBefore(sessionClose(now).minusSeconds(1800)))
             return result("ENTRY_WINDOW_CLOSED",signalId);
-        if(!eligibility.executableForPaper("strategy."+s.strategy())||!contractValid(s,now))
+        if(requireCertification&&(!eligibility.executableForPaper("strategy."+s.strategy())||!contractValid(s,now)))
             return result("EXACT_PAPER_CONTRACT_NOT_CERTIFIED",signalId);
         if(!rights.isPermitted(s.provider(),"live_equity",GoldenSourceRightsRepository.Use.MODEL_INFERENCE,now)
                 ||!rights.isPermitted(s.provider(),"live_equity",GoldenSourceRightsRepository.Use.RAW_RETENTION,now))
