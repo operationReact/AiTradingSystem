@@ -16,7 +16,9 @@ class _MindFnoAutoPaperPanelState extends State<MindFnoAutoPaperPanel> with Widg
   String? _selected;
   FnoPaperAutomationState? _status;
   List<FnoPaperCycleEvent> _events=const [];
+  List<FnoPaperStrategyPerformance>? _performance;
   bool _loading=false;
+  bool _quietRefresh=false;
   String? _error;
   Timer? _timer;
   bool _visible=true;
@@ -40,7 +42,7 @@ class _MindFnoAutoPaperPanelState extends State<MindFnoAutoPaperPanel> with Widg
     _visible=state==AppLifecycleState.resumed;
     if(!_visible && mounted) {
       _generation++;
-      setState((){_status=null;_verifiedAt=null;_events=const [];});
+      setState((){_status=null;_verifiedAt=null;_events=const [];_performance=null;});
     } else if(_visible && _selected!=null && !_loading) {
       unawaited(_load(_selected!));
     }
@@ -56,21 +58,31 @@ class _MindFnoAutoPaperPanelState extends State<MindFnoAutoPaperPanel> with Widg
   Future<void> _load(String id,{bool quiet=false}) async {
     if(_loading || !_visible) return;
     final generation=++_generation;
-    setState((){_selected=id;_loading=true;_error=null;
-      if(!quiet) {_status=null;_events=const [];_verifiedAt=null;}
+    setState((){_selected=id;_loading=true;_quietRefresh=quiet;_error=null;
+      if(!quiet) {_status=null;_events=const [];_performance=null;_verifiedAt=null;}
     });
     try {
-      final state=await widget.repository.state(id).timeout(const Duration(seconds:8));
-      final events=await widget.repository.history(id).timeout(const Duration(seconds:8));
+      final results=await Future.wait<Object?>([
+        widget.repository.state(id).timeout(const Duration(seconds:8)),
+        widget.repository.history(id).timeout(const Duration(seconds:8)),
+        widget.repository.performance(id).timeout(const Duration(seconds:8))
+            .then<List<FnoPaperStrategyPerformance>?>((value)=>value,onError:(_,__)=>null),
+      ]);
+      final state=results[0] as FnoPaperAutomationState;
+      final events=results[1] as List<FnoPaperCycleEvent>;
+      final performance=results[2] as List<FnoPaperStrategyPerformance>?;
       if(mounted && _selected==id) { setState((){
         final valid=_visible && generation==_generation;
-        _status=valid?state:null;_events=valid?events:const [];_loading=false;
+        _status=valid?state:null;_events=valid?events:const [];_performance=valid?performance:null;_loading=false;_quietRefresh=false;
         _verifiedAt=valid?DateTime.now():null;
       }); }
     } catch(_) {
       if(mounted && _selected==id) { setState((){
-        _loading=false;_status=null;_verifiedAt=null;_events=const [];
-        _error='Cannot verify PAPER automation status.';
+        _loading=false;_quietRefresh=false;_verifiedAt=null;
+        if(!quiet || !_visible || generation!=_generation) {
+          _status=null;_events=const [];_performance=null;
+        }
+        _error=quiet?'Last known status · reconnecting':'Cannot verify PAPER automation status.';
       }); }
     }
   }
@@ -78,7 +90,7 @@ class _MindFnoAutoPaperPanelState extends State<MindFnoAutoPaperPanel> with Widg
   Future<void> _setEnabled(bool value) async {
     final id=_selected;
     if(id==null || _loading || _status==null || !_visible || _verifiedAt==null || DateTime.now().difference(_verifiedAt!)>const Duration(seconds:30)) { return; }
-    setState((){_loading=true;_error=null;});
+    setState((){_loading=true;_quietRefresh=false;_error=null;});
     try {
       final actual=await widget.repository.setEnabled(id,value).timeout(const Duration(seconds:10));
       if(mounted && id==_selected) {
@@ -86,7 +98,7 @@ class _MindFnoAutoPaperPanelState extends State<MindFnoAutoPaperPanel> with Widg
         await _load(id);
       }
     } catch(_) {
-      if(mounted && id==_selected) { setState((){_loading=false;_status=null;_verifiedAt=null;_events=const [];_error=
+      if(mounted && id==_selected) { setState((){_loading=false;_status=null;_verifiedAt=null;_events=const [];_performance=null;_error=
         'Control outcome not confirmed. Refresh status before retrying.';}); }
     }
   }
@@ -103,9 +115,9 @@ class _MindFnoAutoPaperPanelState extends State<MindFnoAutoPaperPanel> with Widg
         MindTag('VIRTUAL ONLY',color:MindPalette.yellow),
       ]),
       const SizedBox(height:5),
-      const Text('Automated one-lot NIFTY CE/PE research, virtual orders, exits and verified P&L. '
+      const Text('Automated NIFTY options research, virtual orders and exits. '
         'Runs server-side only after you enable a funded F&O PAPER room. '
-        'No LIVE broker orders. Enabled is not proof of a running cycle. Intraday rooms square off at 15:20; Positional (Swing) rooms carry overnight until target, stop or expiry day.',
+        'No LIVE broker orders. Enabled is not proof of a running cycle. Intraday exits start before close; positional rooms may carry overnight.',
         style:TextStyle(color:MindPalette.muted,fontSize:11)),
       const SizedBox(height:5),
       const Text('Wallet pause blocks new entries and manual orders. An enabled worker may close a reconciled, Mind-owned option position for protection. Stopping automation stops the worker, including exits.',
@@ -155,7 +167,7 @@ class _MindFnoAutoPaperPanelState extends State<MindFnoAutoPaperPanel> with Widg
           style:FilledButton.styleFrom(
             backgroundColor:_status?.enabled==true?MindPalette.red:MindPalette.mint,
             foregroundColor:Colors.black),
-          child:Text(_loading?'Checking…':_status?.enabled==true?
+          child:Text(_loading&&!_quietRefresh?'Checking…':_status?.enabled==true?
               'Stop PAPER automation':'Enable PAPER automation'),
         ),
         if(_status?.lastRunAt!=null)
@@ -171,6 +183,20 @@ class _MindFnoAutoPaperPanelState extends State<MindFnoAutoPaperPanel> with Widg
             style:const TextStyle(color:MindPalette.muted,fontSize:10)),
         if(_error!=null)Text(_error!,style:const TextStyle(color:MindPalette.red,fontSize:11)),
         const SizedBox(height:8),
+        if(_performance!=null && _performance!.isNotEmpty) ...[
+          const Text('BASKET STRATEGY RESULTS · REALIZED ONLY',
+            style:TextStyle(color:MindPalette.muted,fontSize:10,fontWeight:FontWeight.w800)),
+          for(final p in _performance!) Padding(
+            padding:const EdgeInsets.symmetric(vertical:3),
+            child:Row(children:[
+              Expanded(child:Text(
+                '${p.strategyId.replaceFirst('strategy.','')} · ${p.openCount} open / ${p.closedCount} closed · ${p.wins}W ${p.losses}L',
+                style:const TextStyle(color:MindPalette.text,fontSize:11))),
+              Text('₹${(p.realizedPnlPaise/100).toStringAsFixed(2)}',
+                style:TextStyle(color:p.realizedPnlPaise<0?MindPalette.red:MindPalette.mint,fontSize:11)),
+            ])),
+          const SizedBox(height:8),
+        ],
         const Text('RECENT VERIFIED SERVER CYCLES',style:
             TextStyle(color:MindPalette.muted,fontSize:10,fontWeight:FontWeight.w800)),
         if(_events.isEmpty)Text(_status==null?'Cycle history not verified.':'No recorded F&O PAPER cycles yet.',

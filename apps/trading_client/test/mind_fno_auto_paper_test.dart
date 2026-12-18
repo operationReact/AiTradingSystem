@@ -24,6 +24,8 @@ class _FakeRepo implements MindFnoAutoPaperRepository {
     return state(roomId);
   }
   @override
+  Future<List<FnoPaperStrategyPerformance>> performance(String roomId) async => const [];
+  @override
   Future<List<FnoPaperCycleEvent>> history(String roomId) async => [
     FnoPaperCycleEvent(DateTime.utc(2026,11,20,5),'NO_TRADE',
       'NO_NEW_DIRECTIONAL_CROSSOVER','NONE',null,null,null,null),
@@ -31,6 +33,15 @@ class _FakeRepo implements MindFnoAutoPaperRepository {
 }
 
 void main() {
+  test('strategy totals retain signed net and reject inconsistent or live results',(){
+    final raw=<String,dynamic>{'strategyId':'strategy.STR-183','openCount':1,
+      'closedCount':2,'wins':1,'losses':1,'realizedPnlPaise':-300,
+      'closedFeesPaise':25,'liveMoney':false};
+    expect(FnoPaperStrategyPerformance.parse(raw).realizedPnlPaise,-300);
+    expect(()=>FnoPaperStrategyPerformance.parse({...raw,'liveMoney':true}),throwsFormatException);
+    expect(()=>FnoPaperStrategyPerformance.parse({...raw,'wins':3}),throwsFormatException);
+  });
+
   test('status parser refuses LIVE authority',(){
     expect(()=>FnoPaperAutomationState.parse({
       'enabled':true,'liveMoney':true,

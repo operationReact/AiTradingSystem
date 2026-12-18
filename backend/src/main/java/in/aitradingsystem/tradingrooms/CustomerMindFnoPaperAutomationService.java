@@ -109,6 +109,26 @@ public class CustomerMindFnoPaperAutomationService {
                 rs.getString("wallet_reconciliation"),false,byBasket.getOrDefault(rs.getObject("fill_id",UUID.class),List.of()))).list();
     }
 
+    public record StrategyPerformance(String strategyId,long openCount,long closedCount,long wins,long losses,
+        long realizedPnlPaise,long closedFeesPaise,boolean liveMoney) {}
+    public List<StrategyPerformance> performance(UUID owner,UUID room) {
+        verifyRoom(owner,room);
+        // Read durable basket rows rather than the bounded recent-cycle journal.
+        // Realized values include estimated fees; open baskets are not marked to market here.
+        return jdbc.sql("""
+            SELECT strategy_id,COUNT(*) FILTER (WHERE closed_at IS NULL) AS open_count,
+              COUNT(*) FILTER (WHERE closed_at IS NOT NULL) AS closed_count,
+              COUNT(*) FILTER (WHERE realized_pnl_paise>0) AS wins,
+              COUNT(*) FILTER (WHERE realized_pnl_paise<0) AS losses,
+              COALESCE(SUM(realized_pnl_paise),0)::bigint AS net,
+              COALESCE(SUM(entry_fees_paise+exit_fees_paise) FILTER (WHERE closed_at IS NOT NULL),0)::bigint AS fees
+            FROM mind_option_paper_basket WHERE room_id=:room AND user_id=:owner
+            GROUP BY strategy_id ORDER BY strategy_id
+            """).param("room",room).param("owner",owner)
+            .query((rs,i)->new StrategyPerformance(rs.getString(1),rs.getLong(2),rs.getLong(3),rs.getLong(4),
+                rs.getLong(5),rs.getLong(6),rs.getLong(7),false)).list();
+    }
+
     void verifyRoom(UUID owner,UUID room) {
         if(owner==null||room==null)throw new ResponseStatusException(
             HttpStatus.UNAUTHORIZED,"Customer required");

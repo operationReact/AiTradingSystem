@@ -87,11 +87,32 @@ class FnoPaperCycleEvent {
   }
 }
 
+class FnoPaperStrategyPerformance {
+  const FnoPaperStrategyPerformance(this.strategyId,this.openCount,this.closedCount,
+    this.wins,this.losses,this.realizedPnlPaise,this.closedFeesPaise);
+  final String strategyId;
+  final int openCount,closedCount,wins,losses,realizedPnlPaise,closedFeesPaise;
+  factory FnoPaperStrategyPerformance.parse(Object? raw) {
+    if(raw is! Map<String,dynamic> || raw['liveMoney']!=false ||
+        raw['strategyId'] is! String ||
+        ['openCount','closedCount','wins','losses','closedFeesPaise'].any(
+          (key)=>raw[key] is! int || (raw[key] as int)<0) ||
+        raw['realizedPnlPaise'] is! int ||
+        (raw['wins'] as int)+(raw['losses'] as int)>(raw['closedCount'] as int)) {
+      throw const FormatException('Invalid virtual strategy performance');
+    }
+    return FnoPaperStrategyPerformance(raw['strategyId'] as String,
+      raw['openCount'] as int,raw['closedCount'] as int,raw['wins'] as int,
+      raw['losses'] as int,raw['realizedPnlPaise'] as int,raw['closedFeesPaise'] as int);
+  }
+}
+
 abstract interface class MindFnoAutoPaperRepository {
   Future<List<FnoPaperRoom>> rooms();
   Future<FnoPaperAutomationState> state(String roomId);
   Future<FnoPaperAutomationState> setEnabled(String roomId,bool enabled);
   Future<List<FnoPaperCycleEvent>> history(String roomId);
+  Future<List<FnoPaperStrategyPerformance>> performance(String roomId);
 }
 
 class HttpMindFnoAutoPaperRepository implements MindFnoAutoPaperRepository {
@@ -127,5 +148,11 @@ class HttpMindFnoAutoPaperRepository implements MindFnoAutoPaperRepository {
     final response=await api.getJson('${path(roomId)}/history');
     if(response is! List)throw const FormatException('Invalid F&O PAPER history');
     return [for(final item in response)FnoPaperCycleEvent.parse(item)];
+  }
+  @override
+  Future<List<FnoPaperStrategyPerformance>> performance(String roomId) async {
+    final response=await api.getJson('${path(roomId)}/performance');
+    if(response is! List)throw const FormatException('Invalid PAPER strategy performance');
+    return [for(final item in response)FnoPaperStrategyPerformance.parse(item)];
   }
 }

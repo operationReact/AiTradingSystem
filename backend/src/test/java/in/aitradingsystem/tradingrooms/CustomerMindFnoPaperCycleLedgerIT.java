@@ -334,6 +334,11 @@ class CustomerMindFnoPaperCycleLedgerIT extends AbstractPostgresIT {
         assertThat(wallets.get(owner,room).availableCashPaise()).isEqualTo(INITIAL-10);
         assertThat(audit.inspect(owner,room).cashAndRealizedPnlReconciled()).isTrue();
         assertThat(tx(()->service.run(owner,room,lease)).action()).isEqualTo("NONE");
+        var aggregation=new CustomerMindFnoPaperAutomationService(jdbc,
+            mock(CustomerPaperFnoCapabilityController.class),mock(CustomerMindFnoPaperCycleService.class),
+            Clock.fixed(after,ZoneOffset.UTC),calendar);
+        assertThat(aggregation.performance(owner,room)).containsExactly(
+            new CustomerMindFnoPaperAutomationService.StrategyPerformance("strategy.STR-181",0,1,0,1,-10,10,false));
         verifyNoInteractions(live,discovery,research);
     }
 }
