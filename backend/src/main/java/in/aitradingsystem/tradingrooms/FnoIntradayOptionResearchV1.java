@@ -12,6 +12,29 @@ final class FnoIntradayOptionResearchV1 {
     private static final ZoneId IST=ZoneId.of("Asia/Kolkata");
     private FnoIntradayOptionResearchV1(){}
 
+    /** Accept a complete previous session only; sparse warm-up bars can invent an EMA cross. */
+    static List<FnoLongOptionCrossoverV1.CompletedBar> previousSession(
+            List<UpstoxAnalyticsSource.Candle> rows,LocalDate today,Instant observedAt){
+        if(rows==null||rows.isEmpty()||today==null||observedAt==null)return List.of();
+        LocalDate last=null;
+        for(var row:rows){
+            if(row==null||row.time()==null||row.close()==null||row.close().signum()<=0)
+                return List.of();
+            LocalDate day=row.time().atZone(IST).toLocalDate();
+            if(!day.isBefore(today))return List.of();
+            if(last==null||day.isAfter(last))last=day;
+        }
+        Instant slot=last.atTime(9,15).atZone(IST).toInstant();
+        var out=new ArrayList<FnoLongOptionCrossoverV1.CompletedBar>();
+        for(var row:rows){
+            if(!row.time().atZone(IST).toLocalDate().equals(last))continue;
+            if(!row.time().equals(slot)||slot.plusSeconds(300).isAfter(observedAt))return List.of();
+            out.add(new FnoLongOptionCrossoverV1.CompletedBar(slot.plusSeconds(300),observedAt,row.close()));
+            slot=slot.plusSeconds(300);
+        }
+        return out.size()==75 ? List.copyOf(out) : List.of();
+    }
+
     static List<FnoLongOptionCrossoverV1.CompletedBar> completed(
             List<UpstoxAnalyticsSource.Candle> rows,Instant observedAt,Instant asOf){
         if(rows==null||rows.size()>75||observedAt==null||asOf==null||observedAt.isAfter(asOf))

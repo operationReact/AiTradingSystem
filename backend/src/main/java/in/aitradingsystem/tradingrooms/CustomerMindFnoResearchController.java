@@ -268,18 +268,9 @@ public final class CustomerMindFnoResearchController {
         try {
             Instant fetchedAt=clock.instant();
             var rows=new ArrayList<>(analytics.completedNiftyIndexFiveMinuteCandles(today.minusDays(10),today.minusDays(1)));
-            rows.removeIf(r->r==null||r.time()==null||r.close()==null||r.close().signum()<=0);
-            rows.sort(java.util.Comparator.comparing(UpstoxAnalyticsSource.Candle::time));
-            if(!rows.isEmpty()){
-                LocalDate last=rows.getLast().time().atZone(IST).toLocalDate();
-                var out=new ArrayList<FnoLongOptionCrossoverV1.CompletedBar>();
-                for(var r:rows){
-                    if(!r.time().atZone(IST).toLocalDate().equals(last))continue;
-                    Instant end=r.time().plusSeconds(300);
-                    if(end.isAfter(fetchedAt))continue;
-                    out.add(new FnoLongOptionCrossoverV1.CompletedBar(end,fetchedAt,r.close()));
-                }
-                if(out.size()>=35)bars=List.copyOf(out);
+            if(rows.stream().noneMatch(r->r==null||r.time()==null)){
+                rows.sort(java.util.Comparator.comparing(UpstoxAnalyticsSource.Candle::time));
+                bars=FnoIntradayOptionResearchV1.previousSession(rows,today,fetchedAt);
             }
         } catch(RuntimeException unavailable) {
             // Without warm-up the strategy falls back to same-day bars only.

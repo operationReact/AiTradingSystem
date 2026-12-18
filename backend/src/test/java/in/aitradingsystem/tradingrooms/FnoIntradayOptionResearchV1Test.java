@@ -37,4 +37,20 @@ class FnoIntradayOptionResearchV1Test {
         assertFalse(FnoIntradayOptionResearchV1.freshClose(OPEN,now));
         assertFalse(FnoIntradayOptionResearchV1.freshClose(now.plusSeconds(1),now));
     }
+    @Test void previousSessionRequiresEveryClosedSlot(){
+        var full=bars(75);
+        var today=java.time.LocalDate.of(2026,12,18);
+        Instant observed=Instant.parse("2026-12-18T03:50:00Z");
+        assertEquals(75,FnoIntradayOptionResearchV1.previousSession(full,today,observed).size());
+        var gap=new ArrayList<>(full);
+        gap.remove(23);
+        assertTrue(FnoIntradayOptionResearchV1.previousSession(gap,today,observed).isEmpty());
+        var incomplete=new ArrayList<>(full);
+        incomplete.removeLast();
+        assertTrue(FnoIntradayOptionResearchV1.previousSession(incomplete,today,observed).isEmpty());
+        var duplicate=new ArrayList<>(full);
+        duplicate.add(full.get(23));
+        duplicate.sort(java.util.Comparator.comparing(UpstoxAnalyticsSource.Candle::time));
+        assertTrue(FnoIntradayOptionResearchV1.previousSession(duplicate,today,observed).isEmpty());
+    }
 }
