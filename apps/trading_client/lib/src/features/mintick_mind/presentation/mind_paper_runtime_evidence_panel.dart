@@ -77,7 +77,8 @@ class _MindPaperRuntimeEvidencePanelState extends State<MindPaperRuntimeEvidence
       FutureBuilder<Map<String, dynamic>>(future: _request, builder: (context, snapshot) {
         if (!_visible) return _notice('Evidence paused while app is inactive');
         final data = snapshot.data ?? _last;
-        if (data == null || data['selectedRoomId'] != _room) return _notice('Waiting for PAPER evidence');
+        if (data == null || data['selectedRoomId'] != _room) return _notice(
+          snapshot.hasError ? 'Automated PAPER evidence unavailable' : 'Waiting for PAPER evidence');
         final risk = data['risk'] as Map<String, dynamic>;
         final rooms = (data['rooms'] as List).whereType<Map<String, dynamic>>().toList();
         final blockers = risk['blockers'];
