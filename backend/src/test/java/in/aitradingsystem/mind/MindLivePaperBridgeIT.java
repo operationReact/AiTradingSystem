@@ -115,10 +115,14 @@ class MindLivePaperBridgeIT extends AbstractPostgresIT {
         var ownerRisk=new MindOwnerCapitalRiskService(jdbc,policies,ticks,clock);
         var capital=new MindPaperEntryCapitalService(allocator,new MindPaperCashReservationService(jdbc,clock),engine,clock,ownerRisk);
         var bridge=new MindLivePaperBridge(jdbc,engine,instruments,ticks,calendar,rights,eligibility,
-                preferences,clock,true,subject,owner.toString(),room.toString(),capital,reservedEntry);
+                preferences,clock,true,subject,owner.toString(),room.toString(),capital,reservedEntry,true);
         tick(instrument,"100.00");
         assertTrue(bridge.candidates().isEmpty());
         assertEquals("EXACT_PAPER_CONTRACT_NOT_CERTIFIED",bridge.enter(signal).state());
+        // Owner PAPER opt-out: the same uncertified live signal becomes a candidate (no side effects here).
+        var uncertified=new MindLivePaperBridge(jdbc,engine,instruments,ticks,calendar,rights,eligibility,
+                preferences,clock,true,subject,owner.toString(),room.toString(),capital,reservedEntry,false);
+        assertTrue(uncertified.candidates().contains(signal));
         assertTrue(engine.orders(owner,room).isEmpty());
 
         // Wrong evaluator revision cannot authorize even a certified registry strategy.
