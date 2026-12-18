@@ -145,7 +145,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('LIVE rooms save compatible Equity Long-term plan in one screen',
+  testWidgets('LIVE rooms save compatible Equity Multibagger plan in one screen',
       (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 844);
@@ -176,7 +176,7 @@ void main() {
     await tester.ensureVisible(menu);
     await tester.tap(menu);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Equity · Long-term').last);
+    await tester.tap(find.text('Equity · Multibagger').last);
     await tester.pumpAndSettle();
     expect(find.textContaining('LIVE execution requires separate'),
         findsOneWidget);
@@ -186,6 +186,7 @@ void main() {
     expect(result?.mode, 'LIVE');
     expect(result?.name, 'Live long term');
     expect(result?.marketScope, 'EQUITY');
+    expect(result?.roomKind, 'EQUITY_MULTIBAGGER');
     expect(result?.focus, 'Long-term');
     expect(result?.riskPreference, 'Balanced');
     expect(result?.paperBudget, 20000);
