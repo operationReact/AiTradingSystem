@@ -40,7 +40,28 @@ public final class FnoIvRankResearchService {
         this.assumptions=new FnoIvRankMeanReversionV1.Assumptions(
             200,450,180,300,new BigDecimal("8"),80,20,5,new BigDecimal("2"));
     }
+    /** Verified constant-tenor metrics, independent of the front-expiry quote. */
+    public record IvContext(Instant asOf, BigDecimal currentIv, BigDecimal rank,
+                            BigDecimal percentile, int sessions, String reason) {}
+    private record Assessment(FnoFuturesResearchService.StrategyStatus status, IvContext context) {}
+    private Instant cachedAt;
+    private IvContext cachedContext;
+
     public FnoFuturesResearchService.StrategyStatus evaluate(Instant now){
+        return assess(now).status();
+    }
+
+    /** Shared bounded read for the PAPER intelligence engine and authenticated UI. */
+    public synchronized IvContext context(Instant now){
+        if(cachedAt!=null&&!now.isBefore(cachedAt)&&now.isBefore(cachedAt.plusSeconds(15)))
+            return cachedContext;
+        var assessment=assess(now);
+        cachedAt=now;
+        cachedContext=assessment.context();
+        return cachedContext;
+    }
+
+    private Assessment assess(Instant now){
         if(now==null)throw new IllegalArgumentException("IV_RANK_AS_OF_REQUIRED");
         if(!indexRights||!chainRights||!ivHistoryRights||!normalizationRights)
             return blocked(now,"IV_RANK_ORIGINAL_HISTORY_OR_IV_RIGHTS_UNVERIFIED",true,0);
@@ -91,18 +112,25 @@ public final class FnoIvRankResearchService {
             List.copyOf(iv),normalized,rights,assumptions,now);
         if(decision.executable()||decision.orderPlaced()||decision.liveTradeAuthorized())
             return blocked(now,"IV_RANK_NO_ORDER_INVARIANT_FAILED",false,bars.size());
-        return new FnoFuturesResearchService.StrategyStatus(
+        var status=new FnoFuturesResearchService.StrategyStatus(
             decision.strategyId(),decision.status().name(),decision.reasonCode(),now,
             current.provider(),0,1,decision.historySessions(),
             "ORIGINAL_30_DAY_ATM_IV_200_SOURCE_ALIGNED_CANDLES_NO_ORDER");
+        BigDecimal percentile=null;
+        if(decision.ivRankPercent()!=null){
+            long below=iv.stream().filter(row->row.atmIvPercent().compareTo(current.annualized30DayIvPercent())<=0).count();
+            percentile=BigDecimal.valueOf(below*100L).divide(BigDecimal.valueOf(iv.size()),2,java.math.RoundingMode.HALF_UP);
+        }
+        return new Assessment(status,new IvContext(current.exchangeAt(),decision.current30DayAtmIvPercent(),
+            decision.ivRankPercent(),percentile,decision.historySessions(),decision.reasonCode()));
     }
-    private static FnoFuturesResearchService.StrategyStatus blocked(
+    private static Assessment blocked(
         Instant now,String reason,boolean denied,int n){
         var d=FnoIvRankMeanReversionV1.evaluate(List.of(),List.of(),null,
             new FnoIvRankMeanReversionV1.Rights(!denied,!denied,!denied,!denied),
             null,now);
-        return new FnoFuturesResearchService.StrategyStatus(
+        return new Assessment(new FnoFuturesResearchService.StrategyStatus(
             FnoIvRankMeanReversionV1.STRATEGY_ID,d.status().name(),reason,
-            now,"NONE",0,0,n,"IV_RANK_SOURCE_BLOCKED_NO_ORDER");
+            now,"NONE",0,0,n,"IV_RANK_SOURCE_BLOCKED_NO_ORDER"),new IvContext(now,null,null,null,n,reason));
     }
 }

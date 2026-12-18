@@ -22,6 +22,8 @@ class _Rooms implements MindFnoAutoPaperRepository {
     throw StateError('read-only widget');
   }
   @override
+  Future<List<FnoPaperStrategyPerformance>> performance(String roomId) async => const [];
+  @override
   Future<List<FnoPaperCycleEvent>> history(String roomId) async =>
       throw StateError('no history reads required');
 }

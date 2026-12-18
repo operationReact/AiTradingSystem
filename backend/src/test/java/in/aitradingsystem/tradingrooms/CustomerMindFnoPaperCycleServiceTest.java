@@ -70,6 +70,7 @@ class CustomerMindFnoPaperCycleServiceTest {
         when(result.observedAt()).thenReturn(NOW.minusSeconds(1));
         when(result.latestCompletedCloseAt()).thenReturn(NOW.minusSeconds(86400));
         when(result.ask()).thenReturn(new BigDecimal("125"));
+        when(result.bid()).thenReturn(new BigDecimal("124"));
         when(result.lotSize()).thenReturn(65);
         when(result.instrumentKey()).thenReturn("NSE_FO|61001");
         when(result.expiry()).thenReturn(LocalDate.of(2026,11,26));
@@ -123,6 +124,16 @@ class CustomerMindFnoPaperCycleServiceTest {
         var result=cycle.runOptedIn(owner,room);
         assertThat(result.reasonCode()).isEqualTo("FNO_RESEARCH_QUOTE_STALE");
         assertThat(result.action()).isEqualTo("NONE");
+        verify(orders,never()).submit(any(),any(),any(),any(),any(),any(),anyInt(),any());
+    }
+
+    @Test
+    void wideOptionSpreadAbstainsBeforeAutomatedPaperOrder() {
+        var candidate=validWorkerCandidate("strategy.STR-181");
+        when(candidate.bid()).thenReturn(new BigDecimal("100"));
+        var result=cycle.runOptedIn(owner,room);
+        assertThat(result.status()).isEqualTo("NO_TRADE");
+        assertThat(result.reasonCode()).isEqualTo("FNO_OPTION_ENTRY_SPREAD_TOO_WIDE");
         verify(orders,never()).submit(any(),any(),any(),any(),any(),any(),anyInt(),any());
     }
 
@@ -336,6 +347,7 @@ class CustomerMindFnoPaperCycleServiceTest {
         when(researchResult.observedAt()).thenReturn(NOW.minusSeconds(1));
         when(researchResult.latestCompletedCloseAt()).thenReturn(NOW.minusSeconds(86400));
         when(researchResult.ask()).thenReturn(new BigDecimal("125"));
+        when(researchResult.bid()).thenReturn(new BigDecimal("124"));
         when(researchResult.lotSize()).thenReturn(65);
         when(researchResult.instrumentKey()).thenReturn("NSE_FO|61001");
         when(researchResult.expiry()).thenReturn(LocalDate.of(2026,11,26));

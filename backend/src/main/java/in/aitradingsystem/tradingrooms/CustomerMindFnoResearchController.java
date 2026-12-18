@@ -52,6 +52,125 @@ public final class CustomerMindFnoResearchController {
     private volatile IndexHistory cachedIntradayHistory;
     @org.springframework.beans.factory.annotation.Value("${app.mind.fno-intraday-experimental.enabled:false}")
     private boolean intradayExperimental;
+    private FnoIvRankResearchService ivRank;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    void setIvRank(FnoIvRankResearchService service){this.ivRank=service;}
+
+    @org.springframework.beans.factory.annotation.Value("${minttick.fno-research.india-vix-rights-verified:false}")
+    private boolean indiaVixRights;
+    private Instant vixCheckedAt;
+    private UpstoxAnalyticsSource.IndiaVix latestVix;
+    private synchronized UpstoxAnalyticsSource.IndiaVix indiaVix(Instant now){
+        if(!indiaVixRights)return null;
+        if(vixCheckedAt!=null&&!now.isBefore(vixCheckedAt)&&now.isBefore(vixCheckedAt.plusSeconds(30)))
+            return latestVix;
+        vixCheckedAt=now;latestVix=null;
+        try{latestVix=analytics.indiaVix(now).orElse(null);}catch(RuntimeException unavailable){/* unavailable, not zero */}
+        return latestVix;
+    }
+    public record OptionsIntelligence(MindOptionIntelligence.Snapshot market, String regime, Instant regimeBar,
+                                     UpstoxAnalyticsSource.IndiaVix indiaVix, boolean liveMoney,
+                                     MindOptionMarketAnalytics.FullChain fullChain,
+                                     List<MindOptionMarketAnalytics.ExpirySlice> surface, String termStructure,
+                                     MindOptionMarketAnalytics.ExpiryDay expiryDay,
+                                     MindOptionMarketAnalytics.Liquidity liquidity,
+                                     MindOptionMarketAnalytics.Volatility volatility, String events,
+                                     List<MindOptionEventGate.Event> upcomingEvents) {
+        public OptionsIntelligence(MindOptionIntelligence.Snapshot market, String regime, Instant regimeBar,
+                                   UpstoxAnalyticsSource.IndiaVix indiaVix, boolean liveMoney) {
+            this(market,regime,regimeBar,indiaVix,liveMoney,null,List.of(),"UNAVAILABLE",null,null,null,EVENTS_UNAVAILABLE,List.of());
+        }
+    }
+    /** No automatic event feed exists; events come only from the operator-attested calendar. */
+    static final String EVENTS_UNAVAILABLE="UNAVAILABLE_NO_VALIDATED_EVENT_FEED";
+    static final String EVENTS_ATTESTED="OPERATOR_ATTESTED_CALENDAR";
+    static final String EVENTS_NONE="NO_ATTESTED_EVENTS_IN_WINDOW";
+    /** In-memory fallback of the persisted ATM IV observations (see recordIv). */
+    private final java.util.ArrayDeque<Double> ivHistory=new java.util.ArrayDeque<>();
+    private Instant lastIvAt=Instant.EPOCH;
+    private org.springframework.jdbc.core.simple.JdbcClient ivStore;
+    static String eventStatus(List<MindOptionEventGate.Event> events){
+        return events==null?EVENTS_UNAVAILABLE:events.isEmpty()?EVENTS_NONE:EVENTS_ATTESTED;
+    }
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    void setIvStore(org.springframework.jdbc.core.simple.JdbcClient jdbc){this.ivStore=jdbc;}
+    /**
+     * One ATM IV observation per minute, persisted when a database is available
+     * (survives restarts), and the last 120 observations of the current session
+     * window for the trend label. Without a store the history is process-local.
+     */
+    private synchronized List<Double> recordIv(BigDecimal atmIv,LocalDate expiry,Instant now){
+        boolean due=atmIv!=null&&atmIv.signum()>0&&atmIv.compareTo(BigDecimal.valueOf(500))<=0&&!now.isBefore(lastIvAt.plusSeconds(60));
+        if(due){
+            ivHistory.addLast(atmIv.doubleValue());lastIvAt=now;
+            while(ivHistory.size()>120)ivHistory.removeFirst();
+        }
+        var store=ivStore;
+        if(store==null)return List.copyOf(ivHistory);
+        try{
+            if(due&&expiry!=null)store.sql("""
+                INSERT INTO mind_option_iv_observation(underlying_key,observed_at,expiry,atm_iv) VALUES(:u,:at,:e,:iv)
+                ON CONFLICT DO NOTHING
+                """).param("u",UNDERLYING).param("at",java.sql.Timestamp.from(now)).param("e",expiry).param("iv",atmIv).update();
+            var rows=store.sql("""
+                SELECT atm_iv FROM (SELECT atm_iv,observed_at FROM mind_option_iv_observation
+                  WHERE underlying_key=:u AND observed_at<=:now AND observed_at>=:since ORDER BY observed_at DESC LIMIT 120) r
+                ORDER BY observed_at
+                """).param("u",UNDERLYING).param("now",java.sql.Timestamp.from(now))
+                .param("since",java.sql.Timestamp.from(now.minus(Duration.ofHours(8)))).query(BigDecimal.class).list();
+            return rows.stream().map(BigDecimal::doubleValue).toList();
+        }catch(RuntimeException unavailable){return List.copyOf(ivHistory);}
+    }
+
+    /** Existing authenticated display gate, no PAPER control or broker order authority. */
+    @GetMapping("/fno-intelligence")
+    public ResponseEntity<OptionsIntelligence> intelligence(Authentication authentication){
+        Instant now=clock.instant();
+        var cap=discovery.capability(authentication).getBody();
+        if(cap==null||!cap.displayRightsVerified()||!cap.contractDiscoveryVerified()||!cap.sourceReady()||!cap.marketOpen())
+            return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new OptionsIntelligence(null,"UNAVAILABLE",null,null,false));
+        var expiry=discovery.expiries(authentication).getBody();
+        var today=now.atZone(IST).toLocalDate();
+        if(expiry==null||!"VERIFIED".equals(expiry.status())||!UNDERLYING.equals(expiry.underlyingKey())||expiry.expiries()==null)
+            return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new OptionsIntelligence(null,"UNAVAILABLE",null,null,false));
+        var nearest=expiry.expiries().stream().filter(d->d!=null&&!d.isBefore(today)&&!d.isAfter(today.plusDays(45))).min(LocalDate::compareTo);
+        if(nearest.isEmpty())return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new OptionsIntelligence(null,"UNAVAILABLE",null,null,false));
+        var market=discovery.market(nearest.get(),authentication).getBody();
+        BasketRegime regime=null;
+        try{regime=basketRegime(now);}catch(RuntimeException unavailable){/* report unknown regime */}
+        var mark=MindOptionIntelligence.inspect(market,regime==null?market==null?null:market.underlyingReferenceSpot():regime.anchor(),
+            ivRank==null?null:ivRank.context(clock.instant()),clock.instant());
+        // Full-chain and surface statistics from the cached V2 chain snapshots of up to three listed expiries.
+        MindOptionMarketAnalytics.FullChain full=null;
+        var slices=new ArrayList<MindOptionMarketAnalytics.ExpirySlice>();
+        var listed=expiry.expiries().stream().filter(d->d!=null&&!d.isBefore(today)&&!d.isAfter(today.plusDays(45))).sorted().limit(3).toList();
+        for(var d:listed){
+            try{
+                var chain=discovery.internalChainReference(d);
+                if(d.equals(nearest.get()))full=MindOptionMarketAnalytics.fullChain(chain);
+                var slice=MindOptionMarketAnalytics.slice(chain,today);
+                if(slice!=null)slices.add(slice);
+            }catch(RuntimeException unavailable){/* that expiry stays absent */}
+        }
+        var spot=market==null?null:market.underlyingReferenceSpot();
+        var expiryDay=MindOptionMarketAnalytics.expiryDay(nearest.get(),today,spot,mark.atmStraddleMid());
+        List<CustomerPaperFnoMarketController.Strike> nearAtm=market==null||market.strikes()==null||spot==null?List.of():
+            market.strikes().stream().filter(r->r!=null&&r.strikePrice()!=null)
+                .sorted(Comparator.comparing(r->r.strikePrice().subtract(spot).abs())).limit(24).toList();
+        List<Double> closes=List.of();
+        try{closes=fetchIndexBars(now).stream().filter(c->c!=null&&c.close()!=null&&c.time()!=null)
+                .sorted(Comparator.comparing(UpstoxAnalyticsSource.Candle::time)).map(c->c.close().doubleValue()).toList();}
+        catch(RuntimeException unavailable){/* realized volatility stays null */}
+        List<MindOptionEventGate.Event> events=null;
+        if(ivStore!=null){
+            try{events=MindOptionEventGate.load(ivStore,now,14);}catch(RuntimeException unavailable){events=null;}
+        }
+        var volatility=MindOptionMarketAnalytics.volatility(closes,mark.atmIv(),recordIv(mark.atmIv(),nearest.get(),now));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new OptionsIntelligence(mark,
+            regime==null?"UNCLASSIFIED":regime.kind(),regime==null?null:regime.bar(),indiaVix(clock.instant()),false,
+            full,List.copyOf(slices),MindOptionMarketAnalytics.termStructure(slices),expiryDay,
+            MindOptionMarketAnalytics.liquidity(nearAtm),volatility,eventStatus(events),events==null?List.of():List.copyOf(events)));
+    }
 
     private record IndexHistory(Instant fetchedAt, List<UpstoxAnalyticsSource.Candle> bars) {}
 
@@ -216,7 +335,7 @@ public final class CustomerMindFnoResearchController {
         // visible in Markets. No REST chain prices or synthesized order quotes.
         CustomerPaperFnoMarketController.Market market;
         try {
-            market = worker ? discovery.internalMarket(expiry.get())
+            market = worker ? discovery.internalPaperMarket(expiry.get())
                 : discovery.market(expiry.get(), authentication).getBody();
         } catch (ResponseStatusException ex) {
             if (ex.getStatusCode().value() == 401 || ex.getStatusCode().value() == 403) throw ex;
@@ -254,6 +373,57 @@ public final class CustomerMindFnoResearchController {
             leg.exchangeAt(), leg.observedAt(), false, false);
     }
 
+    record BasketRegime(String kind,Instant bar,BigDecimal anchor) {}
+    /** Experimental same-session regime observations, not calibrated predictions. */
+    BasketRegime basketRegime(Instant now) {
+        var snapshot=fetchIntradayBars(now);
+        return classifyRegime(FnoIntradayOptionResearchV1.completed(snapshot.bars(),snapshot.fetchedAt(),clock.instant()));
+    }
+    /** The same regime rules on another listed underlying's own same-session 5-minute bars. */
+    BasketRegime basketRegime(String underlying,Instant now) {
+        if(underlying==null||UNDERLYING.equals(underlying))return basketRegime(now);
+        var snapshot=fetchIntradayBars(underlying,now);
+        return classifyRegime(FnoIntradayOptionResearchV1.completed(snapshot.bars(),snapshot.fetchedAt(),clock.instant()));
+    }
+    private final java.util.Map<String,IndexHistory> otherIntraday=new java.util.concurrent.ConcurrentHashMap<>();
+    private IndexHistory fetchIntradayBars(String underlying,Instant now){
+        var cached=otherIntraday.get(underlying);
+        if(cached!=null&&!now.isBefore(cached.fetchedAt())
+                &&Duration.between(cached.fetchedAt(),now).compareTo(Duration.ofSeconds(30))<0)return cached;
+        if(otherIntraday.size()>32)otherIntraday.clear();
+        var rows=analytics.intradayFiveMinuteCandles(underlying,now.atZone(IST).toLocalDate());
+        var snapshot=new IndexHistory(clock.instant(),List.copyOf(rows));
+        otherIntraday.put(underlying,snapshot);
+        return snapshot;
+    }
+    static BasketRegime classifyRegime(List<FnoLongOptionCrossoverV1.CompletedBar> bars) {
+        if(bars.size()<12)return null;
+        var window=bars.subList(bars.size()-12,bars.size());
+        var old=window.subList(0,6); var recent=window.subList(6,12);
+        BigDecimal first=window.getFirst().close(),last=window.getLast().close();
+        BigDecimal oldRange=range(old),recentRange=range(recent);
+        BigDecimal total=range(window).divide(first,MC);
+        if(total.compareTo(new BigDecimal("0.003"))<=0)
+            return new BasketRegime("RANGE",window.getLast().exchangeCloseAt(),last);
+        // Trend persistence, distinct from a one-bar crossover. Efficiency
+        // requires a directional path, not merely a large volatile range.
+        BigDecimal travel=BigDecimal.ZERO;
+        for(int i=1;i<window.size();i++)travel=travel.add(window.get(i).close().subtract(window.get(i-1).close()).abs());
+        BigDecimal move=last.subtract(first);
+        if(travel.signum()>0&&move.abs().divide(first,MC).compareTo(new BigDecimal("0.0035"))>=0
+                &&move.abs().divide(travel,MC).compareTo(new BigDecimal("0.60"))>=0
+                &&move.signum()==recent.getLast().close().subtract(recent.getFirst().close()).signum())
+            return new BasketRegime(move.signum()>0?"TREND_UP":"TREND_DOWN",window.getLast().exchangeCloseAt(),last);
+        if(recentRange.compareTo(oldRange.multiply(BigDecimal.valueOf(2)))>=0
+                &&recentRange.divide(first,MC).compareTo(new BigDecimal("0.004"))>=0)
+            return new BasketRegime("EXPANSION",window.getLast().exchangeCloseAt(),last);
+        return null;
+    }
+    private static BigDecimal range(List<FnoLongOptionCrossoverV1.CompletedBar> bars) {
+        var prices=bars.stream().map(FnoLongOptionCrossoverV1.CompletedBar::close).toList();
+        return java.util.Collections.max(prices).subtract(java.util.Collections.min(prices));
+    }
+
     /** Shared, bounded intraday request. Retry incomplete provider snapshots at most every 30s. */
     private volatile Warmup cachedWarmup;
     private record Warmup(LocalDate session, Instant fetchedAt, List<FnoLongOptionCrossoverV1.CompletedBar> bars) {}
@@ -268,18 +438,9 @@ public final class CustomerMindFnoResearchController {
         try {
             Instant fetchedAt=clock.instant();
             var rows=new ArrayList<>(analytics.completedNiftyIndexFiveMinuteCandles(today.minusDays(10),today.minusDays(1)));
-            rows.removeIf(r->r==null||r.time()==null||r.close()==null||r.close().signum()<=0);
-            rows.sort(java.util.Comparator.comparing(UpstoxAnalyticsSource.Candle::time));
-            if(!rows.isEmpty()){
-                LocalDate last=rows.getLast().time().atZone(IST).toLocalDate();
-                var out=new ArrayList<FnoLongOptionCrossoverV1.CompletedBar>();
-                for(var r:rows){
-                    if(!r.time().atZone(IST).toLocalDate().equals(last))continue;
-                    Instant end=r.time().plusSeconds(300);
-                    if(end.isAfter(fetchedAt))continue;
-                    out.add(new FnoLongOptionCrossoverV1.CompletedBar(end,fetchedAt,r.close()));
-                }
-                if(out.size()>=35)bars=List.copyOf(out);
+            if(rows.stream().noneMatch(r->r==null||r.time()==null)){
+                rows.sort(java.util.Comparator.comparing(UpstoxAnalyticsSource.Candle::time));
+                bars=FnoIntradayOptionResearchV1.previousSession(rows,today,fetchedAt);
             }
         } catch(RuntimeException unavailable) {
             // Without warm-up the strategy falls back to same-day bars only.

@@ -24,6 +24,8 @@ class _FakeRepo implements MindFnoAutoPaperRepository {
     return state(roomId);
   }
   @override
+  Future<List<FnoPaperStrategyPerformance>> performance(String roomId) async => const [];
+  @override
   Future<List<FnoPaperCycleEvent>> history(String roomId) async => [
     FnoPaperCycleEvent(DateTime.utc(2026,11,20,5),'NO_TRADE',
       'NO_NEW_DIRECTIONAL_CROSSOVER','NONE',null,null,null,null),
@@ -31,6 +33,29 @@ class _FakeRepo implements MindFnoAutoPaperRepository {
 }
 
 void main() {
+  test('options intelligence retains missing fields and rejects any LIVE authority',(){
+    final market=<String,dynamic>{'liveMoney':false,'evaluatedAt':'2026-12-18T05:00:00Z',
+      'status':'OBSERVED','atmIv':14.5,'completeOiStrikes':5,'listedSampleStrikes':7,
+      'sampledPcr':1.2,'normalizedIv':{'sessions':200,'rank':64}};
+    final raw=<String,dynamic>{'regime':'RANGE','liveMoney':false,'market':market};
+    final result=FnoOptionsIntelligence.parse(raw);
+    expect(result.atmIv,14.5);expect(result.ivRank,64);
+    expect(result.ivPercentile,isNull);expect(result.vix,isNull);
+    expect(result.oiRows,5);
+    expect(()=>FnoOptionsIntelligence.parse({...raw,'liveMoney':true}),throwsFormatException);
+    expect(()=>FnoOptionsIntelligence.parse({...raw,'market':{...market,'liveMoney':true}}),throwsFormatException);
+    expect(FnoOptionsIntelligence.parse({'liveMoney':false,'regime':'UNAVAILABLE','market':null}).status,'UNAVAILABLE');
+  });
+
+  test('strategy totals retain signed net and reject inconsistent or live results',(){
+    final raw=<String,dynamic>{'strategyId':'strategy.STR-183','openCount':1,
+      'closedCount':2,'wins':1,'losses':1,'realizedPnlPaise':-300,
+      'closedFeesPaise':25,'liveMoney':false};
+    expect(FnoPaperStrategyPerformance.parse(raw).realizedPnlPaise,-300);
+    expect(()=>FnoPaperStrategyPerformance.parse({...raw,'liveMoney':true}),throwsFormatException);
+    expect(()=>FnoPaperStrategyPerformance.parse({...raw,'wins':3}),throwsFormatException);
+  });
+
   test('status parser refuses LIVE authority',(){
     expect(()=>FnoPaperAutomationState.parse({
       'enabled':true,'liveMoney':true,
@@ -51,6 +76,23 @@ void main() {
       'evaluatedAt':at,'liveMoney':false,'status':'FILLED_RECONCILED',
       'reasonCode':'PAPER_FILL_RECONCILED','action':'ENTER',
     }),throwsFormatException);
+  });
+
+  test('basket history retains strategy and signed leg quantities',(){
+    final event=FnoPaperCycleEvent.parse({
+      'evaluatedAt':'2026-11-20T05:00:00Z','liveMoney':false,
+      'status':'FILLED_RECONCILED','reasonCode':'BASKET_ATOMIC_EXIT',
+      'action':'EXIT','fillId':'basket1','strategyId':'strategy.STR-183',
+      'realizedPnlDeltaPaise':1200,'basketLegs':[
+        {'instrumentKey':'NSE_FO|A','optionType':'CE','strike':26000,
+         'signedQuantity':65,'entryPrice':100.0,'exitPrice':110.0},
+        {'instrumentKey':'NSE_FO|B','optionType':'CE','strike':26050,
+         'signedQuantity':-65,'entryPrice':90.0,'exitPrice':95.0},
+      ],
+    });
+    expect(event.strategyId,'strategy.STR-183');
+    expect(event.basketLegs.last.quantity,-65);
+    expect(event.basketLegs.first.exitPrice,110);
   });
 
   test('all endpoints stay under strict room-scoped PAPER path',(){

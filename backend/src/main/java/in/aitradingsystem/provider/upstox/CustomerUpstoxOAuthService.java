@@ -263,6 +263,9 @@ public class CustomerUpstoxOAuthService {
     public AccountData orderMargin(UUID user, UpstoxApiClient.MarginInstrument instrument) {
         return read(user, token -> api.orderMargin(token, instrument));
     }
+    public AccountData optionBasketMargin(UUID user, java.util.List<UpstoxApiClient.MarginInstrument> instruments) {
+        return read(user, token -> api.optionBasketMargin(token,instruments));
+    }
     /** Official brokerage and tax estimate read for one order on the customer's own live session. */
     public AccountData brokerageCharges(UUID user, String instrumentToken, int quantity, String product,
                                         String transactionType, java.math.BigDecimal price) {

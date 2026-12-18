@@ -231,6 +231,10 @@ public class CustomerPaperFnoOrderService {
                         .compareTo(java.time.Duration.ofSeconds(15))>0) {
             throw reject(HttpStatus.CONFLICT,"F&O PAPER provider quote is stale or outside session");
         }
+        // Recheck the latest spread for Mind entries. Closing a position must stay possible.
+        if ("BUY".equals(side) && idem.startsWith("mindfno_entry_")
+                && !FnoPaperOptionEntrySpread.acceptable(quote.bid(),quote.ask()))
+            throw reject(HttpStatus.CONFLICT,"F&O PAPER automated entry spread too wide");
         BigDecimal price="BUY".equals(side)?quote.ask():quote.bid();
         if(("BUY".equals(side) && limit.compareTo(price)<0)
                 || ("SELL".equals(side) && limit.compareTo(price)>0))

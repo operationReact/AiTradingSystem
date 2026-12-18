@@ -142,6 +142,8 @@ class _MintTickPaperPerformancePanelState
           _Metric('Starting virtual allocation', formatVirtualPaise(initial)),
           _Metric('Available virtual cash',
             formatVirtualPaise(widget.wallet.availableCashPaise)),
+          if(widget.wallet.optionDebtPaise>0)
+            _Metric('Virtual options debt · PAPER only',formatVirtualPaise(widget.wallet.optionDebtPaise)),
           _Metric('Manual order state',
             widget.wallet.halted ? 'Paused' : 'Enabled'),
           const SizedBox(height: 10),

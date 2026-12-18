@@ -113,12 +113,20 @@ public final class UpstoxFnoInstrumentUniverse {
         var combinations = new HashSet<String>();
         int allFno = 0;
         for (JsonNode row : root) {
-            if (!"NSE_FO".equals(text(row, "segment"))) continue;
+            String segment = text(row, "segment");
+            boolean bse = "BSE_FO".equals(segment);
+            if (!"NSE_FO".equals(segment) && !bse) continue;
             String type = text(row, "instrument_type");
             if (!Set.of("FUT", "CE", "PE").contains(type)) continue;
             if (++allFno > MAX_FNO_ROWS)
                 throw malformed("FNO_UNIVERSE_TOO_MANY_CONTRACTS");
-            Contract contract = decode(row, type);
+            Contract contract;
+            if (bse) {
+                // BSE derivatives are additive: a BSE row that does not match the
+                // expected identity is skipped, never allowed to fail the NSE catalog.
+                try { contract = decode(row, type, "BSE"); }
+                catch (IOException unexpectedBseRow) { continue; }
+            } else contract = decode(row, type, "NSE");
             if (contract.expiry().isBefore(asOf)) continue;
             if (ordered.putIfAbsent(contract.instrumentKey(), contract) != null)
                 throw malformed("FNO_UNIVERSE_DUPLICATE_INSTRUMENT_KEY");
@@ -155,19 +163,19 @@ public final class UpstoxFnoInstrumentUniverse {
             Map.copyOf(byUnderlying), futures, calls, puts);
     }
 
-    private static Contract decode(JsonNode row, String type) throws IOException {
+    private static Contract decode(JsonNode row, String type, String exchange) throws IOException {
         String key = text(row, "instrument_key");
         String underlying = text(row, "underlying_key");
         String underlyingSymbol = text(row, "underlying_symbol");
         String symbol = text(row, "trading_symbol");
-        if (key == null || !key.matches("NSE_FO\\|[A-Za-z0-9._-]{1,64}") ||
+        if (key == null || !key.matches(exchange + "_FO\\|[A-Za-z0-9._-]{1,64}") ||
                 underlying == null || !underlying.matches(
-                    "(?:NSE_EQ\\|[A-Za-z0-9._-]{1,64}|NSE_INDEX\\|[A-Za-z0-9 ._-]{1,64})") ||
+                    "(?:" + exchange + "_EQ\\|[A-Za-z0-9._-]{1,64}|" + exchange + "_INDEX\\|[A-Za-z0-9 ._-]{1,64})") ||
                 underlyingSymbol == null || underlyingSymbol.isBlank() ||
                 underlyingSymbol.length() > 96 ||
                 symbol == null || symbol.isBlank() || symbol.length() > 128)
             throw malformed("FNO_UNIVERSE_BAD_IDENTITY");
-        if (!"NSE".equals(text(row, "exchange")))
+        if (!exchange.equals(text(row, "exchange")))
             throw malformed("FNO_UNIVERSE_BAD_EXCHANGE");
         JsonNode expiryMillis = row.path("expiry");
         if (!expiryMillis.isIntegralNumber() ||

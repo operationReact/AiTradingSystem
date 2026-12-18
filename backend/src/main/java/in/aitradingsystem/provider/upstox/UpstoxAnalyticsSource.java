@@ -178,6 +178,18 @@ public final class UpstoxAnalyticsSource {
         return batch.candles();
     }
 
+    /** Same bounded intraday read for another listed index or stock underlying of an option chain. */
+    public List<Candle> intradayFiveMinuteCandles(String underlyingKey, LocalDate session) {
+        if (!enabled || session == null || !session.equals(LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")))
+                || underlyingKey == null || !underlyingKey.matches(
+                    "((NSE|BSE)_INDEX\\|[A-Za-z0-9 ._-]{1,80}|(NSE|BSE)_EQ\\|[A-Z0-9]{12})"))
+            throw new IllegalArgumentException("Invalid intraday underlying or session");
+        var batch=parseHistoricalCandleBatch(get("/v3/historical-candle/intraday/{key}/minutes/5",
+                underlyingKey),session,session);
+        if(batch.rejectedRows()!=0||batch.candles().size()>75)throw unavailable("UPSTOX_INVALID_CANDLES");
+        return batch.candles();
+    }
+
     private HistoricalCandleBatch parseHistoricalCandleBatch(JsonNode root, LocalDate from, LocalDate through) {
         JsonNode data = root.path("data").path("candles");
         if (!data.isArray() || data.size() > MAX_CANDLES) {
@@ -435,6 +447,29 @@ public final class UpstoxAnalyticsSource {
             }
         }
         return java.util.Map.copyOf(mapped);
+    }
+
+    /** Index snapshot, not an executable quote and not a traded instrument.
+     * The provider snapshot timestamp is kept distinct from last-trade time. */
+    public record IndiaVix(BigDecimal value,Instant providerSnapshotAt) {}
+    public java.util.Optional<IndiaVix> indiaVix(Instant now){
+        if(!enabled||now==null)return java.util.Optional.empty();
+        var data=get("/v3/market-quote/quotes?instrument_key={keys}","NSE_INDEX|India VIX").path("data");
+        return parseIndiaVix(data,now);
+    }
+    static java.util.Optional<IndiaVix> parseIndiaVix(JsonNode data,Instant now){
+        if(data==null||!data.isObject()||data.size()!=1||now==null)return java.util.Optional.empty();
+        try {
+            var quote=data.elements().next();
+            if(!"NSE_INDEX|India VIX".equals(quote.path("instrument_token").asText())||!quote.path("last_price").isNumber())
+                return java.util.Optional.empty();
+            BigDecimal value=quote.path("last_price").decimalValue();
+            Instant timestamp=java.time.OffsetDateTime.parse(quote.path("timestamp").asText()).toInstant();
+            if(value.signum()<=0||value.compareTo(BigDecimal.valueOf(500))>0
+                ||timestamp.isAfter(now.plusSeconds(2))||timestamp.isBefore(now.minusSeconds(120)))
+                return java.util.Optional.empty();
+            return java.util.Optional.of(new IndiaVix(value,timestamp));
+        }catch(RuntimeException invalid){return java.util.Optional.empty();}
     }
 
     /** Previous-minute provider OHLC; callers must enforce source-use rights and exact minute identity. */

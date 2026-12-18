@@ -95,6 +95,30 @@ class CustomerFnoDiscoveryOffHoursTest {
     }
 
     @Test
+    void paperWorkerGetsExecutableBidAskWithoutChangingPublicDiscovery() {
+        var expiry=mockListedMetadata();
+        when(calendar.isInsideFnoSession(any(Instant.class))).thenReturn(true);
+        var socket=mock(UpstoxFnoV3LiveFeedService.class);
+        when(feed.getIfAvailable()).thenReturn(socket);
+        Instant at=Instant.now().minusSeconds(1);
+        when(socket.eligiblePaperQuote(CE)).thenReturn(java.util.Optional.of(new UpstoxFnoV3LiveFeedService.PaperQuote(
+            CE,new BigDecimal("100"),new BigDecimal("101"),at,at)));
+        var env=new MockEnvironment().withProperty("minttick.upstox-fno.display-rights-verified","true")
+            .withProperty("minttick.upstox-fno.v3-feed-enabled","true")
+            .withProperty("minttick.upstox-fno.paper-enabled","true")
+            .withProperty("minttick.upstox-fno.paper-usage-rights-verified","true");
+        var subject=new CustomerFnoDiscoveryController(mock(CustomerIdentityStore.class),source,feed,
+            mock(CustomerFnoExpiryCatalog.class),calendar,env);
+        var call=subject.internalPaperMarket(expiry).strikes().getFirst().call();
+        assertThat(call.paperEligible()).isTrue();
+        assertThat(call.bid()).isEqualByComparingTo("100");
+        assertThat(call.ask()).isEqualByComparingTo("101");
+        var display=subject.internalMarket(expiry).strikes().getFirst().call();
+        assertThat(display.paperEligible()).isFalse();
+        assertThat(display.bid()).isNull();
+    }
+
+    @Test
     void switchingBetweenListedExpiriesReusesEachVerifiedChainWithinTtl() {
         var first = mockListedMetadata();
         var later = first.plusDays(7);

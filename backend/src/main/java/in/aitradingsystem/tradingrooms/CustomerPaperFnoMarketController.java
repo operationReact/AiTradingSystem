@@ -245,7 +245,15 @@ public class CustomerPaperFnoMarketController {
     static Market marketResponse(LocalDate expiry, Instant snapshotAt,
             String status, boolean displayAllowed, boolean paperAllowed,
             List<Strike> strikes, BigDecimal referenceSpot) {
-        return new Market(UNDERLYING, expiry, "UPSTOX_ANALYTICS",
+        return marketResponse(UNDERLYING, expiry, snapshotAt, status, displayAllowed,
+            paperAllowed, strikes, referenceSpot);
+    }
+
+    /** Same response for any listed option underlying; identity comes from the caller's verified contracts. */
+    static Market marketResponse(String underlying, LocalDate expiry, Instant snapshotAt,
+            String status, boolean displayAllowed, boolean paperAllowed,
+            List<Strike> strikes, BigDecimal referenceSpot) {
+        return new Market(underlying, expiry, "UPSTOX_ANALYTICS",
             status, snapshotAt, false, displayAllowed, paperAllowed, false,
             List.copyOf(strikes),
             referenceSpot != null && referenceSpot.signum() > 0
@@ -278,7 +286,16 @@ public class CustomerPaperFnoMarketController {
             UpstoxAnalyticsSource.OptionChainSnapshot chain,
             UpstoxFnoV3LiveFeedService live, boolean marketOpen, boolean paperAllowed) {
         // Trade terminal stays deliberately bounded at 24 near-ATM strikes.
-        return selectBounded(contracts, chain, live, marketOpen, paperAllowed, 24, false);
+        return selectBounded(UNDERLYING, contracts, chain, live, marketOpen, paperAllowed, 24, false);
+    }
+
+    /** Execution-bounded 24 near-ATM strikes for another listed underlying (index or stock). */
+    static List<Strike> selectFor(String underlying,
+            List<UpstoxAnalyticsSource.FnoOptionContract> contracts,
+            UpstoxAnalyticsSource.OptionChainSnapshot chain,
+            UpstoxFnoV3LiveFeedService live, boolean marketOpen, boolean paperAllowed) {
+        if (underlying == null) return List.of();
+        return selectBounded(underlying, contracts, chain, live, marketOpen, paperAllowed, 24, false);
     }
 
     /** Read-only discovery may display all listed rows in the current NIFTY
@@ -289,10 +306,10 @@ public class CustomerPaperFnoMarketController {
             List<UpstoxAnalyticsSource.FnoOptionContract> contracts,
             UpstoxAnalyticsSource.OptionChainSnapshot chain,
             UpstoxFnoV3LiveFeedService live, boolean marketOpen) {
-        return selectBounded(contracts, chain, live, marketOpen, false, 256, true);
+        return selectBounded(UNDERLYING, contracts, chain, live, marketOpen, false, 256, true);
     }
 
-    private static List<Strike> selectBounded(
+    private static List<Strike> selectBounded(String underlying,
             List<UpstoxAnalyticsSource.FnoOptionContract> contracts,
             UpstoxAnalyticsSource.OptionChainSnapshot chain,
             UpstoxFnoV3LiveFeedService live, boolean marketOpen,
@@ -303,11 +320,11 @@ public class CustomerPaperFnoMarketController {
         Map<String, UpstoxAnalyticsSource.FnoOptionContract> byKey=new HashMap<>();
         LocalDate expiry=chain.strikes().getFirst().expiry();
         for (var c:contracts) {
-            if (c!=null && UNDERLYING.equals(c.underlyingKey())
+            if (c!=null && underlying.equals(c.underlyingKey())
                     && expiry.equals(c.expiry())
                     && ("CE".equals(c.side())||"PE".equals(c.side()))
                     && c.instrumentKey()!=null
-                    && c.instrumentKey().matches("NSE_FO\\|[A-Za-z0-9._-]{1,64}")
+                    && c.instrumentKey().matches("(NSE|BSE)_FO\\|[A-Za-z0-9._-]{1,64}")
                     && c.lotSize()>0 && c.lotSize()<=10000
                     && c.tickSize()!=null && c.tickSize().signum()>0
                     && c.strikePrice()!=null && c.strikePrice().signum()>0)
@@ -318,7 +335,7 @@ public class CustomerPaperFnoMarketController {
         List<UpstoxAnalyticsSource.FnoOptionStrike> nearest=new ArrayList<>(chain.strikes());
         if (nearest.stream().anyMatch(s->s==null || s.strikePrice()==null
                 || s.strikePrice().signum()<=0 || s.call()==null || s.put()==null
-                || !UNDERLYING.equals(s.underlyingKey()) || !expiry.equals(s.expiry())))
+                || !underlying.equals(s.underlyingKey()) || !expiry.equals(s.expiry())))
             return List.of();
         nearest.sort(Comparator.comparing(s->s.strikePrice().subtract(spot).abs()));
         List<Strike> rows=new ArrayList<>();

@@ -98,6 +98,7 @@ EXACT = {
     ("POST", "/api/customer/mind/v1/owner-trendlyne-verify"),
     ("POST", "/api/customer/mind/v1/owner-trendlyne-research"),
     ("GET", "/api/customer/mind/v1/fno-evaluation"),
+    ("GET", "/api/customer/mind/v1/fno-intelligence"),
     ("GET", "/api/customer/mind/v1/evidence"),
     ("GET", "/api/customer/mind/v1/strategy-replay"),
     ("GET", "/api/customer/mind/v1/decision-history"),
@@ -138,7 +139,7 @@ MIND_PROGRESS_ITEM = re.compile(r"^/api/customer/mind/v1/progress/items/[a-z]+\.
 MIND_PROGRESS_NOTES = re.compile(r"^/api/customer/mind/v1/progress/items/[a-z]+\.[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*/notes$")
 MIND_PAPER_CYCLES = re.compile(r"^/api/customer/trading-rooms/[0-9a-fA-F-]{36}/mind/paper-cycles$")
 MIND_FNO_PAPER_CYCLES = re.compile(r"^/api/customer/trading-rooms/[0-9a-fA-F-]{36}/mind/fno/paper-cycles$")
-MIND_FNO_PAPER_AUTOMATION = re.compile(r"^/api/customer/trading-rooms/[0-9a-fA-F-]{36}/mind/fno/paper-automation(/control|/history)?$")
+MIND_FNO_PAPER_AUTOMATION = re.compile(r"^/api/customer/trading-rooms/[0-9a-fA-F-]{36}/mind/fno/paper-automation(/control|/history|/performance|/strategy-analytics|/open-baskets)?$")
 MIND_FNO_LIVE_PROPOSAL = re.compile(r"^/api/customer/trading-rooms/[0-9a-fA-F-]{36}/mind/fno/live-proposal$")
 MIND_CYCLE_INTERVALS = {"FIVE_MINUTE", "FIFTEEN_MINUTE", "ONE_HOUR", "ONE_DAY"}
 ALLOWED_RESPONSES = {200, 201, 202, 204, 400, 401, 403, 404, 409, 422, 428, 429, 500, 502, 503}

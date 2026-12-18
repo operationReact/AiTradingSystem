@@ -33,11 +33,12 @@ class CustomerMindFnoPaperAutomationServiceTest {
     }
 
     @Test
-    void schedulerDoesNotClaimOrEvaluateWhenNseFnoSessionClosed() {
+    void offSessionClaimIsRestrictedToAttestedSettlementAndDoesNotEvaluateWithoutClaims() {
         when(calendar.isInsideFnoSession(SATURDAY)).thenReturn(false);
         scheduler(SATURDAY).poll();
         verify(calendar).isInsideFnoSession(SATURDAY);
-        verifyNoInteractions(jdbc,capability,cycles);
+        verify(jdbc).sql(contains("mind_option_nifty_settlement"));
+        verifyNoInteractions(capability,cycles);
     }
 
     @Test

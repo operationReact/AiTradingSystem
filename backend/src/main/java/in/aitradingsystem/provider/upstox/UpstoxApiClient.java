@@ -271,6 +271,25 @@ public class UpstoxApiClient {
             "price", instrument.price()))));
     }
 
+    /** Read-only calculation for a complete option basket, not a broker order. */
+    public JsonNode optionBasketMargin(String token, java.util.List<MarginInstrument> instruments) {
+        if(instruments==null||instruments.isEmpty()||instruments.size()>4)
+            throw new IllegalArgumentException("Invalid margin basket");
+        var keys=new java.util.HashSet<String>();
+        var rows=new java.util.ArrayList<Map<String,Object>>();
+        for(var i:instruments){
+            if(i==null||i.instrumentKey()==null||!i.instrumentKey().matches("NSE_FO\\|[A-Za-z0-9._-]{1,64}")
+                ||!keys.add(i.instrumentKey())||i.quantity()<1||i.quantity()>20000
+                ||!("I".equals(i.product())||"D".equals(i.product()))
+                ||!("BUY".equals(i.transactionType())||"SELL".equals(i.transactionType()))
+                ||i.price()==null||i.price().signum()<=0)
+                throw new IllegalArgumentException("Invalid margin instrument");
+            rows.add(Map.of("instrument_key",i.instrumentKey(),"quantity",i.quantity(),"product",i.product(),
+                "transaction_type",i.transactionType(),"price",i.price()));
+        }
+        return post(token,"/v2/charges/margin",Map.of("instruments",rows));
+    }
+
     /** Official brokerage and tax estimate for one order (GET /v2/charges/brokerage). */
     public JsonNode brokerageCharges(String token, String instrumentToken, int quantity, String product,
                                      String transactionType, BigDecimal price) {

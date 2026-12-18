@@ -58,6 +58,10 @@ public class CustomerMindFnoPaperCycleService {
     private final UpstoxFnoV3LiveFeedService feed;
     private final JdbcClient jdbc;
     private final Clock clock;
+    private MindOptionBasketService baskets;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    void setBaskets(MindOptionBasketService baskets){this.baskets=baskets;}
+
 
     public CustomerMindFnoPaperCycleService(CustomerMindFnoResearchController research,
             CustomerPaperFnoOrderService orders, CustomerPaperWalletService wallets,
@@ -106,6 +110,8 @@ public class CustomerMindFnoPaperCycleService {
             return abstain(now,room,"BLOCKED","PAPER_RECONCILIATION_MISMATCH",
                 null,null,books.status(),audit.status());
         }
+        if(worker&&leaseUntil!=null&&baskets!=null&&baskets.hasOpen(owner,room))
+            return auditedBasket(owner,room,leaseUntil);
         List<CustomerPaperFnoOrderService.Position> positions=orders.positions(owner,room);
         if (positions.size()>1) {
             return abstain(now,room,"BLOCKED","MULTIPLE_PAPER_OPTION_POSITIONS",
@@ -115,6 +121,8 @@ public class CustomerMindFnoPaperCycleService {
             return manageExisting(now,owner,room,positions.getFirst(),books.status(),audit.status(),
                 wallet.halted(),leaseUntil);
         }
+        if(worker&&leaseUntil!=null&&baskets!=null&&baskets.handles(owner,room))
+            return auditedBasket(owner,room,leaseUntil);
         if (wallet.halted())
             return abstain(now,room,"BLOCKED","PAPER_WALLET_PAUSED",null,null,books.status(),audit.status());
         if (!now.atZone(IST).toLocalTime().isBefore(ENTRY_CUTOFF)) {
@@ -164,6 +172,10 @@ public class CustomerMindFnoPaperCycleService {
             return abstain(now,room,"BLOCKED","FNO_RESEARCH_QUOTE_STALE",
                 decision.strategyId(),decision.instrumentKey(),books.status(),audit.status());
         }
+        if (!FnoPaperOptionEntrySpread.acceptable(decision.bid(),decision.ask())) {
+            return abstain(now,room,"NO_TRADE","FNO_OPTION_ENTRY_SPREAD_TOO_WIDE",
+                decision.strategyId(),decision.instrumentKey(),books.status(),audit.status());
+        }
         String key=entryKey(room,experimental?decision.strategyId()+"|INTRADAY_5M_V1":decision.strategyId(),decision.latestCompletedCloseAt());
         if (alreadyUsed(owner,room,key)) {
             return abstain(now,room,"NO_TRADE","MIND_FNO_SIGNAL_ALREADY_TRADED",
@@ -188,6 +200,20 @@ public class CustomerMindFnoPaperCycleService {
             // on an unknown order outcome without inspecting the virtual ledger.
             return abstain(now,room,"UNKNOWN","PAPER_ORDER_OUTCOME_UNKNOWN",
                 decision.strategyId(),decision.instrumentKey(),null,null);
+        }
+    }
+
+    private CycleResult auditedBasket(UUID owner,UUID room,Instant lease){
+        var r=baskets.run(owner,room,lease);
+        if(!"FILLED_PENDING_AUDIT".equals(r.status()))return r;
+        try {
+            var cash=walletAudit.inspect(owner,room);
+            var book=reconcile.inspect(owner,room);
+            boolean matched=cash.cashAndRealizedPnlReconciled()&&List.of("NO_FILLS","BOOKKEEPING_MATCHED").contains(book.status());
+            return new CycleResult(r.contractVersion(),r.evaluatedAt(),room,
+                matched?"FILLED_RECONCILED":"FILLED_AUDIT_MISMATCH",r.reasonCode(),r.action(),r.strategyId(),null,r.fillId(),r.realizedPnlDeltaPaise(),r.walletCashAfterPaise(),book.status(),cash.status(),false);
+        } catch(RuntimeException unavailable){
+            return new CycleResult(r.contractVersion(),r.evaluatedAt(),room,"FILLED_AUDIT_UNKNOWN","BASKET_POST_FILL_AUDIT_UNAVAILABLE",r.action(),r.strategyId(),null,r.fillId(),r.realizedPnlDeltaPaise(),r.walletCashAfterPaise(),null,null,false);
         }
     }
 

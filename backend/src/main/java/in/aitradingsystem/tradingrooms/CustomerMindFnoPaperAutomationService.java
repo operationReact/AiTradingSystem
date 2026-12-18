@@ -29,10 +29,13 @@ public class CustomerMindFnoPaperAutomationService {
 
     public record State(UUID roomId,boolean enabled,Instant nextRunAt,
         Instant lastRunAt,String lastStatus,String lastReason,boolean liveMoney) {}
+    public record BasketLeg(String instrumentKey,String optionType,java.math.BigDecimal strike,
+        int signedQuantity,java.math.BigDecimal entryPrice,java.math.BigDecimal exitPrice,java.time.LocalDate expiry,java.time.LocalDate settlementExpiry) {}
+    private record BasketLegRow(UUID basketId,BasketLeg leg) {}
     public record History(UUID id,Instant evaluatedAt,String status,String reasonCode,
         String action,String strategyId,String instrumentKey,UUID fillId,
         Long realizedPnlDeltaPaise,Long cashAfterPaise,
-        String orderReconciliation,String walletReconciliation,boolean liveMoney) {}
+        String orderReconciliation,String walletReconciliation,boolean liveMoney,List<BasketLeg> basketLegs) {}
     // Exact database lease token fences stale workers after reassignment.
     private record Due(UUID room,UUID owner,Instant leaseUntil) {}
 
@@ -77,6 +80,17 @@ public class CustomerMindFnoPaperAutomationService {
 
     public List<History> history(UUID owner,UUID room) {
         verifyRoom(owner,room);
+        var legs=jdbc.sql("""
+            SELECT b.id,l.instrument_key,l.option_type,l.strike,l.signed_quantity,l.entry_price,l.exit_price,l.expiry,l.settlement_expiry
+            FROM mind_option_paper_basket b JOIN mind_option_paper_basket_leg l ON l.basket_id=b.id
+            WHERE b.room_id=:room AND b.user_id=:owner AND b.id IN (
+                SELECT fill_id FROM (SELECT fill_id FROM mind_fno_paper_cycle_event
+                    WHERE room_id=:room AND user_id=:owner ORDER BY created_at DESC,id DESC LIMIT 40) recent)
+            ORDER BY b.id,l.instrument_key
+            """).param("room",room).param("owner",owner).query((rs,i)->new BasketLegRow(rs.getObject(1,UUID.class),
+                new BasketLeg(rs.getString(2),rs.getString(3),rs.getBigDecimal(4),rs.getInt(5),rs.getBigDecimal(6),rs.getBigDecimal(7),rs.getObject(8,java.time.LocalDate.class),rs.getObject(9,java.time.LocalDate.class)))).list();
+        var byBasket=legs.stream().collect(java.util.stream.Collectors.groupingBy(BasketLegRow::basketId,
+            java.util.stream.Collectors.mapping(BasketLegRow::leg,java.util.stream.Collectors.toList())));
         return jdbc.sql("""
             SELECT id,evaluated_at,status,reason_code,action,strategy_id,
                 instrument_key,fill_id,realized_pnl_delta_paise,cash_after_paise,
@@ -92,7 +106,61 @@ public class CustomerMindFnoPaperAutomationService {
                 (Long)rs.getObject("realized_pnl_delta_paise"),
                 (Long)rs.getObject("cash_after_paise"),
                 rs.getString("order_reconciliation"),
-                rs.getString("wallet_reconciliation"),false)).list();
+                rs.getString("wallet_reconciliation"),false,byBasket.getOrDefault(rs.getObject("fill_id",UUID.class),List.of()))).list();
+    }
+
+    public record StrategyPerformance(String strategyId,long openCount,long closedCount,long wins,long losses,
+        long realizedPnlPaise,long closedFeesPaise,boolean liveMoney) {}
+    public List<StrategyPerformance> performance(UUID owner,UUID room) {
+        verifyRoom(owner,room);
+        // Read durable basket rows rather than the bounded recent-cycle journal.
+        // Realized values include estimated fees; open baskets are not marked to market here.
+        return jdbc.sql("""
+            SELECT strategy_id,COUNT(*) FILTER (WHERE closed_at IS NULL) AS open_count,
+              COUNT(*) FILTER (WHERE closed_at IS NOT NULL) AS closed_count,
+              COUNT(*) FILTER (WHERE realized_pnl_paise>0) AS wins,
+              COUNT(*) FILTER (WHERE realized_pnl_paise<0) AS losses,
+              COALESCE(SUM(realized_pnl_paise),0)::bigint AS net,
+              COALESCE(SUM(entry_fees_paise+exit_fees_paise) FILTER (WHERE closed_at IS NOT NULL),0)::bigint AS fees
+            FROM mind_option_paper_basket WHERE room_id=:room AND user_id=:owner
+            GROUP BY strategy_id ORDER BY strategy_id
+            """).param("room",room).param("owner",owner)
+            .query((rs,i)->new StrategyPerformance(rs.getString(1),rs.getLong(2),rs.getLong(3),rs.getLong(4),
+                rs.getLong(5),rs.getLong(6),rs.getLong(7),false)).list();
+    }
+
+    public record StrategyAnalytics(List<MindOptionStrategyAnalytics.Metrics> strategies,
+        List<MindOptionStrategyCatalog.Entry> catalog,int minimumSample,boolean liveMoney,
+        List<MindOptionStrategyAnalytics.Metrics> byRegime,List<MindOptionStrategyAnalytics.Allocation> advisoryAllocation,
+        List<Adjustment> recentAdjustments) {}
+    public record Adjustment(UUID basketId,String strategyId,String underlyingKey,String kind,String reason,Instant decidedAt,
+        java.math.BigDecimal deltaBefore,java.math.BigDecimal deltaAfter,long flowPaise,long feesPaise,long lockedAfterPaise) {}
+    /** Descriptive closed-basket statistics; ranking and sizing are unchanged by this read. */
+    public StrategyAnalytics analytics(UUID owner,UUID room) {
+        verifyRoom(owner,room);
+        var rows=jdbc.sql("""
+            SELECT b.strategy_id,b.realized_pnl_paise,b.locked_paise,
+              COALESCE(b.entry_fees_paise,0)+COALESCE(b.exit_fees_paise,0)+COALESCE(b.adjustment_fees_paise,0),b.closed_at,b.entry_regime,
+              (SELECT COALESCE(SUM(COALESCE(l.entry_half_spread_paise,0)+COALESCE(l.exit_half_spread_paise,0)),0)
+                 FROM mind_option_paper_basket_leg l WHERE l.basket_id=b.id)::bigint
+            FROM mind_option_paper_basket b WHERE b.room_id=:room AND b.user_id=:owner
+              AND b.closed_at IS NOT NULL AND b.realized_pnl_paise IS NOT NULL
+            ORDER BY b.closed_at,b.id LIMIT 5000
+            """).param("room",room).param("owner",owner)
+            .query((rs,i)->new MindOptionStrategyAnalytics.Outcome(rs.getString(1),rs.getLong(2),rs.getLong(3),
+                rs.getLong(4),rs.getTimestamp(5).toInstant(),rs.getString(6),rs.getLong(7))).list();
+        var adjustments=jdbc.sql("""
+            SELECT a.basket_id,b.strategy_id,b.underlying_key,a.kind,a.reason,a.decided_at,a.net_delta_before,a.net_delta_after,
+              a.flow_paise,a.fees_paise,a.locked_after_paise
+            FROM mind_option_paper_basket_adjustment a JOIN mind_option_paper_basket b ON b.id=a.basket_id
+            WHERE b.room_id=:room AND b.user_id=:owner ORDER BY a.decided_at DESC,a.id LIMIT 50
+            """).param("room",room).param("owner",owner)
+            .query((rs,i)->new Adjustment(rs.getObject(1,UUID.class),rs.getString(2),rs.getString(3),rs.getString(4),rs.getString(5),
+                rs.getTimestamp(6).toInstant(),rs.getBigDecimal(7),rs.getBigDecimal(8),rs.getLong(9),rs.getLong(10),rs.getLong(11))).list();
+        var strategies=MindOptionStrategyAnalytics.compute(rows);
+        return new StrategyAnalytics(strategies,MindOptionStrategyCatalog.ENTRIES,
+            MindOptionStrategyAnalytics.MIN_SAMPLE,false,MindOptionStrategyAnalytics.byRegime(rows),
+            MindOptionStrategyAnalytics.advisoryAllocation(strategies),adjustments);
     }
 
     void verifyRoom(UUID owner,UUID room) {
@@ -111,14 +179,22 @@ public class CustomerMindFnoPaperAutomationService {
 
     @Scheduled(fixedDelay=15000)
     public void poll() {
-        // Never poll outside official NSE F&O sessions, including holidays.
-        if (!sessionCalendar.isInsideFnoSession(clock.instant())) return;
+        // Off-session only claim expired baskets with attested settlement evidence.
+        // The basket service independently prohibits off-session quote fills and entries.
+        boolean sessionOpen=sessionCalendar.isInsideFnoSession(clock.instant());
         // DB claim serializes workers across application replicas.
         List<Due> claims=jdbc.sql("""
             WITH due AS (
               SELECT room_id FROM mind_fno_paper_automation
               WHERE enabled=TRUE AND next_run_at<=NOW()
                 AND (lease_until IS NULL OR lease_until<NOW())
+                AND (:sessionOpen OR EXISTS (
+                  SELECT 1 FROM mind_option_paper_basket b JOIN mind_option_nifty_settlement s ON s.underlying_key=b.underlying_key AND s.expiry=b.expiry
+                  WHERE b.room_id=mind_fno_paper_automation.room_id AND b.user_id=mind_fno_paper_automation.user_id
+                    AND b.closed_at IS NULL AND s.recorded_at<=NOW()
+                    AND NOT EXISTS(SELECT 1 FROM mind_option_paper_basket_leg l
+                       LEFT JOIN mind_option_nifty_settlement ls ON ls.underlying_key=b.underlying_key AND ls.expiry=l.expiry
+                       WHERE l.basket_id=b.id AND (ls.expiry IS NULL OR ls.recorded_at>NOW()))))
               ORDER BY next_run_at,room_id FOR UPDATE SKIP LOCKED LIMIT 10
             )
             UPDATE mind_fno_paper_automation w
@@ -126,7 +202,7 @@ public class CustomerMindFnoPaperAutomationService {
                 next_run_at=NOW()+INTERVAL '20 seconds',updated_at=NOW()
             FROM due WHERE w.room_id=due.room_id
             RETURNING w.room_id,w.user_id,w.lease_until
-            """).query((rs,i)->new Due(
+            """).param("sessionOpen",sessionOpen).query((rs,i)->new Due(
                 rs.getObject("room_id",UUID.class),
                 rs.getObject("user_id",UUID.class),
                 rs.getTimestamp("lease_until").toInstant())).list();

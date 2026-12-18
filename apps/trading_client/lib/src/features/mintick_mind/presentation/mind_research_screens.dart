@@ -346,8 +346,31 @@ extension _MindResearchScreens on _MindWorkspaceState {
       ])));
   }
 
+  Widget _autoOptionsLauncher()=>Padding(padding:const EdgeInsets.only(bottom:12),child:MindPanel(
+    key:const ValueKey('mind-auto-options-launcher'),highlight:true,
+    child:Row(children:[
+      Container(width:40,height:40,decoration:BoxDecoration(color:MindPalette.mint,borderRadius:BorderRadius.circular(11)),
+        child:const Icon(Icons.auto_graph,color:MindPalette.background)),
+      const SizedBox(width:12),
+      const Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Text('Auto options · PAPER',style:TextStyle(color:MindPalette.text,fontSize:14,fontWeight:FontWeight.w800)),
+        SizedBox(height:2),
+        Text('Live P&L, open positions with payoff charts, strategy scoreboard and a plain-language bot log.',
+          style:TextStyle(color:MindPalette.muted,fontSize:11)),
+      ])),
+      const SizedBox(width:8),
+      FilledButton(
+        key:const ValueKey('mind-auto-options-open'),
+        onPressed:()=>Navigator.of(context).push(MaterialPageRoute<void>(
+          builder:(_)=>MindAutoOptionsScreen(repository:widget.fnoAutoPaperRepository!))),
+        style:FilledButton.styleFrom(backgroundColor:MindPalette.mint,foregroundColor:MindPalette.background),
+        child:const Text('Open',style:TextStyle(fontWeight:FontWeight.w800))),
+    ])));
+
   Widget _realDerivativesScreen()=>_surface('Futures & Options',
     'Long-option PAPER automation and verified research · no LIVE submission',[
+    if(widget.fnoAutoPaperRepository!=null)
+      _autoOptionsLauncher(),
     if(widget.fnoAutoPaperRepository!=null)
       MindFnoAutoPaperPanel(repository:widget.fnoAutoPaperRepository!)
     else

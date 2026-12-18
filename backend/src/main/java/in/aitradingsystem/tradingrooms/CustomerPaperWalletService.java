@@ -29,7 +29,12 @@ public class CustomerPaperWalletService {
         long initialCashPaise, long availableCashPaise,
         long reservedCashPaise, long realizedPnlPaise,
         boolean halted, long ledgerVersion, Instant updatedAt,
-        boolean executionEnabled) {}
+        boolean executionEnabled,long optionDebtPaise) {
+        public PaperWallet(UUID roomId,String mode,String roomStatus,long initialCashPaise,long availableCashPaise,
+            long reservedCashPaise,long realizedPnlPaise,boolean halted,long ledgerVersion,Instant updatedAt,boolean executionEnabled){
+            this(roomId,mode,roomStatus,initialCashPaise,availableCashPaise,reservedCashPaise,realizedPnlPaise,halted,ledgerVersion,updatedAt,executionEnabled,0L);
+        }
+    }
 
     public record CashEvent(UUID id, UUID roomId, String eventKind,
                             long cashDeltaPaise, long cashAfterPaise, Instant createdAt) {}
@@ -101,15 +106,18 @@ public class CustomerPaperWalletService {
         int updated = jdbc.sql("""
                 UPDATE customer_paper_account a
                 SET halted=:halted, ledger_version=ledger_version+1,updated_at=NOW()
-                WHERE a.room_id=:room AND a.user_id=:owner
+                WHERE a.room_id=:room AND a.user_id=:owner AND (:halted OR a.option_debt_paise=0)
                   AND EXISTS(SELECT 1 FROM customer_trading_room r
                         WHERE r.id=a.room_id AND r.user_id=a.user_id
                           AND r.mode='PAPER' AND r.status='PAPER_FUNDED')
                 """)
             .param("halted", paused).param("room", roomId)
             .param("owner", owner).update();
-        if (updated != 1) throw new ResponseStatusException(
-            HttpStatus.NOT_FOUND,"Funded Paper Room not found");
+        if (updated != 1) {
+            var wallet=get(owner,roomId);
+            if(!paused&&wallet.optionDebtPaise()>0)throw new ResponseStatusException(HttpStatus.CONFLICT,"Virtual option debt prevents resuming PAPER entries");
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Funded Paper Room not found");
+        }
         return get(owner,roomId);
     }
 
@@ -119,7 +127,7 @@ public class CustomerPaperWalletService {
                 SELECT a.room_id, r.mode, r.status,
                        a.initial_cash_paise, a.available_cash_paise,
                        a.reserved_cash_paise, a.realized_pnl_paise,
-                       a.halted, a.ledger_version, a.updated_at
+                       a.halted, a.ledger_version, a.updated_at,a.option_debt_paise
                 FROM customer_paper_account a
                 JOIN customer_trading_room r ON r.id = a.room_id AND r.user_id = a.user_id
                 WHERE a.room_id = :roomId AND a.user_id = :owner
@@ -161,7 +169,7 @@ public class CustomerPaperWalletService {
             rs.getLong("realized_pnl_paise"), rs.getBoolean("halted"),
             rs.getLong("ledger_version"),
             rs.getTimestamp("updated_at").toInstant(),
-            !rs.getBoolean("halted") // Manual Paper fills only; not automated trading.
+            !rs.getBoolean("halted"),rs.getLong("option_debt_paise") // Virtual wallet debt only.
         );
     }
 }
