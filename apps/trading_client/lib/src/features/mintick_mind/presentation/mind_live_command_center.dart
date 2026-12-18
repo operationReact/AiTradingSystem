@@ -7,6 +7,7 @@ import 'mind_research_runtime_evidence_panel.dart';
 import 'mind_history_ingestion_panel.dart';
 import 'mind_live_execution_views.dart';
 import 'mind_paper_runtime_evidence_panel.dart';
+import 'mind_trendlyne_research_panel.dart';
 import 'mind_live_format.dart';
 import 'mind_fno_worker_summary.dart';
 import '../data/mind_fno_auto_paper_repository.dart';
@@ -433,6 +434,10 @@ class _MindLiveCommandCenterState extends State<MindLiveCommandCenter>
         key: const ValueKey('mind-live-automatic-paper-trades'),
         load: (room) => widget.broker!.api.getJson('/api/customer/mind/v1/paper-runtime-evidence',
           query: room == null ? const <String,String>{} : {'roomId':room}),
+      ),
+      const SizedBox(height: 10),
+      MindTrendlyneResearchPanel(
+        load: (view) => widget.broker!.api.getJson('/api/customer/mind/v1/trendlyne/$view'),
       ),
     ],
     if (widget.fnoAutomation != null) ...[
