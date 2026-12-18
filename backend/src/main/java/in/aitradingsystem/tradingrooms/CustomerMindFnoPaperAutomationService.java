@@ -130,21 +130,37 @@ public class CustomerMindFnoPaperAutomationService {
     }
 
     public record StrategyAnalytics(List<MindOptionStrategyAnalytics.Metrics> strategies,
-        List<MindOptionStrategyCatalog.Entry> catalog,int minimumSample,boolean liveMoney) {}
+        List<MindOptionStrategyCatalog.Entry> catalog,int minimumSample,boolean liveMoney,
+        List<MindOptionStrategyAnalytics.Metrics> byRegime,List<MindOptionStrategyAnalytics.Allocation> advisoryAllocation,
+        List<Adjustment> recentAdjustments) {}
+    public record Adjustment(UUID basketId,String strategyId,String underlyingKey,String kind,String reason,Instant decidedAt,
+        java.math.BigDecimal deltaBefore,java.math.BigDecimal deltaAfter,long flowPaise,long feesPaise,long lockedAfterPaise) {}
     /** Descriptive closed-basket statistics; ranking and sizing are unchanged by this read. */
     public StrategyAnalytics analytics(UUID owner,UUID room) {
         verifyRoom(owner,room);
         var rows=jdbc.sql("""
-            SELECT strategy_id,realized_pnl_paise,locked_paise,
-              COALESCE(entry_fees_paise,0)+COALESCE(exit_fees_paise,0),closed_at
-            FROM mind_option_paper_basket WHERE room_id=:room AND user_id=:owner
-              AND closed_at IS NOT NULL AND realized_pnl_paise IS NOT NULL
-            ORDER BY closed_at,id LIMIT 5000
+            SELECT b.strategy_id,b.realized_pnl_paise,b.locked_paise,
+              COALESCE(b.entry_fees_paise,0)+COALESCE(b.exit_fees_paise,0)+COALESCE(b.adjustment_fees_paise,0),b.closed_at,b.entry_regime,
+              (SELECT COALESCE(SUM(COALESCE(l.entry_half_spread_paise,0)+COALESCE(l.exit_half_spread_paise,0)),0)
+                 FROM mind_option_paper_basket_leg l WHERE l.basket_id=b.id)::bigint
+            FROM mind_option_paper_basket b WHERE b.room_id=:room AND b.user_id=:owner
+              AND b.closed_at IS NOT NULL AND b.realized_pnl_paise IS NOT NULL
+            ORDER BY b.closed_at,b.id LIMIT 5000
             """).param("room",room).param("owner",owner)
             .query((rs,i)->new MindOptionStrategyAnalytics.Outcome(rs.getString(1),rs.getLong(2),rs.getLong(3),
-                rs.getLong(4),rs.getTimestamp(5).toInstant())).list();
-        return new StrategyAnalytics(MindOptionStrategyAnalytics.compute(rows),MindOptionStrategyCatalog.ENTRIES,
-            MindOptionStrategyAnalytics.MIN_SAMPLE,false);
+                rs.getLong(4),rs.getTimestamp(5).toInstant(),rs.getString(6),rs.getLong(7))).list();
+        var adjustments=jdbc.sql("""
+            SELECT a.basket_id,b.strategy_id,b.underlying_key,a.kind,a.reason,a.decided_at,a.net_delta_before,a.net_delta_after,
+              a.flow_paise,a.fees_paise,a.locked_after_paise
+            FROM mind_option_paper_basket_adjustment a JOIN mind_option_paper_basket b ON b.id=a.basket_id
+            WHERE b.room_id=:room AND b.user_id=:owner ORDER BY a.decided_at DESC,a.id LIMIT 50
+            """).param("room",room).param("owner",owner)
+            .query((rs,i)->new Adjustment(rs.getObject(1,UUID.class),rs.getString(2),rs.getString(3),rs.getString(4),rs.getString(5),
+                rs.getTimestamp(6).toInstant(),rs.getBigDecimal(7),rs.getBigDecimal(8),rs.getLong(9),rs.getLong(10),rs.getLong(11))).list();
+        var strategies=MindOptionStrategyAnalytics.compute(rows);
+        return new StrategyAnalytics(strategies,MindOptionStrategyCatalog.ENTRIES,
+            MindOptionStrategyAnalytics.MIN_SAMPLE,false,MindOptionStrategyAnalytics.byRegime(rows),
+            MindOptionStrategyAnalytics.advisoryAllocation(strategies),adjustments);
     }
 
     void verifyRoom(UUID owner,UUID room) {

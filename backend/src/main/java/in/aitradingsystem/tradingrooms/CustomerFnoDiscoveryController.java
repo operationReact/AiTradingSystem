@@ -255,6 +255,15 @@ public final class CustomerFnoDiscoveryController {
             valid.isEmpty() ? "NO_LISTED_EXPIRIES" : "VERIFIED", snapshot.get().fetchedAt(), valid);
     }
 
+    /** Cached read-only V2 NIFTY chain reference (all strikes) for display analytics; not an execution quote. */
+    UpstoxAnalyticsSource.OptionChainSnapshot internalChainReference(LocalDate expiry) {
+        Instant now = clock.instant();
+        if (!displayRightsVerified || !contractDiscoveryVerified || !source.enabled() || expiry == null
+                || expiry.isBefore(now.atZone(IST).toLocalDate()) || expiry.isAfter(now.atZone(IST).toLocalDate().plusDays(90)))
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "F&O chain reference unavailable");
+        return metadataFor(expiry, now).chain();
+    }
+
     /** Exchange symbol of a listed underlying (e.g. NIFTY, BANKNIFTY) from the BOD master; null if not listed. */
     String underlyingSymbol(String underlying) {
         if (underlying == null || UNDERLYING.equals(underlying)) return "NIFTY";

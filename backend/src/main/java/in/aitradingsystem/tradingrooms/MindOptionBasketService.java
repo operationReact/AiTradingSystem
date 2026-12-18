@@ -37,8 +37,9 @@ public class MindOptionBasketService {
     record Quoted(FnoBasketPayoff.Leg leg,Instant exchange,Instant observed,LocalDate expiry) {}
     record Settled(Holding holding,BigDecimal price) {}
     record SettlementMark(BigDecimal price,String sourceKind) {}
-    record Signal(String strategy,Instant bar,BigDecimal anchor,String underlying) {
-        Signal(String strategy,Instant bar,BigDecimal anchor){this(strategy,bar,anchor,FnoLongOptionCrossoverV1.UNDERLYING);}
+    record Signal(String strategy,Instant bar,BigDecimal anchor,String underlying,String regime) {
+        Signal(String strategy,Instant bar,BigDecimal anchor){this(strategy,bar,anchor,FnoLongOptionCrossoverV1.UNDERLYING,null);}
+        Signal(String strategy,Instant bar,BigDecimal anchor,String underlying){this(strategy,bar,anchor,underlying,null);}
         /** NIFTY keeps the bare strategy id so existing journals and tests are unchanged. */
         String key(){return key(underlying,strategy);}
         static String key(String underlying,String strategy){
@@ -77,6 +78,22 @@ public class MindOptionBasketService {
         this.research=research;this.clock=clock;this.enabled=enabled;
     }
     private MindOptionMarginService margins;
+    private in.aitradingsystem.provider.trendlyne.TrendlyneStockSnapshotService trendlyne;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    void setTrendlyne(in.aitradingsystem.provider.trendlyne.TrendlyneStockSnapshotService service){this.trendlyne=service;}
+    /** Stored Trendlyne evidence only (a DB read); never an API call from the PAPER worker. */
+    private MindOptionTrendlyneGate.Decision trendlyneDecision(String strategy,String underlying,String symbol,String focus){
+        boolean stock=stockUnderlying(underlying);
+        if(!stock)return MindOptionTrendlyneGate.decide(strategy,false,null);
+        var code=in.aitradingsystem.provider.trendlyne.TrendlyneStockSnapshotService.code(symbol);
+        if(trendlyne==null||code==null)return MindOptionTrendlyneGate.decide(strategy,true,null);
+        try{
+            var snapshot=trendlyne.snapshots(List.of(code)).get(code);
+            var horizon="SWING".equals(focus)?in.aitradingsystem.provider.trendlyne.TrendlyneResearchVerdict.Horizon.SWING
+                :in.aitradingsystem.provider.trendlyne.TrendlyneResearchVerdict.Horizon.INTRADAY;
+            return MindOptionTrendlyneGate.decide(strategy,true,trendlyne.verdict(horizon,snapshot));
+        }catch(RuntimeException unavailable){return MindOptionTrendlyneGate.decide(strategy,true,null);}
+    }
     @Value("${app.mind.fno-adjustments.enabled:false}")
     private boolean adjustmentsEnabled;
     @Value("${app.mind.fno-adjustments.brokerage-per-order-paise:2000}")
@@ -269,13 +286,16 @@ public class MindOptionBasketService {
         UUID id=UUID.randomUUID();
         String symbol=FnoLongOptionCrossoverV1.UNDERLYING.equals(underlying)?"NIFTY":discovery.underlyingSymbol(underlying);
         if(symbol==null)return result(now,room,"BLOCKED","BASKET_UNDERLYING_SYMBOL_UNAVAILABLE",signal.strategy(),null,null,null);
+        var evidence=trendlyneDecision(signal.strategy(),underlying,symbol,wallet.get().focus());
+        if(evidence.block())return result(now,room,"NO_TRADE",evidence.reason(),signal.strategy(),null,null,null);
         if(!leaseValid(owner,room,lease))return result(now,room,"BLOCKED","BASKET_LEASE_EXPIRED",signal.strategy(),null,null,null);
         int inserted=jdbc.sql("""
             INSERT INTO mind_option_paper_basket(id,room_id,user_id,strategy_id,signal_at,expiry,locked_paise,entry_flow_paise,entry_fees_paise,created_at,margin_required_paise,margin_observed_at,intelligence_version,selection_score,
-              underlying_key,underlying_symbol,settlement_kind)
-            VALUES(:id,:room,:owner,:strategy,:signal,:expiry,:locked,:flow,:fees,:at,:margin,:marginAt,:intelligenceVersion,:selectionScore,:underlying,:symbol,:settlement)
+              underlying_key,underlying_symbol,settlement_kind,entry_regime,trendlyne_effect)
+            VALUES(:id,:room,:owner,:strategy,:signal,:expiry,:locked,:flow,:fees,:at,:margin,:marginAt,:intelligenceVersion,:selectionScore,:underlying,:symbol,:settlement,:regime,:trendlyne)
             ON CONFLICT (room_id,underlying_key,strategy_id,signal_at) DO NOTHING
-            """).param("id",id).param("underlying",underlying).param("symbol",symbol).param("settlement",stock?"PHYSICAL":"CASH").param("room",room).param("owner",owner).param("strategy",signal.strategy()).param("signal",java.sql.Timestamp.from(signal.bar()))
+            """).param("id",id).param("underlying",underlying).param("symbol",symbol).param("settlement",stock?"PHYSICAL":"CASH")
+            .param("regime",signal.regime(),java.sql.Types.VARCHAR).param("trendlyne",evidence.effect()).param("room",room).param("owner",owner).param("strategy",signal.strategy()).param("signal",java.sql.Timestamp.from(signal.bar()))
             .param("expiry",expiry.get()).param("locked",risk).param("flow",entry.flow()).param("fees",entry.fees()).param("at",java.sql.Timestamp.from(entryAt))
             .param("margin",margin==null?null:margin.requiredPaise(),java.sql.Types.BIGINT)
             .param("marginAt",margin==null?null:java.sql.Timestamp.from(margin.fetchedAt()),java.sql.Types.TIMESTAMP)
@@ -283,9 +303,9 @@ public class MindOptionBasketService {
             .param("selectionScore",intelligenceEnabled?priorities.get(signal.key()):null,java.sql.Types.INTEGER).update();
         if(inserted==0)return result(now,room,"NO_TRADE","BASKET_SIGNAL_ALREADY_TRADED",signal.strategy(),null,null,null);
         for(var q:quoted){var l=q.leg();jdbc.sql("""
-            INSERT INTO mind_option_paper_basket_leg(basket_id,instrument_key,option_type,strike,signed_quantity,entry_price,entry_exchange_at,entry_observed_at,expiry)
-            VALUES(:id,:key,:type,:strike,:qty,:price,:exchange,:observed,:expiry)
-            """).param("id",id).param("key",l.key()).param("type",l.type()).param("strike",l.strike()).param("qty",l.quantity())
+            INSERT INTO mind_option_paper_basket_leg(basket_id,instrument_key,option_type,strike,signed_quantity,entry_price,entry_exchange_at,entry_observed_at,expiry,entry_half_spread_paise)
+            VALUES(:id,:key,:type,:strike,:qty,:price,:exchange,:observed,:expiry,:halfSpread)
+            """).param("id",id).param("halfSpread",halfSpread(l)).param("key",l.key()).param("type",l.type()).param("strike",l.strike()).param("qty",l.quantity())
             .param("price",l.quantity()>0?l.ask():l.bid()).param("exchange",java.sql.Timestamp.from(q.exchange())).param("observed",java.sql.Timestamp.from(q.observed())).param("expiry",q.expiry()).update();}
         long cash=wallet.get().cash()-risk;updateWallet(owner,room,cash,0);
         return result(now,room,"FILLED_PENDING_AUDIT","BASKET_ATOMIC_ENTRY","ENTER",signal.strategy(),id,0L,cash);
@@ -372,7 +392,7 @@ public class MindOptionBasketService {
         };
         var eligible=new ArrayList<>(strategies);
         if(margin&&"RANGE".equals(regime.kind())&&!stockUnderlying(underlying))eligible.addAll(List.of("strategy.STR-194","strategy.STR-195"));
-        return eligible.stream().map(id->new Signal(id,regime.bar(),regime.anchor(),underlying)).toList();
+        return eligible.stream().map(id->new Signal(id,regime.bar(),regime.anchor(),underlying,regime.kind())).toList();
     }
     private List<Signal> niftySignals(Instant now){
         var d=research.inspectForOwnedPaperWorker();
@@ -385,7 +405,8 @@ public class MindOptionBasketService {
             };
             var eligible=new ArrayList<>(strategies);
             if(marginEnabled()&&!eligible.isEmpty())eligible.add("BUY_CALL_RESEARCH".equals(d.signal())?"strategy.STR-200":"experimental.PUT_DIAGONAL");
-            return eligible.stream().map(id->new Signal(id,d.latestCompletedCloseAt(),d.strike())).toList();
+            String kind="BUY_CALL_RESEARCH".equals(d.signal())?"CROSSOVER_CALL":"CROSSOVER_PUT";
+            return eligible.stream().map(id->new Signal(id,d.latestCompletedCloseAt(),d.strike(),FnoLongOptionCrossoverV1.UNDERLYING,kind)).toList();
         }
         if(d==null||!"NO_TRADE".equals(d.status())||!"NO_NEW_DIRECTIONAL_CROSSOVER".equals(d.reasonCode()))return List.of();
         var regime=research.basketRegime(clock.instant());
@@ -400,7 +421,7 @@ public class MindOptionBasketService {
         };
         var eligible=new ArrayList<>(strategies);
         if(marginEnabled()&&"RANGE".equals(regime.kind()))eligible.addAll(List.of("strategy.STR-194","strategy.STR-195","strategy.STR-199"));
-        return eligible.stream().map(id->new Signal(id,regime.bar(),regime.anchor())).toList();
+        return eligible.stream().map(id->new Signal(id,regime.bar(),regime.anchor(),FnoLongOptionCrossoverV1.UNDERLYING,regime.kind())).toList();
     }
     private CustomerMindFnoPaperCycleService.CycleResult closeIfNeeded(UUID owner,UUID room,Wallet wallet,Basket b,Instant now,Instant lease){
         var rows=jdbc.sql("SELECT instrument_key,option_type,strike,signed_quantity,expiry FROM mind_option_paper_basket_leg WHERE basket_id=:id AND exit_price IS NULL ORDER BY instrument_key")
@@ -484,9 +505,9 @@ public class MindOptionBasketService {
         if(!leaseValid(owner,room,lease))return result(now,room,"BLOCKED","BASKET_LEASE_EXPIRED",b.strategy(),null,null,null);
         for(var q:quotes){var l=q.leg();
             if(jdbc.sql("""
-                UPDATE mind_option_paper_basket_leg SET exit_price=:price,exit_exchange_at=:exchange,exit_observed_at=:observed
+                UPDATE mind_option_paper_basket_leg SET exit_price=:price,exit_exchange_at=:exchange,exit_observed_at=:observed,exit_half_spread_paise=:halfSpread
                 WHERE basket_id=:id AND instrument_key=:key AND exit_price IS NULL
-                """).param("id",b.id()).param("key",l.key()).param("price",l.quantity()>0?l.bid():l.ask())
+                """).param("id",b.id()).param("halfSpread",halfSpread(l)).param("key",l.key()).param("price",l.quantity()>0?l.bid():l.ask())
                 .param("exchange",java.sql.Timestamp.from(q.exchange())).param("observed",java.sql.Timestamp.from(q.observed())).update()!=1)
                 throw new IllegalStateException("BASKET_CLOSE_LEG_MISMATCH");
         }
@@ -595,15 +616,16 @@ public class MindOptionBasketService {
             var q=traded.get(t.key());
             if(t.closesHeld()){
                 if(jdbc.sql("""
-                    UPDATE mind_option_paper_basket_leg SET exit_price=:price,exit_exchange_at=:exchange,exit_observed_at=:observed,closed_by_adjustment=:adj
+                    UPDATE mind_option_paper_basket_leg SET exit_price=:price,exit_exchange_at=:exchange,exit_observed_at=:observed,closed_by_adjustment=:adj,
+                      exit_half_spread_paise=:halfSpread
                     WHERE basket_id=:id AND instrument_key=:key AND exit_price IS NULL AND signed_quantity=:qty
-                    """).param("id",b.id()).param("key",t.key()).param("price",t.price()).param("qty",-t.quantity())
+                    """).param("id",b.id()).param("halfSpread",halfSpread(q.leg())).param("key",t.key()).param("price",t.price()).param("qty",-t.quantity())
                     .param("exchange",java.sql.Timestamp.from(q.exchange())).param("observed",java.sql.Timestamp.from(q.observed()))
                     .param("adj",id).update()!=1)throw new IllegalStateException("BASKET_ADJUSTMENT_LEG_MISMATCH");
             }else jdbc.sql("""
-                INSERT INTO mind_option_paper_basket_leg(basket_id,instrument_key,option_type,strike,signed_quantity,entry_price,entry_exchange_at,entry_observed_at,expiry,opened_by_adjustment)
-                VALUES(:id,:key,:type,:strike,:qty,:price,:exchange,:observed,:expiry,:adj)
-                """).param("id",b.id()).param("key",t.key()).param("type",t.type()).param("strike",t.strike()).param("qty",t.quantity())
+                INSERT INTO mind_option_paper_basket_leg(basket_id,instrument_key,option_type,strike,signed_quantity,entry_price,entry_exchange_at,entry_observed_at,expiry,opened_by_adjustment,entry_half_spread_paise)
+                VALUES(:id,:key,:type,:strike,:qty,:price,:exchange,:observed,:expiry,:adj,:halfSpread)
+                """).param("id",b.id()).param("halfSpread",halfSpread(q.leg())).param("key",t.key()).param("type",t.type()).param("strike",t.strike()).param("qty",t.quantity())
                 .param("price",t.price()).param("exchange",java.sql.Timestamp.from(q.exchange())).param("observed",java.sql.Timestamp.from(q.observed()))
                 .param("expiry",b.expiry()).param("adj",id).update();
         }
@@ -618,6 +640,11 @@ public class MindOptionBasketService {
         long cash=wallet.cash()-extra;
         if(extra>0)updateWallet(owner,room,cash,0);
         return result(now,room,"FILLED_PENDING_AUDIT","OPTIONS_"+decision.kind(),"ADJUST",b.strategy(),b.id(),0L,cash);
+    }
+    /** Cost of crossing to the executable side versus the observed mid, for this leg's whole quantity. */
+    static long halfSpread(FnoBasketPayoff.Leg l){
+        if(l==null||l.bid()==null||l.ask()==null||l.ask().compareTo(l.bid())<0)return 0;
+        return FnoBasketPayoff.paise(l.ask().subtract(l.bid()).divide(BigDecimal.valueOf(2)).multiply(BigDecimal.valueOf(Math.abs((long)l.quantity()))));
     }
     static boolean trailingExit(long locked,long peak,long pnl){
         if(locked<=0||peak<=0||pnl>peak)return false;
