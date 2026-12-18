@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Test;
 class MindSwingPaperServiceTest {
     @Test void noOwnerMeansNoAutomaticRoomOrOrders() {
         var calendar=mock(MarketSessionCalendar.class);
-        var service=new MindSwingPaperService(null,null,null,calendar,Clock.systemUTC(),"");
+        var service=new MindSwingPaperService(null,null,null,null,calendar,Clock.systemUTC(),"");
         assertThat(service.rooms()).isEmpty();
         verifyNoInteractions(calendar);
     }
@@ -27,7 +27,7 @@ class MindSwingPaperServiceTest {
             when(calendar.session(day)).thenReturn(new MarketSession(day,
                 day.atTime(9,15).atZone(zone),day.atTime(15,30).atZone(zone),i==3));
         }
-        var service=new MindSwingPaperService(null,null,null,calendar,Clock.systemUTC(),"");
+        var service=new MindSwingPaperService(null,null,null,null,calendar,Clock.systemUTC(),"");
         Instant now=monday.atTime(10,0).atZone(zone).toInstant();
         assertThat(service.latestCompletedBar(monday.minusDays(3).atStartOfDay(zone).toInstant(),now)).isTrue();
         assertThat(service.latestCompletedBar(monday.minusDays(4).atStartOfDay(zone).toInstant(),now)).isFalse();

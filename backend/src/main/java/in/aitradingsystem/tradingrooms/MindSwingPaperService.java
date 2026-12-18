@@ -1,5 +1,6 @@
 package in.aitradingsystem.tradingrooms;
 
+import in.aitradingsystem.instrument.InstrumentMasterService;
 import in.aitradingsystem.marketdata.MarketLastTickStore;
 import in.aitradingsystem.marketdata.MarketSessionCalendar;
 import java.math.BigDecimal;
@@ -24,15 +25,18 @@ public class MindSwingPaperService {
     private static final ZoneId IST = ZoneId.of("Asia/Kolkata");
     private final JdbcClient jdbc;
     private final CustomerPaperOrderService orders;
+    private final InstrumentMasterService instruments;
     private final MarketLastTickStore ticks;
     private final MarketSessionCalendar calendar;
     private final Clock clock;
     private final String ownerId;
 
     public MindSwingPaperService(JdbcClient jdbc, CustomerPaperOrderService orders,
+            InstrumentMasterService instruments,
             MarketLastTickStore ticks, MarketSessionCalendar calendar, Clock clock,
             @Value("${minttick.owner-feed.user-id:}") String ownerId) {
-        this.jdbc=jdbc; this.orders=orders; this.ticks=ticks; this.calendar=calendar; this.clock=clock;
+        this.jdbc=jdbc; this.orders=orders; this.instruments=instruments;
+        this.ticks=ticks; this.calendar=calendar; this.clock=clock;
         this.ownerId=ownerId;
     }
 
@@ -87,7 +91,8 @@ public class MindSwingPaperService {
     private boolean authority(boolean entry) {
         String mode=jdbc.sql("SELECT active_mode||':'||order_execution_mode FROM trading_execution_mode WHERE id=1 FOR SHARE")
             .query(String.class).optional().orElse("");
-        if (!(entry ? "PAPER:AUTOMATED".equals(mode) : mode.startsWith("PAPER:"))) return false;
+        if (!(entry ? "PAPER:AUTOMATED".equals(mode)
+                : ("PAPER:AUTOMATED".equals(mode)||"PAPER:MANUAL".equals(mode)))) return false;
         return !entry || !jdbc.sql("SELECT new_orders_halted FROM trading_control WHERE id=1 FOR SHARE")
             .query(Boolean.class).optional().orElse(true);
     }
@@ -100,6 +105,14 @@ public class MindSwingPaperService {
                 ||Duration.between(tick.exchangeAt(),now).compareTo(MAX_QUOTE_AGE)>0
                 ||!calendar.isInsideCashSession(tick.exchangeAt())) return null;
         return tick.ltp();
+    }
+
+    private BigDecimal marketableLimit(long instrument,BigDecimal price,boolean buy) {
+        BigDecimal tick=instruments.requireActiveInstrument(instrument).tickSize();
+        if(tick==null||tick.signum()<=0) throw new IllegalStateException("Missing equity tick size");
+        BigDecimal proposed=buy?price.add(tick):price.subtract(tick).max(tick);
+        return proposed.divide(tick,0,buy?RoundingMode.CEILING:RoundingMode.FLOOR)
+            .multiply(tick).setScale(Math.min(4,tick.scale()),RoundingMode.UNNECESSARY);
     }
 
     boolean latestCompletedBar(Instant candle,Instant now) {
@@ -157,10 +170,13 @@ public class MindSwingPaperService {
                     .compareTo(new BigDecimal("0.03"))>0) return false;
         // The simulator enforces its own wallet and exposure caps. A marketable limit
         // cannot select the fill price: the server uses the verified tick again.
-        BigDecimal limit=price.add(new BigDecimal("0.05")).setScale(0,RoundingMode.CEILING);
+        BigDecimal limit=marketableLimit(c.instrument(),price,true);
         var fill=orders.submit(owner,room,"mind-swing-buy-"+candidateId,c.instrument(),"BUY",1,limit);
         if(fill.fillPrice().compareTo(c.stop())<=0||fill.fillPrice().compareTo(c.target())>=0)
             throw new IllegalStateException("Swing protection invalid at fill");
+        if(fill.fillPrice().subtract(c.entry()).abs().divide(c.entry(),6,RoundingMode.HALF_UP)
+                .compareTo(new BigDecimal("0.03"))>0)
+            throw new IllegalStateException("Swing fill diverged from research reference");
         jdbc.sql("""
             INSERT INTO mind_swing_paper_trade(id,user_id,room_id,room_kind,candidate_id,instrument_id,signal_candle_at,
               quantity,stop_price,target_price,entry_order_id,entry_at,exit_due_at)
@@ -197,8 +213,7 @@ public class MindSwingPaperService {
         if(price==null||!trade.entryAt().isBefore(clock.instant())
                 ||(price.compareTo(trade.stop())>0&&price.compareTo(trade.target())<0
                     &&clock.instant().isBefore(trade.exitDueAt()))) return false;
-        BigDecimal limit=price.subtract(new BigDecimal("0.05")).max(new BigDecimal("0.01"))
-                .setScale(0,RoundingMode.FLOOR).max(BigDecimal.ONE);
+        BigDecimal limit=marketableLimit(trade.instrument(),price,false);
         var fill=orders.submit(owner,room,"mind-swing-sell-"+tradeId,trade.instrument(),
             "SELL",trade.quantity(),limit);
         jdbc.sql("""
