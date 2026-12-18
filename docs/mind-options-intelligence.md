@@ -60,7 +60,7 @@ Off by default: `APP_MIND_FNO_ADJUSTMENTS_ENABLED=true` (property `app.mind.fno-
 | Short straddle/strangle | net delta 0.35–0.65 lots | **Delta hedge**: buy one lot of the opposite-delta option (0.20–0.60 delta) that best re-centres it |
 | Long straddle/strangle (STR-192/193) | net delta beyond 0.35 lots and the winning leg bid above its entry | **Gamma scalp**: sell the winning leg, buy the same type nearest 0.50 delta |
 
-Every adjustment must reduce absolute net delta, keep at most four open legs, never reopen a contract the basket held before, and is capped at three per basket. Above 0.65 lots the existing delta-drift exit still closes the basket. Iron condors/butterflies and other structures are not adjusted.
+Every adjustment must reduce absolute net delta, keep at most four open legs, never reopen a contract the basket held before, and is capped at three per basket. Above 0.65 lots the existing delta-drift exit still closes the basket. Iron condors and iron butterflies (STR-196/197) are adjusted by rolling the tested vertical: when a short leg reaches 0.50 delta, it and its same-type wing are closed, and a new short nearest 0.25 delta is opened with the next listed strike further out as the new wing. The basket stays at four legs, and net delta must stay within max(current, 0.35 lots). Other structures are not adjusted.
 
 Execution: each traded contract is re-quoted and must match the observation the decision used. The resulting basket is checked by `FnoBasketPayoff.requiredLock` (worst expiry value plus everything already realised) or, for margin structures, by a fresh broker margin estimate. Extra lock comes from virtual cash; if cash is short, nothing is adjusted. The lock is never released mid-life. Each adjustment writes an immutable `mind_option_paper_basket_adjustment` receipt (kind, reason, delta before/after, cash flow, itemised charges, charge-schedule id, lock before/after), marks closed legs with `closed_by_adjustment` and new legs with `opened_by_adjustment`, and updates basket running totals. Cycle events use the new action `ADJUST`.
 
@@ -133,7 +133,6 @@ Not verified: the actual Upstox master values for these indices (keys, `underlyi
 
 Still not done:
 - Futures-based hedging.
-- Adjustments for four-leg structures (iron condor, iron butterfly).
 - Simulating actual stock delivery after expiry.
 - Partial basket fills, by design.
 - Running the test suites and web/Android/iOS builds, which this workspace cannot do.

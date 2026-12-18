@@ -88,7 +88,7 @@ class MindOptionPositionManagerTest {
             chain(standard(),NOW.minusSeconds(60)),0,Set.of(),NOW).reason());
         assertEquals("ADJUSTMENT_LIMIT_REACHED",MindOptionPositionManager.decide("strategy.STR-195",heldLegs,
             chain(standard(),NOW.minusSeconds(2)),MindOptionPositionManager.MAX_ADJUSTMENTS,Set.of(),NOW).reason());
-        assertEquals("ADJUSTMENT_NOT_DEFINED_FOR_STRATEGY",MindOptionPositionManager.decide("strategy.STR-196",heldLegs,
+        assertEquals("ADJUSTMENT_NOT_DEFINED_FOR_STRATEGY",MindOptionPositionManager.decide("strategy.STR-198",heldLegs,
             chain(standard(),NOW.minusSeconds(2)),0,Set.of(),NOW).reason());
     }
 
@@ -130,5 +130,19 @@ class MindOptionPositionManagerTest {
         assertEquals(300_000,afterLoss-afterGain);
         var shortCalls=List.of(new FnoBasketPayoff.Leg("CE24100","CE",BigDecimal.valueOf(24100),-LOT,BigDecimal.valueOf(100),BigDecimal.valueOf(101)));
         assertThrows(IllegalArgumentException.class,()->FnoBasketPayoff.requiredLock(shortCalls,0));
+    }
+
+    @Test void ironCondorRollsTheTestedVerticalOutAndKeepsFourLegs(){
+        var held=List.of(held("PE23700","PE",23700,LOT,5),held("PE23900","PE",23900,-LOT,20),
+            held("CE24100","CE",24100,-LOT,60),held("CE24200","CE",24200,LOT,30));
+        var d=MindOptionPositionManager.decide("strategy.STR-196",held,chain(standard(),NOW.minusSeconds(2)),0,Set.of(),NOW);
+        assertEquals("ROLL_SHORT_STRIKE",d.kind());assertEquals("TESTED_VERTICAL_ROLLED_OUT",d.reason());
+        assertEquals(List.of("CE24100","CE24200","CE24300","CE24400"),d.trades().stream().map(MindOptionPositionManager.Trade::key).toList());
+        assertEquals(List.of(LOT,-LOT,-LOT,LOT),d.trades().stream().map(MindOptionPositionManager.Trade::quantity).toList());
+        assertTrue(d.trades().get(0).closesHeld()&&d.trades().get(1).closesHeld());
+        // Untested condor: nothing to do.
+        var calm=List.of(held("PE23700","PE",23700,LOT,5),held("PE23800","PE",23800,-LOT,20),
+            held("CE24300","CE",24300,-LOT,60),held("CE24400","CE",24400,LOT,30));
+        assertEquals("NO_TESTED_SHORT_LEG",MindOptionPositionManager.decide("strategy.STR-196",calm,chain(standard(),NOW.minusSeconds(2)),0,Set.of(),NOW).reason());
     }
 }

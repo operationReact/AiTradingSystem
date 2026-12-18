@@ -41,10 +41,12 @@ final class MindOptionPositionManager {
 
     static boolean shortPremium(String id){return Set.of("strategy.STR-194","strategy.STR-195").contains(id);}
     static boolean longPremium(String id){return Set.of("strategy.STR-192","strategy.STR-193").contains(id);}
+    /** Iron condor / iron butterfly: defined-risk four-leg structures adjusted by rolling the tested vertical. */
+    static boolean fourLeg(String id){return Set.of("strategy.STR-196","strategy.STR-197").contains(id);}
 
     static Decision decide(String strategy,List<Held> held,List<CustomerPaperFnoMarketController.Strike> chain,
                            int adjustmentsSoFar,Set<String> previouslyHeld,Instant now){
-        if(!shortPremium(strategy)&&!longPremium(strategy))return none("ADJUSTMENT_NOT_DEFINED_FOR_STRATEGY",null);
+        if(!shortPremium(strategy)&&!longPremium(strategy)&&!fourLeg(strategy))return none("ADJUSTMENT_NOT_DEFINED_FOR_STRATEGY",null);
         if(adjustmentsSoFar>=MAX_ADJUSTMENTS)return none("ADJUSTMENT_LIMIT_REACHED",null);
         if(held==null||held.isEmpty()||chain==null)return none("ADJUSTMENT_INPUT_UNAVAILABLE",null);
         Map<String,CustomerPaperFnoMarketController.Leg> byKey=new HashMap<>();
@@ -70,6 +72,39 @@ final class MindOptionPositionManager {
         var abs=delta.abs();
         // A contract once held by this basket is never reopened (one ledger row per contract).
         Set<String> heldKeys=new HashSet<>(previouslyHeld==null?Set.of():previouslyHeld);held.forEach(h->heldKeys.add(h.key()));
+
+        if(fourLeg(strategy)){
+            // Roll the tested vertical (short leg at or beyond 0.50 delta and its same-type wing)
+            // to a new short nearest 0.25 delta with the next listed strike further out as the wing.
+            for(var h:held){
+                var l=byKey.get(h.key());
+                if(h.quantity()>=0||l.delta().abs().compareTo(ROLL_TRIGGER)<0)continue;
+                boolean call="CE".equals(h.type());
+                var wing=held.stream().filter(w->w.quantity()>0&&w.type().equals(h.type())
+                    &&(call?w.strike().compareTo(h.strike())>0:w.strike().compareTo(h.strike())<0)).findFirst().orElse(null);
+                if(wing==null)return none("FOUR_LEG_WING_UNAVAILABLE",delta);
+                var wingLeg=byKey.get(wing.key());
+                var target=nearest(chain,h.type(),new BigDecimal("0.25"),new BigDecimal("0.15"),new BigDecimal("0.40"),heldKeys,now,lot);
+                if(target==null)return none("ROLL_TARGET_UNAVAILABLE",delta);
+                var newWing=nextOut(chain,h.type(),target.strike(),heldKeys,now,lot);
+                if(newWing==null)return none("FOUR_LEG_NEW_WING_UNAVAILABLE",delta);
+                if(call?target.strike().compareTo(h.strike())<=0:target.strike().compareTo(h.strike())>=0)return none("ROLL_TARGET_NOT_FURTHER_OUT",delta);
+                var after=delta.subtract(l.delta().multiply(BigDecimal.valueOf(h.quantity()),MC))
+                    .subtract(wingLeg.delta().multiply(BigDecimal.valueOf(wing.quantity()),MC))
+                    .add(target.leg().delta().multiply(BigDecimal.valueOf(h.quantity()),MC))
+                    .add(newWing.leg().delta().multiply(BigDecimal.valueOf(wing.quantity()),MC));
+                // A condor can be near delta-neutral while one side is tested: the roll must cut the
+                // tested short's delta and must not leave net delta beyond the neutral tolerance.
+                var tolerance=abs.max(lotSize.multiply(HEDGE_TRIGGER));
+                if(after.abs().compareTo(tolerance)>0)return none("ROLL_LEAVES_NET_DELTA_OUTSIDE_TOLERANCE",delta);
+                return new Decision("ROLL_SHORT_STRIKE","TESTED_VERTICAL_ROLLED_OUT",List.of(
+                    new Trade(h.key(),h.type(),h.strike(),-h.quantity(),l.ask(),true,l),
+                    new Trade(wing.key(),wing.type(),wing.strike(),-wing.quantity(),wingLeg.bid(),true,wingLeg),
+                    new Trade(target.leg().instrumentKey(),h.type(),target.strike(),h.quantity(),target.leg().bid(),false,target.leg()),
+                    new Trade(newWing.leg().instrumentKey(),h.type(),newWing.strike(),wing.quantity(),newWing.leg().ask(),false,newWing.leg())),delta,after);
+            }
+            return none("NO_TESTED_SHORT_LEG",delta);
+        }
 
         if(shortPremium(strategy)){
             // Individual-leg risk first: a short leg that has gone in the money-ish.
@@ -140,6 +175,21 @@ final class MindOptionPositionManager {
             if(!FnoPaperOptionEntrySpread.acceptable(l.bid(),l.ask()))continue;
             if(best==null||d.subtract(target).abs().compareTo(best.leg().delta().abs().subtract(target).abs())<0)
                 best=new Candidate(row.strikePrice(),l);
+        }
+        return best;
+    }
+    /** The next listed usable strike beyond {@code from} on the OTM side (higher for calls, lower for puts). */
+    private static Candidate nextOut(List<CustomerPaperFnoMarketController.Strike> chain,String type,BigDecimal from,
+                                     Set<String> exclude,Instant now,int lot){
+        boolean call="CE".equals(type);
+        Candidate best=null;
+        for(var row:chain){
+            if(row==null||row.strikePrice()==null)continue;
+            if(call?row.strikePrice().compareTo(from)<=0:row.strikePrice().compareTo(from)>=0)continue;
+            var l=call?row.call():row.put();
+            if(!usable(l,type,now)||exclude.contains(l.instrumentKey())||l.lotSize()!=lot||!l.paperEligible()
+                ||!FnoPaperOptionEntrySpread.acceptable(l.bid(),l.ask()))continue;
+            if(best==null||row.strikePrice().subtract(from).abs().compareTo(best.strike().subtract(from).abs())<0)best=new Candidate(row.strikePrice(),l);
         }
         return best;
     }

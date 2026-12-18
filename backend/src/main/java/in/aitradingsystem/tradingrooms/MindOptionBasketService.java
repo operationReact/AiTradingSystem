@@ -585,7 +585,8 @@ public class MindOptionBasketService {
      * used; anything missing, changed or unaffordable leaves the basket unchanged.
      */
     private CustomerMindFnoPaperCycleService.CycleResult adjust(UUID owner,UUID room,Wallet wallet,Basket b,Instant now,Instant lease){
-        if(!MindOptionPositionManager.shortPremium(b.strategy())&&!MindOptionPositionManager.longPremium(b.strategy()))return null;
+        if(!MindOptionPositionManager.shortPremium(b.strategy())&&!MindOptionPositionManager.longPremium(b.strategy())
+            &&!MindOptionPositionManager.fourLeg(b.strategy()))return null;
         if(!calendar.isInsideFnoSession(now)||!now.atZone(IST).toLocalTime().isBefore(LocalTime.of(15,0)))return null;
         if(wallet.debt()>0||wallet.halted())return null;
         record Row(MindOptionPositionManager.Held held,LocalDate expiry,boolean open){}
