@@ -62,7 +62,7 @@ public class MindRoomProvisioner {
                 ON CONFLICT DO NOTHING RETURNING id
                 """).param("id",UUID.randomUUID()).param("owner",owner).param("name",name)
                 .param("focus",spec.focus()).param("mode",mode).param("scope",spec.scope())
-                .param("kind",spec.kind()).param("budget",spec.kind().startsWith("OPTIONS_")?1_000_000:20_000)
+                .param("kind",spec.kind()).param("budget",spec.scope().equals("FNO")?1_000_000:20_000)
                 .query(UUID.class).optional().orElse(null);
         }
         if(room!=null && "PAPER".equals(mode)) {
