@@ -129,6 +129,24 @@ public class CustomerMindFnoPaperAutomationService {
                 rs.getLong(5),rs.getLong(6),rs.getLong(7),false)).list();
     }
 
+    public record StrategyAnalytics(List<MindOptionStrategyAnalytics.Metrics> strategies,
+        List<MindOptionStrategyCatalog.Entry> catalog,int minimumSample,boolean liveMoney) {}
+    /** Descriptive closed-basket statistics; ranking and sizing are unchanged by this read. */
+    public StrategyAnalytics analytics(UUID owner,UUID room) {
+        verifyRoom(owner,room);
+        var rows=jdbc.sql("""
+            SELECT strategy_id,realized_pnl_paise,locked_paise,
+              COALESCE(entry_fees_paise,0)+COALESCE(exit_fees_paise,0),closed_at
+            FROM mind_option_paper_basket WHERE room_id=:room AND user_id=:owner
+              AND closed_at IS NOT NULL AND realized_pnl_paise IS NOT NULL
+            ORDER BY closed_at,id LIMIT 5000
+            """).param("room",room).param("owner",owner)
+            .query((rs,i)->new MindOptionStrategyAnalytics.Outcome(rs.getString(1),rs.getLong(2),rs.getLong(3),
+                rs.getLong(4),rs.getTimestamp(5).toInstant())).list();
+        return new StrategyAnalytics(MindOptionStrategyAnalytics.compute(rows),MindOptionStrategyCatalog.ENTRIES,
+            MindOptionStrategyAnalytics.MIN_SAMPLE,false);
+    }
+
     void verifyRoom(UUID owner,UUID room) {
         if(owner==null||room==null)throw new ResponseStatusException(
             HttpStatus.UNAUTHORIZED,"Customer required");

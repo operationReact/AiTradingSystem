@@ -200,7 +200,9 @@ public class MindOptionBasketService {
         } catch(IllegalArgumentException|ArithmeticException invalid){return result(now,room,"BLOCKED","BASKET_RISK_INVALID",signal.strategy(),null,null,null);}
         // Do not trade an uneconomic debit/credit structure with the wrong cash-flow sign.
         boolean credit=List.of("strategy.STR-185","strategy.STR-186","strategy.STR-194","strategy.STR-195","strategy.STR-196","strategy.STR-197").contains(signal.strategy());
-        if(credit&&entry.net()<=0||!credit&&entry.net()>=0&& (!signal.strategy().startsWith("experimental.")||cross))
+        // A 1x2 put ratio may open for a small debit or credit; its risk is the bounded expiry loss.
+        boolean eitherSign=signal.strategy().startsWith("experimental.")&&!cross||"strategy.STR-191".equals(signal.strategy());
+        if(credit&&entry.net()<=0||!credit&&entry.net()>=0&&!eitherSign)
             return result(now,room,"NO_TRADE","BASKET_NET_PREMIUM_INVALID",signal.strategy(),null,null,null);
         if(risk>riskBudget(wallet.get(),locked,margin!=null))return result(now,room,"NO_TRADE","BASKET_RISK_BUDGET_EXCEEDED",signal.strategy(),null,null,null);
         Instant entryAt=clock.instant();
@@ -302,9 +304,10 @@ public class MindOptionBasketService {
         var regime=research.basketRegime(clock.instant());
         if(regime==null)return List.of();
         List<String> strategies=switch(regime.kind()){
-            case "RANGE" -> List.of("strategy.STR-196","strategy.STR-197","strategy.STR-198");
+            case "RANGE" -> intelligenceEnabled?List.of("strategy.STR-196","strategy.STR-197","strategy.STR-198",
+                "experimental.CALL_BROKEN_WING_BUTTERFLY","experimental.PUT_BROKEN_WING_BUTTERFLY"):List.of("strategy.STR-196","strategy.STR-197","strategy.STR-198");
             case "EXPANSION" -> List.of("strategy.STR-192","strategy.STR-193");
-            case "TREND_UP" -> intelligenceEnabled?List.of("strategy.STR-183","strategy.STR-185","strategy.STR-181","experimental.CALL_BACKSPREAD"):List.of();
+            case "TREND_UP" -> intelligenceEnabled?List.of("strategy.STR-183","strategy.STR-185","strategy.STR-181","experimental.CALL_BACKSPREAD","strategy.STR-191"):List.of();
             case "TREND_DOWN" -> intelligenceEnabled?List.of("strategy.STR-184","strategy.STR-186","strategy.STR-182","experimental.PUT_BACKSPREAD"):List.of();
             default -> List.of();
         };

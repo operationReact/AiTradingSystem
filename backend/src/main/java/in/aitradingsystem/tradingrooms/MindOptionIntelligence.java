@@ -141,6 +141,9 @@ final class MindOptionIntelligence {
             case "strategy.STR-185","strategy.STR-186","strategy.STR-196","strategy.STR-197" -> {base+=high?25:low?-25:0;}
             case "strategy.STR-181","strategy.STR-182","strategy.STR-192","strategy.STR-193","experimental.CALL_BACKSPREAD","experimental.PUT_BACKSPREAD" -> {base+=low?25:high?-25:0;}
             case "strategy.STR-183","strategy.STR-184" -> {base+=high?10:0;}
+            case "experimental.CALL_BROKEN_WING_BUTTERFLY","experimental.PUT_BROKEN_WING_BUTTERFLY" -> {base+=high?15:low?-15:0;}
+            // Net short premium with large tail exposure: only with verified high IV.
+            case "strategy.STR-191" -> {return high?45:0;}
             default -> {}
         }
         return base;

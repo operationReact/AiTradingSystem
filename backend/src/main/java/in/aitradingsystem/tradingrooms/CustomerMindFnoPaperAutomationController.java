@@ -62,6 +62,12 @@ public final class CustomerMindFnoPaperAutomationController {
         return noStore(automation.performance(owner(auth),roomId));
     }
 
+    @GetMapping("/strategy-analytics")
+    public ResponseEntity<CustomerMindFnoPaperAutomationService.StrategyAnalytics> strategyAnalytics(
+            @PathVariable UUID roomId,Authentication auth) {
+        return noStore(automation.analytics(owner(auth),roomId));
+    }
+
     private UUID owner(Authentication authentication) {
         if (!(authentication instanceof JwtAuthenticationToken token)
                 || token.getAuthorities().stream().noneMatch(

@@ -25,3 +25,25 @@ Authenticated read-only `GET /api/customer/mind/v1/fno-intelligence` reuses the 
 ## Still not implemented/verified
 
 Trendlyne event/news gating requires a validated time-stamped event feed and source rights. Full-chain PCR/max pain, volatility surface calibration, delta-hedge trades/gamma scalping/rolling adjustments, portfolio-level risk limits and variable capital allocation are not implemented by this change. Covered-call/protective-put inventory and stock physical settlement, other index/stock execution, actual permissions, margin/clearing source checks, browser/native builds and real PAPER lifecycle remain pending. No current live quotes or account results were verified by this PR. No CI workflow polling or host deployment performed.
+
+## Continuation (2026-12-19): advanced structures, strategy analytics, volatility helpers
+
+Connected to the existing PAPER basket worker (same quote, depth, Greeks, risk-budget, lease and wallet gates; no new execution path):
+
+- `experimental.CALL_BROKEN_WING_BUTTERFLY` (+1 lower, −2 ATM, +1 two strikes up) and `experimental.PUT_BROKEN_WING_BUTTERFLY` (mirror) in the RANGE regime when intelligence is enabled. Net call/put quantity is zero, so the expiry loss stays bounded and is reserved through `FnoBasketPayoff.maxLoss`.
+- `strategy.STR-191` 1x2 put ratio in TREND_UP. It scores 0 (not eligible) unless the verified IV rank is at least 70, may open for a small debit or credit, and its full zero-underlying tail is reserved. For normal index lots this exceeds the 10% per-basket risk budget, so it is usually rejected with `BASKET_RISK_BUDGET_EXCEEDED`. It is never sized up to fit.
+
+Not executable, and reported as such:
+
+- Covered call (STR-188), protective put (STR-187) and collar (STR-189): these need owned-equity inventory, stock-option execution and physical settlement, which the NIFTY index basket engine does not have.
+- Call ratio (STR-190): net short calls have unbounded risk and are rejected by `FnoBasketPayoff.maxLoss`.
+
+`MindOptionStrategyCatalog` lists every structure with `CONNECTED_TO_PAPER_BASKET_WORKER`, `CONNECTED_MARGIN_PAPER_FLAG_REQUIRED` or `NOT_EXECUTABLE` plus a reason. A unit test checks that the catalogue matches what the planner can actually build. "Connected" means a code path exists. It is not proof of a verified live-market fill.
+
+`GET /api/customer/mind/v1/fno-paper/rooms/{roomId}/strategy-analytics` (same customer/room authorization as `/performance`) returns, per strategy, from closed baskets: net P&L, fees, win rate, profit factor (null when there are no losses), expectancy, maximum drawdown of cumulative realized P&L, mean and standard deviation of return on locked capital, and a per-trade Sharpe-style ratio. Below 30 closed baskets the status is `EXPLORING_INSUFFICIENT_SAMPLE`; at 30 or more it is `SAMPLE_SUFFICIENT_FOR_REVIEW`, never "profitable". This read does not change ranking, sizing or allocation. Open baskets are not marked to market here.
+
+`MindOptionVolatility` provides annualized close-to-close realized volatility (at least 20 closes), the IV-minus-realized premium and an IV trend label (EXPANDING / CONTRACTING / STABLE, at least 10 IV points, 10% relative bands). It is unit-tested but **not yet wired** into entry gates or the intelligence endpoint.
+
+### Still not implemented in this continuation
+
+Delta-neutral hedging trades, gamma scalping, dynamic strike adjustment/rolling and portfolio hedging; stock options, physical settlement and inventory reservation; dynamic multi-index coverage (BANKNIFTY, FINNIFTY, MIDCPNIFTY, stocks); full-chain PCR and max pain; volatility surface; event awareness and the Trendlyne integration; regime-specific analytics (the regime is not stored on basket rows); risk-aware capital allocation; Flutter screens for the new analytics endpoint; and the end-to-end lifecycle, restart and expiry validation. Maven Central is blocked in the workspace used for this change, so the JUnit suite was not run here. Pure-logic checks were run with a standalone `javac` harness, and CI is the authority.

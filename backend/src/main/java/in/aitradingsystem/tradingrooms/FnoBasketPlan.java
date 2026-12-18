@@ -36,6 +36,14 @@ final class FnoBasketPlan {
             case "strategy.STR-198" -> List.of(ce(l,1),ce(m,-2),ce(h,1));
             case "experimental.CALL_BACKSPREAD" -> List.of(ce(m,-1),ce(h,2));
             case "experimental.PUT_BACKSPREAD" -> List.of(pe(m,-1),pe(l,2));
+            // Broken-wing butterflies: the far wing skips one listed strike, so
+            // net call/put quantity stays zero and expiry loss remains bounded.
+            case "experimental.CALL_BROKEN_WING_BUTTERFLY" -> List.of(ce(l,1),ce(m,-2),ce(hh,1));
+            case "experimental.PUT_BROKEN_WING_BUTTERFLY" -> List.of(pe(ll,1),pe(m,-2),pe(h,1));
+            // 1x2 put ratio: one net short put. Bounded only at zero underlying,
+            // so FnoBasketPayoff.maxLoss and the risk budget normally reject it
+            // for index lots; it is never sized up to fit.
+            case "strategy.STR-191" -> List.of(pe(m,1),pe(l,-2));
             default -> List.of();
         };
     }
