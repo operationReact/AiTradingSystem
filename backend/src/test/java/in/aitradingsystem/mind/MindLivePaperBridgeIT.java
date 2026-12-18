@@ -166,6 +166,7 @@ class MindLivePaperBridgeIT extends AbstractPostgresIT {
         if(reservedEntry)ownerRisk.revoke(owner);
         // Entry-only halt must stop new trades but permit the protective sale.
         jdbc.update("UPDATE trading_control SET new_orders_halted=TRUE WHERE id=1");
+        jdbc.update("UPDATE trading_execution_mode SET order_execution_mode='MANUAL' WHERE id=1");
         assertEquals("AUTOMATION_OR_ROOM_DISABLED",bridge.enter(signal).state());
         tick(instrument,exitPrice);
         var exit=bridge.exit(signal);
