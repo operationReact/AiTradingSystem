@@ -62,7 +62,7 @@ void main() {
     expect(store.drafts, isEmpty);
   });
 
-  testWidgets('Room type dropdown has only five market and horizon combinations',
+  testWidgets('Room type dropdown has eight explicit instruments and horizons',
       (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 844);
@@ -84,8 +84,9 @@ void main() {
     await tester.tap(dropdown);
     await tester.pumpAndSettle();
     for (final label in [
-      'Equity · Intraday', 'Equity · Swing', 'Equity · Long-term',
-      'F&O · Intraday', 'F&O · Positional',
+      'Equity · Intraday', 'Equity · Swing', 'Equity · Positional',
+      'Equity · Multibagger', 'Options · Intraday', 'Options · Positional',
+      'Futures · Intraday', 'Futures · Positional',
     ]) {
       expect(find.text(label), findsWidgets);
     }
@@ -93,7 +94,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('F&O positional choice maps to FNO Swing with room-level risk',
+  testWidgets('Options positional choice maps to FNO Swing with room-level risk',
       (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 844);
@@ -122,9 +123,9 @@ void main() {
     await tester.ensureVisible(menu);
     await tester.tap(menu);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('F&O · Positional').last);
+    await tester.tap(find.text('Options · Positional').last);
     await tester.pumpAndSettle();
-    expect(find.textContaining('Positional F&O is a plan only'), findsOneWidget);
+    expect(find.textContaining('PAPER pilot: NIFTY long options'), findsOneWidget);
     await tester.enterText(find.byKey(const ValueKey('room-budget-input')),
         '45000');
     final cautious = find.byKey(const ValueKey('room-risk-cautious'));
@@ -136,6 +137,7 @@ void main() {
 
     expect(result?.name, 'NIFTY positional');
     expect(result?.marketScope, 'FNO');
+    expect(result?.roomKind, 'OPTIONS_POSITIONAL');
     expect(result?.focus, 'Swing');
     expect(result?.riskPreference, 'Cautious');
     expect(result?.paperBudget, 45000);
