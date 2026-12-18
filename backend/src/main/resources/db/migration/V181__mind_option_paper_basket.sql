@@ -29,7 +29,7 @@ CREATE TABLE mind_option_paper_basket (
     CHECK ((closed_at IS NULL AND exit_flow_paise IS NULL AND exit_fees_paise IS NULL AND realized_pnl_paise IS NULL)
         OR (closed_at IS NOT NULL AND exit_flow_paise IS NOT NULL AND exit_fees_paise >= 0 AND realized_pnl_paise IS NOT NULL))
 );
-CREATE UNIQUE INDEX ix_mind_option_basket_one_open ON mind_option_paper_basket(room_id) WHERE closed_at IS NULL;
+CREATE UNIQUE INDEX ix_mind_option_basket_one_open_per_strategy ON mind_option_paper_basket(room_id,strategy_id) WHERE closed_at IS NULL;
 CREATE TABLE mind_option_paper_basket_leg (
     basket_id UUID NOT NULL REFERENCES mind_option_paper_basket(id),
     instrument_key VARCHAR(72) NOT NULL,

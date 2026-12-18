@@ -11,3 +11,7 @@ JSON: expiry (YYYY-MM-DD), underlyingPrice (positive exact decimal), sourceFile 
 Enabled PAPER workers resolve expired baskets automatically once the matching attestation exists, including outside market hours. Each leg uses signed intrinsic value, zero is permitted, and no quote timestamps are fabricated. Wallet and leg accounting are checked again by the existing reconciliation audit. Exit fee is the existing virtual fee estimate on nonzero intrinsic, not an exact exercise/STT charge; results are experimental.
 
 The Flutter cycle history shows the settlement reason and leg exit values through the existing response shape. No frontend changes are needed for this addition. Platform runtime and real-market results remain unverified. There are no LIVE order changes.
+
+## Parallel strategy experiments
+
+Each eligible strategy can hold its own basket within a PAPER room (one open basket per strategy, one fill mutation per leased cycle). Candidates rotate on a 20-second slot, skip duplicate signals and existing same-strategy exposure, and use independent live quotes. Existing baskets are evaluated for exits first. New entries retain the 10% initial capital per-basket risk limit and an aggregate 50% initial capital limit for estimated expiry-risk locks. These are experimental allocation limits, not broker margin or proof of profitability. If any open basket's valuation is unavailable, the worker continues defensive exits but does not increase exposure.

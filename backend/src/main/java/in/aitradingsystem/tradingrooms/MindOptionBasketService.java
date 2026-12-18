@@ -63,9 +63,20 @@ public class MindOptionBasketService {
         var open=jdbc.sql("""
             SELECT id,strategy_id,expiry,locked_paise,entry_flow_paise-entry_fees_paise
             FROM mind_option_paper_basket WHERE room_id=:room AND user_id=:owner AND closed_at IS NULL
-            FOR UPDATE
-            """).param("room",room).param("owner",owner).query((rs,i)->new Basket(rs.getObject(1,UUID.class),rs.getString(2),rs.getObject(3,LocalDate.class),rs.getLong(4),rs.getLong(5))).optional();
-        if(open.isPresent())return closeIfNeeded(owner,room,wallet.get(),open.get(),now,lease);
+            ORDER BY expiry,created_at,id FOR UPDATE
+            """).param("room",room).param("owner",owner).query((rs,i)->new Basket(rs.getObject(1,UUID.class),rs.getString(2),rs.getObject(3,LocalDate.class),rs.getLong(4),rs.getLong(5))).list();
+        CustomerMindFnoPaperCycleService.CycleResult hold=null,unhealthy=null;
+        long locked=0;
+        // Defensive exits always precede entries; a bad quote on one strategy must
+        // not prevent another from closing. One ledger mutation per leased cycle.
+        for(var b:open){
+            locked=Math.addExact(locked,b.locked());
+            var outcome=closeIfNeeded(owner,room,wallet.get(),b,now,lease);
+            if(!"NONE".equals(outcome.action()))return outcome;
+            if("BASKET_TARGET_STOP_NOT_REACHED".equals(outcome.reasonCode()))hold=outcome;
+            else unhealthy=outcome;
+        }
+        if(unhealthy!=null)return unhealthy;
         if(!calendar.isInsideFnoSession(now))return result(now,room,"NO_TRADE","BASKET_SESSION_CLOSED",null,null,null,null);
         if(!enabled||wallet.get().halted())return result(now,room,"NO_TRADE","BASKET_ENTRY_DISABLED_OR_PAUSED",null,null,null,null);
         if(!now.atZone(IST).toLocalTime().isBefore(LocalTime.of(14,55)))return result(now,room,"NO_TRADE","BASKET_ENTRY_CUTOFF",null,null,null,null);
@@ -73,8 +84,15 @@ public class MindOptionBasketService {
             SELECT EXISTS(SELECT 1 FROM customer_paper_fno_position WHERE room_id=:room AND user_id=:owner AND quantity>0)
             """).param("room",room).param("owner",owner).query(Boolean.class).single();
         if(single)return result(now,room,"HOLD","SINGLE_OPTION_POSITION_EXISTS",null,null,null,null);
-        var signal=signal(now);
-        if(signal==null)return result(now,room,"NO_TRADE","BASKET_NO_VERIFIED_REGIME_SIGNAL",null,null,null,null);
+        var candidates=signals(now);
+        if(candidates.isEmpty())return hold!=null?hold:result(now,room,"NO_TRADE","BASKET_NO_VERIFIED_REGIME_SIGNAL",null,null,null,null);
+        Set<String> unavailable=new HashSet<>();
+        open.forEach(b->unavailable.add(b.strategy()));
+        unavailable.addAll(jdbc.sql("""
+            SELECT strategy_id FROM mind_option_paper_basket WHERE room_id=:room AND user_id=:owner AND signal_at=:bar
+            """).param("room",room).param("owner",owner).param("bar",java.sql.Timestamp.from(candidates.getFirst().bar())).query(String.class).list());
+        var signal=nextCandidate(candidates,unavailable,clock.instant());
+        if(signal==null)return hold!=null?hold:result(now,room,"NO_TRADE","BASKET_SIGNAL_ALREADY_TRADED",null,null,null,null);
         LocalDate today=now.atZone(IST).toLocalDate();
         var listing=discovery.internalExpiries();
         if(listing==null||!"VERIFIED".equals(listing.status())||listing.expiries()==null)
@@ -109,7 +127,7 @@ public class MindOptionBasketService {
         boolean credit=List.of("strategy.STR-185","strategy.STR-186","strategy.STR-196","strategy.STR-197").contains(signal.strategy());
         if(credit&&entry.net()<=0||!credit&&entry.net()>=0&& !signal.strategy().startsWith("experimental."))
             return result(now,room,"NO_TRADE","BASKET_NET_PREMIUM_INVALID",signal.strategy(),null,null,null);
-        if(risk>Math.min(wallet.get().initial()/10,wallet.get().cash()))return result(now,room,"NO_TRADE","BASKET_RISK_BUDGET_EXCEEDED",signal.strategy(),null,null,null);
+        if(risk>riskBudget(wallet.get(),locked))return result(now,room,"NO_TRADE","BASKET_RISK_BUDGET_EXCEEDED",signal.strategy(),null,null,null);
         UUID id=UUID.randomUUID();
         if(!leaseValid(owner,room,lease))return result(now,room,"BLOCKED","BASKET_LEASE_EXPIRED",signal.strategy(),null,null,null);
         int inserted=jdbc.sql("""
@@ -127,24 +145,39 @@ public class MindOptionBasketService {
         long cash=wallet.get().cash()-risk;updateWallet(owner,room,cash,0);
         return result(now,room,"FILLED_PENDING_AUDIT","BASKET_ATOMIC_ENTRY","ENTER",signal.strategy(),id,0L,cash);
     }
-    private Signal signal(Instant now){
+    static long riskBudget(Wallet wallet,long locked){
+        // Keep at least half initial capital outside estimated expiry-risk locks;
+        // individual structures retain the existing 10% initial-capital cap.
+        return Math.max(0,Math.min(Math.min(wallet.initial()/10,wallet.cash()),wallet.initial()/2-locked));
+    }
+    static Signal nextCandidate(List<Signal> candidates,Set<String> unavailable,Instant now){
+        if(candidates.isEmpty())return null;
+        // Rotate through eligible structures on every 20-second slot, not once a day.
+        // Already open or previously entered for this signal are skipped.
+        int start=Math.floorMod(Math.floorDiv(now.getEpochSecond(),20),candidates.size());
+        for(int offset=0;offset<candidates.size();offset++){
+            var signal=candidates.get((start+offset)%candidates.size());
+            if(!unavailable.contains(signal.strategy()))return signal;
+        }
+        return null;
+    }
+    private List<Signal> signals(Instant now){
         var d=research.inspectForOwnedPaperWorker();
         if(d!=null&&"RESEARCH_CANDIDATE".equals(d.status())&&FnoIntradayOptionResearchV1.CONTRACT.equals(d.contractVersion())
                 &&FnoIntradayOptionResearchV1.freshClose(d.latestCompletedCloseAt(),clock.instant())&&d.strike()!=null&&d.signal()!=null){
-            int trial=Math.floorMod(now.atZone(IST).toLocalDate().getDayOfYear(),4);
-            String strategy=switch(d.signal()){
-                case "BUY_CALL_RESEARCH" -> List.of("strategy.STR-183","strategy.STR-185","experimental.CALL_BACKSPREAD","strategy.STR-181").get(trial);
-                case "BUY_PUT_RESEARCH" -> List.of("strategy.STR-184","strategy.STR-186","experimental.PUT_BACKSPREAD","strategy.STR-182").get(trial);
-                default -> null;
-            };return strategy==null?null:new Signal(strategy,d.latestCompletedCloseAt(),d.strike());
+            List<String> strategies=switch(d.signal()){
+                case "BUY_CALL_RESEARCH" -> List.of("strategy.STR-183","strategy.STR-185","experimental.CALL_BACKSPREAD","strategy.STR-181");
+                case "BUY_PUT_RESEARCH" -> List.of("strategy.STR-184","strategy.STR-186","experimental.PUT_BACKSPREAD","strategy.STR-182");
+                default -> List.of();
+            };
+            return strategies.stream().map(id->new Signal(id,d.latestCompletedCloseAt(),d.strike())).toList();
         }
-        if(d==null||!"NO_TRADE".equals(d.status())||!"NO_NEW_DIRECTIONAL_CROSSOVER".equals(d.reasonCode()))return null;
+        if(d==null||!"NO_TRADE".equals(d.status())||!"NO_NEW_DIRECTIONAL_CROSSOVER".equals(d.reasonCode()))return List.of();
         var regime=research.basketRegime(clock.instant());
-        if(regime==null)return null;
-        int trial=Math.floorMod(now.atZone(IST).toLocalDate().getDayOfYear(),3);
-        String strategy="RANGE".equals(regime.kind())?List.of("strategy.STR-196","strategy.STR-197","strategy.STR-198").get(trial)
-            :trial==0?"strategy.STR-192":"strategy.STR-193";
-        return new Signal(strategy,regime.bar(),regime.anchor());
+        if(regime==null)return List.of();
+        List<String> strategies="RANGE".equals(regime.kind())?List.of("strategy.STR-196","strategy.STR-197","strategy.STR-198")
+            :List.of("strategy.STR-192","strategy.STR-193");
+        return strategies.stream().map(id->new Signal(id,regime.bar(),regime.anchor())).toList();
     }
     private CustomerMindFnoPaperCycleService.CycleResult closeIfNeeded(UUID owner,UUID room,Wallet wallet,Basket b,Instant now,Instant lease){
         var rows=jdbc.sql("SELECT instrument_key,option_type,strike,signed_quantity FROM mind_option_paper_basket_leg WHERE basket_id=:id ORDER BY instrument_key")
