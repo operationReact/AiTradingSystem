@@ -1,8 +1,8 @@
 {
-  "application": "MintTick",
-  "environment": "production",
-  "aws_account": "098859530205",
-  "region": "ap-south-1",
-  "operation": "publish-private-account-api-lambda",
-  "authorization": "MAIN_REVIEWED_ACCOUNT_PROXY_RELEASE"
+    "application": "MintTick",
+    "environment": "production",
+    "aws_account": "098859530205",
+    "region": "ap-south-1",
+    "operation": "publish-private-account-api-lambda",
+    "authorization": "MAIN_REVIEWED_ACCOUNT_PROXY_RELEASE"
 }
