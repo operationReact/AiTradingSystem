@@ -655,7 +655,7 @@ public class MindOptionBasketService {
         var profile=MindOptionExitPolicy.restore(b.exitProfile());
         boolean drift=false,trail=false;
         boolean roll=!entriesPaused&&!wallet.halted()&&rollingEnabled&&settled.isEmpty()&&!quotes.isEmpty()
-            &&b.exitProfile()==null // Forward baskets re-enter only from a fresh independently qualified plan.
+            &&b.exitProfile()==null&&!forwardRoom(owner,room) // Dedicated forward rooms require a fresh independently qualified plan.
             &&MindOptionRolling.shouldRoll(wallet.focus(),b.strategy(),b.physical(),b.rolled(),b.expiry(),local);
         if(intelligenceEnabled&&settled.isEmpty()&&!quotes.isEmpty()){
             long peak=Math.max(b.highWater()==null?0:b.highWater(),pnl);

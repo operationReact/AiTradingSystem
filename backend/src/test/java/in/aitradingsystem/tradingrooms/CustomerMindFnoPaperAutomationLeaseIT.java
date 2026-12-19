@@ -35,7 +35,8 @@ class CustomerMindFnoPaperAutomationLeaseIT extends AbstractPostgresIT {
 
     private record Fixture(UUID owner,UUID room,CustomerMindFnoPaperAutomationService worker) {}
 
-    private Fixture setup() {
+    private Fixture setup() { return setup(null,"INTRADAY"); }
+    private Fixture setup(String roomName,String focus) {
         var suffix=UUID.randomUUID();
         UUID owner=users.createUser("lease-fno-"+suffix,"Lease verification",
             "lease-fno-"+suffix+"@example.test","test:customer").id();
@@ -46,10 +47,10 @@ class CustomerMindFnoPaperAutomationLeaseIT extends AbstractPostgresIT {
             INSERT INTO customer_trading_room
                 (id,user_id,name,focus,planned_budget_inr,risk_preference,
                  mode,market_scope,status)
-            VALUES (:room,:owner,:name,'INTRADAY',100000,'BALANCED',
+            VALUES (:room,:owner,:name,:focus,100000,'BALANCED',
                     'PAPER','FNO','DRAFT')
             """).param("room",room).param("owner",owner)
-            .param("name","Lease test "+suffix).update();
+            .param("name",roomName==null?"Lease test "+suffix:roomName).param("focus",focus).update();
         wallets.activate(owner,room);
         when(capability.internalCapability(owner,room)).thenReturn(
             new CustomerPaperFnoCapabilityController.Capability(
@@ -107,6 +108,30 @@ class CustomerMindFnoPaperAutomationLeaseIT extends AbstractPostgresIT {
             UPDATE mind_option_paper_basket SET exit_profile=:profile WHERE id=:id
             """).param("profile",MindOptionExitPolicy.LEGACY.snapshot()).param("id",verified).update())
             .isInstanceOf(org.springframework.dao.DataAccessException.class);
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void positionalOpportunityAuditAcceptsPositionalReceiptsAndNeverMixesIntraday(){
+        var f=setup("Mind Auto · F&O Positional","SWING");
+        org.springframework.test.util.ReflectionTestUtils.setField(f.worker(),"forwardOwner",f.owner().toString());
+        String symbol="NSE_INDEX|Test "+UUID.randomUUID();
+        var now=java.sql.Timestamp.from(Instant.now().minusSeconds(10));
+        for(String engine:List.of("OPTIONS_INTRADAY","OPTIONS_POSITIONAL")){
+            jdbc.sql("""
+                INSERT INTO mind_engine_observation(engine,cycle_at,evaluated_at,symbol,strategy,status,signal,reason,source,bar_at,revision,option_plan)
+                VALUES(:engine,:at,:at,:symbol,'strategy.STR-181','RESEARCH_CANDIDATE','STRUCTURE_SETUP','TEST_DAILY_PLAN','UPSTOX_RESEARCH',:at,'option-structure-analysis-v1','{}'::jsonb)
+                """).param("engine",engine).param("at",now).param("symbol",symbol).update();
+        }
+        jdbc.sql("""
+            INSERT INTO mind_option_forward_attempt(room_id,user_id,engine,cycle_at,symbol,strategy,attempted_at,status,reason)
+            VALUES(:room,:owner,'OPTIONS_POSITIONAL',:at,:symbol,'strategy.STR-181',:at,'NO_TRADE','TEST_POSITIONAL_RECEIPT')
+            """).param("room",f.room()).param("owner",f.owner()).param("at",now).param("symbol",symbol).update();
+        assertThat(f.worker().opportunityAudit(f.owner(),f.room()).stream().filter(row->symbol.equals(row.symbol())).toList())
+            .singleElement().satisfies(row->{
+                assertThat(row.executionStatus()).isEqualTo("NO_TRADE");
+                assertThat(row.executionReason()).isEqualTo("TEST_POSITIONAL_RECEIPT");
+            });
     }
 
     @Test
