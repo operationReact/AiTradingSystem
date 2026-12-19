@@ -62,7 +62,7 @@ public final class TrendlyneStockMetrics {
         Map.entry("Rev. Ann. 3Y Growth %", "rev3a"),
         Map.entry("Rev. Ann. 5Y Growth %", "rev5a"),
         Map.entry("Net Profit 3Y Growth %", "ni3a"),
-        Map.entry("Revenue Growth Annual YoY %", "rev1a"));
+        Map.entry("Rev. Growth Ann. YoY %", "rev1a"));
 
     public record Metric(String stockCode, String metric, BigDecimal value, LocalDate providerAsOf) {}
     public enum Status { OK, UNRESOLVED_CODES, PLAN_RESTRICTED, PROVIDER_ERROR, UNPARSEABLE }
