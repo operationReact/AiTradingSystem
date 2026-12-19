@@ -114,6 +114,19 @@ public final class TrendlyneCategoryResearchService {
         } finally { lock.unlock(); }
     }
 
+    /** Nonblocking, quota-free read of a verified existing receipt. No refresh or TTL extension. */
+    Receipt cachedResearch(Category category,String subject){
+        if(!lock.tryLock())return null;
+        try{
+            var status=gateway.status();
+            if(!status.enabled()||!status.providerConnectivityVerified())return null;
+            var entry=cache.get(new Key(status.plan(),category,subject));
+            if(entry==null||!Instant.now().isBefore(entry.attemptedAt().plus(REUSE))
+                ||!"CATEGORY_DATA_RECEIVED".equals(entry.receipt().state())||entry.receipt().partial())return null;
+            return copy(entry.receipt(),true);
+        }finally{lock.unlock();}
+    }
+
     private static TrendlyneToolRequest request(Category category,String subject) {
         return switch(category) {
             case ENTITY_SEARCH -> TrendlyneToolRequest.searchEntities(subject);

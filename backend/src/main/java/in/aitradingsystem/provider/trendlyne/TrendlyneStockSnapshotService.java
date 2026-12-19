@@ -76,7 +76,8 @@ public class TrendlyneStockSnapshotService {
                 LocalDate d = rs.getDate(4).toLocalDate();
                 asOf.merge(c, d, (a, b) -> a.isBefore(b) ? a : b);
                 Instant t = rs.getTimestamp(5).toInstant();
-                acquired.merge(c, t, (a, b) -> a.isBefore(b) ? a : b);
+                // A point-in-time snapshot is not available until its newest constituent was acquired.
+                acquired.merge(c, t, (a, b) -> a.isAfter(b) ? a : b);
             }, wanted.toArray());
         var brokers = new HashMap<String, Broker>();
         jdbc.query("SELECT stock_code,avg_target,avg_upside_percent,agg_rating,brokers_covering,buy_1y,hold_1y,sell_1y,"

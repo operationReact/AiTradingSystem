@@ -69,6 +69,13 @@ class AccountProxyTest(unittest.TestCase):
         for method, suffix in [('DELETE','broker-preference'),('POST','broker-context'),('GET','broker-preference/raw')]:
             self.assertFalse(proxy.allowed(method,root+suffix))
 
+    def test_mind_analysis_routes(self):
+        for path in ("/api/customer/mind/v1/analysis", "/api/customer/mind/v1/analysis/decisions",
+                     "/api/customer/mind/v1/analysis/intelligence"):
+            self.assertTrue(proxy.allowed("GET", path))
+            self.assertFalse(proxy.allowed("POST", path))
+        self.assertFalse(proxy.allowed("GET", "/api/customer/mind/v1/analysis/other"))
+
     def test_trendlyne_mind_research_routes(self):
         for path in ("/api/customer/mind/v1/trendlyne/swing", "/api/customer/mind/v1/trendlyne/multibagger",
                      "/api/customer/mind/v1/trendlyne/trade-effects", "/api/customer/mind/v1/trendlyne/portfolio", "/api/customer/mind/v1/trendlyne/stocks/INFY",

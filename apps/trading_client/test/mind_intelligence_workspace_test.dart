@@ -29,7 +29,7 @@ void main(){
     await tester.pumpAndSettle();
     expect(find.text('Why this decision?'),findsOneWidget);
     expect(find.text('No new directional crossover was detected.'),findsWidgets);
-    expect(paths.toSet(),{'analysis','live-processing','fno-intelligence','trendlyne/swing','trendlyne/multibagger'});
+    expect(paths.toSet(),{'analysis','live-processing','analysis/intelligence','fno-intelligence','trendlyne/swing','trendlyne/multibagger'});
     expect(tester.takeException(),isNull);
     await tester.pumpWidget(const SizedBox());
   });

@@ -125,6 +125,13 @@ class _MindIntelligenceWorkspaceState extends State<MindIntelligenceWorkspace> w
       return result;
     }));
     if(ideas){
+      unawaited(_read('trendlyne-intelligence',() async {
+        final result=await widget.load('analysis/intelligence');
+        if(result is! Map||result['contractVersion']!='mind.trendlyne.intelligence.v1'||result['readOnly']!=true){
+          throw const FormatException('Invalid Trendlyne intelligence');
+        }
+        return result;
+      }));
       unawaited(_read('options-intelligence',()async{
       final result=await widget.load('fno-intelligence');
       if(result is! Map||result['regime'] is! String)throw const FormatException('Invalid market intelligence');
@@ -255,6 +262,34 @@ class _MindIntelligenceWorkspaceState extends State<MindIntelligenceWorkspace> w
       _link('Option chain','options-chain'),_link('Payoff builder','option-builder'),
     ])];
   }
+  Widget _trendlyneIntelligence([MindTradingEngine? engine]){
+    final data=_data['trendlyne-intelligence'] as Map?;
+    final coverage=_rows(data?['engines']).where((r)=>engine==null||r['engine']==engine.code);
+    final assessments=_rows(data?['assessments']).where((r)=>engine==null||r['engine']==engine.code);
+    return _panel([
+      _heading('Trendlyne intelligence'),
+      _small(_availability('trendlyne-intelligence')),
+      _small('Point-in-time evidence · last 7 days. Separate assessment, not the original strategy decision.'),
+      for(final r in coverage)_line(MindTradingEngine.fromCode(r['engine'])?.label??_human(r['engine']),
+        "${r['supports']} support · ${r['caution']} caution · ${r['missing']} missing · ${r['contextOnly']} context"),
+      if(engine!=null)for(final r in assessments.take(5))...[
+        const Divider(),
+        _line(_human(r['symbol']),_human(r['effect'])),
+        _small(_human(r['reason'])),
+        _small('Provider date: ${_human(r['providerAsOf'])}'),
+      ],
+      if(engine==null)ExpansionTile(
+        tilePadding:EdgeInsets.zero,title:const Text('Provider coverage'),
+        children:[for(final r in _rows(data?['categories']))_line(_human(r['category']),_human(r['state']))],
+      ),
+      if(engine==null)...[
+        _small('Next-session equity price response · not trade returns or causal proof'),
+        for(final r in _rows(data?['outcomes']))_line(_human(r['effect']),
+          "${r['positive']} / ${r['samples']} positive · mean ${r['meanPercent']}%"),
+      ],
+      if(data!=null)_small(_human(data['comparisonState'])),
+    ]);
+  }
   Widget _engineCounts(MindTradingEngine e,int days){
     final row=_analysis?.enginePeriods.where((r)=>r['engine']==e.code&&r['days']==days).firstOrNull;
     return _panel([
@@ -269,7 +304,8 @@ class _MindIntelligenceWorkspaceState extends State<MindIntelligenceWorkspace> w
       if(e.research)..._ideas(e),
       if(e==MindTradingEngine.equityIntraday)_link('Equity scanner','scanner'),
       if(e==MindTradingEngine.optionsIntraday||e==MindTradingEngine.optionsPositional)..._optionMarket(),
-      _heading('Research activity · last 24h'),
+      _trendlyneIntelligence(e),
+       _heading('Research activity · last 24h'),
       _engineCounts(e,1),
       _heading('Recent decisions'),
       for(final r in (_analysis?.decisions??[]).where((r)=>r['engine']==e.code).take(30))_decision(r),
@@ -292,7 +328,7 @@ class _MindIntelligenceWorkspaceState extends State<MindIntelligenceWorkspace> w
           Wrap(spacing:5,children:forFilters()),
           for(final r in rows.take(100))_decision(r),
           if(rows.isEmpty&&(!_hasFilter||_filtered!=null))_panel([_small('No matching observations.')])];
-      case 'results-hub':return [_heading('Analysis results'),
+      case 'results-hub':return [_heading('Analysis results'),_trendlyneIntelligence(),
         _small('Recorded research assessments, not investment returns or verified prediction accuracy.'),
         Wrap(spacing:7,children:[for(final days in [1,7,30])ChoiceChip(label:Text('$days days'),
           selected:_resultDays==days,onSelected:(_)=>setState(()=>_resultDays=days))]),
@@ -301,7 +337,8 @@ class _MindIntelligenceWorkspaceState extends State<MindIntelligenceWorkspace> w
       default:return [_heading('Market intelligence'),_panel([_small('Independent market analysis'),
         _line('Research worker',_status(MindTradingEngine.equityIntraday)),
         _line('Latest analysis',mindMarketTime(_analysis?.asOf)),_small(_availability('analysis'))]),
-        _heading('Engines'),for(final e in MindTradingEngine.values)_engineTile(e),
+        _trendlyneIntelligence(),
+         _heading('Engines'),for(final e in MindTradingEngine.values)_engineTile(e),
         _heading('Latest decisions'),for(final r in (_analysis?.decisions??[]).take(5))_decision(r),
         _link('See all decisions','decisions-hub'),_link('News analysis','news-analyzer')];
     }
