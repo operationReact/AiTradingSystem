@@ -117,15 +117,36 @@ class TrendlyneDashboardPage extends StatelessWidget {
 
   static List<Widget> _multibagger(BuildContext context, CustomerTrendlyneEvidenceRepository repo, Map data) {
     final rows = (data['rows'] as List? ?? const []).whereType<Map>().toList();
+    final universe = data['universe'] as Map?;
+    String cr(Object? v) => v is num ? '₹${v.round()} Cr' : '—';
+    String pct(Object? v) => v is num ? '${v.toStringAsFixed(0)}%' : '—';
+    String size(Object? v) => switch ('$v') { 'NANO' => 'Nano cap', 'MICRO' => 'Micro cap', _ => '$v' };
     return [
-      _summary(context, '${data['stocksWithEvidence']} stocks checked · ${data['supports']} pass · '
-          '${data['neutral']} close · ${data['caution']} fail'),
+      _summary(context, 'Micro and nano caps only (market cap up to ₹5,000 Cr)'),
+      if (universe != null)
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Text('${universe['withFundamentals']} of ${universe['universe']} NSE micro/nano caps checked '
+              '(${universe['nano']} nano · ${universe['micro']} micro). More are added every evening.'),
+        ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 6, 16, 4),
+        child: Text('${data['supports']} pass · ${data['neutral']} close · ${data['caution']} fail · '
+            '${data['largerCapsExcluded'] ?? 0} larger companies left out'),
+      ),
       const Padding(
         padding: EdgeInsets.symmetric(horizontal: 16),
-        child: Text('Pass = 3Y ROE ≥ 15%, debt/equity ≤ 1, Piotroski ≥ 6, Durability ≥ 55'),
+        child: Text('Pass = 3Y ROE ≥ 15%, debt/equity ≤ 1, Piotroski ≥ 6, 3Y revenue and profit growth ≥ 15%',
+            style: TextStyle(fontSize: 12)),
       ),
+      if (rows.isEmpty)
+        const ListTile(title: Text('No micro or nano caps checked yet'),
+            subtitle: Text('The evening Trendlyne sweep fills this list.')),
       for (final r in rows)
-        _row(context, repo, '${r['stockCode']}', '', r['verdict'] as Map?, code: r['stockCode'] as String?),
+        _row(context, repo, '${r['stockCode']}',
+            '${size(r['sizeClass'])} ${cr(r['marketCapCr'])} · revenue 3Y ${pct(r['revenueGrowth3y'])} · '
+            'profit 3Y ${pct(r['profitGrowth3y'])}',
+            r['verdict'] as Map?, code: r['stockCode'] as String?),
     ];
   }
 

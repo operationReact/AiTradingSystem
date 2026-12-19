@@ -36,7 +36,8 @@ public final class TrendlyneStockMetrics {
     public static final List<String> TOKENS = List.of(
         "tldurabilitymetric", "tlvaluationmetric", "absscore", "normscore", "pitroskif",
         "pettm", "roea", "roeaave3", "debtcea", "rsi", "sma50", "sma200", "macdsignal",
-        "yearchangep", "pricepeavg5y", "priceupcurpevspeavg5yp", "insiderbuymonthplustoday");
+        "yearchangep", "pricepeavg5y", "priceupcurpevspeavg5yp", "insiderbuymonthplustoday",
+        "mcapq", "rev3a", "rev5a", "ni3a");
 
     /** Exact provider labels observed in real responses for the tokens above. */
     static final Map<String, String> LABELS = Map.ofEntries(
@@ -56,7 +57,11 @@ public final class TrendlyneStockMetrics {
         Map.entry("1Yr Chg %", "yearchangep"),
         Map.entry("Fair Price 5YrPE", "pricepeavg5y"),
         Map.entry("Fair Price 5YrPE Upside%", "priceupcurpevspeavg5yp"),
-        Map.entry("Insider & SAST Buys Last Month", "insiderbuymonthplustoday"));
+        Map.entry("Insider & SAST Buys Last Month", "insiderbuymonthplustoday"),
+        Map.entry("Market Cap", "mcapq"),
+        Map.entry("Rev. Ann. 3Y Growth %", "rev3a"),
+        Map.entry("Rev. Ann. 5Y Growth %", "rev5a"),
+        Map.entry("Net Profit 3Y Growth %", "ni3a"));
 
     public record Metric(String stockCode, String metric, BigDecimal value, LocalDate providerAsOf) {}
     public enum Status { OK, UNRESOLVED_CODES, PLAN_RESTRICTED, PROVIDER_ERROR, UNPARSEABLE }

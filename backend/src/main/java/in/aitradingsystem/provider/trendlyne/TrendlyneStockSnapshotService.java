@@ -79,6 +79,12 @@ public class TrendlyneStockSnapshotService {
                 // A point-in-time snapshot is not available until its newest constituent was acquired.
                 acquired.merge(c, t, (a, b) -> a.isAfter(b) ? a : b);
             }, wanted.toArray());
+        // NSE's own daily market-cap report is fresher than the provider value and costs no quota.
+        jdbc.query("SELECT trading_symbol, market_cap_inr/10000000 FROM market_cap_latest WHERE series='EQ' "
+                + "AND market_cap_inr>0 AND trading_symbol IN (" + in + ")",
+            rs -> { if (metrics.containsKey(rs.getString(1)))
+                metrics.get(rs.getString(1)).put("mcapq", rs.getBigDecimal(2).setScale(2, java.math.RoundingMode.HALF_UP)); },
+            wanted.toArray());
         var brokers = new HashMap<String, Broker>();
         jdbc.query("SELECT stock_code,avg_target,avg_upside_percent,agg_rating,brokers_covering,buy_1y,hold_1y,sell_1y,"
                 + "provider_updated_at,buy_sell_zone,acquired_at FROM trendlyne_stock_broker WHERE stock_code IN (" + in + ")",

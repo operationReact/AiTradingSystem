@@ -119,4 +119,33 @@ class TrendlyneStockSnapshotServiceIT extends AbstractPostgresIT {
         assertEquals(TrendlyneResearchVerdict.Effect.MISSING, v.effect());
         assertEquals(17L, v.ageDays());
     }
+
+    @Test void smallCapSweepRequestsOnlyMicroAndNanoCapsAndOverlaysNseMarketCap() throws Exception {
+        boolean ownReport = jdbc.queryForObject("SELECT count(*) FROM nse_market_cap_report WHERE report_date=CURRENT_DATE",
+            Integer.class) == 0;
+        // Make this report the latest one visible to market_cap_latest for the duration of the test.
+        jdbc.update("""
+            INSERT INTO nse_market_cap_report(report_date,observed_at,source_url,payload_sha256,csv_payload,row_count)
+            VALUES (CURRENT_DATE,now()-interval '1 minute','https://example.test','x',decode('00','hex'),1000)
+            ON CONFLICT (report_date) DO NOTHING""");
+        jdbc.update("DELETE FROM nse_market_cap_security WHERE report_date=CURRENT_DATE AND trading_symbol IN ('NANOX','MICROX','INFY')");
+        for (Object[] r : new Object[][]{{"NANOX", 1_770_000_000L}, {"MICROX", 30_000_000_000L}, {"INFY", 4_444_952_000_000L}})
+            jdbc.update("""
+                INSERT INTO nse_market_cap_security(report_date,trading_symbol,series,security_name,category,last_trade_date,market_cap_inr)
+                VALUES (CURRENT_DATE,?,'EQ',?,'Listed',CURRENT_DATE,?)""", r[0], r[0] + " Ltd", r[1]);
+        var sweep = new TrendlyneSmallCapSweep(jdbc, service, Clock.systemUTC(), true, 30);
+        var queued = sweep.queue(5000);
+        assertTrue(queued.contains("NANOX") && queued.contains("MICROX"));
+        assertFalse(queued.contains("INFY"), "large caps are never requested");
+
+        responses.add(values(TrendlyneStockMetricsTest.SINGLE));
+        service.refreshMetrics(List.of("INFY"), 1);
+        var snap = service.snapshots(List.of("INFY")).get("INFY");
+        assertEquals(0, new java.math.BigDecimal("444495.20").compareTo(snap.metrics().get("mcapq")),
+            "NSE market cap (crore) overlays the provider value");
+        var v = service.verdict(TrendlyneResearchVerdict.Horizon.MULTIBAGGER, snap);
+        assertEquals(TrendlyneResearchVerdict.Effect.CAUTION, v.effect());
+        jdbc.update("DELETE FROM nse_market_cap_security WHERE report_date=CURRENT_DATE AND trading_symbol IN ('NANOX','MICROX','INFY')");
+        if (ownReport) jdbc.update("DELETE FROM nse_market_cap_report WHERE report_date=CURRENT_DATE");
+    }
 }

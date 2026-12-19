@@ -43,7 +43,16 @@ class _FakeEvidence implements CustomerTrendlyneEvidenceRepository {
               'quantity': 1, 'verdict': {'effect': 'MISSING', 'reasons': ['No Trendlyne evidence stored']}},
           ],
         }
-      : const {};
+      : view == 'multibagger'
+          ? {
+              'stocksWithEvidence': 1, 'supports': 1, 'neutral': 0, 'caution': 0, 'largerCapsExcluded': 60,
+              'universe': {'universe': 1621, 'withFundamentals': 40, 'nano': 676, 'micro': 945, 'dueForRefresh': 1581},
+              'rows': [
+                {'stockCode': 'NANOX', 'sizeClass': 'NANO', 'marketCapCr': 177.6, 'revenueGrowth3y': 42.0,
+                  'profitGrowth3y': 55.0, 'verdict': {'effect': 'SUPPORTS', 'reasons': ['nano cap ₹178 Cr']}},
+              ],
+            }
+          : const {};
 }
 
 void main() {
@@ -124,5 +133,17 @@ void main() {
     await tester.tap(find.text('RELIANCE'));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('trendlyne-evidence-card')), findsOneWidget);
+  });
+
+  testWidgets('dashboard multibagger tab lists only micro and nano caps with coverage', (tester) async {
+    await tester.pumpWidget(MaterialApp(home: TrendlyneDashboardPage(repository: _FakeEvidence())));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Multibagger'));
+    await tester.pumpAndSettle();
+    expect(find.text('Micro and nano caps only (market cap up to ₹5,000 Cr)'), findsOneWidget);
+    expect(find.textContaining('40 of 1621 NSE micro/nano caps checked'), findsOneWidget);
+    expect(find.textContaining('60 larger companies left out'), findsOneWidget);
+    expect(find.text('NANOX'), findsOneWidget);
+    expect(find.textContaining('Nano cap ₹178 Cr · revenue 3Y 42% · profit 3Y 55%'), findsOneWidget);
   });
 }

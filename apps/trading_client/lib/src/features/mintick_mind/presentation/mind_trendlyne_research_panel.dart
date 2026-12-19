@@ -107,10 +107,10 @@ class _MindTrendlyneResearchPanelState extends State<MindTrendlyneResearchPanel>
                 '${_effect('${(r['swing'] as Map?)?['effect']}')} · ${(((r['swing'] as Map?)?['reasons'] as List?) ?? const []).take(1).join()}',
                 color: _color('${r['effectOnRanking']}')),
         ],
-        _title('Multibagger research'),
+        _title('Multibagger research · micro & nano caps'),
         if (_failed.contains('multibagger')) _line('Unavailable', ''),
         if (multi != null) ...[
-          _line('${multi['stocksWithEvidence']} stocks with evidence',
+          _line('${multi['stocksWithEvidence']} micro/nano caps with evidence',
               '${multi['supports']} pass · ${multi['neutral']} near · ${multi['caution']} fail'),
           for (final r in (multi['rows'] as List? ?? const []).whereType<Map>().take(8))
             _line('${r['stockCode']}', '${_effect('${(r['verdict'] as Map?)?['effect']}')} · '
