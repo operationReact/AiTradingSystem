@@ -1,0 +1,9 @@
+# Mind Options Positional — paper lifecycle
+
+The owner-only dedicated funded F&O Positional PAPER room (focus SWING) consumes OPTIONS_POSITIONAL research plans, never intraday plans. The existing room provisioner opts new rooms in once; manual pause/stop is respected. No LIVE execution is enabled.
+
+- Entry requires an independently qualified persisted exact contract plan, a research observation less than 90 seconds old, the exact previous exchange trading session's daily close (including holiday/weekend handling), fresh executable prices and existing margin, event, risk, lease and wallet gates. At most one trade per underlying/strategy/daily signal in this room.
+- Open positions survive ordinary session close; the existing monitored atomic basket ledger handles quote-side P&L, strategy-family entry-time exit profiles, trailing exits, margin, delta drift, and index settlement. Newly adverse verified daily regimes and newly recorded event risk for short-premium structures can trigger a defensive exit. Physical-delivery stock options must close by 15:15 on the previous trading session; missing quotes are explicitly blocked, never fabricated.
+- Forward baskets do not manufacture roll entries from an internal roll intent: any replacement must qualify as a new independently researched plan and respect the daily signal uniqueness gate. Existing non-forward roll logic is unchanged.
+- All attempts and outcomes are attributed to OPTIONS_POSITIONAL, with owner/room-scoped audit, reconciled strategy learning evidence and notification events. Existing conservative family risk thresholds are frozen unchanged and assessed independently for positional trades; no performance claim or automatic rule promotion.
+- Actual open/overnight/next-session/close and notification delivery require market-hours forward testing. Conditional strategies, source permissions, physical settlement and unknown quotes continue to fail closed.

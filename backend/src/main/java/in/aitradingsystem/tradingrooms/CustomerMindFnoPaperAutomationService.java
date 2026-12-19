@@ -141,11 +141,14 @@ public class CustomerMindFnoPaperAutomationService {
     private String forwardOwner="";
     public List<OpportunityAudit> opportunityAudit(UUID owner,UUID room){
         verifyRoom(owner,room);
-        boolean dedicated=jdbc.sql("""
-            SELECT EXISTS(SELECT 1 FROM customer_trading_room WHERE id=:room AND user_id=:owner
-                AND name='Mind Auto · F&O Intraday' AND mode='PAPER' AND focus='INTRADAY')
-            """).param("room",room).param("owner",owner).query(Boolean.class).single();
-        if(!dedicated||!owner.toString().equalsIgnoreCase(forwardOwner))return List.of();
+        if(!owner.toString().equalsIgnoreCase(forwardOwner))return List.of();
+        String focus=jdbc.sql("""
+            SELECT focus FROM customer_trading_room WHERE id=:room AND user_id=:owner AND mode='PAPER'
+                AND ((name='Mind Auto · F&O Intraday' AND focus='INTRADAY')
+                    OR (name='Mind Auto · F&O Positional' AND focus='SWING'))
+            """).param("room",room).param("owner",owner).query(String.class).optional().orElse(null);
+        if(focus==null)return List.of();
+        String engine="SWING".equals(focus)?"OPTIONS_POSITIONAL":"OPTIONS_INTRADAY";
         return jdbc.sql("""
             SELECT o.evaluated_at,o.symbol,o.strategy,o.reason,
                 COALESCE(e.status,a.status,CASE WHEN o.evaluated_at<NOW()-INTERVAL '90 seconds' THEN 'MISSED' ELSE 'PENDING' END),
@@ -158,10 +161,10 @@ public class CustomerMindFnoPaperAutomationService {
             LEFT JOIN LATERAL (SELECT status,order_reconciliation,wallet_reconciliation FROM mind_fno_paper_cycle_event c
                 WHERE c.room_id=:room AND c.user_id=:owner AND c.fill_id=b.id AND c.action='ENTER'
                 ORDER BY c.created_at DESC LIMIT 1) e ON TRUE
-            WHERE o.engine='OPTIONS_INTRADAY' AND o.status='RESEARCH_CANDIDATE' AND o.option_plan IS NOT NULL
+            WHERE o.engine=:engine AND o.status='RESEARCH_CANDIDATE' AND o.option_plan IS NOT NULL
               AND o.evaluated_at<=NOW() AND o.evaluated_at>=NOW()-INTERVAL '7 days'
             ORDER BY o.evaluated_at DESC,o.symbol,o.strategy LIMIT 100
-            """).param("room",room).param("owner",owner).query((rs,i)->new OpportunityAudit(
+            """).param("room",room).param("owner",owner).param("engine",engine).query((rs,i)->new OpportunityAudit(
                 rs.getTimestamp(1).toInstant(),rs.getString(2),rs.getString(3),rs.getString(4),rs.getString(5),rs.getString(6),
                 rs.getObject(7,UUID.class),rs.getTimestamp(8)==null?null:rs.getTimestamp(8).toInstant(),
                 rs.getTimestamp(9)==null?null:rs.getTimestamp(9).toInstant(),(Long)rs.getObject(10),

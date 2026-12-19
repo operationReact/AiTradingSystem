@@ -66,7 +66,7 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
       final all=await widget.repository.rooms().timeout(const Duration(seconds:8));
       final rooms=widget.focus==null?all:all.where((r)=>r.focus==widget.focus).toList();
       if(!mounted)return;
-      setState((){_rooms=rooms;_roomId=rooms.isEmpty?null:(rooms.where((r)=>r.name=='Mind Auto · F&O Intraday').firstOrNull??rooms.first).id;});
+      setState((){_rooms=rooms;_roomId=rooms.isEmpty?null:(rooms.where((r)=>r.name==(widget.focus=='SWING'?'Mind Auto · F&O Positional':'Mind Auto · F&O Intraday')).firstOrNull??rooms.first).id;});
       if(_roomId!=null)await _load();
     } catch(_) {
       if(mounted)setState(()=>_error='PAPER rooms could not be loaded.');
@@ -93,7 +93,7 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
             ? _optional(()=>(repo as MindFnoStrategyAnalyticsRepository).strategyAnalytics(id)) : Future<Object?>.value(null),
         (repo is MindFnoOpenBasketRepository)
             ? _optional(()=>(repo as MindFnoOpenBasketRepository).openBaskets(id)) : Future<Object?>.value(null),
-        (repo is MindFnoOpportunityAuditRepository && _roomName()=='Mind Auto · F&O Intraday')
+        (repo is MindFnoOpportunityAuditRepository && _isDedicatedOptionsRoom())
             ? _optional(()=>(repo as MindFnoOpportunityAuditRepository).opportunityAudit(id)) : Future<Object?>.value(null),
       ]);
       if(!mounted || generation!=_generation || id!=_roomId)return;
@@ -106,7 +106,7 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
         _analytics=(results[3] as FnoStrategyAnalytics?)??_analytics;
         _open=(results[4] as List<FnoOpenBasket>?)??_open;
         _opportunityAudit=(results[5] as List<FnoOpportunityAudit>?)??_opportunityAudit;
-        _optionalStale=(repo is MindFnoIntelligenceRepository && results[2]==null)||(repo is MindFnoStrategyAnalyticsRepository && results[3]==null)||(repo is MindFnoOpenBasketRepository && results[4]==null)||(repo is MindFnoOpportunityAuditRepository && _roomName()=='Mind Auto · F&O Intraday' && results[5]==null);
+        _optionalStale=(repo is MindFnoIntelligenceRepository && results[2]==null)||(repo is MindFnoStrategyAnalyticsRepository && results[3]==null)||(repo is MindFnoOpenBasketRepository && results[4]==null)||(repo is MindFnoOpportunityAuditRepository && _isDedicatedOptionsRoom() && results[5]==null);
         _verifiedAt=DateTime.now();_loading=false;_error=null;
       });
     } catch(_) {
@@ -233,6 +233,8 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
       ]),
     );
   }
+
+  bool _isDedicatedOptionsRoom()=>const {'Mind Auto · F&O Intraday','Mind Auto · F&O Positional'}.contains(_roomName());
 
   String? _roomName(){
     for(final r in _rooms??const <FnoPaperRoom>[]){if(r.id==_roomId)return r.name;}
@@ -496,7 +498,7 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
           'Suggested weight ${(weights[m.strategyId]!.weight*100).toStringAsFixed(0)}% (advisory, not applied)',
           style:const TextStyle(color:MindPalette.muted,fontSize:11))),
       ]))),
-      if(_roomName()=='Mind Auto · F&O Intraday')...[
+      if(_isDedicatedOptionsRoom())...[
         const SizedBox(height:6),
         _sectionHead('Forward evidence'),
         const Text('Reconciled paper trades only. 30 training trades + 15 later-session validation trades. No automatic rule changes.',
@@ -533,7 +535,7 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
 
   // ───────────────────────────── activity ─────────────────────────────
   List<Widget> _activity()=>[
-    if(_roomName()=='Mind Auto · F&O Intraday' && widget.repository is MindFnoOpportunityAuditRepository)...[
+    if(_isDedicatedOptionsRoom() && widget.repository is MindFnoOpportunityAuditRepository)...[
       _title2('Opportunity → outcome'),
       const SizedBox(height:6),
       if(_opportunityAudit==null)_muted('Opportunity audit unavailable.'),
@@ -794,6 +796,7 @@ const _reasonText=<String,String>{
   'OPTIONS_PROFIT_TARGET':'Closed {s}: profit target reached.',
   'OPTIONS_REGIME_INVALIDATED':'Closed {s}: fresh market research invalidated the setup.',
   'OPTIONS_INTRADAY_OR_EXPIRY_CUTOFF':'Closed {s}: session or expiry cutoff.',
+  'OPTIONS_POSITIONAL_EVENT_RISK_EXIT':'Closed {s}: newly recorded event risk before expiry.',
   'OPTIONS_TRAILING_EXIT':'Closed {s} at the trailing stop.',
   'OPTIONS_DELTA_DRIFT_EXIT':'Closed {s}: it drifted too far from neutral.',
   'BASKET_MARGIN_LIQUIDATION':'Closed {s}: virtual margin no longer covered it.',
