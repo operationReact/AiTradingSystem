@@ -2,6 +2,14 @@ package in.aitradingsystem.notification.customer;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.auth.oauth2.GoogleCredentials;
+import com.google.auth.oauth2.ServiceAccountCredentials;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.services.ssm.SsmClient;
+import software.amazon.awssdk.services.ssm.model.GetParameterRequest;
+import software.amazon.awssdk.services.ssm.model.ParameterType;
 import java.net.URI;
 import java.net.http.*;
 import java.time.Duration;
@@ -15,16 +23,43 @@ public class FcmPushTransport {
     private final ObjectMapper json;
     private final String project;
     private final boolean enabled;
+    private final boolean useSsm;
+    static final String SSM_PARAMETER = "/minttick/prod/notifications/fcm-service-account-json";
+    private static final List<String> SCOPES = List.of("https://www.googleapis.com/auth/firebase.messaging");
     private GoogleCredentials credentials;
     private final HttpClient http=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     public FcmPushTransport(ObjectMapper json,@Value("${app.notifications.fcm.project-id:}") String project,
-        @Value("${app.notifications.fcm.enabled:false}") boolean enabled){this.json=json;this.project=project;this.enabled=enabled;}
+        @Value("${app.notifications.fcm.enabled:false}") boolean enabled,
+        @Value("${app.notifications.fcm.ssm-enabled:false}") boolean useSsm){this.json=json;this.project=project;this.enabled=enabled;this.useSsm=useSsm;}
     boolean available(){return enabled&&project.matches("[a-z][a-z0-9-]{3,62}");}
+    private GoogleCredentials loadCredentials() throws IOException {
+        if (!useSsm) return GoogleCredentials.getApplicationDefault().createScoped(SCOPES);
+        try (SsmClient client = SsmClient.builder().region(Region.AP_SOUTH_1)
+                .overrideConfiguration(c -> c.apiCallTimeout(Duration.ofSeconds(10))).build()) {
+            return readSsmCredentials(client, json, project);
+        }
+    }
+    static GoogleCredentials readSsmCredentials(SsmClient client, ObjectMapper json, String project) throws IOException {
+        var parameter = client.getParameter(GetParameterRequest.builder()
+            .name(SSM_PARAMETER).withDecryption(true).build()).parameter();
+        if (parameter == null || !SSM_PARAMETER.equals(parameter.name())
+                || parameter.type() != ParameterType.SECURE_STRING
+                || parameter.value() == null || parameter.value().isBlank()
+                || parameter.value().length() > 8192) throw new IOException("Invalid FCM credential parameter");
+        var info = json.readTree(parameter.value());
+        if (!"service_account".equals(info.path("type").asText())
+                || !project.equals(info.path("project_id").asText())
+                || !"https://oauth2.googleapis.com/token".equals(info.path("token_uri").asText()))
+            throw new IOException("Invalid FCM service account");
+        try (var input = new ByteArrayInputStream(parameter.value().getBytes(StandardCharsets.UTF_8))) {
+            return ServiceAccountCredentials.fromStream(input).createScoped(SCOPES);
+        }
+    }
     record Result(String code,boolean retry,boolean revoke){}
     Result send(String token,UUID id,String title,String body){
         if(!available())return new Result("NOT_CONFIGURED",true,false);
         try{
-            if(credentials==null)credentials=GoogleCredentials.getApplicationDefault().createScoped(List.of("https://www.googleapis.com/auth/firebase.messaging"));
+            if(credentials==null)credentials=loadCredentials();
             credentials.refreshIfExpired();
             var bearer=credentials.getAccessToken();
             if(bearer==null)return new Result("AUTH_UNAVAILABLE",true,false);

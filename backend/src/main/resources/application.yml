@@ -49,6 +49,7 @@ app:
     fcm:
       enabled: ${MINTTICK_FCM_ENABLED:false}
       project-id: ${MINTTICK_FCM_PROJECT_ID:}
+      ssm-enabled: ${MINTTICK_FCM_SSM_ENABLED:false}
   mind:
     live-paper:
       # Explicitly selected virtual room; never enables broker dispatch.
