@@ -19,3 +19,6 @@ END;
 $$;
 CREATE TRIGGER mind_option_exit_profile_immutable BEFORE UPDATE OF exit_profile ON mind_option_paper_basket
 FOR EACH ROW EXECUTE FUNCTION mind_option_exit_profile_immutable();
+
+CREATE INDEX mind_option_forward_reconciled_receipt_idx ON mind_fno_paper_cycle_event(room_id,user_id,fill_id,action)
+WHERE status='FILLED_RECONCILED';

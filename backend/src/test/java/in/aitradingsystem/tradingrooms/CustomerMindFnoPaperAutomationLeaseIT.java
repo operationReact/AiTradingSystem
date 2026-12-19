@@ -75,6 +75,41 @@ class CustomerMindFnoPaperAutomationLeaseIT extends AbstractPostgresIT {
     }
 
     @Test
+    @org.springframework.transaction.annotation.Transactional
+    void profiledForwardEvidenceRequiresBothReceiptsAndProfileCannotChange(){
+        var f=setup();
+        UUID verified=UUID.randomUUID(), unaudited=UUID.randomUUID();
+        String profile=MindOptionExitPolicy.RANGE.snapshot();
+        for(var id:List.of(verified,unaudited)){
+            var at=SESSION.plusSeconds(id.equals(verified)?0:60);
+            jdbc.sql("""
+                INSERT INTO mind_option_paper_basket(id,room_id,user_id,strategy_id,signal_at,expiry,
+                    locked_paise,entry_flow_paise,entry_fees_paise,created_at,entry_regime,exit_profile,
+                    closed_at,exit_flow_paise,exit_fees_paise,realized_pnl_paise)
+                VALUES(:id,:room,:owner,'strategy.STR-196',:at,DATE '2026-11-26',10000,100,1,:at,'RANGE',
+                    :profile,:closed,-50,1,48)
+                """).param("id",id).param("room",f.room()).param("owner",f.owner())
+                .param("at",java.sql.Timestamp.from(at)).param("closed",java.sql.Timestamp.from(at.plusSeconds(20)))
+                .param("profile",profile).update();
+            for(var action:id.equals(verified)?List.of("ENTER","EXIT"):List.of("ENTER")){
+                jdbc.sql("""
+                    INSERT INTO mind_fno_paper_cycle_event(id,room_id,user_id,evaluated_at,status,reason_code,action,fill_id)
+                    VALUES(:id,:room,:owner,:at,'FILLED_RECONCILED','TEST_RECEIPT',:action,:fill)
+                    """).param("id",UUID.randomUUID()).param("room",f.room()).param("owner",f.owner())
+                    .param("at",java.sql.Timestamp.from(at)).param("action",action).param("fill",id).update();
+            }
+        }
+        var evidence=f.worker().analytics(f.owner(),f.room()).forwardEvidence();
+        assertThat(evidence).hasSize(1);
+        assertThat(evidence.getFirst().trainingCount()).isEqualTo(1);
+        assertThat(evidence.getFirst().validationCount()).isZero();
+        org.assertj.core.api.Assertions.assertThatThrownBy(()->jdbc.sql("""
+            UPDATE mind_option_paper_basket SET exit_profile=:profile WHERE id=:id
+            """).param("profile",MindOptionExitPolicy.LEGACY.snapshot()).param("id",verified).update())
+            .isInstanceOf(org.springframework.dao.DataAccessException.class);
+    }
+
+    @Test
     void softPauseKeepsTheRoomWorkerRunningAndJournaling(){
         var f=setup();
         assertThat(f.worker().pauseEntries(f.owner(),f.room(),true).entriesPaused()).isTrue();
