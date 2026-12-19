@@ -138,6 +138,21 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
     }
   }
 
+  Future<void> _pauseEntries() async {
+    final repo=widget.repository;
+    final state=_state; final id=_roomId;
+    if(repo is! MindFnoEntryPauseRepository||state==null||!state.enabled||id==null||_stale||_toggling)return;
+    ++_generation; _loading=false;
+    setState(()=>_toggling=true);
+    try {
+      final next=await (repo as MindFnoEntryPauseRepository).pauseEntries(id,!state.entriesPaused).timeout(const Duration(seconds:10));
+      if(mounted)setState((){_state=next;_toggling=false;_verifiedAt=null;});
+      await _load();
+    } catch(_) {
+      if(mounted)setState((){_toggling=false;_state=null;_verifiedAt=null;_error='Control outcome unknown. Refresh before retrying.';});
+    }
+  }
+
   bool get _stale=>_verifiedAt==null || DateTime.now().difference(_verifiedAt!)>const Duration(seconds:45);
 
   @override
@@ -283,6 +298,12 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
       if(_events.isEmpty)_muted(_state==null?'History not verified.':'No cycles recorded yet.')
       else for(final e in _events.take(4))_activityLine(e),
       const SizedBox(height:16),
+      if(widget.repository is MindFnoEntryPauseRepository&&_state?.enabled==true)...[
+        FilledButton(onPressed:_toggling||_stale?null:_pauseEntries,
+          child:Text(_state!.entriesPaused?'Resume new entries':'Pause new entries · keep exits active')),
+        if(_state!.entriesPaused)_muted('New entries paused. Open-position checks continue.'),
+        const SizedBox(height:8),
+      ],
       _toggleButton(),
     ];
   }
@@ -343,6 +364,18 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
             style:TextStyle(color:b.unrealizedPaise==null?MindPalette.yellow:_pnlColor(b.unrealizedPaise!),fontSize:14,fontWeight:FontWeight.w700)),
         ]))));
 
+  String _monitorText(FnoOpenBasket b){
+    if(_state?.enabled!=true)return 'Position management stopped';
+    final age=DateTime.now().difference(b.monitorCheckedAt!);
+    if(age>const Duration(seconds:45))return 'Last position check: ${age.inMinutes}m ago';
+    return switch(b.monitorReason){
+      'BASKET_EXIT_QUOTE_UNAVAILABLE'||'BASKET_EXIT_QUOTES_STALE'=>'Waiting for fresh exit quotes · no simulated fill',
+      'BASKET_TARGET_STOP_NOT_REACHED'=>'Monitoring · holding, no exit trigger',
+      'BASKET_MAINTENANCE_MARGIN_UNAVAILABLE'=>'Monitoring · margin quote unavailable',
+      _=>'Monitoring · ${(b.monitorReason??"checking").replaceAll("_"," ").toLowerCase()}',
+    };
+  }
+
   Widget _basketCard(FnoOpenBasket b,num? spot){
     final expanded=_expanded==b.id;
     final adjustments=(_analytics?.adjustments??const <FnoAdjustment>[]).where((a)=>a.basketId==b.id).toList();
@@ -370,6 +403,12 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
                 Text('Locked ${_rupees(b.lockedPaise)}',style:const TextStyle(color:MindPalette.muted,fontSize:11)),
               ]),
             ]),
+            if(b.monitorCheckedAt!=null)...[
+              const SizedBox(height:8),
+              Text(_monitorText(b),style:TextStyle(fontSize:12,color:
+                b.monitorReason=='BASKET_EXIT_QUOTE_UNAVAILABLE'||b.monitorReason=='BASKET_EXIT_QUOTES_STALE'
+                  ?MindPalette.yellow:MindPalette.muted)),
+            ],
             const SizedBox(height:10),
             Semantics(label:'Expiry payoff of ${_strategyName(b.strategyId)}',
               child:SizedBox(height:72,width:double.infinity,child:CustomPaint(painter:_PayoffPainter(b.legs,spot)))),
@@ -719,6 +758,10 @@ const _reasonText=<String,String>{
   'BASKET_ATOMIC_ENTRY':'Opened {s}.',
   'BASKET_EXPIRY_ROLL_ENTRY':'Rolled {s} to the next expiry.',
   'BASKET_ATOMIC_EXIT':'Closed {s} at its target or stop.',
+  'OPTIONS_STOP_LOSS':'Closed {s}: stop-loss reached.',
+  'OPTIONS_PROFIT_TARGET':'Closed {s}: profit target reached.',
+  'OPTIONS_REGIME_INVALIDATED':'Closed {s}: fresh market research invalidated the setup.',
+  'OPTIONS_INTRADAY_OR_EXPIRY_CUTOFF':'Closed {s}: session or expiry cutoff.',
   'OPTIONS_TRAILING_EXIT':'Closed {s} at the trailing stop.',
   'OPTIONS_DELTA_DRIFT_EXIT':'Closed {s}: it drifted too far from neutral.',
   'BASKET_MARGIN_LIQUIDATION':'Closed {s}: virtual margin no longer covered it.',

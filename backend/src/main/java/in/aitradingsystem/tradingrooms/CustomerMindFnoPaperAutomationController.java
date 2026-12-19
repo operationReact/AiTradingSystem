@@ -50,6 +50,20 @@ public final class CustomerMindFnoPaperAutomationController {
         return noStore(automation.setEnabled(owner(auth),roomId,control.enabled()));
     }
 
+    public record EntryPause(@NotNull Boolean paused) {}
+
+    @PostMapping("/entry-pause")
+    public ResponseEntity<CustomerMindFnoPaperAutomationService.State> pauseEntries(
+            @PathVariable UUID roomId,@Valid @RequestBody EntryPause control,Authentication auth) {
+        return noStore(automation.pauseEntries(owner(auth),roomId,control.paused()));
+    }
+
+    @GetMapping("/position-events/{basketId}")
+    public ResponseEntity<List<CustomerMindFnoPaperAutomationService.PositionEvent>> positionEvents(
+            @PathVariable UUID roomId,@PathVariable UUID basketId,Authentication auth){
+        return noStore(automation.positionEvents(owner(auth),roomId,basketId));
+    }
+
     @GetMapping("/history")
     public ResponseEntity<List<CustomerMindFnoPaperAutomationService.History>> history(
             @PathVariable UUID roomId,Authentication auth) {
