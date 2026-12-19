@@ -189,8 +189,9 @@ public class CustomerMindFnoPaperCycleService {
         // The order engine will re-read provider contract metadata and V3 ask,
         // recheck the quote/session, serialize the wallet and enforce idempotency.
         try {
-            var fill=orders.submit(owner,room,key,decision.instrumentKey(),
-                decision.expiry(),"BUY",1,decision.ask());
+            var fill=worker&&leaseUntil!=null
+                ? orders.submitManagedEntry(owner,room,key,decision.instrumentKey(),decision.expiry(),decision.ask(),leaseUntil)
+                : orders.submit(owner,room,key,decision.instrumentKey(),decision.expiry(),"BUY",1,decision.ask());
             return filled(now,owner,room,"ENTER",decision.strategyId(),fill);
         } catch (ResponseStatusException rejected) {
             return abstain(now,room,"ORDER_REJECTED","EXISTING_FNO_PAPER_ENGINE_REJECTED",

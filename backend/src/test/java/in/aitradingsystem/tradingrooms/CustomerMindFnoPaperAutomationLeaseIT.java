@@ -75,6 +75,17 @@ class CustomerMindFnoPaperAutomationLeaseIT extends AbstractPostgresIT {
     }
 
     @Test
+    void softPauseKeepsTheRoomWorkerRunningAndJournaling(){
+        var f=setup();
+        assertThat(f.worker().pauseEntries(f.owner(),f.room(),true).entriesPaused()).isTrue();
+        when(cycles.runOptedIn(eq(f.owner()),eq(f.room()),any(Instant.class))).thenReturn(result(f.room()));
+        f.worker().poll();
+        assertThat(journalCount(f.room())).isEqualTo(1);
+        assertThat(f.worker().state(f.owner(),f.room()).enabled()).isTrue();
+        assertThat(f.worker().pauseEntries(f.owner(),f.room(),false).entriesPaused()).isFalse();
+    }
+
+    @Test
     void validLeaseAtomicallyJournalsExactlyOneCompletedNoTradeCycle() {
         var f=setup();
         when(cycles.runOptedIn(eq(f.owner()),eq(f.room()),any(Instant.class))).thenReturn(result(f.room()));

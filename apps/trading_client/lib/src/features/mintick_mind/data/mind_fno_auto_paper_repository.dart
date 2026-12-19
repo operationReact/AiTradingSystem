@@ -9,8 +9,8 @@ class FnoPaperRoom {
 
 class FnoPaperAutomationState {
   const FnoPaperAutomationState(this.enabled,this.lastStatus,this.lastReason,
-      this.lastRunAt,this.nextRunAt);
-  final bool enabled;
+      this.lastRunAt,this.nextRunAt,{this.entriesPaused=false});
+  final bool enabled,entriesPaused;
   final String? lastStatus,lastReason;
   final DateTime? lastRunAt,nextRunAt;
   factory FnoPaperAutomationState.parse(Object? raw) {
@@ -27,7 +27,7 @@ class FnoPaperAutomationState {
     }
     return FnoPaperAutomationState(raw['enabled'] as bool,
       raw['lastStatus'] as String?,raw['lastReason'] as String?,
-      time(raw['lastRunAt']),time(raw['nextRunAt']));
+      time(raw['lastRunAt']),time(raw['nextRunAt']),entriesPaused:raw['entriesPaused']==true);
   }
 }
 
@@ -130,9 +130,10 @@ class FnoOpenLeg {
 /// Open PAPER basket marked to what closing it now would realise; null mark when any quote is missing.
 class FnoOpenBasket {
   const FnoOpenBasket(this.id,this.strategyId,this.underlying,this.expiry,this.lockedPaise,
-    this.adjustments,this.legs,this.unrealizedPaise,this.markStatus,{this.regime});
+    this.adjustments,this.legs,this.unrealizedPaise,this.markStatus,{this.regime,this.monitorCheckedAt,this.monitorStatus,this.monitorReason});
   final String id,strategyId,underlying,expiry,markStatus;
-  final String? regime;
+  final String? regime,monitorStatus,monitorReason;
+  final DateTime? monitorCheckedAt;
   final int lockedPaise,adjustments;
   final List<FnoOpenLeg> legs;
   final int? unrealizedPaise;
@@ -156,7 +157,9 @@ class FnoOpenBasket {
     return FnoOpenBasket(raw['id'] as String,raw['strategyId'] as String,raw['underlyingKey'] as String,
       raw['expiry'] as String,raw['lockedPaise'] as int,raw['adjustments'] is int?raw['adjustments'] as int:0,
       legs,raw['unrealizedPaise'] as int?,raw['markStatus'] as String,
-      regime:raw['entryRegime'] is String?raw['entryRegime'] as String:null);
+      regime:raw['entryRegime'] is String?raw['entryRegime'] as String:null,
+      monitorCheckedAt:raw['monitorCheckedAt'] is String?DateTime.tryParse(raw['monitorCheckedAt'] as String):null,
+      monitorStatus:raw['monitorStatus'] as String?,monitorReason:raw['monitorReason'] as String?);
   }
 }
 
@@ -380,6 +383,10 @@ abstract interface class MindFnoOpportunityAuditRepository {
   Future<List<FnoOpportunityAudit>> opportunityAudit(String roomId);
 }
 
+abstract interface class MindFnoEntryPauseRepository {
+  Future<FnoPaperAutomationState> pauseEntries(String roomId,bool paused);
+}
+
 abstract interface class MindFnoAutoPaperRepository {
   Future<List<FnoPaperRoom>> rooms();
   Future<FnoPaperAutomationState> state(String roomId);
@@ -389,7 +396,7 @@ abstract interface class MindFnoAutoPaperRepository {
 }
 
 class HttpMindFnoAutoPaperRepository implements MindFnoAutoPaperRepository, MindFnoIntelligenceRepository,
-    MindFnoStrategyAnalyticsRepository, MindFnoOpenBasketRepository, MindFnoOpportunityAuditRepository {
+    MindFnoStrategyAnalyticsRepository, MindFnoOpenBasketRepository, MindFnoOpportunityAuditRepository, MindFnoEntryPauseRepository {
   const HttpMindFnoAutoPaperRepository(this.api);
   final AuthenticatedApiClient api;
   static String path(String id) {
@@ -433,6 +440,11 @@ class HttpMindFnoAutoPaperRepository implements MindFnoAutoPaperRepository, Mind
   @override
   Future<FnoPaperAutomationState> state(String roomId) async =>
     FnoPaperAutomationState.parse(await api.getJson(path(roomId)));
+
+  @override
+  Future<FnoPaperAutomationState> pauseEntries(String roomId,bool paused) async =>
+    FnoPaperAutomationState.parse(await api.postJson(
+        '${path(roomId)}/entry-pause',body:{'paused':paused}));
 
   @override
   Future<FnoPaperAutomationState> setEnabled(String roomId,bool enabled) async =>

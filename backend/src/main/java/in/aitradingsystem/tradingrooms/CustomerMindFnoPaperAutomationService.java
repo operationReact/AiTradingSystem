@@ -28,7 +28,7 @@ public class CustomerMindFnoPaperAutomationService {
     private final MarketSessionCalendar sessionCalendar;
 
     public record State(UUID roomId,boolean enabled,Instant nextRunAt,
-        Instant lastRunAt,String lastStatus,String lastReason,boolean liveMoney) {}
+        Instant lastRunAt,String lastStatus,String lastReason,boolean liveMoney,boolean entriesPaused) {}
     public record BasketLeg(String instrumentKey,String optionType,java.math.BigDecimal strike,
         int signedQuantity,java.math.BigDecimal entryPrice,java.math.BigDecimal exitPrice,java.time.LocalDate expiry,java.time.LocalDate settlementExpiry) {}
     private record BasketLegRow(UUID basketId,BasketLeg leg) {}
@@ -50,15 +50,15 @@ public class CustomerMindFnoPaperAutomationService {
     public State state(UUID owner, UUID room) {
         verifyRoom(owner,room);
         return jdbc.sql("""
-            SELECT enabled,next_run_at,last_run_at,last_status,last_reason
+            SELECT enabled,next_run_at,last_run_at,last_status,last_reason,entries_paused
             FROM mind_fno_paper_automation WHERE room_id=:room AND user_id=:owner
             """).param("owner",owner).param("room",room)
             .query((rs,i)->new State(room,rs.getBoolean("enabled"),
                 rs.getTimestamp("next_run_at").toInstant(),
                 rs.getTimestamp("last_run_at")==null?null:
                     rs.getTimestamp("last_run_at").toInstant(),
-                rs.getString("last_status"),rs.getString("last_reason"),false))
-            .optional().orElse(new State(room,false,null,null,null,null,false));
+                rs.getString("last_status"),rs.getString("last_reason"),false,rs.getBoolean("entries_paused")))
+            .optional().orElse(new State(room,false,null,null,null,null,false,false));
     }
 
     public State setEnabled(UUID owner,UUID room,boolean enabled) {
@@ -76,6 +76,30 @@ public class CustomerMindFnoPaperAutomationService {
             """).param("room",room).param("owner",owner)
             .param("enabled",enabled).update();
         return state(owner,room);
+    }
+
+    /** Soft pause does not change worker opt-in or emergency/audit stop. */
+    public State pauseEntries(UUID owner,UUID room,boolean paused){
+        verifyRoom(owner,room);
+        int updated=jdbc.sql("""
+            UPDATE mind_fno_paper_automation SET entries_paused=:paused,updated_at=NOW()
+            WHERE room_id=:room AND user_id=:owner AND enabled=TRUE
+            """).param("room",room).param("owner",owner).param("paused",paused).update();
+        if(updated!=1)throw new ResponseStatusException(HttpStatus.CONFLICT,"Position worker is not running");
+        return state(owner,room);
+    }
+
+    public record PositionEvent(UUID basketId,Instant evaluatedAt,String status,String reason) {}
+
+    public List<PositionEvent> positionEvents(UUID owner,UUID room,UUID basket){
+        verifyRoom(owner,room);
+        return jdbc.sql("""
+            SELECT e.basket_id,e.evaluated_at,e.status,e.reason
+            FROM mind_option_position_event e JOIN mind_option_paper_basket b ON b.id=e.basket_id
+            WHERE b.room_id=:room AND b.user_id=:owner AND b.id=:basket
+            ORDER BY e.id DESC LIMIT 200
+            """).param("room",room).param("owner",owner).param("basket",basket)
+            .query((rs,i)->new PositionEvent(rs.getObject(1,UUID.class),rs.getTimestamp(2).toInstant(),rs.getString(3),rs.getString(4))).list();
     }
 
     public List<History> history(UUID owner,UUID room) {
