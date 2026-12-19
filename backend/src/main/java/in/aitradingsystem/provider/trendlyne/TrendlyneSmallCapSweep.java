@@ -11,7 +11,8 @@ import org.springframework.stereotype.Service;
 
 /**
  * Builds Trendlyne fundamentals coverage for the multibagger universe: listed NSE equities
- * whose market cap in NSE's daily report is at most ₹5,000 Cr (micro and nano caps).
+ * whose market cap in NSE's daily report is at most ₹5,000 Cr (micro and nano caps), on the
+ * main board and on the NSE Emerge SME board.
  * Large caps are never requested, so no quota is spent on stocks that cannot qualify.
  * Never-fetched stocks go first, then stocks whose fundamentals are older than 14 days.
  * Research only: nothing here places an order.
@@ -20,9 +21,11 @@ import org.springframework.stereotype.Service;
 public class TrendlyneSmallCapSweep {
     private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(TrendlyneSmallCapSweep.class);
     static final Duration REFRESH_AFTER = Duration.ofDays(14);
+    /** NSE main board (EQ, BE) and NSE Emerge SME board (SM, ST); report symbols carry -SM/-ST/-BE. */
+    static final String CODE_SQL = "regexp_replace(c.trading_symbol,'-(SM|ST|BE)$','')";
     static final String UNIVERSE_SQL = """
-        SELECT c.trading_symbol FROM market_cap_latest c
-        WHERE c.series='EQ' AND upper(c.category)='LISTED' AND c.market_cap_inr>0
+        SELECT regexp_replace(c.trading_symbol,'-(SM|ST|BE)$','') AS trading_symbol FROM market_cap_latest c
+        WHERE c.series IN ('EQ','BE','SM','ST') AND upper(c.category)='LISTED' AND c.market_cap_inr>0
           AND c.market_cap_inr<=50000000000 AND c.last_trade_date>=c.report_date-7
           AND upper(c.security_name) !~ '(ETF|MUTUAL FUND|REIT|INVIT|EXCHANGE TRADED FUND|INDEX FUND)'
         """;
@@ -40,21 +43,23 @@ public class TrendlyneSmallCapSweep {
         this.enabled = enabled; this.dailyCalls = Math.max(0, Math.min(dailyCalls, 40));
     }
 
-    public record Coverage(int universe, int withFundamentals, int nano, int micro, int dueForRefresh) {}
+    public record Coverage(int universe, int withFundamentals, int nano, int micro, int sme, int dueForRefresh) {}
 
     public Coverage coverage() {
         var row = jdbc.queryForMap("""
-            WITH u AS (""" + UNIVERSE_SQL.replace("SELECT c.trading_symbol", "SELECT c.trading_symbol, c.market_cap_inr") + """
+            WITH u AS (""" + UNIVERSE_SQL.replace("AS trading_symbol FROM", "AS trading_symbol, c.market_cap_inr, c.series FROM") + """
             ), f AS (SELECT stock_code, max(acquired_at) a FROM trendlyne_stock_metric
                      WHERE metric IN ('roeaave3','rev3a') GROUP BY stock_code)
             SELECT count(*) universe, count(f.stock_code) covered,
                    count(*) FILTER (WHERE u.market_cap_inr<5000000000) nano,
                    count(*) FILTER (WHERE u.market_cap_inr>=5000000000) micro,
+                   count(*) FILTER (WHERE u.series IN ('SM','ST')) sme,
                    count(*) FILTER (WHERE f.stock_code IS NULL OR f.a<?) due
             FROM u LEFT JOIN f ON f.stock_code=u.trading_symbol
             """, Timestamp.from(clock.instant().minus(REFRESH_AFTER)));
         return new Coverage(((Number) row.get("universe")).intValue(), ((Number) row.get("covered")).intValue(),
             ((Number) row.get("nano")).intValue(), ((Number) row.get("micro")).intValue(),
+            ((Number) row.get("sme")).intValue(),
             ((Number) row.get("due")).intValue());
     }
 

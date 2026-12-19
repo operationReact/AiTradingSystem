@@ -33,6 +33,8 @@ public class TrendlyneStockSnapshotService {
     static final Duration BROKER_TTL = Duration.ofDays(7);
     static final Duration UNRESOLVED_TTL = Duration.ofDays(7);
     static final String DOMAIN = "stock_parameters";
+    /** Not a provider metric: set when NSE lists the stock on the Emerge SME board. */
+    public static final String SME_BOARD_FLAG = "nse_sme_board";
 
     private final JdbcTemplate jdbc;
     private final TrendlynePersonalQuotaGateway gateway;
@@ -80,10 +82,14 @@ public class TrendlyneStockSnapshotService {
                 acquired.merge(c, t, (a, b) -> a.isAfter(b) ? a : b);
             }, wanted.toArray());
         // NSE's own daily market-cap report is fresher than the provider value and costs no quota.
-        jdbc.query("SELECT trading_symbol, market_cap_inr/10000000 FROM market_cap_latest WHERE series='EQ' "
-                + "AND market_cap_inr>0 AND trading_symbol IN (" + in + ")",
-            rs -> { if (metrics.containsKey(rs.getString(1)))
-                metrics.get(rs.getString(1)).put("mcapq", rs.getBigDecimal(2).setScale(2, java.math.RoundingMode.HALF_UP)); },
+        // SME-board stocks (NSE Emerge, series SM/ST) are flagged so research can label them.
+        jdbc.query("SELECT regexp_replace(trading_symbol,'-(SM|ST|BE)$',''), market_cap_inr/10000000, series "
+                + "FROM market_cap_latest WHERE series IN ('EQ','BE','SM','ST') AND market_cap_inr>0 "
+                + "AND regexp_replace(trading_symbol,'-(SM|ST|BE)$','') IN (" + in + ")",
+            rs -> { var m = metrics.get(rs.getString(1));
+                if (m == null) return;
+                m.put("mcapq", rs.getBigDecimal(2).setScale(2, java.math.RoundingMode.HALF_UP));
+                if ("SM".equals(rs.getString(3)) || "ST".equals(rs.getString(3))) m.put(SME_BOARD_FLAG, BigDecimal.ONE); },
             wanted.toArray());
         var brokers = new HashMap<String, Broker>();
         jdbc.query("SELECT stock_code,avg_target,avg_upside_percent,agg_rating,brokers_covering,buy_1y,hold_1y,sell_1y,"

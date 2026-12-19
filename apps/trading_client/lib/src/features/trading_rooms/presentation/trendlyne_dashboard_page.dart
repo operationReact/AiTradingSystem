@@ -127,7 +127,8 @@ class TrendlyneDashboardPage extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: Text('${universe['withFundamentals']} of ${universe['universe']} NSE micro/nano caps checked '
-              '(${universe['nano']} nano · ${universe['micro']} micro). More are added every evening.'),
+              '(${universe['nano']} nano · ${universe['micro']} micro · ${universe['sme'] ?? 0} on the SME board). '
+              'More are added every evening.'),
         ),
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 6, 16, 4),
@@ -144,7 +145,7 @@ class TrendlyneDashboardPage extends StatelessWidget {
             subtitle: Text('The evening Trendlyne sweep fills this list.')),
       for (final r in rows)
         _row(context, repo, '${r['stockCode']}',
-            '${size(r['sizeClass'])} ${cr(r['marketCapCr'])} · revenue 3Y ${pct(r['revenueGrowth3y'])} · '
+            '${r['board'] == 'NSE_SME' ? 'SME · ' : ''}${size(r['sizeClass'])} ${cr(r['marketCapCr'])} · revenue 3Y ${pct(r['revenueGrowth3y'])} · '
             'profit 3Y ${pct(r['profitGrowth3y'])}',
             r['verdict'] as Map?, code: r['stockCode'] as String?),
     ];

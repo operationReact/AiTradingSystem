@@ -62,6 +62,16 @@ class TrendlyneResearchVerdictTest {
         assertEquals(Effect.CAUTION, TrendlyneResearchVerdict.evaluate(Horizon.MULTIBAGGER, twoMiss, TODAY, TODAY).effect());
     }
 
+    @Test void youngSmeCompanyWithoutThreeYearHistoryIsAtBestNeutral() {
+        var sme = m("mcapq", 340, "roeaave3", 22, "debtcea", 0.05, "pitroskif", 6, "rev1a", 48,
+            TrendlyneStockSnapshotService.SME_BOARD_FLAG, 1);
+        var v = TrendlyneResearchVerdict.evaluate(Horizon.MULTIBAGGER, sme, TODAY, TODAY);
+        assertEquals(Effect.NEUTRAL, v.effect(), "short history never becomes a pass");
+        assertTrue(v.reasons().getFirst().startsWith("SME board · nano cap ₹340 Cr · under 3 years"));
+        var noGrowthAtAll = new HashMap<>(sme); noGrowthAtAll.remove("rev1a");
+        assertEquals(Effect.MISSING, TrendlyneResearchVerdict.evaluate(Horizon.MULTIBAGGER, noGrowthAtAll, TODAY, TODAY).effect());
+    }
+
     @Test void largerCompaniesAreNeverMultibaggerCandidates() {
         var big = m("mcapq", 444495, "roeaave3", 30, "debtcea", 0.1, "pitroskif", 8, "rev3a", 22, "ni3a", 22);
         var v = TrendlyneResearchVerdict.evaluate(Horizon.MULTIBAGGER, big, TODAY, TODAY);

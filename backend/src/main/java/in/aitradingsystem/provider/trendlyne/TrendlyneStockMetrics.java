@@ -37,7 +37,7 @@ public final class TrendlyneStockMetrics {
         "tldurabilitymetric", "tlvaluationmetric", "absscore", "normscore", "pitroskif",
         "pettm", "roea", "roeaave3", "debtcea", "rsi", "sma50", "sma200", "macdsignal",
         "yearchangep", "pricepeavg5y", "priceupcurpevspeavg5yp", "insiderbuymonthplustoday",
-        "mcapq", "rev3a", "rev5a", "ni3a");
+        "mcapq", "rev3a", "rev5a", "ni3a", "rev1a");
 
     /** Exact provider labels observed in real responses for the tokens above. */
     static final Map<String, String> LABELS = Map.ofEntries(
@@ -61,7 +61,8 @@ public final class TrendlyneStockMetrics {
         Map.entry("Market Cap", "mcapq"),
         Map.entry("Rev. Ann. 3Y Growth %", "rev3a"),
         Map.entry("Rev. Ann. 5Y Growth %", "rev5a"),
-        Map.entry("Net Profit 3Y Growth %", "ni3a"));
+        Map.entry("Net Profit 3Y Growth %", "ni3a"),
+        Map.entry("Revenue Growth Annual YoY %", "rev1a"));
 
     public record Metric(String stockCode, String metric, BigDecimal value, LocalDate providerAsOf) {}
     public enum Status { OK, UNRESOLVED_CODES, PLAN_RESTRICTED, PROVIDER_ERROR, UNPARSEABLE }

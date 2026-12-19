@@ -54,7 +54,7 @@ public class TrendlyneMindResearchFlows {
     public record MultibaggerRow(String stockCode, TrendlyneResearchVerdict.Verdict verdict, BigDecimal roe3y,
                                  BigDecimal debtToEquity, BigDecimal piotroski, BigDecimal durability,
                                  BigDecimal marketCapCr, String sizeClass, BigDecimal revenueGrowth3y,
-                                 BigDecimal profitGrowth3y) {}
+                                 BigDecimal profitGrowth3y, String board) {}
     public record MultibaggerView(String source, int stocksWithEvidence, int supports, int neutral, int caution,
                                   List<MultibaggerRow> rows, String sizeRule, int largerCapsExcluded,
                                   int sizeUnknown, TrendlyneSmallCapSweep.Coverage universe) {}
@@ -152,7 +152,8 @@ public class TrendlyneMindResearchFlows {
             else if (v.effect() == Effect.NEUTRAL) n++;
             else if (v.effect() == Effect.CAUTION) c++;
             rows.add(new MultibaggerRow(code, v, m.get("roeaave3"), m.get("debtcea"), m.get("pitroskif"),
-                m.get("tldurabilitymetric"), mcap, TrendlyneResearchVerdict.sizeClass(mcap), m.get("rev3a"), m.get("ni3a")));
+                m.get("tldurabilitymetric"), mcap, TrendlyneResearchVerdict.sizeClass(mcap), m.get("rev3a"), m.get("ni3a"),
+                m.containsKey(TrendlyneStockSnapshotService.SME_BOARD_FLAG) ? "NSE_SME" : "MAIN"));
         }
         var order = Map.of(Effect.SUPPORTS, 0, Effect.NEUTRAL, 1, Effect.CAUTION, 2, Effect.MISSING, 3);
         rows.sort(Comparator.comparing((MultibaggerRow r) -> order.get(r.verdict().effect()))
@@ -162,7 +163,7 @@ public class TrendlyneMindResearchFlows {
         if (sw != null) try { coverage = sw.coverage(); } catch (RuntimeException ignored) { }
         return new MultibaggerView("TRENDLYNE_STORED+NSE_MARKET_CAP", rows.size(), s, n, c,
             List.copyOf(rows.subList(0, Math.min(Math.max(1, limit), rows.size()))),
-            "Micro and nano caps only: market cap at most ₹5,000 Cr", large, unknown, coverage);
+            "Micro and nano caps only (main board and NSE Emerge SME): market cap at most ₹5,000 Cr", large, unknown, coverage);
     }
 
     public record TradeEffect(String symbol, String strategy, String effect, String reasons,

@@ -58,12 +58,14 @@ public final class TrendlyneResearchVerdict {
         if (age > maxAge)
             return new Verdict(horizon, Effect.MISSING, List.of("Trendlyne evidence is " + age + " days old"),
                 missing, providerAsOf, age);
-        BigDecimal size = metrics.get("mcapq");
-        if (horizon == Horizon.MULTIBAGGER && size != null && size.compareTo(MULTIBAGGER_MAX_MCAP_CR) > 0)
+        BigDecimal capCr = metrics.get("mcapq");
+        if (horizon == Horizon.MULTIBAGGER && capCr != null && capCr.compareTo(MULTIBAGGER_MAX_MCAP_CR) > 0)
             return new Verdict(horizon, Effect.CAUTION, List.of("Not a multibagger candidate: market cap ₹"
-                + fmt(size.setScale(0, java.math.RoundingMode.HALF_UP)) + " Cr is above ₹5,000 Cr ("
-                + sizeClass(size).toLowerCase() + " cap)"), missing, providerAsOf, age);
-        if ((horizon == Horizon.MULTIBAGGER && !missing.isEmpty()) || missing.size() * 2 > required.size())
+                + fmt(capCr.setScale(0, java.math.RoundingMode.HALF_UP)) + " Cr is above ₹5,000 Cr ("
+                + sizeClass(capCr).toLowerCase() + " cap)"), missing, providerAsOf, age);
+        boolean shortHistory = horizon == Horizon.MULTIBAGGER && metrics.get("rev1a") != null
+            && missing.stream().allMatch(x -> x.equals("rev3a") || x.equals("ni3a")) && !missing.isEmpty();
+        if ((horizon == Horizon.MULTIBAGGER && !missing.isEmpty() && !shortHistory) || missing.size() * 2 > required.size())
             return new Verdict(horizon, Effect.MISSING, List.of("Too few Trendlyne metrics"), missing, providerAsOf, age);
         var caution = new ArrayList<String>();
         var support = new ArrayList<String>();
@@ -98,11 +100,19 @@ public final class TrendlyneResearchVerdict {
                 if (lt(roe3, 15)) fails.add("3Y avg ROE below 15% (" + fmt(roe3) + ")");
                 if (gt(debt, 1)) fails.add("Debt/equity above 1 (" + fmt(debt) + ")");
                 if (lt(pio, 6)) fails.add("Piotroski below 6 (" + fmt(pio) + ")");
-                if (lt(rev3, 15)) fails.add("3Y revenue growth below 15% (" + fmt(rev3) + ")");
-                if (lt(ni3, 15)) fails.add("3Y profit growth below 15% (" + fmt(ni3) + ")");
+                if (shortHistory) {
+                    if (lt(metrics.get("rev1a"), 15)) fails.add("1Y revenue growth below 15% (" + fmt(metrics.get("rev1a")) + ")");
+                } else {
+                    if (lt(rev3, 15)) fails.add("3Y revenue growth below 15% (" + fmt(rev3) + ")");
+                    if (lt(ni3, 15)) fails.add("3Y profit growth below 15% (" + fmt(ni3) + ")");
+                }
                 String size = sizeClass(mcap).toLowerCase() + " cap ₹" + fmt(mcap.setScale(0, java.math.RoundingMode.HALF_UP)) + " Cr";
+                if (metrics.get(TrendlyneStockSnapshotService.SME_BOARD_FLAG) != null) size = "SME board · " + size;
                 if (fails.size() >= 2) caution.addAll(fails);
-                else if (fails.size() == 1) neutral.add("Meets 4 of 5 checks (" + size + "); " + fails.getFirst());
+                else if (shortHistory && fails.isEmpty())
+                    neutral.add(size + " · under 3 years of results; 1Y revenue growth " + fmt(metrics.get("rev1a"))
+                        + "%, ROE3Y " + fmt(roe3) + ", D/E " + fmt(debt) + ", Piotroski " + fmt(pio));
+                else if (fails.size() == 1) neutral.add("Misses one check (" + size + "); " + fails.getFirst());
                 else support.add(size + " · ROE3Y " + fmt(roe3) + ", D/E " + fmt(debt) + ", Piotroski " + fmt(pio)
                         + ", revenue 3Y " + fmt(rev3) + "%, profit 3Y " + fmt(ni3) + "%");
             }
