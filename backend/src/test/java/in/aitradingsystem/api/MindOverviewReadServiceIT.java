@@ -36,6 +36,21 @@ class MindOverviewReadServiceIT extends AbstractPostgresIT {
         assertThat(reader.recheck("FUTURES_POSITIONAL",symbol,"CANDIDATE_TEST",earlier).state()).isEqualTo("INVALIDATED");
     }
 
+    @Test
+    void recordedOptionPlanIsDisplayedButNeverAuthorizesOrderReview(){
+        Instant now=Instant.parse("2026-12-18T08:00:00Z"),at=now.minusSeconds(60);
+        var reader=new MindOverviewReadService(jdbc,Clock.fixed(now,ZoneOffset.UTC),mock(GoldenSourceRightsRepository.class));
+        jdbc.update("""
+            INSERT INTO mind_engine_observation(engine,cycle_at,evaluated_at,symbol,strategy,status,signal,reason,revision,option_plan)
+            VALUES('OPTIONS_INTRADAY',?,?,'OPTION-PLAN-TEST','strategy.STR-196','RESEARCH_CANDIDATE','STRUCTURE_SETUP','TEST','test',CAST(? AS jsonb))
+            """,Timestamp.from(at),Timestamp.from(at),"{\"legs\":[{\"strike\":25000}]}");
+        var opportunity=reader.read().opportunities().stream().filter(o->"OPTION-PLAN-TEST".equals(o.symbol())).findFirst().orElseThrow();
+        assertThat(opportunity.optionPlan().path("legs").size()).isEqualTo(1);
+        assertThat(opportunity.plan()).isNull();
+        assertThat(reader.recheck("OPTIONS_INTRADAY","OPTION-PLAN-TEST","strategy.STR-196",at).state())
+            .isEqualTo("REVIEW_REQUIRED_RESEARCH_ONLY");
+    }
+
     private void add(String symbol,String strategy,Instant at,String status) {
         jdbc.update("""
             INSERT INTO mind_engine_observation(engine,cycle_at,evaluated_at,symbol,strategy,status,signal,reason,revision)

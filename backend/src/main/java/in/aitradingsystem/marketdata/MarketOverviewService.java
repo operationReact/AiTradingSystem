@@ -51,6 +51,39 @@ public class MarketOverviewService {
     private final Clock clock;
     private final MarketOverviewSnapshotStore store;
     private Overview cached;
+    private MarketIndexDailyCloseCache dailyCloseCache;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setDailyCloseCache(MarketIndexDailyCloseCache cache) { this.dailyCloseCache=cache; }
+
+    /** Snapshot rows must refer to the most recently started trading session, not just any trading day. */
+    private MarketSession latestStartedSession(Instant now) {
+        LocalDate date = now.atZone(MARKET_ZONE).toLocalDate();
+        for (int i = 0; i < 15; i++) {
+            MarketSession session = calendar.session(date.minusDays(i));
+            if (session != null && session.tradingDay() && !now.isBefore(session.open().toInstant())) return session;
+        }
+        return null;
+    }
+
+    private boolean currentSessionTime(Instant at, MarketSession session) {
+        return at != null && session != null && !at.isBefore(session.open().toInstant())
+            && !at.isAfter(session.close().toInstant()) && !at.isAfter(clock.instant());
+    }
+
+    private IndexRow classifyIndex(IndexRow row, MarketSession session, Instant now, boolean stored) {
+        String freshness = INDEX_STALE;
+        if (currentSessionTime(row.exchangeAt(), session)) {
+            if (now.isBefore(session.close().toInstant())) {
+                if (!stored && !INDEX_STALE.equals(row.freshness()) && Duration.between(row.exchangeAt(), now).compareTo(LIVE_QUOTE_MAX_AGE) <= 0)
+                    freshness = INDEX_LIVE;
+            } else if (Duration.between(row.exchangeAt(), session.close().toInstant()).compareTo(LIVE_QUOTE_MAX_AGE) <= 0) {
+                freshness = INDEX_LAST_CLOSE;
+            }
+        }
+        return new IndexRow(row.indexCode(),row.displayName(),row.ltp(),row.previousClose(),row.changePct(),
+            row.open(),row.high(),row.low(),row.volume(),row.exchangeAt(),freshness,row.source());
+    }
 
     public MarketOverviewService(MarketOverviewRepository repository, AppAngelOneMarketFeedService feed,
             MarketSessionCalendar calendar, Clock clock, MarketOverviewSnapshotStore store) {
@@ -89,7 +122,13 @@ public class MarketOverviewService {
      */
     public record IndexRow(String indexCode, String displayName, BigDecimal ltp, BigDecimal previousClose,
                            BigDecimal changePct, BigDecimal open, BigDecimal high, BigDecimal low,
-                           long volume, Instant exchangeAt, String freshness) {}
+                           long volume, Instant exchangeAt, String freshness, String source) {
+        public IndexRow(String indexCode,String displayName,BigDecimal ltp,BigDecimal previousClose,
+                BigDecimal changePct,BigDecimal open,BigDecimal high,BigDecimal low,long volume,
+                Instant exchangeAt,String freshness) {
+            this(indexCode,displayName,ltp,previousClose,changePct,open,high,low,volume,exchangeAt,freshness,SOURCE);
+        }
+    }
 
     public record Universe(String code, LocalDate sourceAsOf, int members, int resolved, int returned) {}
 
@@ -98,19 +137,26 @@ public class MarketOverviewService {
                            List<Mover> gapUp, List<Mover> gapDown, List<SectorSummary> sectors,
                            List<IndexRow> indices, List<Idea> ideas) {}
 
+    @org.springframework.scheduling.annotation.Scheduled(initialDelayString="20000",fixedDelayString="30000")
+    public void refreshInBackground(){
+        try { overview(); } catch(RuntimeException unavailable) { /* next bounded refresh retries */ }
+    }
+
     /** Cached for {@link #CACHE_TTL} so repeated page loads share one provider request per batch. */
     public synchronized Overview overview() {
         Instant now = clock.instant();
-        if (cached != null && now.isBefore(cached.generatedAt().plus(CACHE_TTL))) return cached;
+        if (cached != null && now.isBefore(cached.generatedAt().plus(CACHE_TTL))) return withDailyCloses(cached);
         try {
             cached = retainMissingVerifiedIndices(computeLive());
+            MarketSession latest = latestStartedSession(clock.instant());
+            cached = withIndices(cached, cached.indices().stream().map(i -> classifyIndex(i, latest, clock.instant(), false)).toList());
         } catch (RuntimeException ex) {
             Optional<Overview> stored = storedOverview();
             if (stored.isPresent()) return stored.get();
             throw ex;
         }
         saveQuietly(cached);
-        return cached;
+        return withDailyCloses(cached);
     }
 
     /** The last overview persisted from a verified live computation, labelled as stored; empty if none exists. */
@@ -127,13 +173,28 @@ public class MarketOverviewService {
         // holiday quote with today's fetch date). Fail closed, never relabel
         // such a row as a completed exchange session.
         return stored.filter(snapshot -> SOURCE.equals(snapshot.source())
-                && snapshot.exchangeAsOf() != null
-                && verifiedSessionTime(snapshot.exchangeAsOf()))
+                && (verifiedSessionTime(snapshot.exchangeAsOf()) || (snapshot.breadth().total()==0 &&
+                snapshot.indices().stream().anyMatch(i->verifiedSessionTime(i.exchangeAt())))))
             // A newer verified constituent must never legitimize an older invalid
             // index row which happened to be included in the same snapshot.
             .map(snapshot -> withIndices(snapshot, snapshot.indices().stream()
                 .filter(index -> verifiedSessionTime(index.exchangeAt())).toList()))
-            .map(MarketOverviewService::asStored);
+            .map(MarketOverviewService::asStored)
+            .map(snapshot -> {
+                MarketSession latest = latestStartedSession(clock.instant());
+                return withIndices(snapshot, snapshot.indices().stream().map(i -> classifyIndex(i, latest, clock.instant(), true)).toList());
+            }).map(this::withDailyCloses);
+    }
+
+    private Overview withDailyCloses(Overview overview) {
+        if(dailyCloseCache==null)return overview;
+        List<IndexRow> closes;
+        try { closes=dailyCloseCache.current(); } catch(RuntimeException unavailable) { return overview; }
+        if(closes.isEmpty())return overview;
+        Map<String,IndexRow> rows=new LinkedHashMap<>();
+        overview.indices().forEach(i->rows.put(i.indexCode(),i));
+        closes.forEach(i->rows.compute(i.indexCode(),(k,previous)->previous!=null && INDEX_LIVE.equals(previous.freshness())?previous:i));
+        return withIndices(overview,List.copyOf(rows.values()));
     }
 
     /** Only reuse previously captured, calendar-verified index values.
@@ -141,15 +202,15 @@ public class MarketOverviewService {
      * index when constituent quotes keep updating the overview snapshot.
      */
     private Overview retainMissingVerifiedIndices(Overview fresh) {
-        if (fresh.indices().size() >= repository.indices().size()) return fresh;
+        if (fresh.indices().size() >= repository.indices().size() && fresh.indices().stream().allMatch(i->!INDEX_STALE.equals(i.freshness()))) return fresh;
         Optional<Overview> stored = storedOverview();
         if (stored.isEmpty()) return fresh;
         Map<String, IndexRow> result = new LinkedHashMap<>();
         for (IndexRow row : fresh.indices()) result.put(row.indexCode(), row);
         for (IndexRow previous : stored.get().indices()) {
-            result.putIfAbsent(previous.indexCode(), previous);
+            if (!"ANGEL_ONE_INDEX_DAILY_CLOSE".equals(previous.source()))
+                result.merge(previous.indexCode(),previous,(current,saved)->saved.exchangeAt().isAfter(current.exchangeAt())?saved:current);
         }
-        if (result.size() == fresh.indices().size()) return fresh;
         return withIndices(fresh, List.copyOf(result.values()));
     }
 
@@ -172,7 +233,7 @@ public class MarketOverviewService {
     static Overview asStored(Overview overview) {
         List<IndexRow> indices = overview.indices().stream().map(i -> new IndexRow(i.indexCode(), i.displayName(),
                 i.ltp(), i.previousClose(), i.changePct(), i.open(), i.high(), i.low(), i.volume(),
-                i.exchangeAt(), INDEX_LAST_CLOSE)).toList();
+                i.exchangeAt(), INDEX_STALE.equals(i.freshness()) ? INDEX_STALE : INDEX_LAST_CLOSE,i.source())).toList();
         return new Overview(overview.generatedAt(), STORED_SOURCE, overview.breadthScope(),
                 overview.exchangeAsOf(), overview.universe(), overview.breadth(), overview.gainers(),
                 overview.losers(), overview.gapUp(), overview.gapDown(), overview.sectors(), indices,
@@ -202,7 +263,7 @@ public class MarketOverviewService {
         // The verified NSE index token is its canonical identity. The parser
         // expressly supports token-only identity for indices; requiring a
         // display-name match silently discarded legitimate NIFTY quote rows.
-        List<AngelOneQuoteDetailParser.Expected> indexExpected = indexExpectations(indexDefinitions);
+
 
         // The provider can return positive LTP/OHLC with an exchFeedTime on a
         // non-trading holiday. Identity and price range alone do not establish
@@ -212,8 +273,14 @@ public class MarketOverviewService {
         Map<LocalDate, MarketSession> sessions = new HashMap<>();
         Map<String, AngelOneQuoteDetailParser.Detail> stockDetails =
             validSessionQuotes(fetchInBatches(stockExpected), clock.instant(), sessions);
-        Map<String, AngelOneQuoteDetailParser.Detail> indexDetails =
-            validSessionQuotes(fetchInBatches(indexExpected), clock.instant(), sessions);
+        Map<String, AngelOneQuoteDetailParser.Detail> indexDetails = new HashMap<>();
+        for (String exchange : List.of("NSE", "BSE")) {
+            var expected = indexExpectations(indexDefinitions.stream().filter(d -> exchange.equals(d.exchange())).toList());
+            indexDetails.putAll(validSessionQuotes(fetchInBatches(exchange, expected), clock.instant(), sessions));
+        }
+        // Do not mix constituents from different market sessions in the breadth calculation.
+        MarketSession latestSession = latestStartedSession(clock.instant());
+        stockDetails.entrySet().removeIf(e -> !currentSessionTime(e.getValue().exchangeAt(), latestSession));
         // A broker outage must not overwrite a previously verified overview
         // with an empty "success" snapshot.
         if (stockDetails.isEmpty() && indexDetails.isEmpty()) {
@@ -239,7 +306,7 @@ public class MarketOverviewService {
         // an active LIVE index signal. STALE is reserved for invalid time evidence.
         if (exchangeAt.isBefore(session.sessionOpen())
                 || Duration.between(exchangeAt, evaluatedAt).compareTo(LIVE_QUOTE_MAX_AGE) > 0) {
-            return INDEX_LAST_CLOSE;
+            return INDEX_STALE;
         }
         return INDEX_LIVE;
     }
@@ -264,7 +331,7 @@ public class MarketOverviewService {
             LocalDate exchangeDate = at.atZone(MARKET_ZONE).toLocalDate();
             MarketSession session = sessions.computeIfAbsent(exchangeDate, calendar::session);
             if (!session.tradingDay() || at.isBefore(session.open().toInstant())
-                    || !at.isBefore(session.close().toInstant())) continue;
+                    || at.isAfter(session.close().toInstant())) continue;
             trusted.put(entry.getKey(), detail);
         }
         return trusted;
@@ -272,12 +339,17 @@ public class MarketOverviewService {
 
     private Map<String, AngelOneQuoteDetailParser.Detail> fetchInBatches(
             List<AngelOneQuoteDetailParser.Expected> expected) {
+        return fetchInBatches("NSE", expected);
+    }
+
+    private Map<String, AngelOneQuoteDetailParser.Detail> fetchInBatches(String exchange,
+            List<AngelOneQuoteDetailParser.Expected> expected) {
         Map<String, AngelOneQuoteDetailParser.Detail> result = new HashMap<>();
         for (int from = 0; from < expected.size(); from += PROVIDER_BATCH) {
             List<AngelOneQuoteDetailParser.Expected> chunk =
                 expected.subList(from, Math.min(from + PROVIDER_BATCH, expected.size()));
             try {
-                Map<String, AngelOneQuoteDetailParser.Detail> verified = feed.details(chunk);
+                Map<String, AngelOneQuoteDetailParser.Detail> verified = "NSE".equals(exchange) ? feed.details(chunk) : feed.details(exchange, chunk);
                 if (verified != null) result.putAll(verified);
             } catch (AngelOneException | MarketDataException providerFailure) {
                 // Preserve independently verified rows from other successful
@@ -369,7 +441,6 @@ public class MarketOverviewService {
         for (MarketOverviewRepository.IndexDefinition definition : indexDefinitions) {
             AngelOneQuoteDetailParser.Detail detail = indexDetailsByToken.get(definition.symbolToken());
             if (detail == null) continue;
-            exchangeAsOf = latest(exchangeAsOf, detail.exchangeAt());
             indexByCode.put(definition.indexCode(), new IndexRow(definition.indexCode(), definition.displayName(),
                 detail.ltp(), detail.previousClose(), percent(detail.ltp(), detail.previousClose()),
                 detail.open(), detail.high(), detail.low(), detail.volume(), detail.exchangeAt(),
