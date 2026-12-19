@@ -24,7 +24,7 @@ public class MindOverviewReadService {
     public record Engine(String engine,long candidates,long abstentions,long blocked,Instant latestAt) {}
     public record Plan(long instrumentId,String exchange,BigDecimal entry,BigDecimal stop,BigDecimal target) {}
     public record Opportunity(String engine,String symbol,String strategy,String signal,String status,String reason,
-            Instant evaluatedAt,Instant barAt,Instant expiresAt,String source,Plan plan,Assessment assessment) {}
+            Instant evaluatedAt,Instant barAt,Instant expiresAt,String source,Plan plan,Assessment assessment,com.fasterxml.jackson.databind.JsonNode optionPlan) {}
     public record Assessment(String effect,String reason,Instant assessedAt,java.time.LocalDate providerAsOf) {}
     public record Analyst(String symbol,BigDecimal averageTarget,BigDecimal reportedUpsidePercent,
             Integer covering,Integer buy1y,Integer hold1y,Integer sell1y,Instant providerUpdatedAt,Instant acquiredAt) {}
@@ -38,10 +38,24 @@ public class MindOverviewReadService {
     }
     private static Opportunity row(java.sql.ResultSet r,int n) throws java.sql.SQLException {
         return new Opportunity(r.getString(1),r.getString(2),r.getString(3),r.getString(4),r.getString(5),
-            r.getString(6),time(r,7),time(r,8),time(r,9),r.getString(10),null,null);
+            r.getString(6),time(r,7),time(r,8),time(r,9),r.getString(10),null,null,null);
     }
     private Opportunity withPlan(Opportunity o) {
         if(!"RESEARCH_CANDIDATE".equals(o.status())||o.strategy()==null)return o;
+        if(o.engine().startsWith("OPTIONS_")){
+            var payloads=jdbc.queryForList("""
+                SELECT option_plan::text FROM mind_engine_observation
+                WHERE engine=? AND symbol=? AND strategy=? AND evaluated_at=? AND option_plan IS NOT NULL LIMIT 2
+                """,String.class,o.engine(),o.symbol(),o.strategy(),Timestamp.from(o.evaluatedAt()));
+            if(payloads.size()==1){
+                try {
+                    var payload=new com.fasterxml.jackson.databind.ObjectMapper().readTree(payloads.getFirst());
+                    return new Opportunity(o.engine(),o.symbol(),o.strategy(),o.signal(),o.status(),o.reason(),
+                        o.evaluatedAt(),o.barAt(),o.expiresAt(),o.source(),null,o.assessment(),payload);
+                }catch(com.fasterxml.jackson.core.JsonProcessingException invalid){return o;}
+            }
+            return o;
+        }
         List<Plan> plans=List.of();
         if("EQUITY_INTRADAY".equals(o.engine())) {
             plans=jdbc.query("""
@@ -61,14 +75,14 @@ public class MindOverviewReadService {
                 """,MindOverviewReadService::plan,o.symbol(),o.strategy(),Timestamp.from(o.evaluatedAt()));
         }
         return new Opportunity(o.engine(),o.symbol(),o.strategy(),o.signal(),o.status(),o.reason(),o.evaluatedAt(),
-            o.barAt(),o.expiresAt(),o.source(),plans.size()==1?plans.getFirst():null,o.assessment());
+            o.barAt(),o.expiresAt(),o.source(),plans.size()==1?plans.getFirst():null,o.assessment(),o.optionPlan());
     }
     private static Plan plan(java.sql.ResultSet r,int n)throws java.sql.SQLException{
         return new Plan(r.getLong(1),r.getString(2),r.getBigDecimal(3),r.getBigDecimal(4),r.getBigDecimal(5));
     }
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ,timeout=15)
     public Overview read(){
-        Instant now=clock.instant(),start=now.minusSeconds(86400);
+        Instant now=clock.instant(),start=now.minusSeconds(7*86400L);
         var counts=jdbc.query("""
             SELECT engine,count(*) FILTER(WHERE status='RESEARCH_CANDIDATE' AND (expires_at IS NULL OR expires_at>?)),
                 count(*) FILTER(WHERE status='NO_TRADE'),count(*) FILTER(WHERE status='BLOCKED'),max(evaluated_at)
@@ -83,12 +97,13 @@ public class MindOverviewReadService {
         // Latest status wins: a newer NO_TRADE/BLOCKED must hide an older candidate.
         var observations=jdbc.query("""
             SELECT %s FROM (
+              SELECT latest.*,row_number() OVER(PARTITION BY engine ORDER BY evaluated_at DESC,symbol,strategy) AS engine_rank FROM (
                 SELECT DISTINCT ON(engine,symbol,strategy) %s FROM mind_analysis_observations
                 WHERE evaluated_at>=? AND evaluated_at<=?
                 ORDER BY engine,symbol,strategy,evaluated_at DESC,
                     CASE status WHEN 'BLOCKED' THEN 0 WHEN 'NO_TRADE' THEN 1 ELSE 2 END
             ) latest WHERE status='RESEARCH_CANDIDATE' AND (expires_at IS NULL OR expires_at>?)
-            ORDER BY evaluated_at DESC,engine,symbol,strategy LIMIT 12
+            ) ranked ORDER BY engine_rank,CASE WHEN engine IN ('OPTIONS_INTRADAY','OPTIONS_POSITIONAL') THEN 0 ELSE 1 END,evaluated_at DESC,engine,symbol,strategy LIMIT 12
             """.formatted(COLUMNS,COLUMNS),MindOverviewReadService::row,Timestamp.from(start),
             Timestamp.from(now),Timestamp.from(now));
         List<Analyst> analysts=List.of();
@@ -112,7 +127,7 @@ public class MindOverviewReadService {
             WHERE engine=? AND symbol=? AND strategy=? AND observation_at=? AND assessed_at<=?
             """,(r,n)->new Assessment(r.getString(1),r.getString(2),time(r,3),r.getObject(4,java.time.LocalDate.class)),
             o.engine(),o.symbol(),o.strategy()==null?"UNATTRIBUTED":o.strategy(),Timestamp.from(o.evaluatedAt()),Timestamp.from(now));
-        return new Opportunity(o.engine(),o.symbol(),o.strategy(),o.signal(),o.status(),o.reason(),o.evaluatedAt(),o.barAt(),o.expiresAt(),o.source(),o.plan(),evidence.stream().findFirst().orElse(null));
+        return new Opportunity(o.engine(),o.symbol(),o.strategy(),o.signal(),o.status(),o.reason(),o.evaluatedAt(),o.barAt(),o.expiresAt(),o.source(),o.plan(),evidence.stream().findFirst().orElse(null),o.optionPlan());
     }
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ,timeout=10)
     public Recheck recheck(String engine,String symbol,String strategy,Instant evaluatedAt){
@@ -126,6 +141,8 @@ public class MindOverviewReadService {
         if(!Objects.equals(o.evaluatedAt(),evaluatedAt)||!"RESEARCH_CANDIDATE".equals(o.status())
             ||o.expiresAt()!=null&&!o.expiresAt().isAfter(now))
             return result(now,"INVALIDATED","The observation changed, expired or was rejected. Refresh the opportunity.",o,null,null);
+        if(o.optionPlan()!=null)return result(now,"REVIEW_REQUIRED_RESEARCH_ONLY",
+            "Recorded option structure is available. Fresh multi-leg quotes and an authorized basket ticket are required; no order can be prefilled.",o,null,null);
         if(o.plan()==null)return result(now,"NO_PLAN","No exact trade plan was recorded. Research only; no order can be prefilled.",o,null,null);
         var quotes=jdbc.query("SELECT ltp,exchange_at FROM market_last_tick WHERE instrument_id=?",
             (r,n)->new Object[]{r.getBigDecimal(1),time(r,2)},o.plan().instrumentId());

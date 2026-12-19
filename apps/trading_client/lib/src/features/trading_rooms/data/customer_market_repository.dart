@@ -617,7 +617,7 @@ class CustomerIndexRow {
   const CustomerIndexRow({required this.indexCode, required this.displayName,
     required this.ltp, required this.previousClose, required this.changePct,
     required this.open, required this.high, required this.low,
-    required this.volume, required this.exchangeAt, required this.freshness});
+    required this.volume, required this.exchangeAt, required this.freshness, this.source});
   final String indexCode;
   final String displayName;
   final num ltp;
@@ -630,6 +630,7 @@ class CustomerIndexRow {
   final DateTime exchangeAt;
   /// LIVE, STALE or LAST_CLOSE. STALE rows never show their values.
   final String freshness;
+  final String? source;
 
   factory CustomerIndexRow.fromJson(Map<String, dynamic> value) => CustomerIndexRow(
     indexCode: _overviewText(value['indexCode']),
@@ -643,6 +644,7 @@ class CustomerIndexRow {
     volume: _overviewCount(value['volume']),
     exchangeAt: _overviewTime(value['exchangeAt']),
     freshness: _overviewFreshness(value['freshness']),
+    source: value['source'] is String ? value['source'] as String : null,
   );
 }
 
@@ -775,7 +777,7 @@ class CustomerMarketOverview {
           ltp: index.ltp, previousClose: index.previousClose,
           changePct: index.changePct, open: index.open,
           high: index.high, low: index.low, volume: index.volume,
-          exchangeAt: index.exchangeAt, freshness: 'LAST_CLOSE'),
+          exchangeAt: index.exchangeAt, freshness: index.freshness == 'LAST_CLOSE' ? 'LAST_CLOSE' : 'STALE', source: index.source),
     ],
     ideas: const [],
   );

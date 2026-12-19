@@ -206,7 +206,7 @@ class MarketOverviewServiceTest {
         assertThat(overview.indices()).hasSize(1);
         assertThat(overview.indices().getFirst().ltp()).isEqualByComparingTo("24000");
         assertThat(overview.indices().getFirst().exchangeAt()).isEqualTo(priorIndexAt);
-        assertThat(overview.indices().getFirst().freshness()).isEqualTo("LAST_CLOSE");
+        assertThat(overview.indices().getFirst().freshness()).isEqualTo("STALE");
         assertThat(overview.ideas()).isEmpty();
         verify(store).save(overview);
     }
@@ -305,11 +305,11 @@ class MarketOverviewServiceTest {
 
         var stale = MarketOverviewService.compute(NOW, List.of(), Map.of(), Map.of(), indexDefs,
             Map.of("99926000", detailAt("24000", "23950", "23980", "2026-11-09T03:00:00Z")), open);
-        assertThat(stale.indices().get(0).freshness()).isEqualTo("LAST_CLOSE");
+        assertThat(stale.indices().get(0).freshness()).isEqualTo("STALE");
 
         var expired = MarketOverviewService.compute(NOW, List.of(), Map.of(), Map.of(), indexDefs,
             Map.of("99926000", detailAt("24000", "23950", "23980", "2026-11-09T03:55:00Z")), open);
-        assertThat(expired.indices().get(0).freshness()).isEqualTo("LAST_CLOSE");
+        assertThat(expired.indices().get(0).freshness()).isEqualTo("STALE");
 
         var future = MarketOverviewService.compute(NOW, List.of(), Map.of(), Map.of(), indexDefs,
             Map.of("99926000", detailAt("24000", "23950", "23980", "2026-11-09T04:05:00Z")), open);

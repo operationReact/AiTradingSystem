@@ -487,6 +487,8 @@ jobs:
         if: github.event_name != 'pull_request'
         env:
           MINTTICK_REQUIRE_STABLE_SIGNING: 'true'
+          MINTTICK_FIREBASE_OPTIONS: ${{ vars.MINTTICK_FIREBASE_OPTIONS }}
+          MINTTICK_FIREBASE_ANDROID_RESOURCES: ${{ vars.MINTTICK_FIREBASE_ANDROID_RESOURCES }}
           MINTTICK_ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/minttick-release-keystore.p12
           MINTTICK_ANDROID_KEY_ALIAS: ${{ secrets.MINTTICK_ANDROID_KEY_ALIAS }}
           MINTTICK_ANDROID_STORE_PASSWORD: ${{ secrets.MINTTICK_ANDROID_STORE_PASSWORD }}
@@ -501,6 +503,7 @@ jobs:
               --dart-define=MINTTICK_COGNITO_REGION=ap-south-1 \
               --dart-define=MINTTICK_COGNITO_USER_POOL_ID="$MINTTICK_COGNITO_USER_POOL_ID" \
               --dart-define=MINTTICK_COGNITO_CLIENT_ID="$MINTTICK_COGNITO_CLIENT_ID" \
+              --dart-define=MINTTICK_FIREBASE_OPTIONS="$MINTTICK_FIREBASE_OPTIONS" \
               --dart-define=MINTTICK_AUTH_ONLY_TEST="$MINTTICK_AUTH_ONLY_TEST"; then
               break
             fi

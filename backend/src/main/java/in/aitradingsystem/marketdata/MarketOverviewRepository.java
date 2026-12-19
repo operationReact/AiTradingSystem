@@ -17,17 +17,21 @@ public class MarketOverviewRepository {
         this.jdbc = jdbc;
     }
 
-    public record IndexDefinition(String indexCode, String displayName, String symbolToken) {}
+    public record IndexDefinition(String indexCode, String displayName, String symbolToken, String exchange) {
+        public IndexDefinition(String indexCode, String displayName, String symbolToken) {
+            this(indexCode, displayName, symbolToken, "NSE");
+        }
+    }
 
     public record Member(String tradingSymbol, String companyName, String sector, LocalDate asOf, String source) {}
 
     public List<IndexDefinition> indices() {
         return jdbc.query("""
-                SELECT index_code, display_name, symbol_token
+                SELECT index_code, display_name, symbol_token, exchange
                   FROM market_index_definition
                  ORDER BY sort_order
                 """, (rs, row) -> new IndexDefinition(
-                rs.getString("index_code"), rs.getString("display_name"), rs.getString("symbol_token")));
+                rs.getString("index_code"), rs.getString("display_name"), rs.getString("symbol_token"), rs.getString("exchange")));
     }
 
     public List<Member> universe(String universeCode) {

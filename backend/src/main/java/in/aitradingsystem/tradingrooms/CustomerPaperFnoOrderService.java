@@ -93,6 +93,14 @@ public class CustomerPaperFnoOrderService {
         return submitInternal(owner,room,idem,instrumentKey,expiry,"SELL",1,limit,entryKey,leaseUntil);
     }
 
+    @Transactional
+    public Fill submitManagedEntry(UUID owner,UUID room,String idem,String instrumentKey,
+            LocalDate expiry,BigDecimal limit,Instant leaseUntil){
+        if(leaseUntil==null||idem==null||!idem.matches("mindfno_entry_[0-9a-f]{32}"))
+            throw reject(HttpStatus.CONFLICT,"Managed PAPER entry identity unavailable");
+        return submitInternal(owner,room,idem,instrumentKey,expiry,"BUY",1,limit,null,leaseUntil);
+    }
+
     private Fill submitInternal(UUID owner, UUID room, String idem, String instrumentKey,
             LocalDate expiry, String side, int lots, BigDecimal limit,
             String managedEntryKey,Instant leaseUntil) {
@@ -139,6 +147,15 @@ public class CustomerPaperFnoOrderService {
         if(!rightsVerified)
             throw reject(HttpStatus.CONFLICT,"F&O PAPER quote-use rights unverified");
         if(wallet.halted() && !managedExit) throw reject(HttpStatus.CONFLICT,"PAPER Room paused");
+        if(!managedExit&&leaseUntil!=null){
+            boolean permitted=jdbc.sql("""
+                SELECT enabled AND NOT entries_paused FROM mind_fno_paper_automation
+                WHERE room_id=:room AND user_id=:owner AND lease_until=:lease
+                  AND lease_until>clock_timestamp() FOR UPDATE
+                """).param("room",room).param("owner",owner).param("lease",java.sql.Timestamp.from(leaseUntil))
+                .query(Boolean.class).optional().orElse(false);
+            if(!permitted)throw reject(HttpStatus.CONFLICT,"Managed PAPER entries paused or lease expired");
+        }
         if(managedExit) {
             // Lock the current automation row as well as the shared wallet. A stale
             // claim or a completed opt-out cannot authorize a new paused-wallet fill.

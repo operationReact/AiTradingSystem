@@ -51,6 +51,19 @@ class MindOverviewSnapshot {
   }
 }
 
+const _optionStrategyNames=<String,String>{
+  'strategy.STR-181':'Long Call','strategy.STR-182':'Long Put','strategy.STR-183':'Bull Call Spread',
+  'strategy.STR-184':'Bear Put Spread','strategy.STR-185':'Bull Put Spread','strategy.STR-186':'Bear Call Spread',
+  'strategy.STR-187':'Protective Put','strategy.STR-188':'Covered Call','strategy.STR-189':'Collar',
+  'strategy.STR-190':'Call Ratio Spread','strategy.STR-191':'Put Ratio Spread','strategy.STR-192':'Long Straddle',
+  'strategy.STR-193':'Long Strangle','strategy.STR-194':'Short Straddle','strategy.STR-195':'Short Strangle',
+  'strategy.STR-196':'Iron Condor','strategy.STR-197':'Iron Butterfly','strategy.STR-198':'Long Butterfly',
+  'strategy.STR-199':'Calendar Spread','strategy.STR-200':'Call Diagonal','experimental.PUT_DIAGONAL':'Put Diagonal',
+  'experimental.CALL_BACKSPREAD':'Call Backspread','experimental.PUT_BACKSPREAD':'Put Backspread',
+  'experimental.CALL_BROKEN_WING_BUTTERFLY':'Call Broken-Wing Butterfly','experimental.PUT_BROKEN_WING_BUTTERFLY':'Put Broken-Wing Butterfly',
+};
+String _strategyLabel(Object? value)=>_optionStrategyNames[value]??_text(value).replaceFirst('strategy.','');
+String _symbolLabel(Object? value)=>_text(value).split('|').last;
 String _text(Object? value)=>value==null?'Unavailable':'$value';
 String _price(Object? value)=>value is num?'₹${value.toStringAsFixed(2)}':'Not recorded';
 DateTime? _date(Object? v)=>DateTime.tryParse('$v');
@@ -110,7 +123,7 @@ class _MindOverviewScreenState extends State<MindOverviewScreen> with WidgetsBin
           try{
             final result=await widget.loadMarket().timeout(const Duration(seconds:15));
             if(mounted&&_visible&&generation==_generation)setState((){_market=result;_marketFetched=DateTime.now();_marketFailed=false;});
-          }catch(_){if(mounted&&_visible&&generation==_generation)setState((){_marketFailed=true;_marketFetched=DateTime.now();});}
+          }catch(_){if(mounted&&_visible&&generation==_generation)setState((){_marketFailed=true;_market=_market?.asLastRecorded();_marketFetched=DateTime.now();});}
         }(),
     ]).then<void>((_){}).whenComplete((){if(generation==_generation)_inFlight=null;});
     _inFlight=job;return job;
@@ -138,34 +151,37 @@ class _MindOverviewScreenState extends State<MindOverviewScreen> with WidgetsBin
       if(breadth!=null)_label('${market!.breadthScope.replaceAll('_',' ')} breadth · ${breadth.advancers} advancing / ${breadth.decliners} declining'),
       if(market!=null)_label('Market data: ${mindMarketTime(market.exchangeAsOf)}'),
       const SizedBox(height:8),
-      Row(crossAxisAlignment:CrossAxisAlignment.start,children:[
-        for(final name in ['NIFTY','BANKNIFTY','INDIA VIX'])...[
-          Builder(builder:(_){
-            final rows=market?.indices.where((r){
-              final key=('${r.indexCode} ${r.displayName}').toUpperCase().replaceAll(' ','');
-              return name=='NIFTY'?(r.indexCode.toUpperCase()=='NIFTY50'||r.displayName.toUpperCase()=='NIFTY 50'):
-                name=='BANKNIFTY'?key.contains('BANKNIFTY')||key.contains('NIFTYBANK'):key.contains('INDIAVIX');
-            }).toList()??<CustomerIndexRow>[];
-            final row=rows.firstOrNull;
-            final shown=row!=null&&row.freshness!='STALE'?row:null;
-            return Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-              _label(name),Text(shown!=null?shown.ltp.toStringAsFixed(2):'—',style:const TextStyle(color:MindPalette.text,fontSize:15,fontWeight:FontWeight.w700)),
+      LayoutBuilder(builder:(context,c)=>Wrap(spacing:10,runSpacing:10,children:[
+        for(final name in ['NIFTY','BANKNIFTY','SENSEX','INDIA VIX'])
+          SizedBox(width:(c.maxWidth-10)/2,child:Builder(builder:(_){
+            final codes={'NIFTY':'NIFTY50','BANKNIFTY':'BANKNIFTY','SENSEX':'SENSEX','INDIA VIX':'INDIAVIX'};
+            final row=market?.indices.where((r)=>r.indexCode.toUpperCase()==codes[name]).firstOrNull;
+            final now=DateTime.now();
+            final current=row!=null&&row.freshness=='LIVE'&&!_marketFailed&&
+                !row.exchangeAt.isAfter(now)&&now.difference(row.exchangeAt)<=const Duration(minutes:2);
+            final recorded=row!=null&&row.freshness=='LAST_CLOSE'&&!_marketFailed&&
+                !row.exchangeAt.isAfter(now)&&now.difference(row.exchangeAt)<=const Duration(days:4);
+            final shown=(current||recorded)?row:null;
+            return Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+              _label(name),
+              Text(shown!=null?shown.ltp.toStringAsFixed(2):'—',style:const TextStyle(color:MindPalette.text,fontSize:17,fontWeight:FontWeight.w700)),
               if(shown!=null)Text('${shown.changePct>=0?'+':''}${shown.changePct.toStringAsFixed(2)}%',style:TextStyle(fontSize:12,color:shown.changePct>=0?MindPalette.mint:MindPalette.red)),
-              if(shown!=null&&(!fresh||shown.freshness!='LIVE'))_label('Last recorded'),
-            ]));
-          }),
-        ],
-      ]),
+              _label(shown==null?'Quote unavailable':current?'Live · ${mindMarketTime(shown.exchangeAt)}':'Last close · ${mindMarketTime(shown.exchangeAt)}'),
+              if(shown!=null)_label(shown.source=='ANGEL_ONE_INDEX_DAILY_CLOSE'?'Angel One daily close':'Angel One quote'),
+            ]);
+          })),
+      ])),
       if(_marketFailed)_label('Market refresh unavailable'),
     ]),highlight:true);
   }
   Widget _opportunity(Map<String,dynamic> r){
     final engine=MindTradingEngine.fromCode(r['engine'])!;
     final plan=r['plan'],assessment=r['assessment'];
+    final recent=DateTime.now().difference(_date(r['evaluatedAt'])!)<=const Duration(minutes:15);
     return _panel(Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-      Row(children:[Expanded(child:Text(_text(r['symbol']),style:const TextStyle(color:MindPalette.text,fontWeight:FontWeight.w800,fontSize:16))),
-        const Text('Candidate',style:TextStyle(color:MindPalette.mint,fontWeight:FontWeight.w600,fontSize:12)),const SizedBox(width:5),const Icon(Icons.chevron_right,color:MindPalette.muted,size:18)]),
-      Text('${_text(r['strategy'])} · ${engine.label}',style:const TextStyle(color:MindPalette.text,fontSize:13)),
+      Row(children:[Expanded(child:Text(_symbolLabel(r['symbol']),style:const TextStyle(color:MindPalette.text,fontWeight:FontWeight.w800,fontSize:16))),
+        Text(recent?'Candidate':'Recorded setup',style:TextStyle(color:recent?MindPalette.mint:MindPalette.muted,fontWeight:FontWeight.w600,fontSize:12)),const SizedBox(width:5),const Icon(Icons.chevron_right,color:MindPalette.muted,size:18)]),
+      Text('${_strategyLabel(r['strategy'])} · ${engine.label}',style:const TextStyle(color:MindPalette.text,fontSize:13)),
       Row(children:[Expanded(child:_label('${assessment is Map&&assessment['effect']=='SUPPORTS'?'Mind + Trendlyne':'Mind'} · ${_time(r['evaluatedAt'])}')),if(plan is Map)_label('Entry ${_price(plan['entry'])}')]),
     ]),tap:()=>_showOpportunity(r));
   }
@@ -205,22 +221,30 @@ class _MindOverviewScreenState extends State<MindOverviewScreen> with WidgetsBin
         _metric('Candidates',count('candidates').toString(),color:MindPalette.mint),
         _metric('No signal',count('abstentions').toString()),_metric('Blocked',count('blocked').toString()),
       ])),
-      _label('Latest recorded status per strategy and symbol · rolling 24 hours.'),
-      _section('Highlighted opportunities',link:'All decisions',tap:()=>widget.onNavigate('decisions-hub')),
-      if(snapshot==null||snapshot.opportunities.isEmpty)_panel(_label(snapshot==null?'Awaiting research evidence':'No current candidates recorded.')),
+      _label('Latest recorded research · up to 7 days. Older setups require revalidation.'),
+      _section('Recorded opportunities',link:'All decisions',tap:()=>widget.onNavigate('decisions-hub')),
+      if(snapshot==null||snapshot.opportunities.isEmpty)_panel(_label(snapshot==null?(_failed?'Research service unavailable · pull down to retry':'Loading research evidence'):'No qualifying setup recorded in the selected period.')),
       for(final r in snapshot?.opportunities??const <Map<String,dynamic>>[])_opportunity(r),
       _section('Opportunities by engine',link:'All engines',tap:()=>widget.onNavigate('engines-hub')),
       LayoutBuilder(builder:(context,c){
         final width=(c.maxWidth-8)/2;
         return Wrap(spacing:8,runSpacing:0,children:[
-          for(final engine in MindTradingEngine.values)SizedBox(width:width,child:_panel(Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-            _label(engine.label),Text(snapshot==null?'—':'${snapshot.engines.firstWhere((r)=>r['engine']==engine.code)['candidates']}',
-              style:const TextStyle(color:MindPalette.mint,fontSize:23,fontWeight:FontWeight.w800)),_label('candidates · 24h'),
-          ]),tap:()=>widget.onNavigate('engine-${engine.name}'))),
+          for(final engine in MindTradingEngine.values)SizedBox(width:width,child:Builder(builder:(_){
+            final row=snapshot?.engines.firstWhere((r)=>r['engine']==engine.code);
+            final evaluated=row?['latestAt']!=null;
+            return _panel(Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+              _label(engine.label),
+              Text(evaluated?'${row!['candidates']}':'—',
+                style:TextStyle(color:evaluated?MindPalette.mint:MindPalette.muted,fontSize:23,fontWeight:FontWeight.w800)),
+              _label(evaluated?'Recorded candidates':'Not evaluated in period'),
+              if(evaluated)_label('${row!['abstentions']} no setup · ${row['blocked']} blocked'),
+              if(evaluated)_label(_time(row!['latestAt'])),
+            ]),tap:()=>widget.onNavigate('engine-${engine.name}'));
+          })),
         ]);
       }),
       _section('Analyst recommendations'),
-      if(snapshot==null||snapshot.analysts.isEmpty)_panel(_label(snapshot?.analystState=='DISPLAY_UNVERIFIED'?'Trendlyne display permission unverified':'No verified stored consensus available.')),
+      if(snapshot==null||snapshot.analysts.isEmpty)_panel(_label(snapshot==null?(_failed?'Analyst data unavailable · retry':'Loading analyst research'):snapshot.analystState=='DISPLAY_UNVERIFIED'?'Trendlyne display permission unverified':'No verified stored consensus in the last 7 days.')),
       for(final r in snapshot?.analysts??const <Map<String,dynamic>>[])_analyst(r),
       _section('Market intelligence'),
       _panel(ListTile(dense:true,contentPadding:EdgeInsets.zero,title:const Text('Option chain',style:TextStyle(color:MindPalette.text)),trailing:const Icon(Icons.chevron_right),onTap:()=>widget.onNavigate('options-chain'))),
@@ -264,19 +288,31 @@ class _OverviewOpportunityDetailState extends State<_OverviewOpportunityDetail>{
     catch(_){if(mounted)setState(()=>_error='Unable to open an authorized order ticket.');}
   }
   @override Widget build(BuildContext context){
-    final row=widget.row,plan=row['plan'],assessment=row['assessment'];
+    final row=widget.row,plan=row['plan'],assessment=row['assessment'],optionPlan=row['optionPlan'];
     return SafeArea(child:SingleChildScrollView(padding:const EdgeInsets.all(16),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-      Text(_text(row['symbol']),style:const TextStyle(color:MindPalette.text,fontSize:23,fontWeight:FontWeight.w800)),
-      Text('${MindTradingEngine.fromCode(row['engine'])?.label} · ${_text(row['strategy'])}',style:const TextStyle(color:MindPalette.muted)),
+      Text(_symbolLabel(row['symbol']),style:const TextStyle(color:MindPalette.text,fontSize:23,fontWeight:FontWeight.w800)),
+      Text('${MindTradingEngine.fromCode(row['engine'])?.label} · ${_strategyLabel(row['strategy'])}',style:const TextStyle(color:MindPalette.muted)),
       const SizedBox(height:8),
       Text('${_text(row['signal']).replaceAll('_',' ')} · Research candidate',style:const TextStyle(color:MindPalette.mint,fontWeight:FontWeight.w700)),
       if(plan is Map)MindPanel(child:Column(children:[
         _detailLine('Recorded entry',_price(plan['entry'])),_detailLine('Target',_price(plan['target'])),_detailLine('Invalidation',_price(plan['stop'])),
+      ])) else if(optionPlan is Map && optionPlan['legs'] is List) MindPanel(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        const Text('Recorded option structure',style:TextStyle(color:MindPalette.text,fontWeight:FontWeight.w700)),
+        _detailLine('Underlying reference',_price(optionPlan['anchor'])),
+        _detailLine('Indicative net debit',_price(optionPlan['indicativeNetDebit'])),
+        for(final leg in (optionPlan['legs'] as List).whereType<Map>()) ...[
+          const Divider(),
+          Text('${leg['side']} ${leg['lots']} lot(s) · ${leg['strike']} ${leg['optionType']}',style:const TextStyle(color:MindPalette.text,fontWeight:FontWeight.w700)),
+          _detailLine('Expiry',_text(leg['expiry'])),
+          _detailLine('Bid / ask','${_price(leg['bid'])} / ${_price(leg['ask'])}'),
+          _detailLine('Quote time',_time(leg['quoteAt'])),
+        ],
+        const Text('Indicative premiums, not a fill or authorization. Multi-leg revalidation and basket order review are not yet available.',style:TextStyle(color:MindPalette.muted,fontSize:12)),
       ])) else const Text('Exact entry, target and stop were not retained for this observation.',style:TextStyle(color:MindPalette.muted)),
       Row(children:[
         Expanded(child:OutlinedButton(onPressed:_busy?null:_recheck,child:const Text('Revalidate'))),
         const SizedBox(width:8),
-        Expanded(child:FilledButton(onPressed:_busy||plan is! Map||widget.reviewOrder==null?null:_order,child:const Text('Place order'))),
+        Expanded(child:FilledButton(onPressed:_busy||plan is! Map||widget.reviewOrder==null||DateTime.now().difference(_date(row['evaluatedAt'])??DateTime.fromMillisecondsSinceEpoch(0))>const Duration(hours:24)?null:_order,child:const Text('Place order'))),
       ]),
       if(_busy)const LinearProgressIndicator(),
       if(_check!=null)MindPanel(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[

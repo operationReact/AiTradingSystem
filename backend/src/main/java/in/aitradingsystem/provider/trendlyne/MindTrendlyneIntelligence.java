@@ -169,6 +169,13 @@ public class MindTrendlyneIntelligence {
             (rs,n)->Map.entry(rs.getString(1)+":"+rs.getString(2),"PLAN_RESTRICTED".equals(rs.getString(4))?Instant.MAX:rs.getTimestamp(3).toInstant()));
         var last=new HashMap<String,Instant>();attempts.forEach(e->last.put(e.getKey(),e.getValue()));
         jobs.sort(Comparator.comparing(e->last.getOrDefault(e.getKey().category().name()+":"+e.getValue(),Instant.EPOCH)));
+        // Reserve at most one of the existing daily category calls for broker consensus
+        // so the overview is not starved by the other category/subject combinations.
+        var consensus=jobs.stream().filter(e->e.getKey().category()==TrendlyneCategoryResearchService.Category.OVERVIEW)
+            .filter(e->last.getOrDefault(e.getKey().category().name()+":"+e.getValue(),Instant.EPOCH)
+                .isBefore(now.minus(Duration.ofDays(7)))).findFirst();
+        consensus.ifPresent(e->{jobs.remove(e);jobs.addFirst(e);});
+
         for(var job:jobs){
             if(remaining==0)break;
             var spec=job.getKey();String subject=job.getValue();

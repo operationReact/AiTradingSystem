@@ -24,6 +24,7 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
   String? _roomId;
   FnoPaperAutomationState? _state;
   List<FnoPaperCycleEvent> _events=const [];
+  List<FnoOpportunityAudit>? _opportunityAudit;
   FnoOptionsIntelligence? _intel;
   FnoStrategyAnalytics? _analytics;
   List<FnoOpenBasket>? _open;
@@ -65,7 +66,7 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
       final all=await widget.repository.rooms().timeout(const Duration(seconds:8));
       final rooms=widget.focus==null?all:all.where((r)=>r.focus==widget.focus).toList();
       if(!mounted)return;
-      setState((){_rooms=rooms;_roomId=rooms.isEmpty?null:rooms.first.id;});
+      setState((){_rooms=rooms;_roomId=rooms.isEmpty?null:(rooms.where((r)=>r.name=='Mind Auto · F&O Intraday').firstOrNull??rooms.first).id;});
       if(_roomId!=null)await _load();
     } catch(_) {
       if(mounted)setState(()=>_error='PAPER rooms could not be loaded.');
@@ -92,6 +93,8 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
             ? _optional(()=>(repo as MindFnoStrategyAnalyticsRepository).strategyAnalytics(id)) : Future<Object?>.value(null),
         (repo is MindFnoOpenBasketRepository)
             ? _optional(()=>(repo as MindFnoOpenBasketRepository).openBaskets(id)) : Future<Object?>.value(null),
+        (repo is MindFnoOpportunityAuditRepository && _roomName()=='Mind Auto · F&O Intraday')
+            ? _optional(()=>(repo as MindFnoOpportunityAuditRepository).opportunityAudit(id)) : Future<Object?>.value(null),
       ]);
       if(!mounted || generation!=_generation || id!=_roomId)return;
       if(!_visible){setState(()=>_loading=false);return;}
@@ -102,7 +105,8 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
         _intel=(results[2] as FnoOptionsIntelligence?)??_intel;
         _analytics=(results[3] as FnoStrategyAnalytics?)??_analytics;
         _open=(results[4] as List<FnoOpenBasket>?)??_open;
-        _optionalStale=(repo is MindFnoIntelligenceRepository && results[2]==null)||(repo is MindFnoStrategyAnalyticsRepository && results[3]==null)||(repo is MindFnoOpenBasketRepository && results[4]==null);
+        _opportunityAudit=(results[5] as List<FnoOpportunityAudit>?)??_opportunityAudit;
+        _optionalStale=(repo is MindFnoIntelligenceRepository && results[2]==null)||(repo is MindFnoStrategyAnalyticsRepository && results[3]==null)||(repo is MindFnoOpenBasketRepository && results[4]==null)||(repo is MindFnoOpportunityAuditRepository && _roomName()=='Mind Auto · F&O Intraday' && results[5]==null);
         _verifiedAt=DateTime.now();_loading=false;_error=null;
       });
     } catch(_) {
@@ -131,6 +135,21 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
       await _load();
     } catch(_) {
       if(mounted)setState((){_toggling=false;_state=null;_verifiedAt=null;_error='Control outcome not confirmed. Refresh before retrying.';});
+    }
+  }
+
+  Future<void> _pauseEntries() async {
+    final repo=widget.repository;
+    final state=_state; final id=_roomId;
+    if(repo is! MindFnoEntryPauseRepository||state==null||!state.enabled||id==null||_stale||_toggling)return;
+    ++_generation; _loading=false;
+    setState(()=>_toggling=true);
+    try {
+      final next=await (repo as MindFnoEntryPauseRepository).pauseEntries(id,!state.entriesPaused).timeout(const Duration(seconds:10));
+      if(mounted)setState((){_state=next;_toggling=false;_verifiedAt=null;});
+      await _load();
+    } catch(_) {
+      if(mounted)setState((){_toggling=false;_state=null;_verifiedAt=null;_error='Control outcome unknown. Refresh before retrying.';});
     }
   }
 
@@ -194,7 +213,7 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
             initialValue:_roomId,isExpanded:true,dropdownColor:MindPalette.panel,
             decoration:const InputDecoration(labelText:'F&O PAPER room',isDense:true),
             items:[for(final r in _rooms!)DropdownMenuItem(value:r.id,child:Text(r.name,overflow:TextOverflow.ellipsis))],
-            onChanged:_toggling?null:(id){if(id!=null&&id!=_roomId){setState((){++_generation;_loading=false;_verifiedAt=null;_roomId=id;_state=null;_events=const [];_open=null;_analytics=null;_intel=null;});unawaited(_load());}},
+            onChanged:_toggling?null:(id){if(id!=null&&id!=_roomId){setState((){++_generation;_loading=false;_verifiedAt=null;_roomId=id;_state=null;_events=const [];_opportunityAudit=null;_open=null;_analytics=null;_intel=null;});unawaited(_load());}},
           ),
         ],
         const SizedBox(height:10),
@@ -279,6 +298,12 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
       if(_events.isEmpty)_muted(_state==null?'History not verified.':'No cycles recorded yet.')
       else for(final e in _events.take(4))_activityLine(e),
       const SizedBox(height:16),
+      if(widget.repository is MindFnoEntryPauseRepository&&_state?.enabled==true)...[
+        FilledButton(onPressed:_toggling||_stale?null:_pauseEntries,
+          child:Text(_state!.entriesPaused?'Resume new entries':'Pause new entries · keep exits active')),
+        if(_state!.entriesPaused)_muted('New entries paused. Open-position checks continue.'),
+        const SizedBox(height:8),
+      ],
       _toggleButton(),
     ];
   }
@@ -339,6 +364,27 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
             style:TextStyle(color:b.unrealizedPaise==null?MindPalette.yellow:_pnlColor(b.unrealizedPaise!),fontSize:14,fontWeight:FontWeight.w700)),
         ]))));
 
+  String _monitorText(FnoOpenBasket b){
+    if(_state?.enabled!=true)return 'Position management stopped';
+    final age=DateTime.now().difference(b.monitorCheckedAt!);
+    if(age>const Duration(seconds:45))return 'Last position check: ${age.inMinutes}m ago';
+    return switch(b.monitorReason){
+      'BASKET_EXIT_QUOTE_UNAVAILABLE'||'BASKET_EXIT_QUOTES_STALE'=>'Waiting for fresh exit quotes · no simulated fill',
+      'BASKET_TARGET_STOP_NOT_REACHED'=>'Monitoring · holding, no exit trigger',
+      'BASKET_MAINTENANCE_MARGIN_UNAVAILABLE'=>'Monitoring · margin quote unavailable',
+      _=>'Monitoring · ${(b.monitorReason??"checking").replaceAll("_"," ").toLowerCase()}',
+    };
+  }
+
+  String _profileText(String? profile){
+    final parts=profile?.split(':')??const <String>[];
+    if(parts.length!=6)return 'Exit thresholds unavailable';
+    final values=parts.skip(2).map(int.tryParse).toList();
+    if(values.any((v)=>v==null))return 'Exit thresholds unavailable';
+    String percent(int i)=>(values[i]!/100).toStringAsFixed(1);
+    return 'Target ${percent(0)}% · Stop ${percent(1)}% · Trail ${percent(2)}% / ${percent(3)}%';
+  }
+
   Widget _basketCard(FnoOpenBasket b,num? spot){
     final expanded=_expanded==b.id;
     final adjustments=(_analytics?.adjustments??const <FnoAdjustment>[]).where((a)=>a.basketId==b.id).toList();
@@ -366,6 +412,17 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
                 Text('Locked ${_rupees(b.lockedPaise)}',style:const TextStyle(color:MindPalette.muted,fontSize:11)),
               ]),
             ]),
+            if(b.exitProfile!=null)...[
+              const SizedBox(height:6),
+              Text(_profileText(b.exitProfile),style:const TextStyle(fontSize:11,color:MindPalette.muted)),
+              const Text('Fixed at entry · reserved capital basis',style:TextStyle(fontSize:10,color:MindPalette.muted)),
+            ],
+            if(b.monitorCheckedAt!=null)...[
+              const SizedBox(height:8),
+              Text(_monitorText(b),style:TextStyle(fontSize:12,color:
+                b.monitorReason=='BASKET_EXIT_QUOTE_UNAVAILABLE'||b.monitorReason=='BASKET_EXIT_QUOTES_STALE'
+                  ?MindPalette.yellow:MindPalette.muted)),
+            ],
             const SizedBox(height:10),
             Semantics(label:'Expiry payoff of ${_strategyName(b.strategyId)}',
               child:SizedBox(height:72,width:double.infinity,child:CustomPaint(painter:_PayoffPainter(b.legs,spot)))),
@@ -439,6 +496,24 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
           'Suggested weight ${(weights[m.strategyId]!.weight*100).toStringAsFixed(0)}% (advisory, not applied)',
           style:const TextStyle(color:MindPalette.muted,fontSize:11))),
       ]))),
+      if(_roomName()=='Mind Auto · F&O Intraday')...[
+        const SizedBox(height:6),
+        _sectionHead('Forward evidence'),
+        const Text('Reconciled paper trades only. 30 training trades + 15 later-session validation trades. No automatic rule changes.',
+          style:TextStyle(color:MindPalette.muted,fontSize:11)),
+        if(a.forwardEvidence.isEmpty)
+          const Text('Awaiting reconciled trades with entry-time profiles.',style:TextStyle(color:MindPalette.muted,fontSize:12)),
+        for(final e in a.forwardEvidence)Padding(
+          padding:const EdgeInsets.symmetric(vertical:5),
+          child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+            Text('${_strategyName(e.strategyId)} · ${_title(e.regime)}',
+              style:const TextStyle(color:MindPalette.text,fontSize:12)),
+            Text('Train ${e.trainingCount}/30 · Validation ${e.validationCount}/15 · ${e.status=="REVIEW_ONLY"?"Review only":"Collecting evidence"}',
+              style:const TextStyle(color:MindPalette.muted,fontSize:11)),
+            Text('Mean return: train ${e.trainingReturn==null?"—":"${(e.trainingReturn!*100).toStringAsFixed(2)}%"} · validation ${e.validationReturn==null?"—":"${(e.validationReturn!*100).toStringAsFixed(2)}%"}',
+              style:const TextStyle(color:MindPalette.muted,fontSize:11)),
+          ])),
+      ],
       if(a.byRegime.isNotEmpty)...[
         const SizedBox(height:6),
         _sectionHead('By market regime'),
@@ -458,6 +533,27 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
 
   // ───────────────────────────── activity ─────────────────────────────
   List<Widget> _activity()=>[
+    if(_roomName()=='Mind Auto · F&O Intraday' && widget.repository is MindFnoOpportunityAuditRepository)...[
+      _title2('Opportunity → outcome'),
+      const SizedBox(height:6),
+      if(_opportunityAudit==null)_muted('Opportunity audit unavailable.'),
+      if(_opportunityAudit?.isEmpty==true)_muted('No qualifying recorded opportunities yet.'),
+      for(final decision in _opportunityAudit??const <FnoOpportunityAudit>[])
+        Padding(padding:const EdgeInsets.only(bottom:7),child:_card(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          Row(children:[
+            Expanded(child:Text('${_underlyingName(decision.symbol)} · ${_strategyName(decision.strategy)}',
+              style:const TextStyle(color:MindPalette.text,fontWeight:FontWeight.w700,fontSize:13))),
+            Text(decision.pnl!=null?_rupees(decision.pnl!,sign:true):decision.basketId!=null?'OPEN':decision.status.replaceAll('_',' '),
+              style:TextStyle(color:decision.pnl==null?MindPalette.muted:decision.pnl!>=0?MindPalette.mint:MindPalette.red,fontSize:11,fontWeight:FontWeight.w700)),
+          ]),
+          Text(_time(decision.at),style:const TextStyle(color:MindPalette.muted,fontSize:11)),
+          Text(decision.researchReason.replaceAll('_',' '),style:const TextStyle(color:MindPalette.muted,fontSize:12)),
+          if(decision.basketId==null)Text(decision.reason.replaceAll('_',' '),style:const TextStyle(color:MindPalette.yellow,fontSize:11)),
+          if(decision.basketId!=null)Text('Entry audit: ${decision.entryAudit??'Unverified'} · Wallet: ${decision.walletAudit??'Unverified'}',
+            style:const TextStyle(color:MindPalette.muted,fontSize:11)),
+        ]))),
+      const SizedBox(height:12),
+    ],
     _title2('Activity'),
     const SizedBox(height:10),
     if(_events.isEmpty)_muted(_state==null?'History not verified.':'No cycles recorded yet.'),
@@ -694,6 +790,10 @@ const _reasonText=<String,String>{
   'BASKET_ATOMIC_ENTRY':'Opened {s}.',
   'BASKET_EXPIRY_ROLL_ENTRY':'Rolled {s} to the next expiry.',
   'BASKET_ATOMIC_EXIT':'Closed {s} at its target or stop.',
+  'OPTIONS_STOP_LOSS':'Closed {s}: stop-loss reached.',
+  'OPTIONS_PROFIT_TARGET':'Closed {s}: profit target reached.',
+  'OPTIONS_REGIME_INVALIDATED':'Closed {s}: fresh market research invalidated the setup.',
+  'OPTIONS_INTRADAY_OR_EXPIRY_CUTOFF':'Closed {s}: session or expiry cutoff.',
   'OPTIONS_TRAILING_EXIT':'Closed {s} at the trailing stop.',
   'OPTIONS_DELTA_DRIFT_EXIT':'Closed {s}: it drifted too far from neutral.',
   'BASKET_MARGIN_LIQUIDATION':'Closed {s}: virtual margin no longer covered it.',

@@ -74,6 +74,40 @@ public final class UpstoxFnoAutoMarketFeed {
         this.displayRightsVerified = displayRightsVerified;
     }
 
+    private org.springframework.jdbc.core.simple.JdbcClient jdbc;
+    private in.aitradingsystem.tradingrooms.FnoFuturesContractRegistry master;
+    @Autowired(required=false)
+    void setOpenOptionCatalog(org.springframework.jdbc.core.simple.JdbcClient jdbc,
+            in.aitradingsystem.tradingrooms.FnoFuturesContractRegistry master){
+        this.jdbc=jdbc;this.master=master;
+    }
+
+    /** Restore unexpired, identity-verified open basket contracts ahead of new ATM discovery.
+     * Never take over a manual socket or subscribe an arbitrary unverified key. */
+    private List<String> heldKeys(LocalDate today){
+        if(jdbc==null||master==null)return List.of();
+        var status=master.universeStatus();
+        if(!"LOADED".equals(status.state()))return List.of();
+        var snapshot=master.loadedUniverseSnapshot();
+        if(snapshot.isEmpty())return List.of();
+        return jdbc.sql("""
+            SELECT DISTINCT l.instrument_key,b.underlying_key,l.expiry,l.option_type,l.strike
+            FROM mind_option_paper_basket b JOIN mind_option_paper_basket_leg l ON l.basket_id=b.id
+            WHERE b.closed_at IS NULL AND l.exit_price IS NULL AND l.expiry>=:today
+            ORDER BY l.expiry,l.instrument_key,b.underlying_key,l.option_type,l.strike
+            """).param("today",today).query((rs,i)->{
+                String key=rs.getString(1);
+                var c=snapshot.get().catalog().byInstrumentKey().get(key);
+                return c!=null&&UpstoxFnoV3FeedCodec.validKey(key)&&c.underlyingKey().equals(rs.getString(2))
+                    &&c.expiry().equals(rs.getObject(3,LocalDate.class))&&c.type().equals(rs.getString(4))
+                    &&c.strikePrice()!=null&&c.strikePrice().compareTo(rs.getBigDecimal(5))==0?key:"";
+            }).list().stream().filter(k->!k.isEmpty()).distinct().toList();
+    }
+
+    static List<String> prioritizeHeld(List<String> held,List<String> discovery,int cap){
+        return java.util.stream.Stream.concat(held.stream(),discovery.stream()).distinct().limit(cap).toList();
+    }
+
     public record State(String status, boolean autoOwned, LocalDate expiry,
                         Instant nextRetryAt) {}
 
@@ -147,16 +181,18 @@ public final class UpstoxFnoAutoMarketFeed {
         }
         try {
             var listing = catalog.listing(now);
-            if (listing == null || !listing.usable()) {
+            LocalDate today = now.atZone(IST).toLocalDate();
+            var held=heldKeys(today);
+            if ((listing == null || !listing.usable()) && held.isEmpty()) {
                 state = "EXPIRY_SOURCE_UNAVAILABLE";
                 return;
             }
-            LocalDate today = now.atZone(IST).toLocalDate();
-            LocalDate expiry = listing.expiries().stream()
+            var expiries=listing!=null&&listing.usable()?listing.expiries():List.<LocalDate>of();
+            LocalDate expiry = expiries.stream()
                 .filter(d -> d != null && !d.isBefore(today)
                         && !d.isAfter(today.plusDays(90)))
                 .sorted().findFirst().orElse(null);
-            if (expiry == null) {
+            if (expiry == null && held.isEmpty()) {
                 state = "NO_LISTED_EXPIRIES";
                 return;
             }
@@ -164,13 +200,17 @@ public final class UpstoxFnoAutoMarketFeed {
             // Upstox listed CE/PE identities and the provider chain. The total
             // budget remains 64 keys / one AUTO-owned socket; no dynamic
             // takeover or subscription modification of an active connection.
-            var keys = planUpcomingExpiryKeys(source, listing.expiries(), today);
+            List<String> discovered;
+            try { discovered=planUpcomingExpiryKeys(source, expiries, today); }
+            catch(RuntimeException unavailable){ if(held.isEmpty())throw unavailable; discovered=List.of(); }
+            var keys=prioritizeHeld(held,discovered,UpstoxFnoV3LiveFeedService.MAX_INITIAL_SUBSCRIPTIONS);
+            if(held.size()>keys.size())log.warn("Open option contracts exceed initial socket capacity");
             if (keys.isEmpty() || keys.size() > UpstoxFnoV3LiveFeedService.MAX_INITIAL_SUBSCRIPTIONS) {
                 state = "NO_MATCHING_CONTRACTS";
                 return;
             }
             feed.start(keys);
-            activeExpiry = expiry;
+            activeExpiry = expiry==null?today:expiry;
             sessionStartedAt = now;
             owned = true;
             state = "AUTO_CONNECTING";

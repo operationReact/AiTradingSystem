@@ -9,8 +9,8 @@ class FnoPaperRoom {
 
 class FnoPaperAutomationState {
   const FnoPaperAutomationState(this.enabled,this.lastStatus,this.lastReason,
-      this.lastRunAt,this.nextRunAt);
-  final bool enabled;
+      this.lastRunAt,this.nextRunAt,{this.entriesPaused=false});
+  final bool enabled,entriesPaused;
   final String? lastStatus,lastReason;
   final DateTime? lastRunAt,nextRunAt;
   factory FnoPaperAutomationState.parse(Object? raw) {
@@ -27,7 +27,7 @@ class FnoPaperAutomationState {
     }
     return FnoPaperAutomationState(raw['enabled'] as bool,
       raw['lastStatus'] as String?,raw['lastReason'] as String?,
-      time(raw['lastRunAt']),time(raw['nextRunAt']));
+      time(raw['lastRunAt']),time(raw['nextRunAt']),entriesPaused:raw['entriesPaused']==true);
   }
 }
 
@@ -130,9 +130,10 @@ class FnoOpenLeg {
 /// Open PAPER basket marked to what closing it now would realise; null mark when any quote is missing.
 class FnoOpenBasket {
   const FnoOpenBasket(this.id,this.strategyId,this.underlying,this.expiry,this.lockedPaise,
-    this.adjustments,this.legs,this.unrealizedPaise,this.markStatus,{this.regime});
+    this.adjustments,this.legs,this.unrealizedPaise,this.markStatus,{this.regime,this.monitorCheckedAt,this.monitorStatus,this.monitorReason,this.exitProfile});
   final String id,strategyId,underlying,expiry,markStatus;
-  final String? regime;
+  final String? regime,monitorStatus,monitorReason,exitProfile;
+  final DateTime? monitorCheckedAt;
   final int lockedPaise,adjustments;
   final List<FnoOpenLeg> legs;
   final int? unrealizedPaise;
@@ -156,7 +157,9 @@ class FnoOpenBasket {
     return FnoOpenBasket(raw['id'] as String,raw['strategyId'] as String,raw['underlyingKey'] as String,
       raw['expiry'] as String,raw['lockedPaise'] as int,raw['adjustments'] is int?raw['adjustments'] as int:0,
       legs,raw['unrealizedPaise'] as int?,raw['markStatus'] as String,
-      regime:raw['entryRegime'] is String?raw['entryRegime'] as String:null);
+      regime:raw['entryRegime'] is String?raw['entryRegime'] as String:null,
+      monitorCheckedAt:raw['monitorCheckedAt'] is String?DateTime.tryParse(raw['monitorCheckedAt'] as String):null,
+      monitorStatus:raw['monitorStatus'] as String?,monitorReason:raw['monitorReason'] as String?,exitProfile:raw['exitProfile'] as String?);
   }
 }
 
@@ -302,9 +305,18 @@ class FnoCatalogEntry {
   bool get executable=>status!='NOT_EXECUTABLE';
 }
 
+class FnoForwardEvidence {
+  const FnoForwardEvidence(this.strategyId,this.regime,this.exitProfile,this.trainingCount,
+      this.validationCount,this.trainingReturn,this.validationReturn,this.status,this.excludedSameDay);
+  final String strategyId,regime,exitProfile,status;
+  final int trainingCount,validationCount,excludedSameDay;
+  final num? trainingReturn,validationReturn;
+}
+
 class FnoStrategyAnalytics {
   const FnoStrategyAnalytics({this.strategies=const [],this.byRegime=const [],
-    this.allocation=const [],this.adjustments=const [],this.catalog=const [],this.minimumSample=30});
+    this.allocation=const [],this.adjustments=const [],this.catalog=const [],this.minimumSample=30,this.forwardEvidence=const []});
+  final List<FnoForwardEvidence> forwardEvidence;
   final List<FnoStrategyMetric> strategies,byRegime;
   final List<FnoAllocation> allocation;
   final List<FnoAdjustment> adjustments;
@@ -334,6 +346,13 @@ class FnoStrategyAnalytics {
         if(c is Map<String,dynamic> && c['strategyId'] is String && c['name'] is String && c['status'] is String)
           FnoCatalogEntry(c['strategyId'] as String,c['name'] as String,c['status'] as String,
             c['reason'] is String?c['reason'] as String:null)],
+      forwardEvidence:[for(final e in list(raw['forwardEvidence']))
+        if(e is Map<String,dynamic> && e['strategyId'] is String && e['regime'] is String &&
+            e['exitProfile'] is String && e['trainingCount'] is int && e['validationCount'] is int &&
+            e['status'] is String && e['excludedSameDay'] is int)
+          FnoForwardEvidence(e['strategyId'] as String,e['regime'] as String,e['exitProfile'] as String,
+            e['trainingCount'] as int,e['validationCount'] as int,value(e['trainingReturn']),
+            value(e['validationReturn']),e['status'] as String,e['excludedSameDay'] as int)],
       minimumSample:raw['minimumSample'] is int?raw['minimumSample'] as int:30,
     );
   }
@@ -355,6 +374,35 @@ abstract interface class MindFnoIntelligenceRepository {
   Future<FnoOptionsIntelligence> intelligence();
 }
 
+class FnoOpportunityAudit {
+  const FnoOpportunityAudit(this.at,this.symbol,this.strategy,this.researchReason,this.status,this.reason,
+      this.basketId,this.closedAt,this.pnl,this.entryAudit,this.walletAudit);
+  final DateTime at;
+  final String symbol,strategy,researchReason,status,reason;
+  final String? basketId,entryAudit,walletAudit;
+  final DateTime? closedAt;
+  final int? pnl;
+  factory FnoOpportunityAudit.parse(Object? raw){
+    if(raw is! Map<String,dynamic>||raw['liveMoney']!=false||
+        ['symbol','strategy','researchReason','executionStatus','executionReason'].any((k)=>raw[k] is! String)||
+        (raw['realizedPnlPaise']!=null&&raw['realizedPnlPaise'] is! int)){
+      throw const FormatException('Invalid virtual opportunity audit');
+    }
+    final at=DateTime.tryParse('${raw['evaluatedAt']}');
+    if(at==null)throw const FormatException('Invalid decision timestamp');
+    return FnoOpportunityAudit(at,raw['symbol'] as String,raw['strategy'] as String,raw['researchReason'] as String,
+        raw['executionStatus'] as String,raw['executionReason'] as String,raw['basketId'] as String?,
+        DateTime.tryParse('${raw['closedAt']}'),raw['realizedPnlPaise'] as int?,raw['entryAudit'] as String?,raw['walletAudit'] as String?);
+  }
+}
+abstract interface class MindFnoOpportunityAuditRepository {
+  Future<List<FnoOpportunityAudit>> opportunityAudit(String roomId);
+}
+
+abstract interface class MindFnoEntryPauseRepository {
+  Future<FnoPaperAutomationState> pauseEntries(String roomId,bool paused);
+}
+
 abstract interface class MindFnoAutoPaperRepository {
   Future<List<FnoPaperRoom>> rooms();
   Future<FnoPaperAutomationState> state(String roomId);
@@ -364,7 +412,7 @@ abstract interface class MindFnoAutoPaperRepository {
 }
 
 class HttpMindFnoAutoPaperRepository implements MindFnoAutoPaperRepository, MindFnoIntelligenceRepository,
-    MindFnoStrategyAnalyticsRepository, MindFnoOpenBasketRepository {
+    MindFnoStrategyAnalyticsRepository, MindFnoOpenBasketRepository, MindFnoOpportunityAuditRepository, MindFnoEntryPauseRepository {
   const HttpMindFnoAutoPaperRepository(this.api);
   final AuthenticatedApiClient api;
   static String path(String id) {
@@ -372,6 +420,13 @@ class HttpMindFnoAutoPaperRepository implements MindFnoAutoPaperRepository, Mind
       throw const FormatException('Invalid F&O PAPER room');
     }
     return '/api/customer/trading-rooms/$id/mind/fno/paper-automation';
+  }
+
+  @override
+  Future<List<FnoOpportunityAudit>> opportunityAudit(String roomId) async {
+    final response=await api.getJson('${path(roomId)}/opportunity-audit');
+    if(response is! List||response.length>100)throw const FormatException('Invalid opportunity audit');
+    return [for(final item in response)FnoOpportunityAudit.parse(item)];
   }
 
   @override
@@ -401,6 +456,11 @@ class HttpMindFnoAutoPaperRepository implements MindFnoAutoPaperRepository, Mind
   @override
   Future<FnoPaperAutomationState> state(String roomId) async =>
     FnoPaperAutomationState.parse(await api.getJson(path(roomId)));
+
+  @override
+  Future<FnoPaperAutomationState> pauseEntries(String roomId,bool paused) async =>
+    FnoPaperAutomationState.parse(await api.postJson(
+        '${path(roomId)}/entry-pause',body:{'paused':paused}));
 
   @override
   Future<FnoPaperAutomationState> setEnabled(String roomId,bool enabled) async =>

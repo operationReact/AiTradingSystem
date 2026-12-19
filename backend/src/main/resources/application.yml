@@ -44,6 +44,11 @@ management:
       application: ai-trading-system
 app:
   trading-mode: ${TRADING_MODE:PAPER}
+  notifications:
+    worker-enabled: ${MINTTICK_NOTIFICATION_WORKER_ENABLED:true}
+    fcm:
+      enabled: ${MINTTICK_FCM_ENABLED:false}
+      project-id: ${MINTTICK_FCM_PROJECT_ID:}
   mind:
     live-paper:
       # Explicitly selected virtual room; never enables broker dispatch.

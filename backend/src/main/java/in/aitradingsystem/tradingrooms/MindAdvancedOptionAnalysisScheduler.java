@@ -52,15 +52,18 @@ public class MindAdvancedOptionAnalysisScheduler {
         Instant now=clock.instant();
         if(!calendar.isInsideFnoSession(now))return;
         Instant cycle=now.truncatedTo(ChronoUnit.MINUTES);
-        var rows=new ArrayList<Observation>();
         for(var key:underlyings)for(boolean intraday:List.of(true,false)){
             if(!calendar.isInsideFnoSession(clock.instant()))break;
             String engine=intraday?"OPTIONS_INTRADAY":"OPTIONS_POSITIONAL";
-            try{rows.addAll(evaluate(key,engine,intraday,cycle));}
-            catch(RuntimeException ex){for(var id:MindOptionStrategyResearch.STRATEGIES)
-                rows.add(receipt(engine,cycle,key,id,"BLOCKED","OPTION_ANALYSIS_SOURCE_UNAVAILABLE",null));}
+            List<Observation> rows;
+            try { rows=evaluate(key,engine,intraday,cycle); }
+            catch(RuntimeException ex) {
+                rows=all(engine,cycle,key,"BLOCKED","OPTION_ANALYSIS_SOURCE_UNAVAILABLE");
+            }
+            // Persist each completed underlying/horizon independently, rather than losing the
+            // entire scan when a later provider call stalls or the process restarts.
+            store.append(rows);
         }
-        store.append(rows);
     }
     private List<Observation> evaluate(String key,String engine,boolean intraday,Instant cycle){
         Instant now=clock.instant();
@@ -81,10 +84,15 @@ public class MindAdvancedOptionAnalysisScheduler {
         var context=NIFTY.equals(key)&&ivRank.getIfAvailable()!=null?ivRank.getIfAvailable().context(clock.instant()):null;
         List<MindOptionEventGate.Event> events=MindOptionEventGate.load(jdbc,now,45);
         var rows=new ArrayList<Observation>();
-        CustomerPaperFnoMarketController.Market near=null,far=null;
-        boolean nearAttempted=false,farAttempted=false;
+        // Share each actual expiry chain among all strategy hypotheses. Cross-expiry
+        // structures must not start on same-day expiry (same rule as PAPER execution).
+        Map<LocalDate,CustomerPaperFnoMarketController.Market> chains=new HashMap<>();
+        Set<LocalDate> attempted=new HashSet<>();
         for(var id:MindOptionStrategyResearch.STRATEGIES){
             String status="NO_TRADE",reason="REGIME_NOT_MATCHED: "+regime.kind();
+            String optionPlan=null;
+            boolean cross=MindOptionStrategyResearch.crossExpiry(id);
+            var eligibleExpiries=expiries.stream().filter(d->!cross||!intraday||d.isAfter(today)).toList();
             if(MindOptionStrategyResearch.CONTEXT.contains(id)){status="BLOCKED";reason="OWNED_EQUITY_CONTEXT_REQUIRED";}
             else if("strategy.STR-190".equals(id)){status="BLOCKED";reason="UNBOUNDED_CALL_RATIO_RISK_MODEL_REQUIRED";}
             else if("strategy.STR-201".equals(id)){status=context==null||context.rank()==null?"BLOCKED":"NO_TRADE";reason=context==null||context.rank()==null?"IV_RANK_UNAVAILABLE":"IV_RANK_CONTEXT_ONLY: "+context.rank();}
@@ -92,32 +100,71 @@ public class MindAdvancedOptionAnalysisScheduler {
             else if(MindOptionStrategyResearch.matches(id,regime.kind())){
                 if(MindOptionStrategyResearch.stock(key)&&Set.of("strategy.STR-194","strategy.STR-195","strategy.STR-191").contains(id)){
                     status="BLOCKED";reason="STOCK_PHYSICAL_DELIVERY_CONTEXT_REQUIRED";
-                }else if(MindOptionEventGate.blocking(id,key,today,expiries.getFirst(),events)!=null){
+                }else if(eligibleExpiries.isEmpty()||cross&&eligibleExpiries.size()<2){
+                    status="BLOCKED";reason=cross?"FAR_EXPIRY_UNAVAILABLE":"HORIZON_EXPIRY_UNAVAILABLE";
+                }else if(MindOptionEventGate.blocking(id,key,today,eligibleExpiries.getFirst(),events)!=null){
                     reason="ATTESTED_EVENT_RISK_WINDOW";
-                }else if(MindOptionStrategyResearch.crossExpiry(id)&&expiries.size()<2){
-                    status="BLOCKED";reason="FAR_EXPIRY_UNAVAILABLE";
                 }else{
                     try{
-                        if(near==null&&!nearAttempted){nearAttempted=true;near=discovery.internalResearchMarket(key,expiries.getFirst());}
+                        LocalDate nearDate=eligibleExpiries.getFirst();
+                        if(attempted.add(nearDate))chains.put(nearDate,discovery.internalResearchMarket(key,nearDate));
+                        var near=chains.get(nearDate);
                         if(near==null)throw new IllegalStateException("Near source unavailable");
-                        boolean cross=MindOptionStrategyResearch.crossExpiry(id);
-                        if(cross&&far==null&&!farAttempted){farAttempted=true;far=discovery.internalResearchMarket(key,expiries.get(1));}
-                        if(cross&&far==null)throw new IllegalStateException("Far source unavailable");
+                        CustomerPaperFnoMarketController.Market far=null;
+                        if(cross){
+                            LocalDate farDate=eligibleExpiries.get(1);
+                            if(attempted.add(farDate))chains.put(farDate,discovery.internalResearchMarket(key,farDate));
+                            far=chains.get(farDate);
+                            if(far==null)throw new IllegalStateException("Far source unavailable");
+                        }
                         Instant at=clock.instant();
                         var parts=cross?FnoBasketPlan.crossExpiry(id,near.strikes(),far.strikes(),regime.anchor()):
                             FnoBasketPlan.selectIntelligent(id,near.strikes(),regime.anchor(),at);
                         var nearIntel=MindOptionIntelligence.inspect(near,regime.anchor(),context,at);
                         var farIntel=cross?MindOptionIntelligence.inspect(far,regime.anchor(),context,at):null;
                         var decision=MindOptionIntelligence.qualifyResearch(id,parts,at,nearIntel,farIntel);
-                        status=decision.eligible()?"RESEARCH_CANDIDATE":"BLOCKED";
-                        reason=regime.kind()+" | "+decision.reason()+" | Near expiry: "+expiries.getFirst()+
-                            (cross?" | Far expiry: "+expiries.get(1):"")+" | Event coverage: operator-attested only";
-                    }catch(RuntimeException unavailable){status="BLOCKED";reason="OPTION_CHAIN_OR_GREEKS_UNAVAILABLE";}
+                        if(decision.eligible()){
+                            optionPlan=optionPlan(parts,near,far,regime.anchor(),at);
+                            status="RESEARCH_CANDIDATE";
+                        }else status="BLOCKED";
+                        reason=regime.kind()+" | "+decision.reason()+" | Near expiry: "+eligibleExpiries.getFirst()+
+                            (cross?" | Far expiry: "+eligibleExpiries.get(1):"")+" | Event coverage: operator-attested only";
+                    }catch(RuntimeException unavailable){status="BLOCKED";optionPlan=null;reason="OPTION_CHAIN_OR_GREEKS_UNAVAILABLE";}
                 }
             }
-            rows.add(receipt(engine,cycle,key,id,status,reason,regime.bar()));
+            var observation=receipt(engine,cycle,key,id,status,reason,regime.bar());
+            rows.add(new Observation(observation.engine(),observation.cycleAt(),observation.evaluatedAt(),
+                observation.symbol(),observation.strategy(),observation.status(),observation.signal(),observation.reason(),
+                observation.source(),observation.barAt(),observation.revision(),optionPlan));
         }
         return rows;
+    }
+    static String optionPlan(List<FnoBasketPlan.Part> parts,CustomerPaperFnoMarketController.Market near,
+            CustomerPaperFnoMarketController.Market far,BigDecimal anchor,Instant at){
+        var json=new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode();
+        json.put("anchor",anchor);json.put("quoteEvaluatedAt",at.toString());
+        var legs=json.putArray("legs");
+        BigDecimal premium=BigDecimal.ZERO;
+        for(var part:parts){
+            var leg=part.leg();
+            boolean inNear=containsContract(near,leg.instrumentKey()),inFar=containsContract(far,leg.instrumentKey());
+            if(inNear==inFar)throw new IllegalArgumentException("Unverified leg expiry");
+            var row=legs.addObject();
+            row.put("instrumentKey",leg.instrumentKey());row.put("symbol",leg.tradingSymbol());
+            row.put("optionType",leg.side());row.put("side",part.lots()>0?"BUY":"SELL");
+            row.put("lots",Math.abs(part.lots()));row.put("lotSize",leg.lotSize());
+            row.put("strike",part.strike());row.put("expiry",(inNear?near:far).expiry().toString());
+            row.put("bid",leg.bid());row.put("ask",leg.ask());
+            row.put("quoteAt",leg.exchangeAt().toString());
+            var price=part.lots()>0?leg.ask():leg.bid();
+            premium=premium.add(price.multiply(BigDecimal.valueOf((long)part.lots()*leg.lotSize())));
+        }
+        json.put("indicativeNetDebit",premium);
+        return json.toString();
+    }
+    private static boolean containsContract(CustomerPaperFnoMarketController.Market market,String key){
+        return market!=null&&market.strikes()!=null&&market.strikes().stream().anyMatch(s->
+            s.call()!=null&&key.equals(s.call().instrumentKey())||s.put()!=null&&key.equals(s.put().instrumentKey()));
     }
     private List<Observation> all(String engine,Instant cycle,String key,String status,String reason){
         return MindOptionStrategyResearch.STRATEGIES.stream().map(id->receipt(engine,cycle,key,id,status,reason,null)).toList();

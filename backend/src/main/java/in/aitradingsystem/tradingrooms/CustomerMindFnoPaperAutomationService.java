@@ -28,7 +28,7 @@ public class CustomerMindFnoPaperAutomationService {
     private final MarketSessionCalendar sessionCalendar;
 
     public record State(UUID roomId,boolean enabled,Instant nextRunAt,
-        Instant lastRunAt,String lastStatus,String lastReason,boolean liveMoney) {}
+        Instant lastRunAt,String lastStatus,String lastReason,boolean liveMoney,boolean entriesPaused) {}
     public record BasketLeg(String instrumentKey,String optionType,java.math.BigDecimal strike,
         int signedQuantity,java.math.BigDecimal entryPrice,java.math.BigDecimal exitPrice,java.time.LocalDate expiry,java.time.LocalDate settlementExpiry) {}
     private record BasketLegRow(UUID basketId,BasketLeg leg) {}
@@ -50,15 +50,15 @@ public class CustomerMindFnoPaperAutomationService {
     public State state(UUID owner, UUID room) {
         verifyRoom(owner,room);
         return jdbc.sql("""
-            SELECT enabled,next_run_at,last_run_at,last_status,last_reason
+            SELECT enabled,next_run_at,last_run_at,last_status,last_reason,entries_paused
             FROM mind_fno_paper_automation WHERE room_id=:room AND user_id=:owner
             """).param("owner",owner).param("room",room)
             .query((rs,i)->new State(room,rs.getBoolean("enabled"),
                 rs.getTimestamp("next_run_at").toInstant(),
                 rs.getTimestamp("last_run_at")==null?null:
                     rs.getTimestamp("last_run_at").toInstant(),
-                rs.getString("last_status"),rs.getString("last_reason"),false))
-            .optional().orElse(new State(room,false,null,null,null,null,false));
+                rs.getString("last_status"),rs.getString("last_reason"),false,rs.getBoolean("entries_paused")))
+            .optional().orElse(new State(room,false,null,null,null,null,false,false));
     }
 
     public State setEnabled(UUID owner,UUID room,boolean enabled) {
@@ -76,6 +76,30 @@ public class CustomerMindFnoPaperAutomationService {
             """).param("room",room).param("owner",owner)
             .param("enabled",enabled).update();
         return state(owner,room);
+    }
+
+    /** Soft pause does not change worker opt-in or emergency/audit stop. */
+    public State pauseEntries(UUID owner,UUID room,boolean paused){
+        verifyRoom(owner,room);
+        int updated=jdbc.sql("""
+            UPDATE mind_fno_paper_automation SET entries_paused=:paused,updated_at=NOW()
+            WHERE room_id=:room AND user_id=:owner AND enabled=TRUE
+            """).param("room",room).param("owner",owner).param("paused",paused).update();
+        if(updated!=1)throw new ResponseStatusException(HttpStatus.CONFLICT,"Position worker is not running");
+        return state(owner,room);
+    }
+
+    public record PositionEvent(UUID basketId,Instant evaluatedAt,String status,String reason) {}
+
+    public List<PositionEvent> positionEvents(UUID owner,UUID room,UUID basket){
+        verifyRoom(owner,room);
+        return jdbc.sql("""
+            SELECT e.basket_id,e.evaluated_at,e.status,e.reason
+            FROM mind_option_position_event e JOIN mind_option_paper_basket b ON b.id=e.basket_id
+            WHERE b.room_id=:room AND b.user_id=:owner AND b.id=:basket
+            ORDER BY e.id DESC LIMIT 200
+            """).param("room",room).param("owner",owner).param("basket",basket)
+            .query((rs,i)->new PositionEvent(rs.getObject(1,UUID.class),rs.getTimestamp(2).toInstant(),rs.getString(3),rs.getString(4))).list();
     }
 
     public List<History> history(UUID owner,UUID room) {
@@ -109,6 +133,41 @@ public class CustomerMindFnoPaperAutomationService {
                 rs.getString("wallet_reconciliation"),false,byBasket.getOrDefault(rs.getObject("fill_id",UUID.class),List.of()))).list();
     }
 
+    public record OpportunityAudit(Instant evaluatedAt,String symbol,String strategy,String researchReason,
+        String executionStatus,String executionReason,UUID basketId,Instant enteredAt,Instant closedAt,Long realizedPnlPaise,
+        String entryAudit,String walletAudit,boolean liveMoney){}
+    /** Every recent qualified Mind plan is visible, including those that never received a fill. */
+    @org.springframework.beans.factory.annotation.Value("${minttick.owner-feed.user-id:}")
+    private String forwardOwner="";
+    public List<OpportunityAudit> opportunityAudit(UUID owner,UUID room){
+        verifyRoom(owner,room);
+        boolean dedicated=jdbc.sql("""
+            SELECT EXISTS(SELECT 1 FROM customer_trading_room WHERE id=:room AND user_id=:owner
+                AND name='Mind Auto · F&O Intraday' AND mode='PAPER' AND focus='INTRADAY')
+            """).param("room",room).param("owner",owner).query(Boolean.class).single();
+        if(!dedicated||!owner.toString().equalsIgnoreCase(forwardOwner))return List.of();
+        return jdbc.sql("""
+            SELECT o.evaluated_at,o.symbol,o.strategy,o.reason,
+                COALESCE(e.status,a.status,CASE WHEN o.evaluated_at<NOW()-INTERVAL '90 seconds' THEN 'MISSED' ELSE 'PENDING' END),
+                COALESCE(a.reason,CASE WHEN o.evaluated_at<NOW()-INTERVAL '90 seconds' THEN 'NO_EXECUTION_ATTEMPT_BEFORE_EXPIRY' ELSE 'AWAITING_WORKER' END),
+                b.id,b.created_at,b.closed_at,b.realized_pnl_paise,e.order_reconciliation,e.wallet_reconciliation
+            FROM mind_engine_observation o
+            LEFT JOIN mind_option_forward_attempt a ON a.room_id=:room AND a.user_id=:owner AND a.engine=o.engine
+                AND a.cycle_at=o.cycle_at AND a.symbol=o.symbol AND a.strategy=o.strategy
+            LEFT JOIN mind_option_paper_basket b ON b.id=a.basket_id AND b.room_id=:room AND b.user_id=:owner
+            LEFT JOIN LATERAL (SELECT status,order_reconciliation,wallet_reconciliation FROM mind_fno_paper_cycle_event c
+                WHERE c.room_id=:room AND c.user_id=:owner AND c.fill_id=b.id AND c.action='ENTER'
+                ORDER BY c.created_at DESC LIMIT 1) e ON TRUE
+            WHERE o.engine='OPTIONS_INTRADAY' AND o.status='RESEARCH_CANDIDATE' AND o.option_plan IS NOT NULL
+              AND o.evaluated_at<=NOW() AND o.evaluated_at>=NOW()-INTERVAL '7 days'
+            ORDER BY o.evaluated_at DESC,o.symbol,o.strategy LIMIT 100
+            """).param("room",room).param("owner",owner).query((rs,i)->new OpportunityAudit(
+                rs.getTimestamp(1).toInstant(),rs.getString(2),rs.getString(3),rs.getString(4),rs.getString(5),rs.getString(6),
+                rs.getObject(7,UUID.class),rs.getTimestamp(8)==null?null:rs.getTimestamp(8).toInstant(),
+                rs.getTimestamp(9)==null?null:rs.getTimestamp(9).toInstant(),(Long)rs.getObject(10),
+                rs.getString(11),rs.getString(12),false)).list();
+    }
+
     public record StrategyPerformance(String strategyId,long openCount,long closedCount,long wins,long losses,
         long realizedPnlPaise,long closedFeesPaise,boolean liveMoney) {}
     public List<StrategyPerformance> performance(UUID owner,UUID room) {
@@ -132,7 +191,14 @@ public class CustomerMindFnoPaperAutomationService {
     public record StrategyAnalytics(List<MindOptionStrategyAnalytics.Metrics> strategies,
         List<MindOptionStrategyCatalog.Entry> catalog,int minimumSample,boolean liveMoney,
         List<MindOptionStrategyAnalytics.Metrics> byRegime,List<MindOptionStrategyAnalytics.Allocation> advisoryAllocation,
-        List<Adjustment> recentAdjustments) {}
+        List<Adjustment> recentAdjustments,List<MindOptionForwardLearning.Evidence> forwardEvidence) {
+        public StrategyAnalytics(List<MindOptionStrategyAnalytics.Metrics> strategies,
+            List<MindOptionStrategyCatalog.Entry> catalog,int minimumSample,boolean liveMoney,
+            List<MindOptionStrategyAnalytics.Metrics> byRegime,List<MindOptionStrategyAnalytics.Allocation> advisoryAllocation,
+            List<Adjustment> recentAdjustments){
+            this(strategies,catalog,minimumSample,liveMoney,byRegime,advisoryAllocation,recentAdjustments,List.of());
+        }
+    }
     public record Adjustment(UUID basketId,String strategyId,String underlyingKey,String kind,String reason,Instant decidedAt,
         java.math.BigDecimal deltaBefore,java.math.BigDecimal deltaAfter,long flowPaise,long feesPaise,long lockedAfterPaise) {}
     /** Descriptive closed-basket statistics; ranking and sizing are unchanged by this read. */
@@ -160,7 +226,27 @@ public class CustomerMindFnoPaperAutomationService {
         var strategies=MindOptionStrategyAnalytics.compute(rows);
         return new StrategyAnalytics(strategies,MindOptionStrategyCatalog.ENTRIES,
             MindOptionStrategyAnalytics.MIN_SAMPLE,false,MindOptionStrategyAnalytics.byRegime(rows),
-            MindOptionStrategyAnalytics.advisoryAllocation(strategies),adjustments);
+            MindOptionStrategyAnalytics.advisoryAllocation(strategies),adjustments,forwardEvidence(owner,room));
+    }
+
+    // Only actual virtual baskets with reconciled entry AND exit receipts;
+    // never use research candidates, hypothetical fills, manually placed orders or open P&L.
+    // Bounded latest 5000 observations; reports automatically refresh with the existing analytics read.
+    private List<MindOptionForwardLearning.Evidence> forwardEvidence(UUID owner,UUID room){
+        var rows=jdbc.sql("""
+            SELECT b.strategy_id,b.entry_regime,b.exit_profile,b.realized_pnl_paise,b.locked_paise,b.closed_at
+            FROM mind_option_paper_basket b
+            WHERE b.room_id=:room AND b.user_id=:owner AND b.exit_profile IS NOT NULL
+              AND b.closed_at IS NOT NULL AND b.realized_pnl_paise IS NOT NULL AND b.locked_paise>0
+              AND EXISTS (SELECT 1 FROM mind_fno_paper_cycle_event c WHERE c.room_id=b.room_id
+                AND c.user_id=b.user_id AND c.fill_id=b.id AND c.action='ENTER' AND c.status='FILLED_RECONCILED')
+              AND EXISTS (SELECT 1 FROM mind_fno_paper_cycle_event c WHERE c.room_id=b.room_id
+                AND c.user_id=b.user_id AND c.fill_id=b.id AND c.action='EXIT' AND c.status='FILLED_RECONCILED')
+            ORDER BY b.closed_at DESC,b.id DESC LIMIT 5000
+            """).param("room",room).param("owner",owner)
+            .query((rs,i)->new MindOptionForwardLearning.Outcome(rs.getString(1),rs.getString(2),rs.getString(3),
+                rs.getLong(4),rs.getLong(5),rs.getTimestamp(6).toInstant())).list();
+        return MindOptionForwardLearning.summarize(rows);
     }
 
     void verifyRoom(UUID owner,UUID room) {
@@ -177,7 +263,7 @@ public class CustomerMindFnoPaperAutomationService {
             "Funded F&O PAPER room unavailable");
     }
 
-    @Scheduled(fixedDelay=15000)
+    @Scheduled(fixedDelayString="${app.mind.option-paper.poll-ms:2000}")
     public void poll() {
         // Off-session only claim expired baskets with attested settlement evidence.
         // The basket service independently prohibits off-session quote fills and entries.
@@ -199,7 +285,10 @@ public class CustomerMindFnoPaperAutomationService {
             )
             UPDATE mind_fno_paper_automation w
             SET lease_until=NOW()+INTERVAL '90 seconds',
-                next_run_at=NOW()+INTERVAL '20 seconds',updated_at=NOW()
+                next_run_at=NOW()+CASE WHEN EXISTS (
+                    SELECT 1 FROM customer_trading_room r WHERE r.id=w.room_id AND r.user_id=w.user_id
+                      AND r.name='Mind Auto · F&O Intraday' AND r.mode='PAPER' AND r.focus='INTRADAY')
+                    THEN INTERVAL '2 seconds' ELSE INTERVAL '20 seconds' END,updated_at=NOW()
             FROM due WHERE w.room_id=due.room_id
             RETURNING w.room_id,w.user_id,w.lease_until
             """).param("sessionOpen",sessionOpen).query((rs,i)->new Due(
