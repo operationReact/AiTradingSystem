@@ -24,6 +24,8 @@ public final class MindLiveRuntime {
     private final MarketSessionCalendar calendar;
     private final Clock clock;
     private final boolean enabled;
+    @Value("${app.mind.equity-analysis.enabled:true}")
+    private boolean automaticAnalysisEnabled;
     @Value("${app.mind.equity-forward-paper.enabled:false}")
     private boolean forwardPaperEnabled;
     private final in.aitradingsystem.mind.MindLiveResearchSignalStore signals;
@@ -52,8 +54,8 @@ public final class MindLiveRuntime {
     }
     private AutomaticResearchStatus automaticResearchStatus(){
         var observation=automaticResearchObservation;
-        return forwardPaperEnabled && observation!=null ? observation
-            : new AutomaticResearchStatus(forwardPaperEnabled,null,null);
+        return automaticAnalysisEnabled && observation!=null ? observation
+            : new AutomaticResearchStatus(automaticAnalysisEnabled,null,null);
     }
     public record Status(String state, Instant asOf, Instant startedAt, int target,
         MindEquityDataSource.FeedProgress feed, MindLiveCandleBridge.Progress candles,
@@ -113,6 +115,7 @@ public final class MindLiveRuntime {
         if(count<1)throw new IllegalStateException("no verified equities");
         return startVerified(selected,exactCohort(roster,count),rules,count);
     }
+    public synchronized Instant researchStartedAt(){return startedAt;}
     public record ForwardQuotes(String provider,Instant startedAt,
             Map<Long,MindEquityDataSource.Tick> ticks,Map<Long,java.util.UUID> catalogue) {}
     /** Bounded in-memory quote snapshot from the existing authorized feed, not another subscription. */

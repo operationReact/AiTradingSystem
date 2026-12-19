@@ -2,52 +2,34 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:trading_client/src/features/mintick_mind/presentation/mind_intelligence_workspace.dart';
 
-Map<String,Object?> receipt({bool live=false})=> {
-  'contractVersion':'mind.equity-forward-receipts.v1','liveMoney':live,
-  'orderDispatchAuthorized':false,'truncated':false,'asOf':'2026-12-18T10:00:00Z',
-  'receipts':[
-    {'signalId':'receipt-1','symbol':'TEST-EQ','strategy':'STR-007',
-      'direction':'LONG','provider':'UPSTOX','evaluatorRevision':'v1',
-      'signalAt':'2026-12-18T05:00:00Z','expiresAt':'2026-12-18T05:05:00Z',
-      'entryAt':'2026-12-18T05:01:00Z','exitAt':'2026-12-18T06:00:00Z',
-      'exitReason':'TARGET','netPnl':12.5}
-  ],
+Map<String,Object?> snapshot()=> {
+  'contractVersion':'mind.analysis.v1','readOnly':true,'asOf':'2026-12-18T10:00:00Z',
+  'decisions':[{'engine':'OPTIONS_INTRADAY','evaluatedAt':'2026-12-18T05:00:00Z',
+    'symbol':'NIFTY','strategy':'STR-007','status':'NO_TRADE','signal':'NO_TRADE',
+    'reason':'NO_NEW_DIRECTIONAL_CROSSOVER','source':'UPSTOX'}],
+  'latestOptions':[],'strategies':[],'periods':[],
 };
-
 void main(){
-  test('forward simulation entry and exit are separate non-wallet receipts',(){
-    final rows=mindForwardDecisions(receipt());
-    expect(rows.length,2);
-    expect(rows.first.engine,MindTradingEngine.equityIntraday);
-    expect(rows.first.reason,contains('not retained'));
-    expect(rows.last.reason,'TARGET');
-    expect(rows.last.net,'₹12.50');
+  test('accepts independent observations and rejects incorrect contracts',(){
+    expect(MindAnalysisSnapshot.parse(snapshot()).decisions.single['symbol'],'NIFTY');
+    expect(()=>MindAnalysisSnapshot.parse({...snapshot(),'readOnly':false}),throwsFormatException);
+    expect(()=>MindAnalysisSnapshot.parse({...snapshot(),'decisions':[{'symbol':'NIFTY'}]}),throwsFormatException);
   });
-  test('refuses live authority and missing receipt fields',(){
-    expect(()=>mindForwardDecisions(receipt(live:true)),throwsFormatException);
-    final broken=receipt();
-    broken['receipts']=[{'symbol':'TEST-EQ'}];
-    expect(()=>mindForwardDecisions(broken),throwsFormatException);
-  });
-  test('option room horizon comes from metadata, not names',(){
-    expect(MindTradingEngine.forFocus('Intraday'),MindTradingEngine.optionsIntraday);
-    expect(MindTradingEngine.forFocus('Swing'),MindTradingEngine.optionsPositional);
-    expect(MindTradingEngine.forFocus('Unknown'),isNull);
-  });
-  testWidgets('compact decisions expose recorded exit and evidence at 320dp',(tester)async{
+  testWidgets('decisions and explanation at 320dp require no trading-account repository',(tester)async{
     tester.view.devicePixelRatio=1;
     tester.view.physicalSize=const Size(320,844);
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
+    final paths=<String>[];
     await tester.pumpWidget(MaterialApp(home:Scaffold(body:MindIntelligenceWorkspace(
-      route:'decisions-hub',load:(path)async=>path=='equity-forward-receipts'?receipt():null,
-      options:null,portfolio:null,journal:null,progress:null,onNavigate:(_){}))));
+      route:'decisions-hub',load:(path)async{paths.add(path);return path=='analysis'?snapshot():null;},onNavigate:(_){}))));
     await tester.pumpAndSettle();
-    expect(find.text('SIMULATED EXIT'),findsOneWidget);
-    await tester.tap(find.text('SIMULATED EXIT'));
+    expect(find.text('NO TRADE'),findsWidgets);
+    await tester.tap(find.text('NIFTY · STR-007'));
     await tester.pumpAndSettle();
     expect(find.text('Why this decision?'),findsOneWidget);
-    expect(find.text('TARGET'),findsWidgets);
+    expect(find.text('No new directional crossover was detected.'),findsWidgets);
+    expect(paths.toSet(),{'analysis','live-processing','fno-intelligence','trendlyne/swing','trendlyne/multibagger'});
     expect(tester.takeException(),isNull);
     await tester.pumpWidget(const SizedBox());
   });
