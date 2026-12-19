@@ -120,7 +120,7 @@ class _MindOverviewScreenState extends State<MindOverviewScreen> with WidgetsBin
     Expanded(child:Text(s,style:const TextStyle(color:MindPalette.text,fontWeight:FontWeight.w700,fontSize:16))),
     if(link!=null)TextButton(onPressed:tap,child:Text(link)),
   ]));
-  Widget _panel(Widget child,{VoidCallback? tap,bool highlight=false})=>Padding(padding:const EdgeInsets.only(bottom:7),child:MindPanel(child:child,onTap:tap,highlight:highlight,padding:const EdgeInsets.all(10)));
+  Widget _panel(Widget child,{VoidCallback? tap,bool highlight=false})=>Padding(padding:const EdgeInsets.only(bottom:7),child:MindPanel(onTap:tap,highlight:highlight,padding:const EdgeInsets.all(10),child:child));
   Widget _metric(String title,String value,{Color color=MindPalette.text})=>Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
     Text(value,style:TextStyle(color:color,fontWeight:FontWeight.w800,fontSize:18),maxLines:1,overflow:TextOverflow.ellipsis),
     _label(title),
@@ -142,7 +142,7 @@ class _MindOverviewScreenState extends State<MindOverviewScreen> with WidgetsBin
         for(final name in ['NIFTY','BANKNIFTY','INDIA VIX'])...[
           Builder(builder:(_){
             final rows=market?.indices.where((r){
-              final key=(r.indexCode+' '+r.displayName).toUpperCase().replaceAll(' ','');
+              final key=('${r.indexCode} ${r.displayName}').toUpperCase().replaceAll(' ','');
               return name=='NIFTY'?(r.indexCode.toUpperCase()=='NIFTY50'||r.displayName.toUpperCase()=='NIFTY 50'):
                 name=='BANKNIFTY'?key.contains('BANKNIFTY')||key.contains('NIFTYBANK'):key.contains('INDIAVIX');
             }).toList()??<CustomerIndexRow>[];
