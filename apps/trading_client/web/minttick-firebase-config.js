@@ -1,0 +1,1 @@
+self.MINTTICK_FIREBASE_WEB_CONFIG = null;

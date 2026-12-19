@@ -83,12 +83,18 @@ jobs:
           cache: true
       - name: Analyze, test, and build Flutter Web for the LIVE API
         working-directory: apps/trading_client
+        env:
+          MINTTICK_FIREBASE_OPTIONS: ${{ vars.MINTTICK_FIREBASE_OPTIONS }}
+          MINTTICK_FIREBASE_VAPID_KEY: ${{ vars.MINTTICK_FIREBASE_VAPID_KEY }}
         run: |
           set -euo pipefail
           flutter pub get
           flutter analyze
           flutter test
+          python3 tool/configure_push_web.py
           flutter build web --release \
+            --dart-define=MINTTICK_FIREBASE_OPTIONS="$MINTTICK_FIREBASE_OPTIONS" \
+            --dart-define=MINTTICK_FIREBASE_VAPID_KEY="$MINTTICK_FIREBASE_VAPID_KEY" \
             --dart-define=API_BASE_URL=https://api.minttick.com \
             --dart-define=MINTTICK_COGNITO_REGION=ap-south-1 \
             --dart-define=MINTTICK_COGNITO_USER_POOL_ID=ap-south-1_jz2T8qbiY \

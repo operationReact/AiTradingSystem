@@ -116,6 +116,9 @@ import 'presentation/customer_account_page.dart';
 import 'presentation/password_recovery_page.dart';
 import 'presentation/welcome_page.dart';
 import 'theme/app_theme.dart';
+import 'features/notifications/notification_center.dart';
+import 'features/notifications/notification_repository.dart';
+import 'features/notifications/push_registration.dart';
 
 class TradingApp extends StatefulWidget {
   const TradingApp({
@@ -140,6 +143,9 @@ class _TradingAppState extends State<TradingApp> {
     setState(() => _selectedRoute = name);
   });
   late final TradingRoomDraftStore _roomDrafts;
+  late final MintNotificationRepository _notificationRepository;
+  late final MintPushRegistration _push;
+  final GlobalKey<ScaffoldMessengerState> _notificationMessenger=GlobalKey<ScaffoldMessengerState>();
   late final TradingWorkspaceMode _workspaceMode;
   String? _brokerRestoreCustomerId;
   ThemeMode _themeMode = ThemeMode.dark;
@@ -156,10 +162,23 @@ class _TradingAppState extends State<TradingApp> {
     _roomDrafts = TradingRoomDraftStore(repository: HttpCustomerRoomRepository(_api));
     _workspaceMode = TradingWorkspaceMode();
     _selectedRoute = widget.initialRoute;
+    _notificationRepository=MintNotificationRepository(_api);
+    _push=MintPushRegistration(_notificationRepository,
+      active:()=>mounted&&widget.session.isCustomerAuthenticated,
+      onOpen:_openNotification,
+      onForeground:(id){
+        if(!mounted||!widget.session.isCustomerAuthenticated)return;
+        _notificationMessenger.currentState?.showSnackBar(SnackBar(
+          content:const Text('New MintTick notification'),
+          action:SnackBarAction(label:'View',onPressed:()=>_openNotification(id))));
+      });
+    WidgetsBinding.instance.addPostFrameCallback((_){if(mounted&&widget.session.isCustomerAuthenticated)unawaited(_push.restore());});
   }
 
   @override
   void dispose() {
+    _push.dispose();
+    _notificationRepository.api.client.close();
     _roomDrafts.dispose();
     _workspaceMode.dispose();
     super.dispose();
@@ -169,6 +188,7 @@ class _TradingAppState extends State<TradingApp> {
   Widget build(BuildContext context) {
     return MaterialApp(
       navigatorKey: _navigatorKey,
+      scaffoldMessengerKey: _notificationMessenger,
       navigatorObservers: [_routeObserver],
       title: MintTickBrand.appName,
       debugShowCheckedModeBanner: false,
@@ -416,7 +436,7 @@ class _TradingAppState extends State<TradingApp> {
         '/admin/market-ingestion': (_) => widget.session.isCustomerAuthenticated
             ? _overviewPage()
             : MarketIngestionDashboardPage(repository: HttpMarketIngestionRepository(_api)),
-        '/notifications': (_) => widget.session.isCustomerAuthenticated ? _customerState('Notifications') : OperationsEvidencePage(repository: _operationsEvidence, section: OperationsEvidenceSection.notifications),
+        '/notifications': (_) => widget.session.isCustomerAuthenticated ? MintNotificationCenter(repository:_notificationRepository,push:_push,openItem:_openNotification) : OperationsEvidencePage(repository: _operationsEvidence, section: OperationsEvidenceSection.notifications),
         '/audit': (_) => OperationsEvidencePage(repository: _operationsEvidence, section: OperationsEvidenceSection.audit),
         '/history-monitor': (_) => widget.session.isCustomerAuthenticated
             ? HistoricalDataMonitorPage(
@@ -465,6 +485,7 @@ class _TradingAppState extends State<TradingApp> {
   }
 
   Future<void> _signOut() async {
+    if(widget.session.isCustomerAuthenticated){try{await _push.disable();}catch(_){}}
     // A new Cognito sign-in can attempt owner-only broker restoration again.
     _brokerRestoreCustomerId = null;
     // Best-effort server-side disconnect while the customer JWT is still
@@ -525,6 +546,26 @@ class _TradingAppState extends State<TradingApp> {
   void _onCustomerAuthenticated() {
     widget.session.markCustomerAuthenticated();
     _resetNavigation('/');
+    WidgetsBinding.instance.addPostFrameCallback((_){if(mounted)unawaited(_push.restore());});
+  }
+
+  void _openNotification(String id){
+    if(!mounted||!widget.session.isCustomerAuthenticated)return;
+    final nav=_navigatorKey.currentState;
+    if(nav==null)return;
+    nav.push(MaterialPageRoute<void>(settings:const RouteSettings(name:'/notifications/detail'),
+      builder:(_)=>MintNotificationDetail(id:id,repository:_notificationRepository,
+        openMind:()=>_navigate('/mind'),
+        openRoom:(room)=>unawaited(_openNotificationRoom(room)))));
+  }
+
+  Future<void> _openNotificationRoom(String id) async {
+    try{
+      final rooms=await HttpCustomerRoomRepository(_api).list();
+      if(!mounted||!widget.session.isCustomerAuthenticated)return;
+      for(final room in rooms){if(room.id==id){_openRoom(room);return;}}
+    }catch(_){}
+    if(mounted)_notificationMessenger.currentState?.showSnackBar(const SnackBar(content:Text('Trading room not available.')));
   }
 
   /// Only authentication boundaries clear history. Normal navigation must
