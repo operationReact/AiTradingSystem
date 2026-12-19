@@ -889,7 +889,7 @@ public class MindOptionBasketService {
             var mark=MindOptionOpenMarks.mark(b.realised(),priced.stream().map(l->new MindOptionOpenMarks.LegMark(l.instrumentKey(),l.type(),
                 l.strike(),l.quantity(),l.entryPrice(),l.bid(),l.ask())).toList());
             out.add(new OpenBasket(b.id(),b.strategy(),b.underlying(),b.expiry(),b.locked(),b.realised(),b.adjustments(),b.regime(),b.created(),
-                List.copyOf(priced),mark.unrealizedPaise(),mark.status(),false,b.monitorCheckedAt(),b.monitorStatus(),b.monitorReason(),MindOptionExitPolicy.restore(b.exitProfile()).snapshot()));
+                List.copyOf(priced),mark.unrealizedPaise(),mark.status(),false,b.monitorCheckedAt(),b.monitorStatus(),b.monitorReason(),b.exitProfile()));
         }
         return List.copyOf(out);
     }

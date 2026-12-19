@@ -86,7 +86,6 @@ import 'features/market_intelligence/data/historical_news_coverage_repository.da
 import 'features/market_intelligence/presentation/news_admin_health_page.dart';
 import 'features/market_intelligence/data/market_event_repository.dart';
 import 'features/market_intelligence/data/market_event_detail_repository.dart';
-import 'features/trading_rooms/presentation/minttick_customer_states.dart';
 import 'features/trading_rooms/presentation/minttick_rooms_pages.dart';
 import 'presentation/backtests_page.dart';
 import 'presentation/instruments_page.dart';
@@ -734,13 +733,6 @@ class _TradingAppState extends State<TradingApp> {
       // Broker outage never blocks Cognito sign-in, Home or Paper Rooms.
     }
   }
-
-  Widget _customerState(String section) => MintTickCustomerUnavailablePage(
-        section: section,
-        drafts: _roomDrafts,
-        onRooms: () => _navigate('/rooms'),
-        onBroker: () => _navigate('/brokers'),
-      );
 
   Widget _overviewPage() => widget.session.isCustomerAuthenticated
       ? MintTickHomeCommandCentre(
