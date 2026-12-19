@@ -103,7 +103,7 @@ public class MindOverviewReadService {
                 ORDER BY engine,symbol,strategy,evaluated_at DESC,
                     CASE status WHEN 'BLOCKED' THEN 0 WHEN 'NO_TRADE' THEN 1 ELSE 2 END
             ) latest WHERE status='RESEARCH_CANDIDATE' AND (expires_at IS NULL OR expires_at>?)
-            ) ranked ORDER BY engine_rank,CASE WHEN engine LIKE 'OPTIONS_%' THEN 0 ELSE 1 END,evaluated_at DESC,engine,symbol,strategy LIMIT 12
+            ) ranked ORDER BY engine_rank,CASE WHEN engine IN ('OPTIONS_INTRADAY','OPTIONS_POSITIONAL') THEN 0 ELSE 1 END,evaluated_at DESC,engine,symbol,strategy LIMIT 12
             """.formatted(COLUMNS,COLUMNS),MindOverviewReadService::row,Timestamp.from(start),
             Timestamp.from(now),Timestamp.from(now));
         List<Analyst> analysts=List.of();
