@@ -23,6 +23,17 @@ final class MindOptionForwardPlan {
             &&Duration.between(evaluated,now).compareTo(Duration.ofSeconds(90))<0
             &&FnoIntradayOptionResearchV1.freshClose(bar,now);
     }
+    static List<java.time.LocalDate> expiries(JsonNode plan){
+        if(plan==null||!plan.path("legs").isArray()||plan.path("legs").isEmpty()||plan.path("legs").size()>4)return List.of();
+        var dates=new TreeSet<java.time.LocalDate>();
+        try{
+            for(var leg:plan.path("legs")){
+                if(!leg.path("expiry").isTextual())return List.of();
+                dates.add(java.time.LocalDate.parse(leg.path("expiry").asText()));
+            }
+        }catch(java.time.format.DateTimeParseException invalid){return List.of();}
+        return List.copyOf(dates);
+    }
     private record Listed(CustomerPaperFnoMarketController.Leg leg,BigDecimal strike,String expiry){}
     static List<FnoBasketPlan.Part> exactParts(JsonNode plan,CustomerPaperFnoMarketController.Market near,
             CustomerPaperFnoMarketController.Market far){

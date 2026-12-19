@@ -27,7 +27,11 @@ public class MindOptionBasketService {
         Wallet(long initial,long cash,boolean halted,String focus){this(initial,cash,halted,focus,0);}
     }
     record Basket(UUID id,String strategy,LocalDate expiry,long locked,long entryNet,Long marginRequired,Long currentMargin,Instant marginChecked,Long highWater,
-                  String underlying,String settlementKind,boolean rolled,Instant createdAt) {
+                  String underlying,String settlementKind,boolean rolled,Instant createdAt,String exitProfile) {
+        Basket(UUID id,String strategy,LocalDate expiry,long locked,long entryNet,Long marginRequired,Long currentMargin,Instant marginChecked,Long highWater,
+               String underlying,String settlementKind,boolean rolled,Instant createdAt){
+            this(id,strategy,expiry,locked,entryNet,marginRequired,currentMargin,marginChecked,highWater,underlying,settlementKind,rolled,createdAt,null);
+        }
         Basket(UUID id,String strategy,LocalDate expiry,long locked,long entryNet,Long marginRequired,Long currentMargin,Instant marginChecked,Long highWater){
             this(id,strategy,expiry,locked,entryNet,marginRequired,currentMargin,marginChecked,highWater,FnoLongOptionCrossoverV1.UNDERLYING,"CASH",false,null);
         }
@@ -152,11 +156,11 @@ public class MindOptionBasketService {
         if(entryPause.isEmpty())return result(now,room,"BLOCKED","BASKET_LEASE_OR_SESSION_INVALID",null,null,null,null);
         var open=jdbc.sql("""
             SELECT id,strategy_id,expiry,locked_paise,entry_flow_paise-entry_fees_paise+adjustment_flow_paise-adjustment_fees_paise,margin_required_paise,COALESCE(margin_current_required_paise,margin_required_paise),COALESCE(margin_checked_at,margin_observed_at),high_water_pnl_paise,
-              underlying_key,settlement_kind,rolled_from IS NOT NULL,created_at
+              underlying_key,settlement_kind,rolled_from IS NOT NULL,created_at,exit_profile
             FROM mind_option_paper_basket WHERE room_id=:room AND user_id=:owner AND closed_at IS NULL
             ORDER BY expiry,created_at,id FOR UPDATE
             """).param("room",room).param("owner",owner).query((rs,i)->new Basket(rs.getObject(1,UUID.class),rs.getString(2),rs.getObject(3,LocalDate.class),rs.getLong(4),rs.getLong(5),(Long)rs.getObject(6),(Long)rs.getObject(7),rs.getTimestamp(8)==null?null:rs.getTimestamp(8).toInstant(),(Long)rs.getObject(9),
-                rs.getString(10),rs.getString(11),rs.getBoolean(12),rs.getTimestamp(13).toInstant())).list();
+                rs.getString(10),rs.getString(11),rs.getBoolean(12),rs.getTimestamp(13).toInstant(),rs.getString(14))).list();
         CustomerMindFnoPaperCycleService.CycleResult hold=null,unhealthy=null;
         long locked=0;
         // Defensive exits always precede entries; a bad quote on one strategy must
@@ -294,7 +298,11 @@ public class MindOptionBasketService {
         if(listing==null||!"VERIFIED".equals(listing.status())||listing.expiries()==null)
             return result(now,room,"BLOCKED","BASKET_EXPIRIES_UNAVAILABLE",signal.strategy(),null,null,null);
         boolean cross=crossExpiry(signal.strategy());
+        var exactExpiries=opportunity==null?List.<LocalDate>of():MindOptionForwardPlan.expiries(opportunity.plan());
+        if(opportunity!=null&&(exactExpiries.size()!=(cross?2:1)||!listing.expiries().containsAll(exactExpiries)))
+            return result(now,room,"NO_TRADE","MIND_EXACT_EXPIRIES_UNAVAILABLE",signal.strategy(),null,null,null);
         var expiry=listing.expiries().stream().filter(Objects::nonNull)
+            .filter(d->opportunity==null||d.equals(exactExpiries.getFirst()))
             // Stock options settle physically: enter only with at least two days left so the position is closed before expiry day.
             .filter(d->!d.isBefore(today.plusDays(Math.max(stock?2:0,"SWING".equals(wallet.focus())?3:cross?1:0)))&&!d.isAfter(today.plusDays(45))).min(LocalDate::compareTo);
         if(expiry.isEmpty())return result(now,room,"BLOCKED","BASKET_EXPIRY_UNAVAILABLE",signal.strategy(),null,null,null);
@@ -312,7 +320,8 @@ public class MindOptionBasketService {
         List<FnoBasketPlan.Part> parts;
         if(cross){
             var later=listing.expiries().stream().filter(Objects::nonNull)
-                .filter(d->d.isAfter(expiry.get())&&!d.isAfter(today.plusDays(45))).min(LocalDate::compareTo);
+                .filter(d->d.isAfter(expiry.get())&&!d.isAfter(today.plusDays(45)))
+                .filter(d->opportunity==null||d.equals(exactExpiries.getLast())).min(LocalDate::compareTo);
             if(later.isEmpty())return result(now,room,"BLOCKED","BASKET_FAR_EXPIRY_UNAVAILABLE",signal.strategy(),null,null,null);
             farExpiry=later.get();
             var far=paperMarketFor(underlying,farExpiry);
@@ -403,10 +412,11 @@ public class MindOptionBasketService {
         if(!leaseValid(owner,room,lease))return result(now,room,"BLOCKED","BASKET_LEASE_EXPIRED",signal.strategy(),null,null,null);
         int inserted=jdbc.sql("""
             INSERT INTO mind_option_paper_basket(id,room_id,user_id,strategy_id,signal_at,expiry,locked_paise,entry_flow_paise,entry_fees_paise,created_at,margin_required_paise,margin_observed_at,intelligence_version,selection_score,
-              underlying_key,underlying_symbol,settlement_kind,entry_regime,trendlyne_effect)
-            VALUES(:id,:room,:owner,:strategy,:signal,:expiry,:locked,:flow,:fees,:at,:margin,:marginAt,:intelligenceVersion,:selectionScore,:underlying,:symbol,:settlement,:regime,:trendlyne)
+              underlying_key,underlying_symbol,settlement_kind,entry_regime,trendlyne_effect,exit_profile)
+            VALUES(:id,:room,:owner,:strategy,:signal,:expiry,:locked,:flow,:fees,:at,:margin,:marginAt,:intelligenceVersion,:selectionScore,:underlying,:symbol,:settlement,:regime,:trendlyne,:exitProfile)
             ON CONFLICT (room_id,underlying_key,strategy_id,signal_at) DO NOTHING
             """).param("id",id).param("underlying",underlying).param("symbol",symbol).param("settlement",stock?"PHYSICAL":"CASH")
+            .param("exitProfile",opportunity==null?null:MindOptionExitPolicy.choose(signal.strategy()).snapshot(),java.sql.Types.VARCHAR)
             .param("regime",signal.regime(),java.sql.Types.VARCHAR).param("trendlyne",evidence.effect()).param("room",room).param("owner",owner).param("strategy",signal.strategy()).param("signal",java.sql.Timestamp.from(signal.bar()))
             .param("expiry",expiry.get()).param("locked",risk).param("flow",entry.flow()).param("fees",entry.fees()).param("at",java.sql.Timestamp.from(entryAt))
             .param("margin",margin==null?null:margin.requiredPaise(),java.sql.Types.BIGINT)
@@ -624,12 +634,13 @@ public class MindOptionBasketService {
             ||b.physical()&&(!b.expiry().isAfter(local.toLocalDate())
                 ||!b.expiry().minusDays(1).isAfter(local.toLocalDate())&&!local.toLocalTime().isBefore(LocalTime.of(15,15)));
         boolean liquidate=b.currentMargin()!=null&&Math.addExact(b.locked(),pnl)<b.currentMargin()||wallet.debt()>0;
+        var profile=MindOptionExitPolicy.restore(b.exitProfile());
         boolean drift=false,trail=false;
         boolean roll=!entriesPaused&&!wallet.halted()&&rollingEnabled&&settled.isEmpty()&&!quotes.isEmpty()
             &&MindOptionRolling.shouldRoll(wallet.focus(),b.strategy(),b.physical(),b.rolled(),b.expiry(),local);
         if(intelligenceEnabled&&settled.isEmpty()&&!quotes.isEmpty()){
             long peak=Math.max(b.highWater()==null?0:b.highWater(),pnl);
-            trail=trailingExit(b.locked(),peak,pnl);
+            trail=profile.trailing(b.locked(),peak,pnl);
             if(b.highWater()==null||peak>b.highWater()){
                 if(!leaseValid(owner,room,lease))return result(now,room,"BLOCKED","BASKET_LEASE_EXPIRED",b.strategy(),null,null,null);
                 if(jdbc.sql("UPDATE mind_option_paper_basket SET high_water_pnl_paise=:peak WHERE id=:id AND closed_at IS NULL")
@@ -641,7 +652,7 @@ public class MindOptionBasketService {
         }
         boolean regimeExit=settled.isEmpty()&&!quotes.isEmpty()&&"INTRADAY".equals(wallet.focus())
             &&adverseResearch(b,clock.instant());
-        String riskExit=MindOptionExitPolicy.priceReason(b.locked(),pnl);
+        String riskExit=MindOptionExitPolicy.priceReason(profile,b.locked(),pnl);
         boolean basicExit=regimeExit||!settled.isEmpty()||cutoff||liquidate||trail||drift||roll||riskExit!=null;
         // Refresh mark-to-market margin periodically when the basket is still live.
         // Never delay an already-required defensive exit to fetch a margin estimate.
@@ -843,16 +854,22 @@ public class MindOptionBasketService {
                           BigDecimal bid,BigDecimal ask,boolean openedByAdjustment) {}
     public record OpenBasket(UUID id,String strategyId,String underlyingKey,LocalDate expiry,long lockedPaise,long realisedNetPaise,
                              int adjustments,String entryRegime,Instant createdAt,List<OpenLeg> legs,
-                             Long unrealizedPaise,String markStatus,boolean liveMoney,Instant monitorCheckedAt,String monitorStatus,String monitorReason) {}
-    private record OpenRow(UUID id,String strategy,String underlying,LocalDate expiry,long locked,long realised,int adjustments,String regime,Instant created,Instant monitorCheckedAt,String monitorStatus,String monitorReason){}
+                             Long unrealizedPaise,String markStatus,boolean liveMoney,Instant monitorCheckedAt,String monitorStatus,String monitorReason,String exitProfile) {
+        public OpenBasket(UUID id,String strategyId,String underlyingKey,LocalDate expiry,long lockedPaise,long realisedNetPaise,
+            int adjustments,String entryRegime,Instant createdAt,List<OpenLeg> legs,Long unrealizedPaise,String markStatus,boolean liveMoney,
+            Instant monitorCheckedAt,String monitorStatus,String monitorReason){
+            this(id,strategyId,underlyingKey,expiry,lockedPaise,realisedNetPaise,adjustments,entryRegime,createdAt,legs,unrealizedPaise,markStatus,liveMoney,monitorCheckedAt,monitorStatus,monitorReason,null);
+        }
+    }
+    private record OpenRow(UUID id,String strategy,String underlying,LocalDate expiry,long locked,long realised,int adjustments,String regime,Instant created,Instant monitorCheckedAt,String monitorStatus,String monitorReason,String exitProfile){}
     /** Read-only marks of every open basket; never mutates and never authorizes an order. */
     public List<OpenBasket> openBaskets(UUID owner,UUID room){
         var baskets=jdbc.sql("""
             SELECT id,strategy_id,underlying_key,expiry,locked_paise,entry_flow_paise-entry_fees_paise+adjustment_flow_paise-adjustment_fees_paise,
-              adjustment_count,entry_regime,created_at,monitor_checked_at,monitor_status,monitor_reason
+              adjustment_count,entry_regime,created_at,monitor_checked_at,monitor_status,monitor_reason,exit_profile
             FROM mind_option_paper_basket WHERE room_id=:room AND user_id=:owner AND closed_at IS NULL ORDER BY created_at,id LIMIT 20
             """).param("room",room).param("owner",owner).query((rs,i)->new OpenRow(rs.getObject(1,UUID.class),rs.getString(2),rs.getString(3),
-                rs.getObject(4,LocalDate.class),rs.getLong(5),rs.getLong(6),rs.getInt(7),rs.getString(8),rs.getTimestamp(9).toInstant(),rs.getTimestamp(10)==null?null:rs.getTimestamp(10).toInstant(),rs.getString(11),rs.getString(12))).list();
+                rs.getObject(4,LocalDate.class),rs.getLong(5),rs.getLong(6),rs.getInt(7),rs.getString(8),rs.getTimestamp(9).toInstant(),rs.getTimestamp(10)==null?null:rs.getTimestamp(10).toInstant(),rs.getString(11),rs.getString(12),rs.getString(13))).list();
         var out=new ArrayList<OpenBasket>();
         for(var b:baskets){
             var legs=jdbc.sql("""
@@ -872,7 +889,7 @@ public class MindOptionBasketService {
             var mark=MindOptionOpenMarks.mark(b.realised(),priced.stream().map(l->new MindOptionOpenMarks.LegMark(l.instrumentKey(),l.type(),
                 l.strike(),l.quantity(),l.entryPrice(),l.bid(),l.ask())).toList());
             out.add(new OpenBasket(b.id(),b.strategy(),b.underlying(),b.expiry(),b.locked(),b.realised(),b.adjustments(),b.regime(),b.created(),
-                List.copyOf(priced),mark.unrealizedPaise(),mark.status(),false,b.monitorCheckedAt(),b.monitorStatus(),b.monitorReason()));
+                List.copyOf(priced),mark.unrealizedPaise(),mark.status(),false,b.monitorCheckedAt(),b.monitorStatus(),b.monitorReason(),MindOptionExitPolicy.restore(b.exitProfile()).snapshot()));
         }
         return List.copyOf(out);
     }

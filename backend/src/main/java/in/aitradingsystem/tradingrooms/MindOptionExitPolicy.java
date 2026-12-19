@@ -5,6 +5,46 @@ import java.time.Instant;
 /** Conservative forward-test rules, not fitted or claimed profitable. */
 final class MindOptionExitPolicy {
     private MindOptionExitPolicy(){}
+    // Immutable, versioned PAPER hypotheses; never auto-promoted or used for LIVE.
+    record Profile(String name,int targetBps,int stopBps,int activationBps,int givebackBps) {
+        String snapshot(){return "v1:"+name+":"+targetBps+":"+stopBps+":"+activationBps+":"+givebackBps;}
+        boolean trailing(long basis,long peak,long pnl){
+            return basis>0&&peak>0&&pnl<=peak&&reaches(peak,basis,activationBps)
+                &&java.math.BigDecimal.valueOf(peak).subtract(java.math.BigDecimal.valueOf(pnl))
+                    .multiply(java.math.BigDecimal.valueOf(10000))
+                    .compareTo(java.math.BigDecimal.valueOf(basis).multiply(java.math.BigDecimal.valueOf(givebackBps)))>=0;
+        }
+    }
+    static final Profile LEGACY=new Profile("LEGACY",1500,800,1000,500);
+    static final Profile DIRECTIONAL=new Profile("DIRECTIONAL",1500,800,1000,500);
+    static final Profile RANGE=new Profile("RANGE",1000,700,700,350);
+    static final Profile EXPANSION=new Profile("EXPANSION",2000,800,1200,600);
+    static final Profile CROSS_EXPIRY=new Profile("CROSS_EXPIRY",1000,600,700,350);
+    static Profile choose(String strategy){
+        if(MindOptionStrategyResearch.crossExpiry(strategy))return CROSS_EXPIRY;
+        if(MindOptionStrategyResearch.RANGE.contains(strategy))return RANGE;
+        if(MindOptionStrategyResearch.EXPANSION.contains(strategy))return EXPANSION;
+        if(MindOptionStrategyResearch.UP.contains(strategy)||MindOptionStrategyResearch.DOWN.contains(strategy))return DIRECTIONAL;
+        return LEGACY;
+    }
+    static Profile restore(String snapshot){
+        if(snapshot==null)return LEGACY;
+        for(var p:java.util.List.of(LEGACY,DIRECTIONAL,RANGE,EXPANSION,CROSS_EXPIRY))
+            if(p.snapshot().equals(snapshot))return p;
+        throw new IllegalStateException("UNKNOWN_OPTION_EXIT_PROFILE");
+    }
+    private static boolean reaches(long value,long basis,int bps){
+        return java.math.BigDecimal.valueOf(value).multiply(java.math.BigDecimal.valueOf(10000))
+            .compareTo(java.math.BigDecimal.valueOf(basis).multiply(java.math.BigDecimal.valueOf(bps)))>=0;
+    }
+    static String priceReason(Profile profile,long basis,long pnl){
+        if(basis<=0)return null;
+        if(reaches(pnl,basis,profile.targetBps()))return "OPTIONS_PROFIT_TARGET";
+        if(java.math.BigDecimal.valueOf(pnl).multiply(java.math.BigDecimal.valueOf(10000))
+            .compareTo(java.math.BigDecimal.valueOf(basis).multiply(java.math.BigDecimal.valueOf(-profile.stopBps())))<=0)
+            return "OPTIONS_STOP_LOSS";
+        return null;
+    }
     static String priceReason(long basis,long pnl){
         if(basis<=0)return null;
         // Existing 15% target / 8% loss retained for comparability.

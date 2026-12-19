@@ -376,6 +376,15 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
     };
   }
 
+  String _profileText(String? profile){
+    final parts=profile?.split(':')??const <String>[];
+    if(parts.length!=6)return 'Exit thresholds unavailable';
+    final values=parts.skip(2).map(int.tryParse).toList();
+    if(values.any((v)=>v==null))return 'Exit thresholds unavailable';
+    String percent(int i)=>(values[i]!/100).toStringAsFixed(1);
+    return 'Target ${percent(0)}% · Stop ${percent(1)}% · Trail ${percent(2)}% / ${percent(3)}%';
+  }
+
   Widget _basketCard(FnoOpenBasket b,num? spot){
     final expanded=_expanded==b.id;
     final adjustments=(_analytics?.adjustments??const <FnoAdjustment>[]).where((a)=>a.basketId==b.id).toList();
@@ -403,6 +412,11 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
                 Text('Locked ${_rupees(b.lockedPaise)}',style:const TextStyle(color:MindPalette.muted,fontSize:11)),
               ]),
             ]),
+            if(b.exitProfile!=null)...[
+              const SizedBox(height:6),
+              Text(_profileText(b.exitProfile),style:const TextStyle(fontSize:11,color:MindPalette.muted)),
+              const Text('Fixed at entry · reserved capital basis',style:TextStyle(fontSize:10,color:MindPalette.muted)),
+            ],
             if(b.monitorCheckedAt!=null)...[
               const SizedBox(height:8),
               Text(_monitorText(b),style:TextStyle(fontSize:12,color:
@@ -482,6 +496,24 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
           'Suggested weight ${(weights[m.strategyId]!.weight*100).toStringAsFixed(0)}% (advisory, not applied)',
           style:const TextStyle(color:MindPalette.muted,fontSize:11))),
       ]))),
+      if(_roomName()=='Mind Auto · F&O Intraday')...[
+        const SizedBox(height:6),
+        _sectionHead('Forward evidence'),
+        const Text('Reconciled paper trades only. 30 training trades + 15 later-session validation trades. No automatic rule changes.',
+          style:TextStyle(color:MindPalette.muted,fontSize:11)),
+        if(a.forwardEvidence.isEmpty)
+          const Text('Awaiting reconciled trades with entry-time profiles.',style:TextStyle(color:MindPalette.muted,fontSize:12)),
+        for(final e in a.forwardEvidence)Padding(
+          padding:const EdgeInsets.symmetric(vertical:5),
+          child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+            Text('${_strategyName(e.strategyId)} · ${_title(e.regime)}',
+              style:const TextStyle(color:MindPalette.text,fontSize:12)),
+            Text('Train ${e.trainingCount}/30 · Validation ${e.validationCount}/15 · ${e.status=="REVIEW_ONLY"?"Review only":"Collecting evidence"}',
+              style:const TextStyle(color:MindPalette.muted,fontSize:11)),
+            Text('Mean return: train ${e.trainingReturn==null?"—":"${(e.trainingReturn!*100).toStringAsFixed(2)}%"} · validation ${e.validationReturn==null?"—":"${(e.validationReturn!*100).toStringAsFixed(2)}%"}',
+              style:const TextStyle(color:MindPalette.muted,fontSize:11)),
+          ])),
+      ],
       if(a.byRegime.isNotEmpty)...[
         const SizedBox(height:6),
         _sectionHead('By market regime'),

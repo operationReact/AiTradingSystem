@@ -130,9 +130,9 @@ class FnoOpenLeg {
 /// Open PAPER basket marked to what closing it now would realise; null mark when any quote is missing.
 class FnoOpenBasket {
   const FnoOpenBasket(this.id,this.strategyId,this.underlying,this.expiry,this.lockedPaise,
-    this.adjustments,this.legs,this.unrealizedPaise,this.markStatus,{this.regime,this.monitorCheckedAt,this.monitorStatus,this.monitorReason});
+    this.adjustments,this.legs,this.unrealizedPaise,this.markStatus,{this.regime,this.monitorCheckedAt,this.monitorStatus,this.monitorReason,this.exitProfile});
   final String id,strategyId,underlying,expiry,markStatus;
-  final String? regime,monitorStatus,monitorReason;
+  final String? regime,monitorStatus,monitorReason,exitProfile;
   final DateTime? monitorCheckedAt;
   final int lockedPaise,adjustments;
   final List<FnoOpenLeg> legs;
@@ -159,7 +159,7 @@ class FnoOpenBasket {
       legs,raw['unrealizedPaise'] as int?,raw['markStatus'] as String,
       regime:raw['entryRegime'] is String?raw['entryRegime'] as String:null,
       monitorCheckedAt:raw['monitorCheckedAt'] is String?DateTime.tryParse(raw['monitorCheckedAt'] as String):null,
-      monitorStatus:raw['monitorStatus'] as String?,monitorReason:raw['monitorReason'] as String?);
+      monitorStatus:raw['monitorStatus'] as String?,monitorReason:raw['monitorReason'] as String?,exitProfile:raw['exitProfile'] as String?);
   }
 }
 
@@ -305,9 +305,18 @@ class FnoCatalogEntry {
   bool get executable=>status!='NOT_EXECUTABLE';
 }
 
+class FnoForwardEvidence {
+  const FnoForwardEvidence(this.strategyId,this.regime,this.exitProfile,this.trainingCount,
+      this.validationCount,this.trainingReturn,this.validationReturn,this.status,this.excludedSameDay);
+  final String strategyId,regime,exitProfile,status;
+  final int trainingCount,validationCount,excludedSameDay;
+  final num? trainingReturn,validationReturn;
+}
+
 class FnoStrategyAnalytics {
   const FnoStrategyAnalytics({this.strategies=const [],this.byRegime=const [],
-    this.allocation=const [],this.adjustments=const [],this.catalog=const [],this.minimumSample=30});
+    this.allocation=const [],this.adjustments=const [],this.catalog=const [],this.minimumSample=30,this.forwardEvidence=const []});
+  final List<FnoForwardEvidence> forwardEvidence;
   final List<FnoStrategyMetric> strategies,byRegime;
   final List<FnoAllocation> allocation;
   final List<FnoAdjustment> adjustments;
@@ -337,6 +346,13 @@ class FnoStrategyAnalytics {
         if(c is Map<String,dynamic> && c['strategyId'] is String && c['name'] is String && c['status'] is String)
           FnoCatalogEntry(c['strategyId'] as String,c['name'] as String,c['status'] as String,
             c['reason'] is String?c['reason'] as String:null)],
+      forwardEvidence:[for(final e in list(raw['forwardEvidence']))
+        if(e is Map<String,dynamic> && e['strategyId'] is String && e['regime'] is String &&
+            e['exitProfile'] is String && e['trainingCount'] is int && e['validationCount'] is int &&
+            e['status'] is String && e['excludedSameDay'] is int)
+          FnoForwardEvidence(e['strategyId'] as String,e['regime'] as String,e['exitProfile'] as String,
+            e['trainingCount'] as int,e['validationCount'] as int,value(e['trainingReturn']),
+            value(e['validationReturn']),e['status'] as String,e['excludedSameDay'] as int)],
       minimumSample:raw['minimumSample'] is int?raw['minimumSample'] as int:30,
     );
   }

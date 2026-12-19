@@ -1,0 +1,9 @@
+# Options intraday forward-learning checkpoint
+
+Stacked on #2678; virtual PAPER only. No live routing, broker flags, wallet limits, adjustment flags or scheduler activation changed.
+
+- Independent research contract expiry dates now select the current verified listed chains. Existing expiry safety windows, exact leg matching, quote/depth/Greeks, rights, risk, and lease checks remain.
+- Dedicated independent intraday basket entry stores an immutable versioned profile (V194). Existing baskets and other rooms retain legacy thresholds. All values are experimental fixed hypotheses, expressed as percentages of reserved capital: directional 15/8/10/5, range 10/7/7/3.5, expansion 20/8/12/6, cross-expiry 10/6/7/3.5 (target/stop/trailing activation/giveback). They are not market-validated or guaranteed; actual executable prices may differ. Cutoff, settlement, margin, data freshness and adverse regime protections remain.
+- Existing analytics read automatically derives evidence from up to 5,000 latest closed profiled baskets with reconciled entry and exit receipts, grouped by strategy, regime and immutable profile. First 30 observations are training; only later IST sessions enter validation (minimum 15). Same-day boundary trades are excluded. Mean net return on reserved capital is descriptive; no strategy selection, tuning, allocation, or live permission is changed. A rolling bounded sample is not a fixed prospective experiment and is not certification.
+- UI displays recorded thresholds and sample counts / mean returns; existing auto-refresh supplies updated evidence. No separate background scheduler or extra provider requests.
+- Full Maven/Postgres and Flutter build as well as market-hours lifecycle remain required; notification delivery needs Firebase configuration. See prior stacked PRs.

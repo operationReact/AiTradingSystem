@@ -191,7 +191,14 @@ public class CustomerMindFnoPaperAutomationService {
     public record StrategyAnalytics(List<MindOptionStrategyAnalytics.Metrics> strategies,
         List<MindOptionStrategyCatalog.Entry> catalog,int minimumSample,boolean liveMoney,
         List<MindOptionStrategyAnalytics.Metrics> byRegime,List<MindOptionStrategyAnalytics.Allocation> advisoryAllocation,
-        List<Adjustment> recentAdjustments) {}
+        List<Adjustment> recentAdjustments,List<MindOptionForwardLearning.Evidence> forwardEvidence) {
+        public StrategyAnalytics(List<MindOptionStrategyAnalytics.Metrics> strategies,
+            List<MindOptionStrategyCatalog.Entry> catalog,int minimumSample,boolean liveMoney,
+            List<MindOptionStrategyAnalytics.Metrics> byRegime,List<MindOptionStrategyAnalytics.Allocation> advisoryAllocation,
+            List<Adjustment> recentAdjustments){
+            this(strategies,catalog,minimumSample,liveMoney,byRegime,advisoryAllocation,recentAdjustments,List.of());
+        }
+    }
     public record Adjustment(UUID basketId,String strategyId,String underlyingKey,String kind,String reason,Instant decidedAt,
         java.math.BigDecimal deltaBefore,java.math.BigDecimal deltaAfter,long flowPaise,long feesPaise,long lockedAfterPaise) {}
     /** Descriptive closed-basket statistics; ranking and sizing are unchanged by this read. */
@@ -219,7 +226,27 @@ public class CustomerMindFnoPaperAutomationService {
         var strategies=MindOptionStrategyAnalytics.compute(rows);
         return new StrategyAnalytics(strategies,MindOptionStrategyCatalog.ENTRIES,
             MindOptionStrategyAnalytics.MIN_SAMPLE,false,MindOptionStrategyAnalytics.byRegime(rows),
-            MindOptionStrategyAnalytics.advisoryAllocation(strategies),adjustments);
+            MindOptionStrategyAnalytics.advisoryAllocation(strategies),adjustments,forwardEvidence(owner,room));
+    }
+
+    // Only actual virtual baskets with reconciled entry AND exit receipts;
+    // never use research candidates, hypothetical fills, manually placed orders or open P&L.
+    // Bounded latest 5000 observations; reports automatically refresh with the existing analytics read.
+    private List<MindOptionForwardLearning.Evidence> forwardEvidence(UUID owner,UUID room){
+        var rows=jdbc.sql("""
+            SELECT b.strategy_id,b.entry_regime,b.exit_profile,b.realized_pnl_paise,b.locked_paise,b.closed_at
+            FROM mind_option_paper_basket b
+            WHERE b.room_id=:room AND b.user_id=:owner AND b.exit_profile IS NOT NULL
+              AND b.closed_at IS NOT NULL AND b.realized_pnl_paise IS NOT NULL AND b.locked_paise>0
+              AND EXISTS (SELECT 1 FROM mind_fno_paper_cycle_event c WHERE c.room_id=b.room_id
+                AND c.user_id=b.user_id AND c.fill_id=b.id AND c.action='ENTER' AND c.status='FILLED_RECONCILED')
+              AND EXISTS (SELECT 1 FROM mind_fno_paper_cycle_event c WHERE c.room_id=b.room_id
+                AND c.user_id=b.user_id AND c.fill_id=b.id AND c.action='EXIT' AND c.status='FILLED_RECONCILED')
+            ORDER BY b.closed_at DESC,b.id DESC LIMIT 5000
+            """).param("room",room).param("owner",owner)
+            .query((rs,i)->new MindOptionForwardLearning.Outcome(rs.getString(1),rs.getString(2),rs.getString(3),
+                rs.getLong(4),rs.getLong(5),rs.getTimestamp(6).toInstant())).list();
+        return MindOptionForwardLearning.summarize(rows);
     }
 
     void verifyRoom(UUID owner,UUID room) {
