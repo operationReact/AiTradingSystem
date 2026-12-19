@@ -1,6 +1,7 @@
 package in.aitradingsystem.tradingrooms;
 
 import java.time.Instant;
+import in.aitradingsystem.marketdata.MarketSessionCalendar;
 
 /** Conservative forward-test rules, not fitted or claimed profitable. */
 final class MindOptionExitPolicy {
@@ -55,6 +56,15 @@ final class MindOptionExitPolicy {
         if(entryRegime==null||reason==null||bar==null||observed==null||entered==null
             ||!bar.isAfter(entered)||bar.isAfter(observed)||observed.isAfter(now)
             ||bar.isBefore(now.minusSeconds(300)))return false;
+        return adverseRegime(strategy,entryRegime,reason);
+    }
+    static boolean adversePositional(String strategy,String entryRegime,String reason,Instant bar,Instant observed,Instant entered,Instant now,MarketSessionCalendar calendar){
+        if(entryRegime==null||reason==null||bar==null||observed==null||entered==null||now==null
+            ||!bar.isAfter(entered)||bar.isAfter(observed)||observed.isAfter(now)
+            ||observed.isBefore(now.minusSeconds(600))||!MindOptionForwardPlan.latestPriorSession(bar,now,calendar))return false;
+        return adverseRegime(strategy,entryRegime,reason);
+    }
+    private static boolean adverseRegime(String strategy,String entryRegime,String reason){
         if(!reason.startsWith("REGIME_NOT_MATCHED: "))return false;
         String next=reason.substring("REGIME_NOT_MATCHED: ".length());
         if(!MindOptionStrategyResearch.matches(strategy,entryRegime))return false;

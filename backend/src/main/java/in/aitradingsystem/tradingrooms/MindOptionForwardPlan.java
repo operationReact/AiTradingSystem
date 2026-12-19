@@ -3,8 +3,8 @@ package in.aitradingsystem.tradingrooms;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
-import java.time.Instant;
-import java.time.Duration;
+import java.time.*;
+import in.aitradingsystem.marketdata.MarketSessionCalendar;
 import java.util.*;
 
 /** Exact-contract, current-quote revalidation of a persisted independent research plan. */
@@ -22,6 +22,31 @@ final class MindOptionForwardPlan {
         return evaluated!=null&&now!=null&&!evaluated.isAfter(now)
             &&Duration.between(evaluated,now).compareTo(Duration.ofSeconds(90))<0
             &&FnoIntradayOptionResearchV1.freshClose(bar,now);
+    }
+    private static final ZoneId IST=ZoneId.of("Asia/Kolkata");
+    static LocalDate priorTradingDay(LocalDate date,MarketSessionCalendar calendar){
+        for(int i=1;i<=40;i++){
+            LocalDate candidate=date.minusDays(i);
+            if(calendar.isTradingDay(candidate))return candidate;
+        }
+        return null;
+    }
+    static boolean latestPriorSession(Instant bar,Instant now,MarketSessionCalendar calendar){
+        if(bar==null||now==null||bar.isAfter(now))return false;
+        LocalDate today=now.atZone(IST).toLocalDate();
+        LocalDate prior=priorTradingDay(today,calendar);
+        return prior!=null&&bar.equals(calendar.session(prior).close().toInstant());
+    }
+    static boolean positionalFresh(Instant evaluated,Instant bar,Instant now,MarketSessionCalendar calendar){
+        return evaluated!=null&&now!=null&&!evaluated.isAfter(now)&&bar!=null&&!bar.isAfter(evaluated)
+            &&Duration.between(evaluated,now).compareTo(Duration.ofSeconds(90))<0
+            &&calendar.isInsideFnoSession(now)&&latestPriorSession(bar,now,calendar);
+    }
+    static boolean physicalCutoff(LocalDate expiry,ZonedDateTime local,MarketSessionCalendar calendar){
+        if(!expiry.isAfter(local.toLocalDate()))return true;
+        LocalDate lastSafe=priorTradingDay(expiry,calendar);
+        return lastSafe==null||local.toLocalDate().isAfter(lastSafe)
+            ||local.toLocalDate().equals(lastSafe)&&!local.toLocalTime().isBefore(LocalTime.of(15,15));
     }
     static List<java.time.LocalDate> expiries(JsonNode plan){
         if(plan==null||!plan.path("legs").isArray()||plan.path("legs").isEmpty()||plan.path("legs").size()>4)return List.of();

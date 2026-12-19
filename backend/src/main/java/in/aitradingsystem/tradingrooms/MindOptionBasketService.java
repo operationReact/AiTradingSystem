@@ -122,14 +122,21 @@ public class MindOptionBasketService {
     private String forwardOwner="";
     @Value("${app.mind.option-intraday-forward.enabled:true}")
     private boolean forwardEnabled=true;
-    boolean forwardRoom(UUID owner,UUID room){
-        if(!forwardEnabled||owner==null||!owner.toString().equalsIgnoreCase(forwardOwner))return false;
-        return jdbc.sql("""
-            SELECT EXISTS(SELECT 1 FROM customer_trading_room WHERE id=:room AND user_id=:owner
-                AND name='Mind Auto · F&O Intraday' AND mode='PAPER' AND status='PAPER_FUNDED'
-                AND market_scope='FNO' AND focus='INTRADAY')
-            """).param("room",room).param("owner",owner).query(Boolean.class).single();
+    @Value("${app.mind.option-positional-forward.enabled:true}")
+    private boolean positionalForwardEnabled=true;
+    String forwardEngine(UUID owner,UUID room){
+        if(owner==null||!owner.toString().equalsIgnoreCase(forwardOwner))return null;
+        String focus=jdbc.sql("""
+            SELECT focus FROM customer_trading_room WHERE id=:room AND user_id=:owner
+              AND mode='PAPER' AND status='PAPER_FUNDED' AND market_scope='FNO'
+              AND ((name='Mind Auto · F&O Intraday' AND focus='INTRADAY')
+                OR (name='Mind Auto · F&O Positional' AND focus='SWING'))
+            """).param("room",room).param("owner",owner).query(String.class).optional().orElse(null);
+        if("INTRADAY".equals(focus)&&forwardEnabled)return "OPTIONS_INTRADAY";
+        if("SWING".equals(focus)&&positionalForwardEnabled)return "OPTIONS_POSITIONAL";
+        return null;
     }
+    boolean forwardRoom(UUID owner,UUID room){return forwardEngine(owner,room)!=null;}
     boolean handles(UUID owner,UUID room) {
         return forwardRoom(owner,room) || enabled || hasOpen(owner,room);
     }
@@ -175,14 +182,15 @@ public class MindOptionBasketService {
         }
         if(unhealthy!=null)return unhealthy;
         if(!calendar.isInsideFnoSession(now))return result(now,room,"NO_TRADE","BASKET_SESSION_CLOSED",null,null,null,null);
-        boolean forward=forwardRoom(owner,room);
+        String forwardEngine=forwardEngine(owner,room);
+        boolean forward=forwardEngine!=null;
         if(entryPause.get()||(!enabled&&!forward)||wallet.get().halted()||wallet.get().debt()>0)return result(now,room,"NO_TRADE","BASKET_ENTRY_DISABLED_OR_PAUSED",null,null,null,null);
         if(!now.atZone(IST).toLocalTime().isBefore(LocalTime.of(14,55)))return result(now,room,"NO_TRADE","BASKET_ENTRY_CUTOFF",null,null,null,null);
         boolean single=jdbc.sql("""
             SELECT EXISTS(SELECT 1 FROM customer_paper_fno_position WHERE room_id=:room AND user_id=:owner AND quantity>0)
             """).param("room",room).param("owner",owner).query(Boolean.class).single();
         if(single)return result(now,room,"HOLD","SINGLE_OPTION_POSITION_EXISTS",null,null,null,null);
-        if(forward)return forwardEntry(owner,room,lease,now,wallet.get(),open,locked);
+        if(forward)return forwardEntry(owner,room,lease,now,wallet.get(),open,locked,forwardEngine);
         // Pending one-time expiry rolls come first; they still pass every entry gate below.
         List<Signal> rolls=rollingEnabled?jdbc.sql("""
             SELECT strategy_id,created_at,underlying_key FROM mind_option_roll_intent
@@ -228,32 +236,34 @@ public class MindOptionBasketService {
         return enter(owner,room,lease,now,wallet.get(),open,locked,signal,priorities,ivContext,null);
     }
 
-    private record ForwardOpportunity(Instant cycle,Instant evaluated,Instant bar,String underlying,String strategy,
+    private record ForwardOpportunity(String engine,Instant cycle,Instant evaluated,Instant bar,String underlying,String strategy,
                                       com.fasterxml.jackson.databind.JsonNode plan,String reason){}
     private boolean forwardFresh(ForwardOpportunity opportunity){
-        return opportunity==null||MindOptionForwardPlan.fresh(opportunity.evaluated(),opportunity.bar(),clock.instant());
+        return opportunity==null||("OPTIONS_POSITIONAL".equals(opportunity.engine())
+            ?MindOptionForwardPlan.positionalFresh(opportunity.evaluated(),opportunity.bar(),clock.instant(),calendar)
+            :MindOptionForwardPlan.fresh(opportunity.evaluated(),opportunity.bar(),clock.instant()));
     }
     private CustomerMindFnoPaperCycleService.CycleResult forwardEntry(UUID owner,UUID room,Instant lease,
-            Instant now,Wallet wallet,List<Basket> open,long locked){
+            Instant now,Wallet wallet,List<Basket> open,long locked,String engine){
         // Expired opportunities are durable missed decisions, not hypothetical fills.
         // Bound maintenance per cycle so it cannot hold the wallet for unbounded history.
         jdbc.sql("""
             INSERT INTO mind_option_forward_attempt(room_id,user_id,engine,cycle_at,symbol,strategy,attempted_at,status,reason)
             SELECT :room,:owner,o.engine,o.cycle_at,o.symbol,o.strategy,:now,'MISSED','NO_EXECUTION_ATTEMPT_BEFORE_EXPIRY'
             FROM mind_engine_observation o
-            WHERE o.engine='OPTIONS_INTRADAY' AND o.status='RESEARCH_CANDIDATE' AND o.option_plan IS NOT NULL
+            WHERE o.engine=:engine AND o.status='RESEARCH_CANDIDATE' AND o.option_plan IS NOT NULL
               AND o.evaluated_at>=:history AND o.evaluated_at<=:expired
               AND NOT EXISTS(SELECT 1 FROM mind_option_forward_attempt a WHERE a.room_id=:room
                   AND a.engine=o.engine AND a.cycle_at=o.cycle_at AND a.symbol=o.symbol AND a.strategy=o.strategy)
             ORDER BY o.evaluated_at DESC LIMIT 100 ON CONFLICT DO NOTHING
-            """).param("room",room).param("owner",owner).param("now",java.sql.Timestamp.from(now))
+            """).param("room",room).param("owner",owner).param("engine",engine).param("now",java.sql.Timestamp.from(now))
             .param("history",java.sql.Timestamp.from(now.minus(Duration.ofDays(7))))
             .param("expired",java.sql.Timestamp.from(now.minusSeconds(90))).update();
         // The persisted latest independent research decision is the only entry source here.
         var rows=jdbc.sql("""
             SELECT o.cycle_at,o.evaluated_at,o.bar_at,o.symbol,o.strategy,o.option_plan::text,o.reason
             FROM mind_engine_observation o
-            WHERE o.engine='OPTIONS_INTRADAY' AND o.status='RESEARCH_CANDIDATE'
+            WHERE o.engine=:engine AND o.status='RESEARCH_CANDIDATE'
               AND o.option_plan IS NOT NULL AND o.evaluated_at BETWEEN :start AND :now
               AND NOT EXISTS(SELECT 1 FROM mind_engine_observation n
                   WHERE n.engine=o.engine AND n.symbol=o.symbol AND n.strategy=o.strategy AND n.evaluated_at>o.evaluated_at)
@@ -261,7 +271,7 @@ public class MindOptionBasketService {
                   AND a.engine=o.engine AND a.cycle_at=o.cycle_at AND a.symbol=o.symbol AND a.strategy=o.strategy)
             ORDER BY o.evaluated_at,o.symbol,o.strategy LIMIT 1
             """).param("start",java.sql.Timestamp.from(now.minusSeconds(90))).param("now",java.sql.Timestamp.from(now))
-            .param("room",room).query((rs,i)->new ForwardOpportunity(rs.getTimestamp(1).toInstant(),
+            .param("room",room).param("engine",engine).query((rs,i)->new ForwardOpportunity(engine,rs.getTimestamp(1).toInstant(),
                 rs.getTimestamp(2).toInstant(),rs.getTimestamp(3)==null?null:rs.getTimestamp(3).toInstant(),
                 rs.getString(4),rs.getString(5),MindOptionForwardPlan.parse(rs.getString(6)),rs.getString(7))).list();
         if(rows.isEmpty())return result(now,room,"NO_TRADE","MIND_NO_FRESH_UNATTEMPTED_OPPORTUNITY",null,null,null,null);
@@ -272,6 +282,12 @@ public class MindOptionBasketService {
         boolean used=open.stream().anyMatch(b->b.strategy().equals(o.strategy())&&b.underlying().equals(o.underlying()));
         if(!forwardFresh(o))outcome=result(now,room,"BLOCKED","MIND_OPPORTUNITY_EXPIRED",o.strategy(),null,null,null);
         else if(used)outcome=result(now,room,"NO_TRADE","MIND_STRATEGY_ALREADY_OPEN",o.strategy(),null,null,null);
+        else if("OPTIONS_POSITIONAL".equals(engine)&&jdbc.sql("""
+            SELECT EXISTS(SELECT 1 FROM mind_option_paper_basket WHERE room_id=:room AND user_id=:owner
+                AND underlying_key=:symbol AND strategy_id=:strategy AND signal_at=:bar)
+            """).param("room",room).param("owner",owner).param("symbol",o.underlying())
+            .param("strategy",o.strategy()).param("bar",java.sql.Timestamp.from(o.bar())).query(Boolean.class).single())
+            outcome=result(now,room,"NO_TRADE","BASKET_SIGNAL_ALREADY_TRADED",o.strategy(),null,null,null);
         else if(signal.anchor()==null)outcome=result(now,room,"BLOCKED","MIND_EXACT_CONTRACTS_UNAVAILABLE",o.strategy(),null,null,null);
         else {
             var context=FnoLongOptionCrossoverV1.UNDERLYING.equals(o.underlying())&&ivRank!=null?ivRank.context(clock.instant()):null;
@@ -281,8 +297,8 @@ public class MindOptionBasketService {
         // Fill, wallet mutation and this link commit together under the existing room lease/transaction.
         jdbc.sql("""
             INSERT INTO mind_option_forward_attempt(room_id,user_id,engine,cycle_at,symbol,strategy,attempted_at,status,reason,basket_id)
-            VALUES(:room,:owner,'OPTIONS_INTRADAY',:cycle,:symbol,:strategy,:at,:status,:reason,:basket)
-            """).param("room",room).param("owner",owner).param("cycle",java.sql.Timestamp.from(o.cycle()))
+            VALUES(:room,:owner,:engine,:cycle,:symbol,:strategy,:at,:status,:reason,:basket)
+            """).param("room",room).param("owner",owner).param("engine",engine).param("cycle",java.sql.Timestamp.from(o.cycle()))
             .param("symbol",o.underlying()).param("strategy",o.strategy()).param("at",java.sql.Timestamp.from(clock.instant()))
             .param("status",outcome.status()).param("reason",outcome.reasonCode()).param("basket",outcome.fillId()).update();
         return outcome;
@@ -367,7 +383,7 @@ public class MindOptionBasketService {
                 return result(now,room,"NO_TRADE","OPTIONS_ENTRY_QUOTE_CHANGED",signal.strategy(),null,null,null);
             quoted.add(q);
         }
-        if(!coherent(quoted,clock.instant())||!signalFresh(signal)||!forwardFresh(opportunity))
+        if(!coherent(quoted,clock.instant())||!entrySignalFresh(signal,opportunity))
             return result(now,room,"BLOCKED","BASKET_QUOTES_OR_SIGNAL_STALE",signal.strategy(),null,null,null);
         var legs=quoted.stream().map(Quoted::leg).toList();
         long risk; FnoBasketPayoff.Cash entry;
@@ -381,7 +397,7 @@ public class MindOptionBasketService {
                 if(estimate.isEmpty())return result(now,room,"BLOCKED","BASKET_BROKER_MARGIN_UNAVAILABLE",signal.strategy(),null,null,null);
                 margin=estimate.get();risk=margin.reservePaise();
                 // Broker calculation may take seconds. Do not fill using stale quotes.
-                if(!coherent(quoted,clock.instant())||!signalFresh(signal)||!forwardFresh(opportunity))
+                if(!coherent(quoted,clock.instant())||!entrySignalFresh(signal,opportunity))
                     return result(now,room,"BLOCKED","BASKET_QUOTES_STALE_AFTER_MARGIN",signal.strategy(),null,null,null);
             }else risk=FnoBasketPayoff.maxLoss(legs);
             // Physically settled stock options also reserve part of any uncovered put delivery value.
@@ -404,9 +420,9 @@ public class MindOptionBasketService {
         if(evidence.block())return result(now,room,"NO_TRADE",evidence.reason(),signal.strategy(),null,null,null);
         if(!forwardFresh(opportunity))return result(now,room,"BLOCKED","MIND_OPPORTUNITY_EXPIRED",signal.strategy(),null,null,null);
         if(opportunity!=null&&jdbc.sql("""
-            SELECT EXISTS(SELECT 1 FROM mind_engine_observation WHERE engine='OPTIONS_INTRADAY'
+            SELECT EXISTS(SELECT 1 FROM mind_engine_observation WHERE engine=:engine
                 AND symbol=:symbol AND strategy=:strategy AND evaluated_at>:evaluated)
-            """).param("symbol",opportunity.underlying()).param("strategy",opportunity.strategy())
+            """).param("engine",opportunity.engine()).param("symbol",opportunity.underlying()).param("strategy",opportunity.strategy())
             .param("evaluated",java.sql.Timestamp.from(opportunity.evaluated())).query(Boolean.class).single())
             return result(now,room,"NO_TRADE","MIND_OPPORTUNITY_SUPERSEDED",signal.strategy(),null,null,null);
         if(!leaseValid(owner,room,lease))return result(now,room,"BLOCKED","BASKET_LEASE_EXPIRED",signal.strategy(),null,null,null);
@@ -559,17 +575,20 @@ public class MindOptionBasketService {
 
     /** Only explicit, fresh, adverse closed-bar research invalidates an existing setup.
      * A missing chain, stale data or generic NO_TRADE is not an exit signal. */
-    private boolean adverseResearch(Basket b,Instant now){
+    private boolean adverseResearch(Basket b,Instant now,boolean positional){
         return jdbc.sql("""
             SELECT o.reason,o.bar_at,o.evaluated_at,b.created_at,b.entry_regime
             FROM mind_option_paper_basket b JOIN mind_engine_observation o
-              ON o.engine='OPTIONS_INTRADAY' AND o.symbol=b.underlying_key AND o.strategy=b.strategy_id
+              ON o.engine=:engine AND o.symbol=b.underlying_key AND o.strategy=b.strategy_id
             WHERE b.id=:id AND o.evaluated_at<=:now
             ORDER BY o.evaluated_at DESC,o.cycle_at DESC LIMIT 1
-            """).param("id",b.id()).param("now",java.sql.Timestamp.from(now))
-            .query((rs,i)->MindOptionExitPolicy.adverse(b.strategy(),rs.getString(5),rs.getString(1),
-                rs.getTimestamp(2)==null?null:rs.getTimestamp(2).toInstant(),
-                rs.getTimestamp(3).toInstant(),rs.getTimestamp(4).toInstant(),now))
+            """).param("id",b.id()).param("engine",positional?"OPTIONS_POSITIONAL":"OPTIONS_INTRADAY").param("now",java.sql.Timestamp.from(now))
+            .query((rs,i)-> {
+                Instant bar=rs.getTimestamp(2)==null?null:rs.getTimestamp(2).toInstant();
+                Instant observed=rs.getTimestamp(3).toInstant(),entered=rs.getTimestamp(4).toInstant();
+                return positional?MindOptionExitPolicy.adversePositional(b.strategy(),rs.getString(5),rs.getString(1),
+                    bar,observed,entered,now,calendar):MindOptionExitPolicy.adverse(b.strategy(),rs.getString(5),rs.getString(1),bar,observed,entered,now);
+            })
             .optional().orElse(false);
     }
 
@@ -631,12 +650,12 @@ public class MindOptionBasketService {
         boolean cutoff=(!"SWING".equals(wallet.focus())&&b.createdAt()!=null&&b.createdAt().atZone(IST).toLocalDate().isBefore(local.toLocalDate()))
             ||(!"SWING".equals(wallet.focus())||!b.expiry().isAfter(local.toLocalDate()))&&!local.toLocalTime().isBefore(LocalTime.of(15,15))
             // Stock options: close by 15:15 the day before expiry, or at once on expiry day, before physical settlement.
-            ||b.physical()&&(!b.expiry().isAfter(local.toLocalDate())
-                ||!b.expiry().minusDays(1).isAfter(local.toLocalDate())&&!local.toLocalTime().isBefore(LocalTime.of(15,15)));
+            ||b.physical()&&MindOptionForwardPlan.physicalCutoff(b.expiry(),local,calendar);
         boolean liquidate=b.currentMargin()!=null&&Math.addExact(b.locked(),pnl)<b.currentMargin()||wallet.debt()>0;
         var profile=MindOptionExitPolicy.restore(b.exitProfile());
         boolean drift=false,trail=false;
         boolean roll=!entriesPaused&&!wallet.halted()&&rollingEnabled&&settled.isEmpty()&&!quotes.isEmpty()
+            &&b.exitProfile()==null&&!forwardRoom(owner,room) // Dedicated forward rooms require a fresh independently qualified plan.
             &&MindOptionRolling.shouldRoll(wallet.focus(),b.strategy(),b.physical(),b.rolled(),b.expiry(),local);
         if(intelligenceEnabled&&settled.isEmpty()&&!quotes.isEmpty()){
             long peak=Math.max(b.highWater()==null?0:b.highWater(),pnl);
@@ -650,9 +669,15 @@ public class MindOptionBasketService {
             // uncertified hedge/futures leg. Missing Greeks never block exits.
             if(MindOptionIntelligence.neutral(b.strategy()))drift=deltaDrift(quotes);
         }
-        boolean regimeExit=settled.isEmpty()&&!quotes.isEmpty()&&"INTRADAY".equals(wallet.focus())
-            &&adverseResearch(b,clock.instant());
+        boolean positional="SWING".equals(wallet.focus());
+        boolean regimeExit=settled.isEmpty()&&!quotes.isEmpty()&&(!positional||b.exitProfile()!=null)
+            &&adverseResearch(b,clock.instant(),positional);
         String riskExit=MindOptionExitPolicy.priceReason(profile,b.locked(),pnl);
+        if(riskExit==null&&positional&&b.exitProfile()!=null&&settled.isEmpty()&&!quotes.isEmpty()
+            &&MindOptionEventGate.SHORT_PREMIUM.contains(b.strategy())
+            &&MindOptionEventGate.blocking(b.strategy(),b.underlying(),local.toLocalDate(),b.expiry(),
+                MindOptionEventGate.load(jdbc,clock.instant(),45))!=null)
+            riskExit="OPTIONS_POSITIONAL_EVENT_RISK_EXIT";
         boolean basicExit=regimeExit||!settled.isEmpty()||cutoff||liquidate||trail||drift||roll||riskExit!=null;
         // Refresh mark-to-market margin periodically when the basket is still live.
         // Never delay an already-required defensive exit to fetch a margin estimate.
@@ -828,6 +853,9 @@ public class MindOptionBasketService {
         long cash=wallet.cash()-extra;
         if(extra>0)updateWallet(owner,room,cash,0);
         return result(now,room,"FILLED_PENDING_AUDIT","OPTIONS_"+decision.kind(),"ADJUST",b.strategy(),b.id(),0L,cash);
+    }
+    private boolean entrySignalFresh(Signal signal,ForwardOpportunity opportunity){
+        return opportunity==null?signalFresh(signal):forwardFresh(opportunity);
     }
     private boolean signalFresh(Signal signal){
         if("EXPIRY_ROLL".equals(signal.regime()))
