@@ -65,7 +65,8 @@ void main() {
     expect(saved.breadth.total, 50);
     expect(saved.indices.single.ltp, 24800);
     expect(saved.indices.single.exchangeAt, tradeAt);
-    expect(saved.indices.single.freshness, 'LAST_CLOSE');
+    // A recorded intraday tick is not an exchange-verified closing price.
+    expect(saved.indices.single.freshness, 'STALE');
     expect(saved.ideas, isEmpty);
   });
 }
