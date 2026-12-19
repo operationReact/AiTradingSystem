@@ -70,29 +70,43 @@ extension _CompactMindWorkspace on _MindWorkspaceState {
   }
 
   Widget _compactScreen() {
-    if(MindProductNavigation.intelligenceRoute(_route))return MindIntelligenceWorkspace(
+    if(MindProductNavigation.intelligenceRoute(_route)){
+      return MindIntelligenceWorkspace(
       route:_route,load:(path)=>_mindApi.getJson('/api/customer/mind/v1/$path'),onNavigate:_go);
-    if(_route=='settings'||_route=='advanced')return _surface('Mind settings','Research sources',[
+    }
+    if(_route=='settings'||_route=='advanced'){
+      return _surface('Mind settings','Research sources',[
       _tile('Equity scanner','Market processing evidence',Icons.monitor_heart_outlined,route:'scanner'),
       _tile('Trendlyne connection','Provider status and quota',Icons.cloud_outlined,route:'trendlyne-status'),
       _tile('Option chain','Listed contracts and quotes',Icons.table_chart_outlined,route:'options-chain'),
       _tile('Payoff builder','Hypothetical option structures',Icons.show_chart,route:'option-builder'),
     ]);
-    if(_route=='scanner')return _surface('Equity scanner','Server processing receipts',[
+    }
+    if(_route=='scanner'){
+      return _surface('Equity scanner','Server processing receipts',[
       MindLiveStockScanner(load:()=>_mindApi.getJson('/api/customer/mind/v1/live-processing/stocks'),
         loadResearch:(id)=>_mindApi.getJson('/api/customer/mind/v1/live-processing/stocks/$id'),onNavigate:_go),
     ]);
-    if(_route=='trendlyne-status')return _surface('Trendlyne connection','Diagnostics and quota',[
+    }
+    if(_route=='trendlyne-status'){
+      return _surface('Trendlyne connection','Diagnostics and quota',[
       MindTrendlynePanel(load:()=>_mindApi.getJson('/api/customer/mind/v1/owner-trendlyne-status'),
         verify:()=>_mindApi.postJson('/api/customer/mind/v1/owner-trendlyne-verify',timeout:const Duration(seconds:60))),
     ]);
-    if(_route=='options-chain')return _surface('Option chain','Market data',[
+    }
+    if(_route=='options-chain'){
+      return _surface('Option chain','Market data',[
       MintTickFnoDiscoveryPage(discovery:CustomerFnoDiscoveryRepository(_mindApi),key:const ValueKey('mind-listed-chain')),
     ]);
-    if(_route=='option-builder')return _surface('Payoff builder','Hypothetical structures',[
+    }
+    if(_route=='option-builder'){
+      return _surface('Payoff builder','Hypothetical structures',[
       MindListedPayoffPanel(repository:CustomerFnoDiscoveryRepository(_mindApi)),
     ]);
-    if(_route=='news-analyzer')return _screen();
+    }
+    if(_route=='news-analyzer'){
+      return _screen();
+    }
     return MindIntelligenceWorkspace(route:'overview',load:(path)=>_mindApi.getJson('/api/customer/mind/v1/$path'),onNavigate:_go);
   }
 }

@@ -28,7 +28,9 @@ class MindAnalysisSnapshot {
   final List<Map> decisions,latestOptions,strategies,periods,latestEngines,enginePeriods;
   static MindAnalysisSnapshot parse(Object? raw){
     if(raw is! Map||raw['contractVersion']!='mind.analysis.v1'||raw['readOnly']!=true||
-        _date(raw['asOf'])==null)throw const FormatException('Invalid analysis contract');
+        _date(raw['asOf'])==null){
+      throw const FormatException('Invalid analysis contract');
+    }
     List<Map> list(String key,int limit){
       final v=raw[key];
       if(v is! List||v.length>limit||v.any((r)=>r is! Map))throw FormatException('Invalid $key');
@@ -45,15 +47,21 @@ class MindAnalysisSnapshot {
     }
     for(final r in strategies){
       if(MindTradingEngine.fromCode(r['engine'])==null||r['strategy'] is! String||
-        ['observations','abstentions','blocked'].any((k)=>r[k] is! int||(r[k] as int)<0))throw const FormatException('Invalid strategy');
+        ['observations','abstentions','blocked'].any((k)=>r[k] is! int||(r[k] as int)<0)){
+        throw const FormatException('Invalid strategy');
+      }
     }
     for(final r in periods){
       if(!const {1,7,30}.contains(r['days'])||
-        ['equityObservations','optionCandidates','optionAbstentions','optionBlocked'].any((k)=>r[k] is! int||(r[k] as int)<0))throw const FormatException('Invalid period');
+        ['equityObservations','optionCandidates','optionAbstentions','optionBlocked'].any((k)=>r[k] is! int||(r[k] as int)<0)){
+        throw const FormatException('Invalid period');
+      }
     }
     for(final r in enginePeriods){
       if(MindTradingEngine.fromCode(r['engine'])==null||!const {1,7,30}.contains(r['days'])||
-        ['candidates','abstentions','blocked'].any((k)=>r[k] is! int||(r[k] as int)<0))throw const FormatException('Invalid engine period');
+        ['candidates','abstentions','blocked'].any((k)=>r[k] is! int||(r[k] as int)<0)){
+        throw const FormatException('Invalid engine period');
+      }
     }
     return MindAnalysisSnapshot(_date(raw['asOf'])!,decisions,latest,strategies,periods,latestEngines,enginePeriods);
   }
@@ -116,17 +124,21 @@ class _MindIntelligenceWorkspaceState extends State<MindIntelligenceWorkspace> w
       if(result is! Map||result['automaticResearch'] is! Map)throw const FormatException('Invalid runtime');
       return result;
     }));
-    if(ideas)unawaited(_read('options-intelligence',()async{
+    if(ideas){
+      unawaited(_read('options-intelligence',()async{
       final result=await widget.load('fno-intelligence');
       if(result is! Map||result['regime'] is! String)throw const FormatException('Invalid market intelligence');
       return result;
-    }));
-    if(ideas)for(final view in ['swing','multibagger']){
+      }));
+    }
+    if(ideas){
+      for(final view in ['swing','multibagger']){
       unawaited(_read(view,()async{
         final result=await widget.load('trendlyne/$view');
         if(result is! Map||result['rows'] is! List)throw const FormatException('Invalid research');
         return result;
       }));
+      }
     }
   }
   void _changeFilter(VoidCallback change){
@@ -136,7 +148,7 @@ class _MindIntelligenceWorkspaceState extends State<MindIntelligenceWorkspace> w
   Future<void> _loadFiltered()async{
     final generation=++_filterGeneration;
     final query=<String,String>{if(_filterEngine!=null)'engine':_filterEngine!.code,
-      if(_filterStrategy!=null)'strategy':_filterStrategy!,if(_filter!='All')'status':_filter};
+      'strategy':?_filterStrategy,if(_filter!='All')'status':_filter};
     try{
       final raw=await widget.load('analysis/decisions?${Uri(queryParameters:query).query}').timeout(const Duration(seconds:15));
       if(raw is! Map||raw['contractVersion']!='mind.analysis.decisions.v1'||raw['readOnly']!=true)throw const FormatException('Invalid decision page');
@@ -252,7 +264,8 @@ class _MindIntelligenceWorkspaceState extends State<MindIntelligenceWorkspace> w
   }
   List<Widget> _content(){
     final e=_engine;
-    if(e!=null)return [_heading(e.label),_panel([_small(_status(e))]),
+    if(e!=null){
+      return [_heading(e.label),_panel([_small(_status(e))]),
       if(e.research)..._ideas(e),
       if(e==MindTradingEngine.equityIntraday)_link('Equity scanner','scanner'),
       if(e==MindTradingEngine.optionsIntraday||e==MindTradingEngine.optionsPositional)..._optionMarket(),
@@ -262,6 +275,7 @@ class _MindIntelligenceWorkspaceState extends State<MindIntelligenceWorkspace> w
       for(final r in (_analysis?.decisions??[]).where((r)=>r['engine']==e.code).take(30))_decision(r),
       if(!(_analysis?.decisions??[]).any((r)=>r['engine']==e.code))_small('No independent decisions recorded.'),
       _heading('Strategies'),..._strategies(e)];
+    }
     switch(widget.route){
       case 'engines-hub':return [_heading('Analysis engines'),for(final e in MindTradingEngine.values)_engineTile(e)];
       case 'strategies-hub':return [_heading('Strategy activity'),..._strategies()];
