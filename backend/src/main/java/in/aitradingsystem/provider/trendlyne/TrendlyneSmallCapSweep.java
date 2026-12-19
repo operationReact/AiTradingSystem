@@ -21,6 +21,8 @@ import org.springframework.stereotype.Service;
 public class TrendlyneSmallCapSweep {
     private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(TrendlyneSmallCapSweep.class);
     static final Duration REFRESH_AFTER = Duration.ofDays(14);
+    /** Before this deploy the 1Y revenue growth label was not parsed; those stocks are re-requested once. */
+    static final java.time.Instant ONE_YEAR_GROWTH_PARSED_FROM = java.time.Instant.parse("2026-12-19T10:10:00Z");
     /** NSE main board (EQ, BE) and NSE Emerge SME board (SM, ST); report symbols carry -SM/-ST/-BE. */
     static final String CODE_SQL = "regexp_replace(c.trading_symbol,'-(EQ|SM|ST|BE)$','')";
     static final String UNIVERSE_SQL = """
@@ -69,11 +71,13 @@ public class TrendlyneSmallCapSweep {
             ), f AS (SELECT stock_code, max(acquired_at) a FROM trendlyne_stock_metric
                      WHERE metric IN ('roeaave3','rev3a') GROUP BY stock_code)
             SELECT u.trading_symbol FROM u LEFT JOIN f ON f.stock_code=u.trading_symbol
-            WHERE (f.stock_code IS NULL OR f.a<?)
+            WHERE (f.stock_code IS NULL OR f.a<? OR (f.a<? AND NOT EXISTS (SELECT 1 FROM trendlyne_stock_metric y
+                     WHERE y.stock_code=u.trading_symbol AND y.metric='rev1a')))
               AND NOT EXISTS (SELECT 1 FROM trendlyne_unresolved_code x
                               WHERE x.stock_code=u.trading_symbol AND x.observed_at>?)
             ORDER BY f.a NULLS FIRST, md5(u.trading_symbol) LIMIT ?
             """, String.class, Timestamp.from(clock.instant().minus(REFRESH_AFTER)),
+            Timestamp.from(ONE_YEAR_GROWTH_PARSED_FROM),
             Timestamp.from(clock.instant().minus(TrendlyneStockSnapshotService.UNRESOLVED_TTL)), limit);
     }
 
