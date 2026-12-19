@@ -56,6 +56,7 @@ import '../data/mind_agent_fixtures.dart';
 import '../data/mind_research_engine_fixtures.dart';
 import 'mind_widgets.dart';
 import 'mind_intelligence_workspace.dart';
+import 'mind_overview_screen.dart';
 import 'mind_listed_payoff_panel.dart';
 import 'mind_trendlyne_panel.dart';
 import 'mind_live_stock_scanner.dart';
