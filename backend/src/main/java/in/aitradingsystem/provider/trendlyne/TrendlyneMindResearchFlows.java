@@ -30,6 +30,11 @@ public class TrendlyneMindResearchFlows {
     private final boolean enabled;
     private final int preMarketCalls, midDayCalls;
 
+    private org.springframework.beans.factory.ObjectProvider<TrendlyneSmallCapSweep> sweep;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setSweep(org.springframework.beans.factory.ObjectProvider<TrendlyneSmallCapSweep> sweep) { this.sweep = sweep; }
+
     public TrendlyneMindResearchFlows(JdbcTemplate jdbc, TrendlyneStockSnapshotService snapshots, Clock clock,
             @Value("${app.trendlyne.mind-research.enabled:true}") boolean enabled,
             @Value("${app.trendlyne.mind-research.pre-market-calls:10}") int preMarketCalls,
@@ -47,9 +52,12 @@ public class TrendlyneMindResearchFlows {
     public record SwingView(String source, UUID scanRunId, Instant scanStartedAt, int candidates, int withEvidence,
                             int demoted, int promoted, List<SwingRow> rows) {}
     public record MultibaggerRow(String stockCode, TrendlyneResearchVerdict.Verdict verdict, BigDecimal roe3y,
-                                 BigDecimal debtToEquity, BigDecimal piotroski, BigDecimal durability) {}
+                                 BigDecimal debtToEquity, BigDecimal piotroski, BigDecimal durability,
+                                 BigDecimal marketCapCr, String sizeClass, BigDecimal revenueGrowth3y,
+                                 BigDecimal profitGrowth3y, String board) {}
     public record MultibaggerView(String source, int stocksWithEvidence, int supports, int neutral, int caution,
-                                  List<MultibaggerRow> rows) {}
+                                  List<MultibaggerRow> rows, String sizeRule, int largerCapsExcluded,
+                                  int sizeUnknown, TrendlyneSmallCapSweep.Coverage universe) {}
 
     public Evidence evidence(String code) {
         var s = snapshots.snapshots(List.of(code)).get(code);
@@ -122,28 +130,40 @@ public class TrendlyneMindResearchFlows {
             demoted, promoted, List.copyOf(ranked));
     }
 
-    /** Multibagger research over every stock with stored Trendlyne evidence (coverage reported). */
+    /**
+     * Multibagger research limited to micro and nano caps (market cap ≤ ₹5,000 Cr, NSE's daily
+     * report first, provider value otherwise). Larger companies are excluded and counted;
+     * a stock whose size is unknown is not treated as small.
+     */
     public MultibaggerView multibagger(int limit) {
         var codes = jdbc.queryForList("SELECT DISTINCT stock_code FROM trendlyne_stock_metric ORDER BY stock_code LIMIT 2000",
             String.class);
         var snaps = snapshots.snapshots(codes);
         var rows = new ArrayList<MultibaggerRow>();
-        int s = 0, n = 0, c = 0;
+        int s = 0, n = 0, c = 0, large = 0, unknown = 0;
         for (String code : codes) {
             var snap = snaps.get(code);
+            var m = snap == null ? Map.<String,BigDecimal>of() : snap.metrics();
+            BigDecimal mcap = m.get("mcapq");
+            if (mcap == null) { unknown++; continue; }
+            if (mcap.compareTo(TrendlyneResearchVerdict.MULTIBAGGER_MAX_MCAP_CR) > 0) { large++; continue; }
             var v = snapshots.verdict(Horizon.MULTIBAGGER, snap);
             if (v.effect() == Effect.SUPPORTS) s++;
             else if (v.effect() == Effect.NEUTRAL) n++;
             else if (v.effect() == Effect.CAUTION) c++;
-            var m = snap == null ? Map.<String,BigDecimal>of() : snap.metrics();
             rows.add(new MultibaggerRow(code, v, m.get("roeaave3"), m.get("debtcea"), m.get("pitroskif"),
-                m.get("tldurabilitymetric")));
+                m.get("tldurabilitymetric"), mcap, TrendlyneResearchVerdict.sizeClass(mcap), m.get("rev3a"), m.get("ni3a"),
+                m.containsKey(TrendlyneStockSnapshotService.SME_BOARD_FLAG) ? "NSE_SME" : "MAIN"));
         }
         var order = Map.of(Effect.SUPPORTS, 0, Effect.NEUTRAL, 1, Effect.CAUTION, 2, Effect.MISSING, 3);
         rows.sort(Comparator.comparing((MultibaggerRow r) -> order.get(r.verdict().effect()))
-            .thenComparing(r -> r.roe3y() == null ? BigDecimal.valueOf(-1e9) : r.roe3y(), Comparator.reverseOrder()));
-        return new MultibaggerView("TRENDLYNE_STORED", codes.size(), s, n, c,
-            List.copyOf(rows.subList(0, Math.min(Math.max(1, limit), rows.size()))));
+            .thenComparing(r -> r.profitGrowth3y() == null ? BigDecimal.valueOf(-1e9) : r.profitGrowth3y(), Comparator.reverseOrder()));
+        TrendlyneSmallCapSweep.Coverage coverage = null;
+        var sw = sweep == null ? null : sweep.getIfAvailable();
+        if (sw != null) try { coverage = sw.coverage(); } catch (RuntimeException ignored) { }
+        return new MultibaggerView("TRENDLYNE_STORED+NSE_MARKET_CAP", rows.size(), s, n, c,
+            List.copyOf(rows.subList(0, Math.min(Math.max(1, limit), rows.size()))),
+            "Micro and nano caps only (main board and NSE Emerge SME): market cap at most ₹5,000 Cr", large, unknown, coverage);
     }
 
     public record TradeEffect(String symbol, String strategy, String effect, String reasons,

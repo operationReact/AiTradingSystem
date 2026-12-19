@@ -26,10 +26,12 @@ public class TrendlyneMindFlowsController {
     private final String ownerSubject;
     private final TrendlyneMindResearchFlows flows;
     private final TrendlyneStockSnapshotService snapshots;
+    private final in.aitradingsystem.provider.trendlyne.TrendlyneSmallCapSweep sweep;
 
     public TrendlyneMindFlowsController(@Value("${MINTTICK_ANGEL_ONE_OWNER_SUB:}") String ownerSubject,
-            TrendlyneMindResearchFlows flows, TrendlyneStockSnapshotService snapshots) {
-        this.ownerSubject = ownerSubject; this.flows = flows; this.snapshots = snapshots;
+            TrendlyneMindResearchFlows flows, TrendlyneStockSnapshotService snapshots,
+            in.aitradingsystem.provider.trendlyne.TrendlyneSmallCapSweep sweep) {
+        this.ownerSubject = ownerSubject; this.flows = flows; this.snapshots = snapshots; this.sweep = sweep;
     }
 
     public record StockRefresh(TrendlyneStockSnapshotService.RefreshResult metrics, String broker,
@@ -110,6 +112,20 @@ public class TrendlyneMindFlowsController {
     public ResponseEntity<TrendlyneMindResearchFlows.MultibaggerView> adminMultibagger(
             @RequestParam(defaultValue = "50") int limit) {
         return ok(flows.multibagger(Math.min(Math.max(limit, 1), 200)));
+    }
+
+    /** Micro/nano-cap fundamentals sweep (the evening job), capped at {@code calls} (≤40). */
+    @PostMapping("/api/admin/mind/trendlyne/smallcap-sweep")
+    @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
+    public ResponseEntity<TrendlyneStockSnapshotService.RefreshResult> adminSmallCapSweep(
+            @RequestParam(defaultValue = "5") int calls) {
+        return ok(sweep.sweep(Math.min(Math.max(calls, 1), 40)));
+    }
+
+    @GetMapping("/api/admin/mind/trendlyne/smallcap-coverage")
+    @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
+    public ResponseEntity<in.aitradingsystem.provider.trendlyne.TrendlyneSmallCapSweep.Coverage> adminSmallCapCoverage() {
+        return ok(sweep.coverage());
     }
 
     /** Same batched refresh the scheduler runs, capped at {@code maxCalls} (≤12). */
