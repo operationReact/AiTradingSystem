@@ -25,6 +25,8 @@ public class CustomerMindAnalysisController {
     private final CustomerIdentityStore identities;
     private final Clock clock;
     private final String ownerSubject;
+    @org.springframework.beans.factory.annotation.Autowired
+    private in.aitradingsystem.provider.trendlyne.MindTrendlyneIntelligence trendlyne;
     public CustomerMindAnalysisController(JdbcTemplate jdbc,CustomerIdentityStore identities,Clock clock,
             @Value("${MINTTICK_FLATTRADE_OWNER_SUB:${MINTTICK_ANGEL_ONE_OWNER_SUB:}}") String ownerSubject) {
         this.jdbc=jdbc;this.identities=identities;this.clock=clock;this.ownerSubject=ownerSubject;
@@ -94,6 +96,12 @@ public class CustomerMindAnalysisController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new Analysis(
             "mind.analysis.v1",now,true,List.copyOf(merged),List.copyOf(latest),List.copyOf(strategies),List.copyOf(periods),
             List.copyOf(latestEngines),List.copyOf(enginePeriods)));
+    }
+    @GetMapping("/analysis/intelligence")
+    @Transactional(readOnly=true,timeout=15)
+    public ResponseEntity<in.aitradingsystem.provider.trendlyne.MindTrendlyneIntelligence.Summary> intelligence(Authentication auth) {
+        requireOwner(auth);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(trendlyne.summary());
     }
     public record DecisionPage(String contractVersion,boolean readOnly,Instant asOf,List<Decision> decisions){}
     @GetMapping("/analysis/decisions")

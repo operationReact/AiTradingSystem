@@ -32,7 +32,7 @@ public class TrendlyneMindResearchFlows {
 
     public TrendlyneMindResearchFlows(JdbcTemplate jdbc, TrendlyneStockSnapshotService snapshots, Clock clock,
             @Value("${app.trendlyne.mind-research.enabled:true}") boolean enabled,
-            @Value("${app.trendlyne.mind-research.pre-market-calls:12}") int preMarketCalls,
+            @Value("${app.trendlyne.mind-research.pre-market-calls:10}") int preMarketCalls,
             @Value("${app.trendlyne.mind-research.mid-day-calls:3}") int midDayCalls) {
         this.jdbc = jdbc; this.snapshots = snapshots; this.clock = clock; this.enabled = enabled;
         this.preMarketCalls = Math.max(0, Math.min(preMarketCalls, 30));
