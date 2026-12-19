@@ -10,16 +10,16 @@ import 'mind_live_format.dart';
 import 'mind_widgets.dart';
 import 'mind_auto_options_screen.dart' show describeCycle;
 
-enum MindEngine {
+enum MindTradingEngine {
   equityIntraday('Equity Intraday'), equitySwing('Equity Swing'),
   equityPositional('Equity Positional'), optionsIntraday('Options Intraday'),
   optionsPositional('Options Positional'), futuresIntraday('Futures Intraday'),
   futuresPositional('Futures Positional'), multibagger('Multibagger');
-  const MindEngine(this.label);
+  const MindTradingEngine(this.label);
   final String label;
   bool get options => this == optionsIntraday || this == optionsPositional;
   bool get research => this == equitySwing || this == equityPositional || this == multibagger;
-  static MindEngine? forFocus(String? focus) => switch(focus) {
+  static MindTradingEngine? forFocus(String? focus) => switch(focus) {
     'Intraday' => optionsIntraday, 'Swing' => optionsPositional, _ => null,
   };
 }
@@ -32,7 +32,7 @@ class MindDecisionReceipt {
   final DateTime at;
   final String source,symbol,status,reason,action;
   final String? strategy;
-  final MindEngine? engine;
+  final MindTradingEngine? engine;
   final String? net;
   final Map<String,String> evidence;
 }
@@ -66,12 +66,12 @@ List<MindDecisionReceipt> mindForwardDecisions(Object? raw) {
       'Model':'One-share forward simulation; estimated costs; no wallet order',
     };
     out.add(MindDecisionReceipt(at:entry,source:'Equity forward simulation',symbol:r['symbol'] as String,
-      strategy:r['strategy'] as String,engine:MindEngine.equityIntraday,status:'SIMULATED ENTRY',
+      strategy:r['strategy'] as String,engine:MindTradingEngine.equityIntraday,status:'SIMULATED ENTRY',
       action:'Entry',reason:'Recorded research signal became a virtual entry. Individual gate measurements were not retained.',
       evidence:evidence));
     if(exit!=null){
       out.add(MindDecisionReceipt(at:exit,source:'Equity forward simulation',symbol:r['symbol'] as String,
-        strategy:r['strategy'] as String,engine:MindEngine.equityIntraday,status:'SIMULATED EXIT',
+        strategy:r['strategy'] as String,engine:MindTradingEngine.equityIntraday,status:'SIMULATED EXIT',
         action:'Exit',reason:_human(r['exitReason'] as String?),net:_money(r['netPnl'] as num?),
         evidence:{...evidence,'Entry time':mindMarketTime(entry),'Exit reason':_value(r['exitReason'])}));
     }
@@ -114,7 +114,7 @@ class _MindIntelligenceWorkspaceState extends State<MindIntelligenceWorkspace> w
   int _generation=0,_tick=0,_shown=40;
   Timer? _timer;
   String _decisionFilter='All',_strategyFilter='All',_query='';
-  MindEngine? _decisionEngine;
+  MindTradingEngine? _decisionEngine;
   MindLiveSnapshot? get _runtime=>_data['runtime'] as MindLiveSnapshot?;
   Map? get _research=>_data['research'] as Map?;
   Map? get _forward=>_data['forward'] as Map?;
@@ -124,7 +124,7 @@ class _MindIntelligenceWorkspaceState extends State<MindIntelligenceWorkspace> w
   FnoOptionsIntelligence? get _intel=>_data['intel'] as FnoOptionsIntelligence?;
   List<_OptionRoomEvidence>? get _rooms=>_data['rooms'] as List<_OptionRoomEvidence>?;
   List<Map> get _equityRows=>_maps(_research?['experimentalPaper']);
-  MindEngine? get _engine=>MindEngine.values.where((e)=>widget.route=='engine-${e.name}').firstOrNull;
+  MindTradingEngine? get _engine=>MindTradingEngine.values.where((e)=>widget.route=='engine-${e.name}').firstOrNull;
 
   @override
   void initState(){super.initState();WidgetsBinding.instance.addObserver(this);_start();}
@@ -150,9 +150,11 @@ class _MindIntelligenceWorkspaceState extends State<MindIntelligenceWorkspace> w
     _busy.add(key);final g=_generation;
     try{
       final result=await load().timeout(const Duration(seconds:12));
-      if(mounted&&_visible&&g==_generation)setState((){
-        _data[key]=result;_checked[key]=DateTime.now();_failed.remove(key);
-      });
+      if(mounted&&_visible&&g==_generation){
+        setState((){
+          _data[key]=result;_checked[key]=DateTime.now();_failed.remove(key);
+        });
+      }
     }catch(_){
       if(mounted&&g==_generation)setState(()=>_failed.add(key));
     }finally{if(g==_generation)_busy.remove(key);}
@@ -217,8 +219,8 @@ class _MindIntelligenceWorkspaceState extends State<MindIntelligenceWorkspace> w
     }
     if(registry&&widget.progress!=null)unawaited(_read('registry',widget.progress!.load));
   }
-  List<_OptionRoomEvidence> _engineRooms(MindEngine e)=>(_rooms??[])
-      .where((r)=>MindEngine.forFocus(r.room.focus)==e).toList();
+  List<_OptionRoomEvidence> _engineRooms(MindTradingEngine e)=>(_rooms??[])
+      .where((r)=>MindTradingEngine.forFocus(r.room.focus)==e).toList();
   bool _fresh(String key,[int seconds=75]) {
     final checked=_checked[key];
     return _visible&&!_failed.contains(key)&&checked!=null&&DateTime.now().difference(checked)<=Duration(seconds:key=='registry'?150:seconds);
@@ -235,7 +237,7 @@ class _MindIntelligenceWorkspaceState extends State<MindIntelligenceWorkspace> w
     if(_equityRows.any((r)=>(r['closed'] is num&&(r['closed'] as num)>0)&&r['netPnlPerShareSum'] is! num))return null;
     return _equityRows.fold<num>(0,(n,r)=>n+(r['netPnlPerShareSum'] is num?r['netPnlPerShareSum'] as num:0));
   }
-  String _engineStatus(MindEngine e){
+  String _engineStatus(MindTradingEngine e){
     if(e.options){
       if(!_fresh('rooms'))return _source('rooms');
       final rows=_engineRooms(e);
@@ -244,7 +246,7 @@ class _MindIntelligenceWorkspaceState extends State<MindIntelligenceWorkspace> w
       final enabled=rows.where((r)=>r.state!.enabled).length;
       return '$enabled/${rows.length} enabled';
     }
-    if(e==MindEngine.equityIntraday){
+    if(e==MindTradingEngine.equityIntraday){
       final r=_runtime;
       if(!_fresh('runtime',15)||r?.freshAt(DateTime.now())!=true)return 'Feed unverified';
       return r!.streaming?'Feed streaming':_human(r.state);
@@ -265,7 +267,7 @@ class _MindIntelligenceWorkspaceState extends State<MindIntelligenceWorkspace> w
   Widget _metric(String label,String value)=>Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
     _caption(label),const SizedBox(height:3),Text(value,maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(color:MindPalette.text,fontSize:18,fontWeight:FontWeight.w800)),
   ]));
-  Widget _engineTile(MindEngine e)=>Padding(padding:const EdgeInsets.only(bottom:6),child:MindPanel(
+  Widget _engineTile(MindTradingEngine e)=>Padding(padding:const EdgeInsets.only(bottom:6),child:MindPanel(
     onTap:()=>widget.onNavigate('engine-${e.name}'),child:Row(children:[
       Icon(e.options?Icons.show_chart:e.research?Icons.lightbulb_outline:Icons.auto_graph,color:MindPalette.mint,size:19),
       const SizedBox(width:9),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
@@ -280,7 +282,7 @@ class _MindIntelligenceWorkspaceState extends State<MindIntelligenceWorkspace> w
     for(final room in _rooms??<_OptionRoomEvidence>[]){
       for(final e in room.events??const <FnoPaperCycleEvent>[]){
         out.add(MindDecisionReceipt(at:e.at,source:'Options PAPER · ${room.room.name}',symbol:e.instrument??'No contract recorded',
-          strategy:e.strategyId,engine:MindEngine.forFocus(room.room.focus),status:_human(e.status),reason:describeCycle(e),
+          strategy:e.strategyId,engine:MindTradingEngine.forFocus(room.room.focus),status:_human(e.status),reason:describeCycle(e),
           action:switch(e.action){'ENTER'=>'Entry','EXIT'=>'Exit','ADJUST'=>'Adjustment',_=>e.status=='NO_TRADE'?'No trade':'Other'},
           net:e.realizedPnlPaise==null?null:_cash(e.realizedPnlPaise),
           evidence:{'Room':room.room.name,'Worker action':e.action,'Reason code':e.reason,
@@ -352,7 +354,7 @@ class _MindIntelligenceWorkspaceState extends State<MindIntelligenceWorkspace> w
       _panel([_heading('Recorded results'),const SizedBox(height:6),
         _line('Equity simulation · 30d entries',_money(_equityNet)),_line('Funded PAPER wallet realized',_cash(_portfolio?.realizedPnlPaise)),
         _caption('Separate ledgers; never added together. ${_source('portfolio')}'),_link('Full results','results-hub')]),
-      _heading('Trading engines'),const SizedBox(height:6),for(final e in MindEngine.values)_engineTile(e),
+      _heading('Trading engines'),const SizedBox(height:6),for(final e in MindTradingEngine.values)_engineTile(e),
       _heading('Latest decisions'),const SizedBox(height:6),
       if(recent.isEmpty)_panel([_caption('No available receipts · check source status')]),
       for(final d in recent.take(3))_decisionTile(d),_link('View decision timeline','decisions-hub'),
@@ -360,16 +362,16 @@ class _MindIntelligenceWorkspaceState extends State<MindIntelligenceWorkspace> w
     ];
   }
   List<Widget> _engines()=>[_heading('Engines'),_caption('Separate horizons, workers and evidence'),const SizedBox(height:8),
-    for(final e in MindEngine.values)_engineTile(e),
-    if((_rooms??[]).any((r)=>MindEngine.forFocus(r.room.focus)==null))_panel([_caption('Some returned option rooms do not report a recognised horizon.'),_link('All option rooms','auto-options')]),_link('Trading rooms','trading-rooms'),_link('Execution checks','execution')];
+    for(final e in MindTradingEngine.values)_engineTile(e),
+    if((_rooms??[]).any((r)=>MindTradingEngine.forFocus(r.room.focus)==null))_panel([_caption('Some returned option rooms do not report a recognised horizon.'),_link('All option rooms','auto-options')]),_link('Trading rooms','trading-rooms'),_link('Execution checks','execution')];
 
-  List<Widget> _engineDetail(MindEngine e){
+  List<Widget> _engineDetail(MindTradingEngine e){
     final recent=_decisions().where((d)=>d.engine==e).take(10);
     final rooms=_engineRooms(e);
     final intel=_intel,at=_intel?.at;
     return [
       _panel([_heading(e.label),_caption(_engineStatus(e)),const SizedBox(height:6),
-        if(e==MindEngine.equityIntraday)...[
+        if(e==MindTradingEngine.equityIntraday)...[
           _line('Forward entries · 30d',_value(_sumEquity('entries'))),
           _line('Open / closed','${_value(_sumEquity('open'))} / ${_value(_sumEquity('closed'))}'),
           _line('Net simulated P&L',_money(_equityNet)),_caption('One share per signal, modeled costs, separate from wallets. ${_source('research')}'),
@@ -384,11 +386,11 @@ class _MindIntelligenceWorkspaceState extends State<MindIntelligenceWorkspace> w
             _line('Reason',_human(room.state?.lastReason)),_line('Open baskets',_value(room.baskets?.length)),
             if(room.partial)_caption('One or more room sources unavailable',color:MindPalette.yellow),
           ],
-          _link('Manage this options engine',e==MindEngine.optionsIntraday?'options-intraday-control':'options-positional-control'),
+          _link('Manage this options engine',e==MindTradingEngine.optionsIntraday?'options-intraday-control':'options-positional-control'),
           _link('Option chain','options-chain'),_link('Payoff builder','option-builder'),
         ]else if(e.research)...[
           _caption('No verified automatic execution lifecycle for this engine. Stored research remains available.'),
-          if(e!=MindEngine.equityPositional)..._ideaRows(e==MindEngine.multibagger?'multibagger':'swing')
+          if(e!=MindTradingEngine.equityPositional)..._ideaRows(e==MindTradingEngine.multibagger?'multibagger':'swing')
           else _link('Stored research ideas','ideas'),
         ]else ...[
           _caption('Automatic futures entry, fill and exit receipts are not verified. No running status or P&L is inferred.'),
@@ -416,10 +418,10 @@ class _MindIntelligenceWorkspaceState extends State<MindIntelligenceWorkspace> w
     return [
       _heading('Decisions'),_caption('Recorded events only · no invented rejects or missing reasons'),
       _filters(['All','Entry','Exit','Adjustment','Fill','No trade','Other'],_decisionFilter,(v)=>setState((){_decisionFilter=v;_shown=40;})),
-      DropdownButton<MindEngine?>(
+      DropdownButton<MindTradingEngine?>(
         isExpanded:true,dropdownColor:MindPalette.card,value:_decisionEngine,
-        items:[const DropdownMenuItem<MindEngine?>(value:null,child:Text('All engines / unclassified')),
-          for(final e in MindEngine.values)DropdownMenuItem(value:e,child:Text(e.label))],
+        items:[const DropdownMenuItem<MindTradingEngine?>(value:null,child:Text('All engines / unclassified')),
+          for(final e in MindTradingEngine.values)DropdownMenuItem(value:e,child:Text(e.label))],
         onChanged:(e)=>setState((){_decisionEngine=e;_shown=40;})),
       TextField(onChanged:(v)=>setState((){_query=v;_shown=40;}),style:const TextStyle(color:MindPalette.text),
         decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'Search instrument, strategy or reason',isDense:true)),

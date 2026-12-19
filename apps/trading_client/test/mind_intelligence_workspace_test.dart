@@ -18,7 +18,7 @@ void main(){
   test('forward simulation entry and exit are separate non-wallet receipts',(){
     final rows=mindForwardDecisions(receipt());
     expect(rows.length,2);
-    expect(rows.first.engine,MindEngine.equityIntraday);
+    expect(rows.first.engine,MindTradingEngine.equityIntraday);
     expect(rows.first.reason,contains('not retained'));
     expect(rows.last.reason,'TARGET');
     expect(rows.last.net,'₹12.50');
@@ -30,9 +30,9 @@ void main(){
     expect(()=>mindForwardDecisions(broken),throwsFormatException);
   });
   test('option room horizon comes from metadata, not names',(){
-    expect(MindEngine.forFocus('Intraday'),MindEngine.optionsIntraday);
-    expect(MindEngine.forFocus('Swing'),MindEngine.optionsPositional);
-    expect(MindEngine.forFocus('Unknown'),isNull);
+    expect(MindTradingEngine.forFocus('Intraday'),MindTradingEngine.optionsIntraday);
+    expect(MindTradingEngine.forFocus('Swing'),MindTradingEngine.optionsPositional);
+    expect(MindTradingEngine.forFocus('Unknown'),isNull);
   });
   testWidgets('compact decisions expose recorded exit and evidence at 320dp',(tester)async{
     tester.view.devicePixelRatio=1;

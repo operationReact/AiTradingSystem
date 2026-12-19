@@ -26,7 +26,7 @@ abstract final class MindProductNavigation {
     'app-home'=>'overview','multibagger'=>'ideas','trade-hub'=>'engines-hub',
     'research-hub'=>'strategies-hub','track-hub'=>'results-hub',_=>id,
   };
-  static bool intelligenceRoute(String id)=>tabs.contains(id)||MindEngine.values.any((e)=>id=='engine-${e.name}');
+  static bool intelligenceRoute(String id)=>tabs.contains(id)||MindTradingEngine.values.any((e)=>id=='engine-${e.name}');
   static bool reachable(String id)=>intelligenceRoute(id)||id=='assistant'||trade.contains(id)||
     research.contains(id)||track.contains(id)||advanced.contains(id);
   static String tab(String id)=>tabs.contains(id)?id:
