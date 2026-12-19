@@ -21,6 +21,10 @@ final class MindOptionExitPolicy {
     static final Profile RANGE=new Profile("RANGE",1000,700,700,350);
     static final Profile EXPANSION=new Profile("EXPANSION",2000,800,1200,600);
     static final Profile CROSS_EXPIRY=new Profile("CROSS_EXPIRY",1000,600,700,350);
+    static Profile choose(String strategy,String regime){
+        if(MindOptionIvRankExecution.ID.equals(strategy))return MindOptionIvRankExecution.HIGH.equals(regime)?RANGE:EXPANSION;
+        return choose(strategy);
+    }
     static Profile choose(String strategy){
         if(MindOptionStrategyResearch.crossExpiry(strategy))return CROSS_EXPIRY;
         if(MindOptionStrategyResearch.RANGE.contains(strategy))return RANGE;

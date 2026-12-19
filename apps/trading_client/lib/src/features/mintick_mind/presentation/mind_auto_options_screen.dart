@@ -501,7 +501,7 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
       if(_isDedicatedOptionsRoom())...[
         const SizedBox(height:6),
         _sectionHead('Forward evidence'),
-        const Text('Reconciled paper trades only. 30 training trades + 15 later-session validation trades. No automatic rule changes.',
+        const Text('Reconciled trades only. After 30 training and 15 later-session validation trades, consistent results can adjust PAPER candidate priority. Risk and exit rules stay fixed.',
           style:TextStyle(color:MindPalette.muted,fontSize:11)),
         if(a.forwardEvidence.isEmpty)
           const Text('Awaiting reconciled trades with entry-time profiles.',style:TextStyle(color:MindPalette.muted,fontSize:12)),
@@ -510,7 +510,7 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
           child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
             Text('${_strategyName(e.strategyId)} · ${_title(e.regime)}',
               style:const TextStyle(color:MindPalette.text,fontSize:12)),
-            Text('Train ${e.trainingCount}/30 · Validation ${e.validationCount}/15 · ${e.status=="REVIEW_ONLY"?"Review only":"Collecting evidence"}',
+            Text('Train ${e.trainingCount}/30 · Validation ${e.validationCount}/15 · ${e.status=="REVIEW_ONLY"?"Evidence eligible":"Collecting evidence"}',
               style:const TextStyle(color:MindPalette.muted,fontSize:11)),
             Text('Mean return: train ${e.trainingReturn==null?"—":"${(e.trainingReturn!*100).toStringAsFixed(2)}%"} · validation ${e.validationReturn==null?"—":"${(e.validationReturn!*100).toStringAsFixed(2)}%"}',
               style:const TextStyle(color:MindPalette.muted,fontSize:11)),

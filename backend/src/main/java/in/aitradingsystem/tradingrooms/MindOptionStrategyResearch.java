@@ -13,7 +13,7 @@ final class MindOptionStrategyResearch {
     static final Set<String> CONTEXT=Set.of("strategy.STR-187","strategy.STR-188","strategy.STR-189");
     static final Set<String> RANGE=Set.of("strategy.STR-194","strategy.STR-195","strategy.STR-196","strategy.STR-197",
         "strategy.STR-198","strategy.STR-199","experimental.CALL_BROKEN_WING_BUTTERFLY","experimental.PUT_BROKEN_WING_BUTTERFLY");
-    static final Set<String> UP=Set.of("strategy.STR-181","strategy.STR-183","strategy.STR-185","strategy.STR-191",
+    static final Set<String> UP=Set.of("strategy.STR-190","strategy.STR-181","strategy.STR-183","strategy.STR-185","strategy.STR-191",
         "strategy.STR-200","experimental.CALL_BACKSPREAD");
     static final Set<String> DOWN=Set.of("strategy.STR-182","strategy.STR-184","strategy.STR-186",
         "experimental.PUT_BACKSPREAD","experimental.PUT_DIAGONAL");

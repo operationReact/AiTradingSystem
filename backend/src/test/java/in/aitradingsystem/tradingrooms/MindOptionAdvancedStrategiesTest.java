@@ -43,18 +43,23 @@ class MindOptionAdvancedStrategiesTest {
         assertTrue(risk>MindOptionBasketService.riskBudget(wallet,0),"a Rs 10,000 room cannot afford the tail");
     }
 
-    @Test void callRatioRemainsRejectedAsUnboundedRisk(){
+    @Test void callRatioRemainsUnboundedButHasSeparateMarginGatedStressModel(){
         var legs=List.of(new FnoBasketPayoff.Leg("a","CE",BigDecimal.valueOf(100),65,BigDecimal.TEN,BigDecimal.valueOf(11)),
             new FnoBasketPayoff.Leg("b","CE",BigDecimal.valueOf(110),-130,BigDecimal.TEN,BigDecimal.valueOf(11)));
         var e=assertThrows(IllegalArgumentException.class,()->FnoBasketPayoff.maxLoss(legs));
         assertEquals("UNBOUNDED_CALL_RISK",e.getMessage());
+        assertTrue(MindOptionBasketService.marginStrategy("strategy.STR-190"));
+        var ratio=FnoBasketPlan.select("strategy.STR-190",chain("n"),BigDecimal.valueOf(100));
+        assertEquals(List.of(1,-2),ratio.stream().map(FnoBasketPlan.Part::lots).toList());
+        assertTrue(FnoBasketPayoff.callRatioStressReserve(legs,BigDecimal.valueOf(200))>FnoBasketPayoff.callRatioStressReserve(legs,BigDecimal.valueOf(100)));
+        assertEquals(0,MindOptionIntelligence.scoreContext("strategy.STR-190",null));
     }
 
     @Test void catalogueMatchesWhatTheBasketPlannerCanActuallyBuild(){
         var near=chain("near");var far=chain("far");
         for(var entry:MindOptionStrategyCatalog.ENTRIES){
             var id=entry.strategyId();
-            var parts=MindOptionBasketService.crossExpiry(id)
+            var parts=MindOptionIvRankExecution.ID.equals(id)?MindOptionIvRankExecution.select(MindOptionIvRankExecution.LOW,near,BigDecimal.valueOf(100),Instant.parse("2026-12-01T05:00:00Z")):MindOptionBasketService.crossExpiry(id)
                 ?FnoBasketPlan.crossExpiry(id,near,far,BigDecimal.valueOf(100))
                 :FnoBasketPlan.select(id,near,BigDecimal.valueOf(100));
             if(MindOptionStrategyCatalog.BLOCKED.equals(entry.status())){

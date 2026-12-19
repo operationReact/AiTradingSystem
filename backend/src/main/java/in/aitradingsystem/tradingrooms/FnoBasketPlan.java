@@ -43,6 +43,7 @@ final class FnoBasketPlan {
             // 1x2 put ratio: one net short put. Bounded only at zero underlying,
             // so FnoBasketPayoff.maxLoss and the risk budget normally reject it
             // for index lots; it is never sized up to fit.
+            case "strategy.STR-190" -> List.of(ce(m,1),ce(h,-2));
             case "strategy.STR-191" -> List.of(pe(m,1),pe(l,-2));
             default -> List.of();
         };

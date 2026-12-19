@@ -36,6 +36,22 @@ final class FnoBasketPayoff {
         // Actual close costs are recorded separately, never capped to this estimate.
         return Math.max(1,Math.addExact(Math.max(0,Math.negateExact(minExpiry)),entry.fees()));
     }
+    /** Illustrative +20% upside stress, NOT a maximum loss or a guarantee.
+     * Bare 1x2 calls retain unlimited tail risk; require fresh broker margin separately. */
+    static long callRatioStressReserve(List<Leg> legs,BigDecimal spot){
+        validate(legs);
+        if(spot==null||spot.signum()<=0||legs.size()!=2||legs.stream().anyMatch(l->!"CE".equals(l.type())))
+            throw new IllegalArgumentException("CALL_RATIO_STRESS_INPUT_INVALID");
+        var bought=legs.stream().filter(l->l.quantity()>0).findFirst().orElseThrow(()->new IllegalArgumentException("CALL_RATIO_LONG_REQUIRED"));
+        var sold=legs.stream().filter(l->l.quantity()<0).findFirst().orElseThrow(()->new IllegalArgumentException("CALL_RATIO_SHORT_REQUIRED"));
+        if(sold.quantity()!=-2L*bought.quantity()||sold.strike().compareTo(bought.strike())<=0)
+            throw new IllegalArgumentException("CALL_RATIO_STRUCTURE_INVALID");
+        BigDecimal worst=payoff(legs,BigDecimal.ZERO).min(payoff(legs,spot.multiply(new BigDecimal("1.20"))));
+        for(var leg:legs)worst=worst.min(payoff(legs,leg.strike()));
+        var entry=cash(legs,false);
+        long minimum=Math.addExact(entry.net(),paise(worst));
+        return Math.max(1,Math.addExact(Math.max(0,Math.negateExact(minimum)),entry.fees()));
+    }
     /** Cash settlement is not a quote or a market order. Zero intrinsic is valid. */
     record SettlementLeg(String type,BigDecimal strike,int quantity) {}
     static BigDecimal intrinsic(SettlementLeg leg,BigDecimal spot) {
