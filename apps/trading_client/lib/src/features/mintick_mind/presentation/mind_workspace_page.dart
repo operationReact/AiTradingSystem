@@ -1015,11 +1015,11 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> with WidgetsBi
             style:const TextStyle(color:MindPalette.mint,fontSize:10,letterSpacing:1.0,fontWeight:FontWeight.w700)),
           if (!_productNavigation) const SizedBox(height:5),
           Text(heading,style:TextStyle(color:MindPalette.text,fontSize:_productNavigation?20:_route=='news-analyzer'?24:28,fontWeight:FontWeight.w800,letterSpacing:-.8)),
-          if (_route!='news-analyzer') ...[
+          if (_route!='news-analyzer' && (!_productNavigation || subtitle.trim().isNotEmpty)) ...[
             const SizedBox(height:3),
             Text(subtitle,style:const TextStyle(color:MindPalette.muted,fontSize:12)),
           ],
-          SizedBox(height:_route=='news-analyzer'?7:13),
+          SizedBox(height:_route=='news-analyzer'?7:_productNavigation&&subtitle.trim().isEmpty?8:13),
           if(_productNavigation && _journalRoute && _journalFailed && _journal!=null) const Padding(padding:EdgeInsets.only(bottom:8),child:Text('Last recorded journal snapshot · refresh unavailable',style:TextStyle(color:MindPalette.yellow,fontSize:12))),
           if (!_productNavigation && _route!='news-analyzer' && _showDataReadiness)
             const MindTag('READ-ONLY · DATASET COVERAGE NOT PROVEN')
