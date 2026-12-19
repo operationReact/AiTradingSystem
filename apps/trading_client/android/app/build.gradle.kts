@@ -23,6 +23,9 @@ android {
     }
     kotlinOptions { jvmTarget = JavaVersion.VERSION_17.toString() }
 
+    // Firebase native resources are generated with resValue when configured.
+    buildFeatures { resValues = true }
+
     defaultConfig {
         applicationId = "in.aitradingsystem.trading_client"
         minSdk = flutter.minSdkVersion
