@@ -31,7 +31,7 @@ public class MindTieredResearchScheduler {
     public MindTieredResearchScheduler(ResearchScanRepository repository,ResearchScanService intraday,
         DailySwingScanService swing,MarketSessionCalendar calendar,Clock clock,
         @Value("${MIND_TIERED_RESEARCH_ENABLED:false}") boolean enabled,
-        @Value("${MIND_DAILY_SWING_RESEARCH_ENABLED:false}") boolean dailyOnly) {
+        @Value("${MIND_DAILY_SWING_RESEARCH_ENABLED:true}") boolean dailyOnly) {
         this.repository=repository;this.intraday=intraday;this.swing=swing;this.calendar=calendar;this.clock=clock;this.enabled=enabled;this.dailyOnly=dailyOnly;
     }
     MindTieredResearchScheduler(ResearchScanRepository repository,ResearchScanService intraday,
@@ -73,7 +73,10 @@ public class MindTieredResearchScheduler {
         var now=clock.instant().atZone(IST);
         var session=calendar.session(now.toLocalDate());
         if (!session.tradingDay() || !now.toInstant().isBefore(session.open().toInstant())) return;
-        runDaily(now.toInstant());
+        // The independent premarket pass includes positional strategies and records
+        // blocked instruments instead of silently skipping missing daily data.
+        var roster=plan().all();
+        if(!roster.isEmpty())record("DAILY_ANALYSIS",swing.runIndependentDaily(roster.size(),roster));
     }
     private void runDaily(Instant now) {
         var strategies=swing.swingStrategies();

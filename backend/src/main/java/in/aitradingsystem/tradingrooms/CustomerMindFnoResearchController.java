@@ -401,6 +401,15 @@ public final class CustomerMindFnoResearchController {
         var snapshot=fetchIntradayBars(underlying,now);
         return classifyRegime(FnoIntradayOptionResearchV1.completed(snapshot.bars(),snapshot.fetchedAt(),clock.instant()));
     }
+    /** Source-authorized regime using the current underlying's completed intraday bars. */
+    BasketRegime analysisIntradayRegime(String underlying,Instant now){
+        var snap=FnoLongOptionCrossoverV1.UNDERLYING.equals(underlying)?fetchIntradayBars(now):fetchIntradayBars(underlying,now);
+        var bars=FnoIntradayOptionResearchV1.completed(snap.bars(),snap.fetchedAt(),clock.instant());
+        if(bars.size()<12||!FnoIntradayOptionResearchV1.freshClose(bars.getLast().exchangeCloseAt(),clock.instant()))
+            throw new IllegalStateException("Completed intraday regime unavailable");
+        var regime=classifyRegime(bars);
+        return regime==null?new BasketRegime("UNCLASSIFIED",bars.getLast().exchangeCloseAt(),bars.getLast().close()):regime;
+    }
     private final java.util.Map<String,IndexHistory> otherIntraday=new java.util.concurrent.ConcurrentHashMap<>();
     private IndexHistory fetchIntradayBars(String underlying,Instant now){
         var cached=otherIntraday.get(underlying);

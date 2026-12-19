@@ -23,9 +23,9 @@ List<Map> _rows(Object? raw)=>raw is List?raw.whereType<Map>().toList():<Map>[];
 DateTime? _date(Object? value)=>DateTime.tryParse('$value');
 
 class MindAnalysisSnapshot {
-  const MindAnalysisSnapshot(this.asOf,this.decisions,this.latestOptions,this.strategies,this.periods);
+  const MindAnalysisSnapshot(this.asOf,this.decisions,this.latestOptions,this.strategies,this.periods,this.latestEngines,this.enginePeriods);
   final DateTime asOf;
-  final List<Map> decisions,latestOptions,strategies,periods;
+  final List<Map> decisions,latestOptions,strategies,periods,latestEngines,enginePeriods;
   static MindAnalysisSnapshot parse(Object? raw){
     if(raw is! Map||raw['contractVersion']!='mind.analysis.v1'||raw['readOnly']!=true||
         _date(raw['asOf'])==null)throw const FormatException('Invalid analysis contract');
@@ -34,8 +34,9 @@ class MindAnalysisSnapshot {
       if(v is! List||v.length>limit||v.any((r)=>r is! Map))throw FormatException('Invalid $key');
       return v.cast<Map>();
     }
-    final decisions=list('decisions',200),latest=list('latestOptions',2),strategies=list('strategies',500),periods=list('periods',3);
-    for(final r in [...decisions,...latest]){
+    final decisions=list('decisions',320),latest=list('latestOptions',2),strategies=list('strategies',1000),periods=list('periods',3);
+    final latestEngines=list('latestEngines',8),enginePeriods=list('enginePeriods',24);
+    for(final r in [...decisions,...latest,...latestEngines]){
       if(MindTradingEngine.fromCode(r['engine'])==null||_date(r['evaluatedAt'])==null||
          r['symbol'] is! String||r['reason'] is! String||r['signal'] is! String||
          !const {'RESEARCH_CANDIDATE','NO_TRADE','BLOCKED'}.contains(r['status'])){
@@ -50,7 +51,11 @@ class MindAnalysisSnapshot {
       if(!const {1,7,30}.contains(r['days'])||
         ['equityObservations','optionCandidates','optionAbstentions','optionBlocked'].any((k)=>r[k] is! int||(r[k] as int)<0))throw const FormatException('Invalid period');
     }
-    return MindAnalysisSnapshot(_date(raw['asOf'])!,decisions,latest,strategies,periods);
+    for(final r in enginePeriods){
+      if(MindTradingEngine.fromCode(r['engine'])==null||!const {1,7,30}.contains(r['days'])||
+        ['candidates','abstentions','blocked'].any((k)=>r[k] is! int||(r[k] as int)<0))throw const FormatException('Invalid engine period');
+    }
+    return MindAnalysisSnapshot(_date(raw['asOf'])!,decisions,latest,strategies,periods,latestEngines,enginePeriods);
   }
 }
 
@@ -68,9 +73,14 @@ class _MindIntelligenceWorkspaceState extends State<MindIntelligenceWorkspace> w
   final Set<String> _busy={},_failed={};
   Timer? _timer;
   bool _visible=true;
-  int _generation=0,_tick=0;
+  int _generation=0,_tick=0,_resultDays=1;
   String _filter='All';
   MindTradingEngine? _filterEngine;
+  String? _filterStrategy;
+  List<Map>? _filtered;
+  bool _filterUnavailable=false;
+  int _filterGeneration=0;
+  bool get _hasFilter=>_filterEngine!=null||_filterStrategy!=null||_filter!='All';
   MindAnalysisSnapshot? get _analysis=>_data['analysis'] as MindAnalysisSnapshot?;
   Map? get _runtime=>_data['runtime'] as Map?;
   MindTradingEngine? get _engine=>MindTradingEngine.values.where((e)=>widget.route=='engine-${e.name}').firstOrNull;
@@ -99,7 +109,8 @@ class _MindIntelligenceWorkspaceState extends State<MindIntelligenceWorkspace> w
     finally{if(g==_generation)_busy.remove(key);}
   }
   void _refresh(bool ideas){
-    unawaited(_read('analysis',()async=>MindAnalysisSnapshot.parse(await widget.load('analysis'))));
+    if(ideas&&widget.route=='decisions-hub'&&_hasFilter)unawaited(_loadFiltered());
+    if(ideas||_analysis==null)unawaited(_read('analysis',()async=>MindAnalysisSnapshot.parse(await widget.load('analysis'))));
     unawaited(_read('runtime',()async{
       final result=await widget.load('live-processing');
       if(result is! Map||result['automaticResearch'] is! Map)throw const FormatException('Invalid runtime');
@@ -118,6 +129,22 @@ class _MindIntelligenceWorkspaceState extends State<MindIntelligenceWorkspace> w
       }));
     }
   }
+  void _changeFilter(VoidCallback change){
+    setState((){change();_filtered=null;_filterUnavailable=false;_filterGeneration++;});
+    if(_hasFilter)unawaited(_loadFiltered());
+  }
+  Future<void> _loadFiltered()async{
+    final generation=++_filterGeneration;
+    final query=<String,String>{if(_filterEngine!=null)'engine':_filterEngine!.code,
+      if(_filterStrategy!=null)'strategy':_filterStrategy!,if(_filter!='All')'status':_filter};
+    try{
+      final raw=await widget.load('analysis/decisions?${Uri(queryParameters:query).query}').timeout(const Duration(seconds:15));
+      if(raw is! Map||raw['contractVersion']!='mind.analysis.decisions.v1'||raw['readOnly']!=true)throw const FormatException('Invalid decision page');
+      final parsed=MindAnalysisSnapshot.parse({'contractVersion':'mind.analysis.v1','readOnly':true,
+        'asOf':raw['asOf'],'decisions':raw['decisions'],'latestOptions':[],'strategies':[],'periods':[],'latestEngines':[],'enginePeriods':[]});
+      if(mounted&&_visible&&generation==_filterGeneration)setState((){_filtered=parsed.decisions;_filterUnavailable=false;});
+    }catch(_){if(mounted&&generation==_filterGeneration)setState(()=>_filterUnavailable=true);}
+  }
   String _availability(String key)=>_failed.contains(key)?(_data.containsKey(key)?'Last known · refresh unavailable':'Unavailable'):
     _data.containsKey(key)?'Recorded evidence':'Awaiting evidence';
   String _status(MindTradingEngine e){
@@ -133,14 +160,9 @@ class _MindIntelligenceWorkspaceState extends State<MindIntelligenceWorkspace> w
         _=>'Worker status unverified',
       };
     }
-    if(e==MindTradingEngine.optionsIntraday||e==MindTradingEngine.optionsPositional){
-      final r=_analysis?.latestOptions.where((r)=>r['engine']==e.code).firstOrNull;
-      if(r==null)return 'No analysis receipt';
-      final age=DateTime.now().difference(_date(r['evaluatedAt'])!).inSeconds;
-      return (_failed.contains('analysis')||age>180?'Last recorded · ':'')+_human(r['status']);
-    }
-    if(e.research)return _availability(e==MindTradingEngine.equitySwing?'swing':'multibagger');
-    return 'Independent source not connected';
+    final r=_analysis?.latestEngines.where((r)=>r['engine']==e.code).firstOrNull;
+    if(r==null)return _analysis==null?_availability('analysis'):'No independent observation yet';
+    return (_failed.contains('analysis')?'Last known · ':'Last observation · ')+mindMarketTime(_date(r['evaluatedAt']));
   }
   Widget _heading(String text)=>Padding(padding:const EdgeInsets.only(bottom:8),child:Text(text,
     style:const TextStyle(color:MindPalette.text,fontSize:18,fontWeight:FontWeight.w800)));
@@ -189,14 +211,20 @@ class _MindIntelligenceWorkspaceState extends State<MindIntelligenceWorkspace> w
     final rows=_rows(data?['rows']);
     return [_panel([_heading('Stored research'),_small(_availability(key)),
       if(rows.isEmpty)_small('No research ideas returned.'),
-      for(final r in rows.take(20))_line(_human(r['symbol']??r['tradingSymbol']??r['companyName']),_human(r['verdict']??r['rank']??r['finalRank'])),
+      for(final r in rows.take(20))_line(_human(r['symbol']??r['tradingSymbol']??r['companyName']??r['stockCode']),_human(r['verdict'] is Map?(r['verdict'] as Map)['effect']:r['rank']??r['finalRank'])),
     ])];
   }
   List<Widget> _strategies([MindTradingEngine? engine])=>[
     _small('Last 30 days · observations recorded by the server. Missing records are not failed strategies.'),
     for(final r in (_analysis?.strategies??[]).where((r)=>engine==null||r['engine']==engine.code))
-      _panel([_line(_human(r['strategy']),MindTradingEngine.fromCode(r['engine'])!.label),
-        _line('Candidates / abstentions / blocked',"${r['observations']} / ${r['abstentions']} / ${r['blocked']}")]),
+      Padding(padding:const EdgeInsets.only(bottom:7),child:MindPanel(onTap:(){
+        _changeFilter((){_filterEngine=MindTradingEngine.fromCode(r['engine']);_filterStrategy=r['strategy']=='UNATTRIBUTED'?null:r['strategy'] as String;_filter='All';});
+        widget.onNavigate('decisions-hub');
+      },child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+        _line(_human(r['strategy']),MindTradingEngine.fromCode(r['engine'])!.label),
+        _line('Candidates / abstentions / blocked',"${r['observations']} / ${r['abstentions']} / ${r['blocked']}"),
+        _small('View decisions'),
+      ]))),
     if((_analysis?.strategies??[]).where((r)=>engine==null||r['engine']==engine.code).isEmpty)_panel([_small('No strategy observations returned.')]),
   ];
   List<Widget> _optionMarket(){
@@ -215,12 +243,21 @@ class _MindIntelligenceWorkspaceState extends State<MindIntelligenceWorkspace> w
       _link('Option chain','options-chain'),_link('Payoff builder','option-builder'),
     ])];
   }
+  Widget _engineCounts(MindTradingEngine e,int days){
+    final row=_analysis?.enginePeriods.where((r)=>r['engine']==e.code&&r['days']==days).firstOrNull;
+    return _panel([
+      _line('Candidates / no signal / blocked',row==null?'No recorded evidence':"${row['candidates']} / ${row['abstentions']} / ${row['blocked']}"),
+      if(row==null)_small('No records were returned for this period.'),
+    ]);
+  }
   List<Widget> _content(){
     final e=_engine;
     if(e!=null)return [_heading(e.label),_panel([_small(_status(e))]),
       if(e.research)..._ideas(e),
       if(e==MindTradingEngine.equityIntraday)_link('Equity scanner','scanner'),
       if(e==MindTradingEngine.optionsIntraday||e==MindTradingEngine.optionsPositional)..._optionMarket(),
+      _heading('Research activity · last 24h'),
+      _engineCounts(e,1),
       _heading('Recent decisions'),
       for(final r in (_analysis?.decisions??[]).where((r)=>r['engine']==e.code).take(30))_decision(r),
       if(!(_analysis?.decisions??[]).any((r)=>r['engine']==e.code))_small('No independent decisions recorded.'),
@@ -229,20 +266,23 @@ class _MindIntelligenceWorkspaceState extends State<MindIntelligenceWorkspace> w
       case 'engines-hub':return [_heading('Analysis engines'),for(final e in MindTradingEngine.values)_engineTile(e)];
       case 'strategies-hub':return [_heading('Strategy activity'),..._strategies()];
       case 'decisions-hub':
-        final rows=(_analysis?.decisions??[]).where((r)=>(_filterEngine==null||r['engine']==_filterEngine!.code)&&
-          (_filter=='All'||r['status']==_filter)).toList();
+        final rows=_hasFilter?(_filtered??[]):(_analysis?.decisions??[]);
         return [_heading('Decision timeline'),
           DropdownButton<MindTradingEngine>(isExpanded:true,value:_filterEngine,hint:const Text('All engines'),
             items:MindTradingEngine.values.map((e)=>DropdownMenuItem(value:e,child:Text(e.label))).toList(),
-            onChanged:(e)=>setState(()=>_filterEngine=e)),
-          if(_filterEngine!=null)TextButton(onPressed:()=>setState(()=>_filterEngine=null),child:const Text('All engines')),
+            onChanged:(e)=>_changeFilter((){_filterEngine=e;_filterStrategy=null;})),
+          if(_filterEngine!=null)TextButton(onPressed:()=>_changeFilter((){_filterEngine=null;_filterStrategy=null;}),child:const Text('All engines')),
+          if(_filterStrategy!=null)InputChip(label:Text(_filterStrategy!),onDeleted:()=>_changeFilter(()=>_filterStrategy=null)),
+          if(_filterUnavailable)_small(_filtered==null?'Filtered decisions unavailable':'Last known filtered decisions · refresh unavailable'),
+          if(_hasFilter&&_filtered==null&&!_filterUnavailable)_small('Loading matching observations…'),
           Wrap(spacing:5,children:forFilters()),
           for(final r in rows.take(100))_decision(r),
-          if(rows.isEmpty)_panel([_small('No matching observations.')])];
-      case 'results-hub':return [_heading('Analysis results'),_small('Observation counts, not investment returns. Independent outcome accuracy has not been measured.'),
-        for(final r in _analysis?.periods??[])_panel([_heading("${r['days']} day activity"),
-          _line('Equity observations',"${r['equityObservations']}"),_line('Option candidates',"${r['optionCandidates']}"),
-          _line('Option abstentions',"${r['optionAbstentions']}"),_line('Option source blocks',"${r['optionBlocked']}")]),
+          if(rows.isEmpty&&(!_hasFilter||_filtered!=null))_panel([_small('No matching observations.')])];
+      case 'results-hub':return [_heading('Analysis results'),
+        _small('Recorded research assessments, not investment returns or verified prediction accuracy.'),
+        Wrap(spacing:7,children:[for(final days in [1,7,30])ChoiceChip(label:Text('$days days'),
+          selected:_resultDays==days,onSelected:(_)=>setState(()=>_resultDays=days))]),
+        for(final engine in MindTradingEngine.values)...[_heading(engine.label),_engineCounts(engine,_resultDays)],
         if(_analysis==null)_panel([_small(_availability('analysis'))])];
       default:return [_heading('Market intelligence'),_panel([_small('Independent market analysis'),
         _line('Research worker',_status(MindTradingEngine.equityIntraday)),
@@ -253,7 +293,7 @@ class _MindIntelligenceWorkspaceState extends State<MindIntelligenceWorkspace> w
     }
   }
   List<Widget> forFilters()=>[for(final f in ['All','RESEARCH_CANDIDATE','NO_TRADE','BLOCKED'])
-    ChoiceChip(label:Text(_human(f)),selected:_filter==f,onSelected:(_)=>setState(()=>_filter=f))];
+    ChoiceChip(label:Text(_human(f)),selected:_filter==f,onSelected:(_)=>_changeFilter(()=>_filter=f))];
   @override
   Widget build(BuildContext context)=>ListView(
     key:ValueKey(widget.route=='overview'?'mind-today':'mind-screen-${widget.route}'),

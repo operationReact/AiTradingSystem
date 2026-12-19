@@ -7,7 +7,7 @@ Map<String,Object?> snapshot()=> {
   'decisions':[{'engine':'OPTIONS_INTRADAY','evaluatedAt':'2026-12-18T05:00:00Z',
     'symbol':'NIFTY','strategy':'STR-007','status':'NO_TRADE','signal':'NO_TRADE',
     'reason':'NO_NEW_DIRECTIONAL_CROSSOVER','source':'UPSTOX'}],
-  'latestOptions':[],'strategies':[],'periods':[],
+  'latestOptions':[],'strategies':[],'periods':[],'latestEngines':[],'enginePeriods':[],
 };
 void main(){
   test('accepts independent observations and rejects incorrect contracts',(){

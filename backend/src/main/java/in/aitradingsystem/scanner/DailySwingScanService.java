@@ -102,10 +102,21 @@ public class DailySwingScanService {
 
     // Package-private: scheduler reuses the same quality/freshness/strategy gates.
     ResearchScanSummary runSelected(int requestedLimit,List<Instrument> selected) {
+        return runWithStrategies(requestedLimit,selected,swingStrategies());
+    }
+
+    public List<ScannerStrategy> dailyAnalysisStrategies(){
+        return registry.enabledStrategies().stream().filter(s->s.descriptor().tradingStyle()==TradingStyle.SWING
+            ||s.descriptor().tradingStyle()==TradingStyle.POSITIONAL).toList();
+    }
+    /** Shared daily pass, with the same provenance/quality gates for both horizons. */
+    ResearchScanSummary runIndependentDaily(int requestedLimit,List<Instrument> selected){
+        return runWithStrategies(requestedLimit,selected,dailyAnalysisStrategies());
+    }
+    private ResearchScanSummary runWithStrategies(int requestedLimit,List<Instrument> selected,List<ScannerStrategy> swing){
         if (requestedLimit < 1 || requestedLimit > maxUniverseSize) {
             throw new IllegalArgumentException("requestedLimit must be between 1 and " + maxUniverseSize);
         }
-        List<ScannerStrategy> swing = swingStrategies();
         UUID runId = UUID.randomUUID();
         String strategySet = swing.stream().map(ScannerStrategy::name).collect(Collectors.joining(","));
         scans.createRun(runId, INTERVAL, requestedLimit, strategySet);
@@ -163,6 +174,10 @@ public class DailySwingScanService {
 
     private InstrumentOutcome evaluateInstrument(UUID runId, Instrument instrument, int requiredCandles,
             Instant evaluatedAt, Instant expectedLatestSlot, List<ScannerStrategy> swing) {
+        if(!fixtureBypass && expectedLatestSlot==null){
+            recordForAll(runId,instrument.id(),swing,ScannerEngine.NOT_EVALUATED,"COMPLETED_SESSION_UNVERIFIED",null);
+            return new InstrumentOutcome(0,true);
+        }
         List<MarketCandle> candles = marketData.recentCandles(instrument.id(), INTERVAL, requiredCandles);
         Instant dataCutoffAt = candles.isEmpty() ? null : candles.getLast().candleTime();
 

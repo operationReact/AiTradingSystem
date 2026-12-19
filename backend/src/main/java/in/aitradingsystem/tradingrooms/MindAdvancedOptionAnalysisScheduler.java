@@ -1,0 +1,173 @@
+package in.aitradingsystem.tradingrooms;
+
+import in.aitradingsystem.marketdata.MarketSessionCalendar;
+import in.aitradingsystem.mind.MindEngineObservationStore;
+import in.aitradingsystem.mind.MindEngineObservationStore.Observation;
+import in.aitradingsystem.provider.upstox.UpstoxAnalyticsSource;
+import java.math.BigDecimal;
+import java.math.MathContext;
+import java.time.*;
+import java.time.temporal.ChronoUnit;
+import java.util.*;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+
+/** Evaluates listed option structures against source-authorized market evidence, independently of accounts. */
+@Component
+@ConditionalOnProperty(name="app.mind.advanced-option-analysis.enabled",havingValue="true",matchIfMissing=true)
+public class MindAdvancedOptionAnalysisScheduler {
+    private static final ZoneId IST=ZoneId.of("Asia/Kolkata");
+    private static final String NIFTY=FnoLongOptionCrossoverV1.UNDERLYING;
+    private final CustomerMindFnoResearchController research;
+    private final CustomerFnoDiscoveryController discovery;
+    private final UpstoxAnalyticsSource source;
+    private final ObjectProvider<FnoIvRankResearchService> ivRank;
+    private final MarketSessionCalendar calendar;
+    private final MindEngineObservationStore store;
+    private final JdbcClient jdbc;
+    private final Clock clock;
+    private final List<String> underlyings;
+    private final Map<String,DailyRegime> daily=new HashMap<>();
+    private record DailyRegime(LocalDate session,CustomerMindFnoResearchController.BasketRegime result){}
+    public MindAdvancedOptionAnalysisScheduler(CustomerMindFnoResearchController research,CustomerFnoDiscoveryController discovery,
+        UpstoxAnalyticsSource source,ObjectProvider<FnoIvRankResearchService> ivRank,MarketSessionCalendar calendar,
+        MindEngineObservationStore store,JdbcClient jdbc,Clock clock,
+        @Value("${app.mind.advanced-option-analysis.underlyings:NSE_INDEX|Nifty Bank,NSE_INDEX|Nifty Fin Service,NSE_INDEX|NIFTY MID SELECT}") String extra){
+        this.research=research;this.discovery=discovery;this.source=source;this.ivRank=ivRank;this.calendar=calendar;
+        this.store=store;this.jdbc=jdbc;this.clock=clock;
+        var keys=new LinkedHashSet<String>();keys.add(NIFTY);
+        for(String s:extra.split(",")){
+            var key=s.strip();
+            if(key.matches("((NSE|BSE)_INDEX\\|[A-Za-z0-9 ._-]{1,80}|(NSE|BSE)_EQ\\|[A-Z0-9]{12})"))keys.add(key);
+            if(keys.size()>=8)break;
+        }
+        underlyings=List.copyOf(keys);
+    }
+    @Scheduled(fixedDelayString="${app.mind.advanced-option-analysis.interval-ms:300000}",initialDelayString="75000")
+    public synchronized void analyze(){
+        Instant now=clock.instant();
+        if(!calendar.isInsideFnoSession(now))return;
+        Instant cycle=now.truncatedTo(ChronoUnit.MINUTES);
+        var rows=new ArrayList<Observation>();
+        for(var key:underlyings)for(boolean intraday:List.of(true,false)){
+            if(!calendar.isInsideFnoSession(clock.instant()))break;
+            String engine=intraday?"OPTIONS_INTRADAY":"OPTIONS_POSITIONAL";
+            try{rows.addAll(evaluate(key,engine,intraday,cycle));}
+            catch(RuntimeException ex){for(var id:MindOptionStrategyResearch.STRATEGIES)
+                rows.add(receipt(engine,cycle,key,id,"BLOCKED","OPTION_ANALYSIS_SOURCE_UNAVAILABLE",null));}
+        }
+        store.append(rows);
+    }
+    private List<Observation> evaluate(String key,String engine,boolean intraday,Instant cycle){
+        Instant now=clock.instant();
+        var cap=discovery.internalCapability();
+        if(cap==null||!cap.sourceReady()||!cap.displayRightsVerified()||!cap.contractDiscoveryVerified())
+            return all(engine,cycle,key,"BLOCKED","OPTION_RESEARCH_SOURCE_RIGHTS_UNVERIFIED");
+        var listing=discovery.internalExpiries(key);
+        if(listing==null||!"VERIFIED".equals(listing.status())||listing.expiries()==null||!key.equals(listing.underlyingKey()))
+            return all(engine,cycle,key,"BLOCKED","LISTED_OPTION_EXPIRIES_UNAVAILABLE");
+        LocalDate today=now.atZone(IST).toLocalDate();
+        var regime=intraday?research.analysisIntradayRegime(key,now):dailyRegime(key,now);
+        var expiries=listing.expiries().stream().filter(Objects::nonNull)
+            .filter(d->!d.isBefore(today.plusDays(intraday?(MindOptionStrategyResearch.stock(key)?2:0):3))&&!d.isAfter(today.plusDays(45)))
+            .distinct().sorted().toList();
+        if(expiries.isEmpty())return all(engine,cycle,key,"BLOCKED","HORIZON_EXPIRY_UNAVAILABLE");
+        if(regime.anchor()==null||regime.bar()==null||"UNCLASSIFIED".equals(regime.kind()))
+            return all(engine,cycle,key,"BLOCKED","MARKET_REGIME_UNVERIFIED");
+        var context=NIFTY.equals(key)&&ivRank.getIfAvailable()!=null?ivRank.getIfAvailable().context(clock.instant()):null;
+        List<MindOptionEventGate.Event> events=MindOptionEventGate.load(jdbc,now,45);
+        var rows=new ArrayList<Observation>();
+        CustomerPaperFnoMarketController.Market near=null,far=null;
+        boolean nearAttempted=false,farAttempted=false;
+        for(var id:MindOptionStrategyResearch.STRATEGIES){
+            String status="NO_TRADE",reason="REGIME_NOT_MATCHED: "+regime.kind();
+            if(MindOptionStrategyResearch.CONTEXT.contains(id)){status="BLOCKED";reason="OWNED_EQUITY_CONTEXT_REQUIRED";}
+            else if("strategy.STR-190".equals(id)){status="BLOCKED";reason="UNBOUNDED_CALL_RATIO_RISK_MODEL_REQUIRED";}
+            else if("strategy.STR-201".equals(id)){status=context==null||context.rank()==null?"BLOCKED":"NO_TRADE";reason=context==null||context.rank()==null?"IV_RANK_UNAVAILABLE":"IV_RANK_CONTEXT_ONLY: "+context.rank();}
+            else if("strategy.STR-202".equals(id)){status="BLOCKED";reason="VALIDATED_EVENT_VOLATILITY_HISTORY_REQUIRED";}
+            else if(MindOptionStrategyResearch.matches(id,regime.kind())){
+                if(MindOptionStrategyResearch.stock(key)&&Set.of("strategy.STR-194","strategy.STR-195","strategy.STR-191").contains(id)){
+                    status="BLOCKED";reason="STOCK_PHYSICAL_DELIVERY_CONTEXT_REQUIRED";
+                }else if(MindOptionEventGate.blocking(id,key,today,expiries.getFirst(),events)!=null){
+                    reason="ATTESTED_EVENT_RISK_WINDOW";
+                }else if(MindOptionStrategyResearch.crossExpiry(id)&&expiries.size()<2){
+                    status="BLOCKED";reason="FAR_EXPIRY_UNAVAILABLE";
+                }else{
+                    try{
+                        if(near==null&&!nearAttempted){nearAttempted=true;near=discovery.internalResearchMarket(key,expiries.getFirst());}
+                        if(near==null)throw new IllegalStateException("Near source unavailable");
+                        boolean cross=MindOptionStrategyResearch.crossExpiry(id);
+                        if(cross&&far==null&&!farAttempted){farAttempted=true;far=discovery.internalResearchMarket(key,expiries.get(1));}
+                        if(cross&&far==null)throw new IllegalStateException("Far source unavailable");
+                        Instant at=clock.instant();
+                        var parts=cross?FnoBasketPlan.crossExpiry(id,near.strikes(),far.strikes(),regime.anchor()):
+                            FnoBasketPlan.selectIntelligent(id,near.strikes(),regime.anchor(),at);
+                        var nearIntel=MindOptionIntelligence.inspect(near,regime.anchor(),context,at);
+                        var farIntel=cross?MindOptionIntelligence.inspect(far,regime.anchor(),context,at):null;
+                        var decision=MindOptionIntelligence.qualifyResearch(id,parts,at,nearIntel,farIntel);
+                        status=decision.eligible()?"RESEARCH_CANDIDATE":"BLOCKED";
+                        reason=regime.kind()+" | "+decision.reason()+" | Near expiry: "+expiries.getFirst()+
+                            (cross?" | Far expiry: "+expiries.get(1):"")+" | Event coverage: operator-attested only";
+                    }catch(RuntimeException unavailable){status="BLOCKED";reason="OPTION_CHAIN_OR_GREEKS_UNAVAILABLE";}
+                }
+            }
+            rows.add(receipt(engine,cycle,key,id,status,reason,regime.bar()));
+        }
+        return rows;
+    }
+    private List<Observation> all(String engine,Instant cycle,String key,String status,String reason){
+        return MindOptionStrategyResearch.STRATEGIES.stream().map(id->receipt(engine,cycle,key,id,status,reason,null)).toList();
+    }
+    private Observation receipt(String engine,Instant cycle,String key,String id,String status,String reason,Instant bar){
+        return new Observation(engine,cycle,clock.instant(),key,id,status,"RESEARCH_CANDIDATE".equals(status)?"STRUCTURE_SETUP":"NONE",
+            reason,"UPSTOX_RESEARCH",bar,"option-structure-analysis-v1");
+    }
+    private CustomerMindFnoResearchController.BasketRegime dailyRegime(String key,Instant now){
+        var today=now.atZone(IST).toLocalDate();
+        var sessions=new ArrayList<LocalDate>();
+        for(int i=1;i<=40&&sessions.size()<12;i++){
+            var date=today.minusDays(i);if(calendar.isTradingDay(date))sessions.add(date);
+        }
+        if(sessions.size()!=12)throw new IllegalStateException("Daily sessions unavailable");
+        Collections.reverse(sessions);
+        var latest=sessions.getLast();var cached=daily.get(key);
+        if(cached!=null&&cached.session().equals(latest))return cached.result();
+        var bars=source.historicalOptionUnderlyingDailyCandles(key,sessions.getFirst(),latest);
+        var closes=new HashMap<LocalDate,BigDecimal>();
+        for(var b:bars){
+            var date=b.time().atZone(IST).toLocalDate();
+            if(!sessions.contains(date))continue;
+            if(b.close()==null||b.close().signum()<=0||closes.putIfAbsent(date,b.close())!=null)
+                throw new IllegalStateException("Daily bars invalid");
+        }
+        if(closes.size()!=sessions.size())throw new IllegalStateException("Daily bars incomplete");
+        var prices=sessions.stream().map(closes::get).toList();
+        var result=new CustomerMindFnoResearchController.BasketRegime(classifyDaily(prices),
+            calendar.session(latest).close().toInstant(),prices.getLast());
+        daily.put(key,new DailyRegime(latest,result));
+        return result;
+    }
+    /** Deliberately separate daily-scale heuristics, never intraday thresholds reused overnight. */
+    static String classifyDaily(List<BigDecimal> values){
+        if(values.size()!=12||values.stream().anyMatch(v->v==null||v.signum()<=0))return "UNCLASSIFIED";
+        var first=values.getFirst();var move=values.getLast().subtract(first);
+        var range=Collections.max(values).subtract(Collections.min(values));
+        var mc=MathContext.DECIMAL64;
+        if(range.divide(first,mc).compareTo(new BigDecimal("0.015"))<=0)return "RANGE";
+        BigDecimal travel=BigDecimal.ZERO;
+        for(int i=1;i<values.size();i++)travel=travel.add(values.get(i).subtract(values.get(i-1)).abs());
+        if(travel.signum()>0&&move.abs().divide(first,mc).compareTo(new BigDecimal("0.025"))>=0
+            &&move.abs().divide(travel,mc).compareTo(new BigDecimal("0.60"))>=0)
+            return move.signum()>0?"TREND_UP":"TREND_DOWN";
+        var old=values.subList(0,6);var recent=values.subList(6,12);
+        var oldRange=Collections.max(old).subtract(Collections.min(old));
+        var recentRange=Collections.max(recent).subtract(Collections.min(recent));
+        if(recentRange.compareTo(oldRange.multiply(BigDecimal.valueOf(2)))>=0&&
+            recentRange.divide(first,mc).compareTo(new BigDecimal("0.025"))>=0)return "EXPANSION";
+        return "UNCLASSIFIED";
+    }
+}

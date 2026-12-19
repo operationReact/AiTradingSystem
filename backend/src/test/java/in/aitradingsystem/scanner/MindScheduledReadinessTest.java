@@ -39,7 +39,7 @@ class MindScheduledReadinessTest {
         assertThat(repo.scheduledReadyStocks(List.of(),"FIVE_MINUTE",64,null,Instant.EPOCH)).isEmpty();
         verifyNoInteractions(jdbc);
     }
-    @Test void dailyOnlyPremarketUsesShortestWarmupAndDoesNotPollIntraday() {
+    @Test void dailyOnlyPremarketRecordsAllRosterCoverageAndDoesNotPollIntraday() {
         var repo=mock(ResearchScanRepository.class);
         var intraday=mock(ResearchScanService.class);
         var swing=mock(DailySwingScanService.class);
@@ -63,15 +63,15 @@ class MindScheduledReadinessTest {
         when(swing.mostRecentCompletedDailySlot(now)).thenReturn(previous);
         when(repo.scheduledReadyStocks(List.of(instrument),"ONE_DAY",20,previous,now))
             .thenReturn(List.of(instrument));
-        when(swing.runSelected(1,List.of(instrument))).thenReturn(mock(ResearchScanSummary.class));
+        when(swing.runIndependentDaily(1,List.of(instrument))).thenReturn(mock(ResearchScanSummary.class));
         var scheduler=new MindTieredResearchScheduler(repo,intraday,swing,calendar,
             Clock.fixed(now,ZoneOffset.UTC),false,true);
         scheduler.priority();
         scheduler.active();
         scheduler.daily();
         scheduler.premarketSwing();
-        verify(repo).scheduledReadyStocks(List.of(instrument),"ONE_DAY",20,previous,now);
-        verify(swing).runSelected(1,List.of(instrument));
+        verify(repo,never()).scheduledReadyStocks(anyList(),anyString(),anyInt(),any(),any());
+        verify(swing).runIndependentDaily(1,List.of(instrument));
         verifyNoInteractions(intraday);
     }
     @Test void premarketDoesNotRunOnHolidayOrWhenDisabled() {
@@ -98,9 +98,10 @@ class MindScheduledReadinessTest {
         when(repo.mindUniverseEnforced()).thenReturn(true);
         when(calendar.session(day)).thenReturn(new MarketSession(day,day.atTime(9,15).atZone(zone),
             day.atTime(15,30).atZone(zone),true));
-        when(swing.swingStrategies()).thenReturn(List.of());
+        when(repo.mindStockLimit()).thenReturn(1500);
+        when(repo.mindRoster()).thenReturn(List.of());
         new MindTieredResearchScheduler(repo,mock(ResearchScanService.class),swing,calendar,
             Clock.fixed(now,ZoneOffset.UTC),true,true).premarketSwing();
-        verify(swing).swingStrategies();
+        verify(repo).mindRoster();
     }
 }

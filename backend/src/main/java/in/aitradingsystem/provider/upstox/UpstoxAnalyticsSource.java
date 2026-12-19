@@ -144,6 +144,15 @@ public final class UpstoxAnalyticsSource {
         return readValidatedHistoricalCandles("NSE_INDEX|Nifty 50", "days", 1, from, through);
     }
 
+    /** Bounded daily research for an underlying already verified against the option master. */
+    public List<Candle> historicalOptionUnderlyingDailyCandles(String key,LocalDate from,LocalDate through){
+        if(!enabled||key==null||!key.matches("((NSE|BSE)_INDEX\\|[A-Za-z0-9 ._-]{1,80}|(NSE|BSE)_EQ\\|[A-Z0-9]{12})")
+            ||from==null||through==null||from.isAfter(through)||ChronoUnit.DAYS.between(from,through)>45
+            ||through.isAfter(LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"))))
+            throw new IllegalArgumentException("Invalid option underlying daily research window");
+        return readValidatedHistoricalCandles(key,"days",1,from,through);
+    }
+
     private List<Candle> readValidatedHistoricalCandles(String instrumentKey, String unit,
             int interval, LocalDate from, LocalDate through) {
         HistoricalCandleBatch batch = readHistoricalCandleBatch(
