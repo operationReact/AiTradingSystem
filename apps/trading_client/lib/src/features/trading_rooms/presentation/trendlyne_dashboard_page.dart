@@ -137,7 +137,8 @@ class TrendlyneDashboardPage extends StatelessWidget {
       ),
       const Padding(
         padding: EdgeInsets.symmetric(horizontal: 16),
-        child: Text('Pass = 3Y ROE ≥ 15%, debt/equity ≤ 1, Piotroski ≥ 6, 3Y revenue and profit growth ≥ 15%',
+        child: Text('Pass = 3Y ROE ≥ 15%, debt/equity ≤ 1, Piotroski ≥ 6, 3Y revenue and profit growth ≥ 15% '
+            '(1Y revenue growth for companies listed under 3 years)',
             style: TextStyle(fontSize: 12)),
       ),
       if (rows.isEmpty)

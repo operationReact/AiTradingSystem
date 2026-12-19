@@ -63,9 +63,12 @@ public final class TrendlyneResearchVerdict {
             return new Verdict(horizon, Effect.CAUTION, List.of("Not a multibagger candidate: market cap ₹"
                 + fmt(capCr.setScale(0, java.math.RoundingMode.HALF_UP)) + " Cr is above ₹5,000 Cr ("
                 + sizeClass(capCr).toLowerCase() + " cap)"), missing, providerAsOf, age);
-        boolean shortHistory = horizon == Horizon.MULTIBAGGER && metrics.get("rev1a") != null
-            && missing.stream().allMatch(x -> x.equals("rev3a") || x.equals("ni3a")) && !missing.isEmpty();
-        if ((horizon == Horizon.MULTIBAGGER && !missing.isEmpty() && !shortHistory) || missing.size() * 2 > required.size())
+        // Young companies (often SME listings) have no 3-year history yet: judge them on what exists.
+        boolean growthGap = horizon == Horizon.MULTIBAGGER && !missing.isEmpty()
+            && missing.stream().allMatch(x -> x.equals("rev3a") || x.equals("ni3a"));
+        boolean shortHistory = growthGap && metrics.get("rev1a") != null;
+        boolean noGrowthData = growthGap && metrics.get("rev1a") == null;
+        if ((horizon == Horizon.MULTIBAGGER && !missing.isEmpty() && !growthGap) || missing.size() * 2 > required.size())
             return new Verdict(horizon, Effect.MISSING, List.of("Too few Trendlyne metrics"), missing, providerAsOf, age);
         var caution = new ArrayList<String>();
         var support = new ArrayList<String>();
@@ -109,8 +112,12 @@ public final class TrendlyneResearchVerdict {
                 String size = sizeClass(mcap).toLowerCase() + " cap ₹" + fmt(mcap.setScale(0, java.math.RoundingMode.HALF_UP)) + " Cr";
                 if (metrics.get(TrendlyneStockSnapshotService.SME_BOARD_FLAG) != null) size = "SME board · " + size;
                 if (fails.size() >= 2) caution.addAll(fails);
+                else if (noGrowthData)
+                    // Growth not published yet: never a pass, but still listed so Mind can watch it.
+                    neutral.add(size + " · growth figures not published yet; ROE3Y " + fmt(roe3) + ", D/E " + fmt(debt)
+                        + ", Piotroski " + fmt(pio) + (fails.isEmpty() ? "" : "; " + fails.getFirst()));
                 else if (shortHistory && fails.isEmpty())
-                    neutral.add(size + " · under 3 years of results; 1Y revenue growth " + fmt(metrics.get("rev1a"))
+                    support.add(size + " · under 3 years of results; 1Y revenue growth " + fmt(metrics.get("rev1a"))
                         + "%, ROE3Y " + fmt(roe3) + ", D/E " + fmt(debt) + ", Piotroski " + fmt(pio));
                 else if (fails.size() == 1) neutral.add("Misses one check (" + size + "); " + fails.getFirst());
                 else support.add(size + " · ROE3Y " + fmt(roe3) + ", D/E " + fmt(debt) + ", Piotroski " + fmt(pio)

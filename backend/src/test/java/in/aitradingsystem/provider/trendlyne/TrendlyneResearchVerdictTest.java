@@ -62,14 +62,21 @@ class TrendlyneResearchVerdictTest {
         assertEquals(Effect.CAUTION, TrendlyneResearchVerdict.evaluate(Horizon.MULTIBAGGER, twoMiss, TODAY, TODAY).effect());
     }
 
-    @Test void youngSmeCompanyWithoutThreeYearHistoryIsAtBestNeutral() {
+    @Test void youngSmeCompanyIsJudgedOnOneYearGrowth() {
         var sme = m("mcapq", 340, "roeaave3", 22, "debtcea", 0.05, "pitroskif", 6, "rev1a", 48,
             TrendlyneStockSnapshotService.SME_BOARD_FLAG, 1);
         var v = TrendlyneResearchVerdict.evaluate(Horizon.MULTIBAGGER, sme, TODAY, TODAY);
-        assertEquals(Effect.NEUTRAL, v.effect(), "short history never becomes a pass");
+        assertEquals(Effect.SUPPORTS, v.effect());
         assertTrue(v.reasons().getFirst().startsWith("SME board · nano cap ₹340 Cr · under 3 years"));
-        var noGrowthAtAll = new HashMap<>(sme); noGrowthAtAll.remove("rev1a");
-        assertEquals(Effect.MISSING, TrendlyneResearchVerdict.evaluate(Horizon.MULTIBAGGER, noGrowthAtAll, TODAY, TODAY).effect());
+        var slow = new HashMap<>(sme); slow.put("rev1a", new BigDecimal("5"));
+        assertEquals(Effect.NEUTRAL, TrendlyneResearchVerdict.evaluate(Horizon.MULTIBAGGER, slow, TODAY, TODAY).effect());
+    }
+
+    @Test void companyWithoutAnyGrowthFiguresIsListedButNeverPasses() {
+        var sme = m("mcapq", 175, "roeaave3", 44, "debtcea", 0.2, "pitroskif", 7);
+        var v = TrendlyneResearchVerdict.evaluate(Horizon.MULTIBAGGER, sme, TODAY, TODAY);
+        assertEquals(Effect.NEUTRAL, v.effect());
+        assertTrue(v.reasons().getFirst().contains("growth figures not published yet"));
     }
 
     @Test void largerCompaniesAreNeverMultibaggerCandidates() {
@@ -83,7 +90,7 @@ class TrendlyneResearchVerdictTest {
     }
 
     @Test void missingQualityMetricCannotBecomeSupport() {
-        var partial=m("mcapq",300,"roeaave3",25,"debtcea",0.1,"pitroskif",7,"rev3a",30);
+        var partial=m("mcapq",300,"roeaave3",25,"pitroskif",7,"rev3a",30,"ni3a",40);
         assertEquals(Effect.MISSING,TrendlyneResearchVerdict.evaluate(Horizon.MULTIBAGGER,partial,TODAY,TODAY).effect());
         var unknownSize=m("roeaave3",25,"debtcea",0.1,"pitroskif",7,"rev3a",30,"ni3a",40);
         assertEquals(Effect.MISSING,TrendlyneResearchVerdict.evaluate(Horizon.MULTIBAGGER,unknownSize,TODAY,TODAY).effect());
