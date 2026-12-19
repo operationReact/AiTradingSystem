@@ -41,6 +41,22 @@ public class CustomerMindAnalysisController {
             List<Decision> latestEngines,List<EnginePeriod> enginePeriods){}
     static final List<String> ENGINES=List.of("EQUITY_INTRADAY","EQUITY_SWING","EQUITY_POSITIONAL",
         "OPTIONS_INTRADAY","OPTIONS_POSITIONAL","FUTURES_INTRADAY","FUTURES_POSITIONAL","MULTIBAGGER");
+    @org.springframework.beans.factory.annotation.Autowired
+    private MindOverviewReadService overview;
+    @GetMapping("/analysis/overview")
+    public ResponseEntity<MindOverviewReadService.Overview> overview(Authentication auth) {
+        requireOwner(auth);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(overview.read());
+    }
+    @GetMapping("/analysis/overview/recheck")
+    public ResponseEntity<MindOverviewReadService.Recheck> recheck(Authentication auth,
+            @RequestParam String engine,@RequestParam String symbol,@RequestParam String strategy,
+            @RequestParam Instant evaluatedAt) {
+        requireOwner(auth);
+        if(!ENGINES.contains(engine)||symbol.isBlank()||symbol.length()>120||strategy.isBlank()||strategy.length()>80)
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid observation key");
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(overview.recheck(engine,symbol,strategy,evaluatedAt));
+    }
     @GetMapping("/analysis")
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ,timeout=20)
     public ResponseEntity<Analysis> analysis(Authentication auth) {
