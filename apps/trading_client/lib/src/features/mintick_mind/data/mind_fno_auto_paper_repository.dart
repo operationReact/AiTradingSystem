@@ -2,8 +2,9 @@ import '../../../data/authenticated_api_client.dart';
 import '../../trading_rooms/data/customer_room_repository.dart';
 
 class FnoPaperRoom {
-  const FnoPaperRoom(this.id,this.name);
+  const FnoPaperRoom(this.id,this.name,{this.focus});
   final String id,name;
+  final String? focus;
 }
 
 class FnoPaperAutomationState {
@@ -394,7 +395,7 @@ class HttpMindFnoAutoPaperRepository implements MindFnoAutoPaperRepository, Mind
       if(room.mode=='PAPER' && room.status=='PAPER_FUNDED' &&
           room.marketScope=='FNO' &&
           const ['Intraday','Swing'].contains(room.focus))
-        FnoPaperRoom(room.id,room.name),
+        FnoPaperRoom(room.id,room.name,focus:room.focus),
   ];
 
   @override
