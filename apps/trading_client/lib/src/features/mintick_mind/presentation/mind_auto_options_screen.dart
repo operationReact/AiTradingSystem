@@ -24,6 +24,7 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
   String? _roomId;
   FnoPaperAutomationState? _state;
   List<FnoPaperCycleEvent> _events=const [];
+  List<FnoOpportunityAudit>? _opportunityAudit;
   FnoOptionsIntelligence? _intel;
   FnoStrategyAnalytics? _analytics;
   List<FnoOpenBasket>? _open;
@@ -65,7 +66,7 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
       final all=await widget.repository.rooms().timeout(const Duration(seconds:8));
       final rooms=widget.focus==null?all:all.where((r)=>r.focus==widget.focus).toList();
       if(!mounted)return;
-      setState((){_rooms=rooms;_roomId=rooms.isEmpty?null:rooms.first.id;});
+      setState((){_rooms=rooms;_roomId=rooms.isEmpty?null:(rooms.where((r)=>r.name=='Mind Auto · F&O Intraday').firstOrNull??rooms.first).id;});
       if(_roomId!=null)await _load();
     } catch(_) {
       if(mounted)setState(()=>_error='PAPER rooms could not be loaded.');
@@ -92,6 +93,8 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
             ? _optional(()=>(repo as MindFnoStrategyAnalyticsRepository).strategyAnalytics(id)) : Future<Object?>.value(null),
         (repo is MindFnoOpenBasketRepository)
             ? _optional(()=>(repo as MindFnoOpenBasketRepository).openBaskets(id)) : Future<Object?>.value(null),
+        (repo is MindFnoOpportunityAuditRepository && _roomName()=='Mind Auto · F&O Intraday')
+            ? _optional(()=>(repo as MindFnoOpportunityAuditRepository).opportunityAudit(id)) : Future<Object?>.value(null),
       ]);
       if(!mounted || generation!=_generation || id!=_roomId)return;
       if(!_visible){setState(()=>_loading=false);return;}
@@ -102,7 +105,8 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
         _intel=(results[2] as FnoOptionsIntelligence?)??_intel;
         _analytics=(results[3] as FnoStrategyAnalytics?)??_analytics;
         _open=(results[4] as List<FnoOpenBasket>?)??_open;
-        _optionalStale=(repo is MindFnoIntelligenceRepository && results[2]==null)||(repo is MindFnoStrategyAnalyticsRepository && results[3]==null)||(repo is MindFnoOpenBasketRepository && results[4]==null);
+        _opportunityAudit=(results[5] as List<FnoOpportunityAudit>?)??_opportunityAudit;
+        _optionalStale=(repo is MindFnoIntelligenceRepository && results[2]==null)||(repo is MindFnoStrategyAnalyticsRepository && results[3]==null)||(repo is MindFnoOpenBasketRepository && results[4]==null)||(repo is MindFnoOpportunityAuditRepository && _roomName()=='Mind Auto · F&O Intraday' && results[5]==null);
         _verifiedAt=DateTime.now();_loading=false;_error=null;
       });
     } catch(_) {
@@ -194,7 +198,7 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
             initialValue:_roomId,isExpanded:true,dropdownColor:MindPalette.panel,
             decoration:const InputDecoration(labelText:'F&O PAPER room',isDense:true),
             items:[for(final r in _rooms!)DropdownMenuItem(value:r.id,child:Text(r.name,overflow:TextOverflow.ellipsis))],
-            onChanged:_toggling?null:(id){if(id!=null&&id!=_roomId){setState((){++_generation;_loading=false;_verifiedAt=null;_roomId=id;_state=null;_events=const [];_open=null;_analytics=null;_intel=null;});unawaited(_load());}},
+            onChanged:_toggling?null:(id){if(id!=null&&id!=_roomId){setState((){++_generation;_loading=false;_verifiedAt=null;_roomId=id;_state=null;_events=const [];_opportunityAudit=null;_open=null;_analytics=null;_intel=null;});unawaited(_load());}},
           ),
         ],
         const SizedBox(height:10),
@@ -458,6 +462,27 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
 
   // ───────────────────────────── activity ─────────────────────────────
   List<Widget> _activity()=>[
+    if(_roomName()=='Mind Auto · F&O Intraday' && widget.repository is MindFnoOpportunityAuditRepository)...[
+      _title2('Opportunity → outcome'),
+      const SizedBox(height:6),
+      if(_opportunityAudit==null)_muted('Opportunity audit unavailable.'),
+      if(_opportunityAudit?.isEmpty==true)_muted('No qualifying recorded opportunities yet.'),
+      for(final decision in _opportunityAudit??const <FnoOpportunityAudit>[])
+        Padding(padding:const EdgeInsets.only(bottom:7),child:_card(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          Row(children:[
+            Expanded(child:Text('${_underlyingName(decision.symbol)} · ${_strategyName(decision.strategy)}',
+              style:const TextStyle(color:MindPalette.text,fontWeight:FontWeight.w700,fontSize:13))),
+            Text(decision.pnl!=null?_rupees(decision.pnl!,sign:true):decision.basketId!=null?'OPEN':decision.status.replaceAll('_',' '),
+              style:TextStyle(color:decision.pnl==null?MindPalette.muted:decision.pnl!>=0?MindPalette.mint:MindPalette.red,fontSize:11,fontWeight:FontWeight.w700)),
+          ]),
+          Text(_time(decision.at),style:const TextStyle(color:MindPalette.muted,fontSize:11)),
+          Text(decision.researchReason.replaceAll('_',' '),style:const TextStyle(color:MindPalette.muted,fontSize:12)),
+          if(decision.basketId==null)Text(decision.reason.replaceAll('_',' '),style:const TextStyle(color:MindPalette.yellow,fontSize:11)),
+          if(decision.basketId!=null)Text('Entry audit: ${decision.entryAudit??'Unverified'} · Wallet: ${decision.walletAudit??'Unverified'}',
+            style:const TextStyle(color:MindPalette.muted,fontSize:11)),
+        ]))),
+      const SizedBox(height:12),
+    ],
     _title2('Activity'),
     const SizedBox(height:10),
     if(_events.isEmpty)_muted(_state==null?'History not verified.':'No cycles recorded yet.'),

@@ -109,6 +109,41 @@ public class CustomerMindFnoPaperAutomationService {
                 rs.getString("wallet_reconciliation"),false,byBasket.getOrDefault(rs.getObject("fill_id",UUID.class),List.of()))).list();
     }
 
+    public record OpportunityAudit(Instant evaluatedAt,String symbol,String strategy,String researchReason,
+        String executionStatus,String executionReason,UUID basketId,Instant enteredAt,Instant closedAt,Long realizedPnlPaise,
+        String entryAudit,String walletAudit,boolean liveMoney){}
+    /** Every recent qualified Mind plan is visible, including those that never received a fill. */
+    @org.springframework.beans.factory.annotation.Value("${minttick.owner-feed.user-id:}")
+    private String forwardOwner="";
+    public List<OpportunityAudit> opportunityAudit(UUID owner,UUID room){
+        verifyRoom(owner,room);
+        boolean dedicated=jdbc.sql("""
+            SELECT EXISTS(SELECT 1 FROM customer_trading_room WHERE id=:room AND user_id=:owner
+                AND name='Mind Auto · F&O Intraday' AND mode='PAPER' AND focus='INTRADAY')
+            """).param("room",room).param("owner",owner).query(Boolean.class).single();
+        if(!dedicated||!owner.toString().equalsIgnoreCase(forwardOwner))return List.of();
+        return jdbc.sql("""
+            SELECT o.evaluated_at,o.symbol,o.strategy,o.reason,
+                COALESCE(e.status,a.status,CASE WHEN o.evaluated_at<NOW()-INTERVAL '90 seconds' THEN 'MISSED' ELSE 'PENDING' END),
+                COALESCE(a.reason,CASE WHEN o.evaluated_at<NOW()-INTERVAL '90 seconds' THEN 'NO_EXECUTION_ATTEMPT_BEFORE_EXPIRY' ELSE 'AWAITING_WORKER' END),
+                b.id,b.created_at,b.closed_at,b.realized_pnl_paise,e.order_reconciliation,e.wallet_reconciliation
+            FROM mind_engine_observation o
+            LEFT JOIN mind_option_forward_attempt a ON a.room_id=:room AND a.user_id=:owner AND a.engine=o.engine
+                AND a.cycle_at=o.cycle_at AND a.symbol=o.symbol AND a.strategy=o.strategy
+            LEFT JOIN mind_option_paper_basket b ON b.id=a.basket_id AND b.room_id=:room AND b.user_id=:owner
+            LEFT JOIN LATERAL (SELECT status,order_reconciliation,wallet_reconciliation FROM mind_fno_paper_cycle_event c
+                WHERE c.room_id=:room AND c.user_id=:owner AND c.fill_id=b.id AND c.action='ENTER'
+                ORDER BY c.created_at DESC LIMIT 1) e ON TRUE
+            WHERE o.engine='OPTIONS_INTRADAY' AND o.status='RESEARCH_CANDIDATE' AND o.option_plan IS NOT NULL
+              AND o.evaluated_at<=NOW() AND o.evaluated_at>=NOW()-INTERVAL '7 days'
+            ORDER BY o.evaluated_at DESC,o.symbol,o.strategy LIMIT 100
+            """).param("room",room).param("owner",owner).query((rs,i)->new OpportunityAudit(
+                rs.getTimestamp(1).toInstant(),rs.getString(2),rs.getString(3),rs.getString(4),rs.getString(5),rs.getString(6),
+                rs.getObject(7,UUID.class),rs.getTimestamp(8)==null?null:rs.getTimestamp(8).toInstant(),
+                rs.getTimestamp(9)==null?null:rs.getTimestamp(9).toInstant(),(Long)rs.getObject(10),
+                rs.getString(11),rs.getString(12),false)).list();
+    }
+
     public record StrategyPerformance(String strategyId,long openCount,long closedCount,long wins,long losses,
         long realizedPnlPaise,long closedFeesPaise,boolean liveMoney) {}
     public List<StrategyPerformance> performance(UUID owner,UUID room) {
@@ -177,7 +212,7 @@ public class CustomerMindFnoPaperAutomationService {
             "Funded F&O PAPER room unavailable");
     }
 
-    @Scheduled(fixedDelay=15000)
+    @Scheduled(fixedDelayString="${app.mind.option-paper.poll-ms:2000}")
     public void poll() {
         // Off-session only claim expired baskets with attested settlement evidence.
         // The basket service independently prohibits off-session quote fills and entries.
@@ -199,7 +234,10 @@ public class CustomerMindFnoPaperAutomationService {
             )
             UPDATE mind_fno_paper_automation w
             SET lease_until=NOW()+INTERVAL '90 seconds',
-                next_run_at=NOW()+INTERVAL '20 seconds',updated_at=NOW()
+                next_run_at=NOW()+CASE WHEN EXISTS (
+                    SELECT 1 FROM customer_trading_room r WHERE r.id=w.room_id AND r.user_id=w.user_id
+                      AND r.name='Mind Auto · F&O Intraday' AND r.mode='PAPER' AND r.focus='INTRADAY')
+                    THEN INTERVAL '2 seconds' ELSE INTERVAL '20 seconds' END,updated_at=NOW()
             FROM due WHERE w.room_id=due.room_id
             RETURNING w.room_id,w.user_id,w.lease_until
             """).param("sessionOpen",sessionOpen).query((rs,i)->new Due(

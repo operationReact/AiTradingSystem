@@ -56,6 +56,12 @@ public final class CustomerMindFnoPaperAutomationController {
         return noStore(automation.history(owner(auth),roomId));
     }
 
+    @GetMapping("/opportunity-audit")
+    public ResponseEntity<List<CustomerMindFnoPaperAutomationService.OpportunityAudit>> opportunityAudit(
+            @PathVariable UUID roomId,Authentication auth) {
+        return noStore(automation.opportunityAudit(owner(auth),roomId));
+    }
+
     @GetMapping("/performance")
     public ResponseEntity<List<CustomerMindFnoPaperAutomationService.StrategyPerformance>> performance(
             @PathVariable UUID roomId,Authentication auth) {
