@@ -92,17 +92,19 @@ public class MindAdvancedOptionAnalysisScheduler {
             String status="NO_TRADE",reason="REGIME_NOT_MATCHED: "+regime.kind();
             String optionPlan=null;
             boolean cross=MindOptionStrategyResearch.crossExpiry(id);
+            boolean ivReversal=MindOptionIvRankExecution.ID.equals(id);
+            String ivRegime=ivReversal?MindOptionIvRankExecution.regime(context,clock.instant()):null;
+            String eventStrategy=MindOptionIvRankExecution.HIGH.equals(ivRegime)?"strategy.STR-196":id;
             var eligibleExpiries=expiries.stream().filter(d->!cross||!intraday||d.isAfter(today)).toList();
             if(MindOptionStrategyResearch.CONTEXT.contains(id)){status="BLOCKED";reason="OWNED_EQUITY_CONTEXT_REQUIRED";}
-            else if("strategy.STR-190".equals(id)){status="BLOCKED";reason="UNBOUNDED_CALL_RATIO_RISK_MODEL_REQUIRED";}
-            else if("strategy.STR-201".equals(id)){status=context==null||context.rank()==null?"BLOCKED":"NO_TRADE";reason=context==null||context.rank()==null?"IV_RANK_UNAVAILABLE":"IV_RANK_CONTEXT_ONLY: "+context.rank();}
-            else if("strategy.STR-202".equals(id)){status="BLOCKED";reason="VALIDATED_EVENT_VOLATILITY_HISTORY_REQUIRED";}
-            else if(MindOptionStrategyResearch.matches(id,regime.kind())){
-                if(MindOptionStrategyResearch.stock(key)&&Set.of("strategy.STR-194","strategy.STR-195","strategy.STR-191").contains(id)){
+            else if(ivReversal&&ivRegime==null){status=context==null||context.rank()==null?"BLOCKED":"NO_TRADE";reason=context==null||context.rank()==null?"IV_RANK_UNAVAILABLE":"IV_RANK_NO_VERIFIED_REVERSAL";}
+            else if("strategy.STR-202".equals(id)){status="BLOCKED";reason="VOL_CRUSH_RETROSPECTIVE_ONLY_NO_PROSPECTIVE_ENTRY";}
+            else if(ivReversal||MindOptionStrategyResearch.matches(id,regime.kind())){
+                if(MindOptionStrategyResearch.stock(key)&&Set.of("strategy.STR-190","strategy.STR-194","strategy.STR-195","strategy.STR-191").contains(id)){
                     status="BLOCKED";reason="STOCK_PHYSICAL_DELIVERY_CONTEXT_REQUIRED";
                 }else if(eligibleExpiries.isEmpty()||cross&&eligibleExpiries.size()<2){
                     status="BLOCKED";reason=cross?"FAR_EXPIRY_UNAVAILABLE":"HORIZON_EXPIRY_UNAVAILABLE";
-                }else if(MindOptionEventGate.blocking(id,key,today,eligibleExpiries.getFirst(),events)!=null){
+                }else if(MindOptionEventGate.blocking(eventStrategy,key,today,eligibleExpiries.getFirst(),events)!=null){
                     reason="ATTESTED_EVENT_RISK_WINDOW";
                 }else{
                     try{
@@ -119,7 +121,7 @@ public class MindAdvancedOptionAnalysisScheduler {
                         }
                         Instant at=clock.instant();
                         var parts=cross?FnoBasketPlan.crossExpiry(id,near.strikes(),far.strikes(),regime.anchor()):
-                            FnoBasketPlan.selectIntelligent(id,near.strikes(),regime.anchor(),at);
+                            ivReversal?MindOptionIvRankExecution.select(ivRegime,near.strikes(),regime.anchor(),at):FnoBasketPlan.selectIntelligent(id,near.strikes(),regime.anchor(),at);
                         var nearIntel=MindOptionIntelligence.inspect(near,regime.anchor(),context,at);
                         var farIntel=cross?MindOptionIntelligence.inspect(far,regime.anchor(),context,at):null;
                         var decision=MindOptionIntelligence.qualifyResearch(id,parts,at,nearIntel,farIntel);
@@ -127,7 +129,7 @@ public class MindAdvancedOptionAnalysisScheduler {
                             optionPlan=optionPlan(parts,near,far,regime.anchor(),at);
                             status="RESEARCH_CANDIDATE";
                         }else status="BLOCKED";
-                        reason=regime.kind()+" | "+decision.reason()+" | Near expiry: "+eligibleExpiries.getFirst()+
+                        reason=(ivReversal?ivRegime:regime.kind())+" | "+decision.reason()+" | Near expiry: "+eligibleExpiries.getFirst()+
                             (cross?" | Far expiry: "+eligibleExpiries.get(1):"")+" | Event coverage: operator-attested only";
                     }catch(RuntimeException unavailable){status="BLOCKED";optionPlan=null;reason="OPTION_CHAIN_OR_GREEKS_UNAVAILABLE";}
                 }
