@@ -355,6 +355,31 @@ abstract interface class MindFnoIntelligenceRepository {
   Future<FnoOptionsIntelligence> intelligence();
 }
 
+class FnoOpportunityAudit {
+  const FnoOpportunityAudit(this.at,this.symbol,this.strategy,this.researchReason,this.status,this.reason,
+      this.basketId,this.closedAt,this.pnl,this.entryAudit,this.walletAudit);
+  final DateTime at;
+  final String symbol,strategy,researchReason,status,reason;
+  final String? basketId,entryAudit,walletAudit;
+  final DateTime? closedAt;
+  final int? pnl;
+  factory FnoOpportunityAudit.parse(Object? raw){
+    if(raw is! Map<String,dynamic>||raw['liveMoney']!=false||
+        ['symbol','strategy','researchReason','executionStatus','executionReason'].any((k)=>raw[k] is! String)||
+        (raw['realizedPnlPaise']!=null&&raw['realizedPnlPaise'] is! int)){
+      throw const FormatException('Invalid virtual opportunity audit');
+    }
+    final at=DateTime.tryParse('${raw['evaluatedAt']}');
+    if(at==null)throw const FormatException('Invalid decision timestamp');
+    return FnoOpportunityAudit(at,raw['symbol'] as String,raw['strategy'] as String,raw['researchReason'] as String,
+        raw['executionStatus'] as String,raw['executionReason'] as String,raw['basketId'] as String?,
+        DateTime.tryParse('${raw['closedAt']}'),raw['realizedPnlPaise'] as int?,raw['entryAudit'] as String?,raw['walletAudit'] as String?);
+  }
+}
+abstract interface class MindFnoOpportunityAuditRepository {
+  Future<List<FnoOpportunityAudit>> opportunityAudit(String roomId);
+}
+
 abstract interface class MindFnoAutoPaperRepository {
   Future<List<FnoPaperRoom>> rooms();
   Future<FnoPaperAutomationState> state(String roomId);
@@ -364,7 +389,7 @@ abstract interface class MindFnoAutoPaperRepository {
 }
 
 class HttpMindFnoAutoPaperRepository implements MindFnoAutoPaperRepository, MindFnoIntelligenceRepository,
-    MindFnoStrategyAnalyticsRepository, MindFnoOpenBasketRepository {
+    MindFnoStrategyAnalyticsRepository, MindFnoOpenBasketRepository, MindFnoOpportunityAuditRepository {
   const HttpMindFnoAutoPaperRepository(this.api);
   final AuthenticatedApiClient api;
   static String path(String id) {
@@ -372,6 +397,13 @@ class HttpMindFnoAutoPaperRepository implements MindFnoAutoPaperRepository, Mind
       throw const FormatException('Invalid F&O PAPER room');
     }
     return '/api/customer/trading-rooms/$id/mind/fno/paper-automation';
+  }
+
+  @override
+  Future<List<FnoOpportunityAudit>> opportunityAudit(String roomId) async {
+    final response=await api.getJson('${path(roomId)}/opportunity-audit');
+    if(response is! List||response.length>100)throw const FormatException('Invalid opportunity audit');
+    return [for(final item in response)FnoOpportunityAudit.parse(item)];
   }
 
   @override
