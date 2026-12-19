@@ -58,12 +58,9 @@ import 'mind_widgets.dart';
 import 'mind_intelligence_workspace.dart';
 import 'mind_listed_payoff_panel.dart';
 import 'mind_trendlyne_panel.dart';
-import 'mind_trendlyne_research_panel.dart';
 import 'mind_live_stock_scanner.dart';
-import 'mind_live_execution_views.dart';
 import '../../trading_rooms/data/customer_fno_discovery_repository.dart';
 import '../../trading_rooms/presentation/minttick_fno_discovery_page.dart';
-import '../../trading_rooms/presentation/trendlyne_dashboard_page.dart';
 import 'mintick_mind_page.dart';
 
 part 'mind_analytics_screens.dart';
@@ -388,7 +385,7 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> with WidgetsBi
   String _cycleFilter = 'All';
 
   bool _journalLoading=false;
-  bool get _journalRoute=>const {'decisions','decision-detail','journal','performance'}.contains(_route);
+  bool get _journalRoute=>!_productNavigation && const {'decisions','decision-detail','journal','performance'}.contains(_route);
   void _ensureJournal({bool force = false}) {
     final repository = widget.paperJournalRepository;
     if (repository == null || _journalLoading || !_portfolioVisible || (_journalRequested && !force)) return;
@@ -403,7 +400,7 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> with WidgetsBi
   bool _portfolioVisible = true;
   int _portfolioGeneration=0;
   Timer? _portfolioTimer;
-  bool get _portfolioRoute => const {'portfolio','risk','trading-rooms','settings'}.contains(_route);
+  bool get _portfolioRoute => !_productNavigation && const {'portfolio','risk','trading-rooms','settings'}.contains(_route);
   final Set<String> _pausing = {};
 
   void _ensurePortfolio({bool force = false}) {
@@ -475,7 +472,7 @@ class _MindWorkspaceState extends State<MintickMindWorkspacePage> with WidgetsBi
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    if(widget.paperPortfolioRepository!=null || widget.paperJournalRepository!=null) {
+    if(!_productNavigation && (widget.paperPortfolioRepository!=null || widget.paperJournalRepository!=null)) {
       _portfolioTimer=Timer.periodic(const Duration(seconds:15), (_) {
         if(mounted && _portfolioVisible && _journalRoute && ModalRoute.of(context)?.isCurrent!=false) _ensureJournal(force:true);
         if(mounted && _portfolioVisible && _portfolioRoute && _pausing.isEmpty &&

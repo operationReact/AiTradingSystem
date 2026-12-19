@@ -69,7 +69,7 @@ public class TrendlyneMindResearchFlows {
     public SwingView swing() {
         var run = jdbc.query("""
             SELECT r.id, r.started_at FROM research_scan_run r
-            WHERE r.status <> 'FAILED' AND r.status <> 'RUNNING'
+            WHERE r.interval='ONE_DAY' AND r.status <> 'FAILED' AND r.status <> 'RUNNING'
               AND EXISTS (SELECT 1 FROM research_scan_outcome o WHERE o.scan_run_id=r.id AND o.outcome='CANDIDATE')
             ORDER BY r.started_at DESC LIMIT 1
             """, (rs, n) -> new Object[]{rs.getObject(1, UUID.class), rs.getTimestamp(2).toInstant()});
@@ -135,7 +135,7 @@ public class TrendlyneMindResearchFlows {
             if (v.effect() == Effect.SUPPORTS) s++;
             else if (v.effect() == Effect.NEUTRAL) n++;
             else if (v.effect() == Effect.CAUTION) c++;
-            var m = snap.metrics();
+            var m = snap == null ? Map.<String,BigDecimal>of() : snap.metrics();
             rows.add(new MultibaggerRow(code, v, m.get("roeaave3"), m.get("debtcea"), m.get("pitroskif"),
                 m.get("tldurabilitymetric")));
         }
@@ -215,7 +215,7 @@ public class TrendlyneMindResearchFlows {
         return new PortfolioView("TRENDLYNE_STORED", rows.size(), with, sup, cau, List.copyOf(rows));
     }
 
-    /** Pre-market: swing candidates, recent live-signal symbols and open PAPER positions. */
+    /** Pre-market: research candidates and recent market observations. */
     @Scheduled(cron = "0 40 8 * * MON-FRI", zone = "Asia/Kolkata")
     public void preMarketRefresh() {
         if (enabled) refresh(preMarketCalls, true);
@@ -229,11 +229,7 @@ public class TrendlyneMindResearchFlows {
 
     public TrendlyneStockSnapshotService.RefreshResult refresh(int maxCalls, boolean includeSwing) {
         var codes = new LinkedHashSet<String>();
-        // Priority: open PAPER holdings, then swing candidates (few, decision-relevant), then live-signal symbols.
-        jdbc.queryForList("""
-            SELECT DISTINCT i.trading_symbol FROM customer_paper_manual_position p
-            JOIN instrument_master i ON i.instrument_id=p.instrument_id WHERE p.quantity>0 LIMIT 500
-            """, String.class).forEach(s -> { var c = TrendlyneStockSnapshotService.code(s); if (c != null) codes.add(c); });
+        // Research priorities do not depend on account holdings.
         if (includeSwing) for (var r : swing().rows()) if (r.stockCode() != null) codes.add(r.stockCode());
         jdbc.queryForList("""
             SELECT DISTINCT trading_symbol FROM mind_live_research_signal

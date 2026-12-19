@@ -60,6 +60,11 @@ class TrendlyneResearchVerdictTest {
         assertEquals(Effect.CAUTION, TrendlyneResearchVerdict.evaluate(Horizon.MULTIBAGGER, twoMiss, TODAY, TODAY).effect());
     }
 
+    @Test void missingQualityMetricCannotBecomeSupport() {
+        var partial=m("roeaave3",25,"debtcea",0.1,"pitroskif",7,"tlvaluationmetric",45);
+        assertEquals(Effect.MISSING,TrendlyneResearchVerdict.evaluate(Horizon.MULTIBAGGER,partial,TODAY,TODAY).effect());
+        assertEquals(Effect.MISSING,TrendlyneResearchVerdict.evaluate(Horizon.MULTIBAGGER,partial,TODAY.plusDays(1),TODAY).effect());
+    }
     @Test void tooFewMetricsIsMissing() {
         assertEquals(Effect.MISSING, TrendlyneResearchVerdict.evaluate(Horizon.POSITIONAL,
             m("tldurabilitymetric", 70), TODAY, TODAY).effect());

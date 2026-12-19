@@ -38,10 +38,12 @@ public final class TrendlyneResearchVerdict {
         Long age = providerAsOf == null || today == null ? null : ChronoUnit.DAYS.between(providerAsOf, today);
         if (metrics == null || metrics.isEmpty() || providerAsOf == null)
             return new Verdict(horizon, Effect.MISSING, List.of("No Trendlyne evidence stored"), missing, null, null);
-        if (age != null && age > MAX_AGE_DAYS)
+        if (age == null || age < 0)
+            return new Verdict(horizon, Effect.MISSING, List.of("Trendlyne evidence date not verified"), missing, providerAsOf, age);
+        if (age > MAX_AGE_DAYS)
             return new Verdict(horizon, Effect.MISSING, List.of("Trendlyne evidence is " + age + " days old"),
                 missing, providerAsOf, age);
-        if (missing.size() * 2 > required.size())
+        if ((horizon == Horizon.MULTIBAGGER && !missing.isEmpty()) || missing.size() * 2 > required.size())
             return new Verdict(horizon, Effect.MISSING, List.of("Too few Trendlyne metrics"), missing, providerAsOf, age);
         var caution = new ArrayList<String>();
         var support = new ArrayList<String>();

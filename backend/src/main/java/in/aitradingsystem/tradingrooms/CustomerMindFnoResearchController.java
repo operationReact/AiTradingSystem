@@ -201,15 +201,22 @@ public final class CustomerMindFnoResearchController {
     }
 
     FnoResearch inspect(Authentication authentication) {
-        return inspectInternal(authentication, false);
+        return inspectInternal(authentication, false, false, false);
     }
 
     /** Worker may call this only after an owner-scoped, opted-in PAPER room is verified. */
     FnoResearch inspectForOwnedPaperWorker() {
-        return inspectInternal(null, true);
+        return inspectInternal(null, true, intradayExperimental, false);
     }
 
-    private FnoResearch inspectInternal(Authentication authentication, boolean worker) {
+    /** Directional analysis, independent of room opt-in, execution mode and quote eligibility.
+     * The scheduler retains only the derived decision, never a contract quote. */
+    FnoResearch inspectForAnalysis(boolean intraday) {
+        return inspectInternal(null, true, intraday, true);
+    }
+
+    private FnoResearch inspectInternal(Authentication authentication, boolean worker,
+            boolean experimental, boolean analysisOnly) {
         Instant now = clock.instant();
         // This call performs the existing Cognito customer/active-account check.
         var cap = worker ? discovery.internalCapability()
@@ -217,7 +224,7 @@ public final class CustomerMindFnoResearchController {
         if (cap == null || !cap.sourceReady()) return blocked(now, "FNO_SOURCE_UNAVAILABLE", 0, null, null);
         if (!cap.displayRightsVerified() || !cap.contractDiscoveryVerified())
             return blocked(now, "FNO_DISPLAY_RIGHTS_NOT_VERIFIED", 0, null, null);
-        if (!cap.feedConfigured()) return blocked(now, "FNO_V3_NOT_CONFIGURED", 0, null, null);
+        if (!analysisOnly && !cap.feedConfigured()) return blocked(now, "FNO_V3_NOT_CONFIGURED", 0, null, null);
         if (!cap.marketOpen()) return noTrade(now, "MARKET_CLOSED", 0, null, null);
 
         // Dates are read from the actual Upstox source, never computed from a calendar.
@@ -239,7 +246,6 @@ public final class CustomerMindFnoResearchController {
             .sorted().findFirst();
         if (expiry.isEmpty()) return blocked(now, "FNO_LISTED_EXPIRIES_UNAVAILABLE", 0, null, null);
 
-        boolean experimental=worker&&intradayExperimental;
         // Exact, active NIFTY index identity. Never substitute NIFTY futures
         // or an arbitrary cash equity instrument for underlying index candles.
         Instrument index = findNiftyIndex();
@@ -331,6 +337,16 @@ public final class CustomerMindFnoResearchController {
         if (decision.status() == FnoLongOptionCrossoverV1.Status.NO_CROSSOVER)
             return noTrade(now, decision.reason(), completed.size(), latestClose, candleSource);
 
+        if (analysisOnly) {
+            if (experimental && !FnoIntradayOptionResearchV1.freshClose(latestClose,decisionAt))
+                return blocked(decisionAt,"NIFTY_INTRADAY_SIGNAL_EXPIRED",completed.size(),latestClose,candleSource);
+            // Direction is a research observation, not a selected contract or execution instruction.
+            return new FnoResearch("mind.option-direction.v1",decisionAt,UNDERLYING,
+                "RESEARCH_CANDIDATE","CE".equals(decision.optionType())?"BUY_CALL_RESEARCH":"BUY_PUT_RESEARCH",
+                decision.reason(),decision.strategyId(),candleSource,completed.size(),latestClose,
+                null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,false,false);
+        }
+
         // Only after a real crossover, inspect the SAME real source/expiry/quotes
         // visible in Markets. No REST chain prices or synthesized order quotes.
         CustomerPaperFnoMarketController.Market market;
@@ -384,6 +400,15 @@ public final class CustomerMindFnoResearchController {
         if(underlying==null||UNDERLYING.equals(underlying))return basketRegime(now);
         var snapshot=fetchIntradayBars(underlying,now);
         return classifyRegime(FnoIntradayOptionResearchV1.completed(snapshot.bars(),snapshot.fetchedAt(),clock.instant()));
+    }
+    /** Source-authorized regime using the current underlying's completed intraday bars. */
+    BasketRegime analysisIntradayRegime(String underlying,Instant now){
+        var snap=FnoLongOptionCrossoverV1.UNDERLYING.equals(underlying)?fetchIntradayBars(now):fetchIntradayBars(underlying,now);
+        var bars=FnoIntradayOptionResearchV1.completed(snap.bars(),snap.fetchedAt(),clock.instant());
+        if(bars.size()<12||!FnoIntradayOptionResearchV1.freshClose(bars.getLast().exchangeCloseAt(),clock.instant()))
+            throw new IllegalStateException("Completed intraday regime unavailable");
+        var regime=classifyRegime(bars);
+        return regime==null?new BasketRegime("UNCLASSIFIED",bars.getLast().exchangeCloseAt(),bars.getLast().close()):regime;
     }
     private final java.util.Map<String,IndexHistory> otherIntraday=new java.util.concurrent.ConcurrentHashMap<>();
     private IndexHistory fetchIntradayBars(String underlying,Instant now){

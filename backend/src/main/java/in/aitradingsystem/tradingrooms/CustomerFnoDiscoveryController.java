@@ -298,6 +298,25 @@ public final class CustomerFnoDiscoveryController {
             chainSnapshotIndicators(strikes,chain));
     }
 
+    /** Quote and listed-strike evidence for analysis only; no execution consent or mode required. */
+    CustomerPaperFnoMarketController.Market internalResearchMarket(String underlying,LocalDate expiry){
+        Instant now=clock.instant();
+        if(!displayRightsVerified||!contractDiscoveryVerified||!source.enabled()||!feedConfigured
+            ||!sessionCalendar.isInsideFnoSession(now)||expiry==null
+            ||expiry.isBefore(now.atZone(IST).toLocalDate())||expiry.isAfter(now.atZone(IST).toLocalDate().plusDays(90)))
+            throw new ResponseStatusException(HttpStatus.CONFLICT,"Research quote source unavailable");
+        var stream=feed.getIfAvailable();
+        if(stream==null)throw new ResponseStatusException(HttpStatus.CONFLICT,"Research live feed unavailable");
+        var metadata=UNDERLYING.equals(underlying)?metadataFor(expiry,now):metadataFor(underlying,expiry,now);
+        var chain=metadata.chain();
+        var strikes=CustomerPaperFnoMarketController.selectResearch(underlying,metadata.contracts(),chain,stream,true);
+        boolean fresh=strikes.stream().anyMatch(s->s.call().quoteFresh()||s.put().quoteFresh());
+        var base=CustomerPaperFnoMarketController.marketResponse(underlying,expiry,chain.retrievedAt(),
+            fresh?"FRESH_QUOTES":"NO_FRESH_QUOTES",true,false,strikes,chain.strikes().getFirst().underlyingSpotPrice());
+        return new CustomerPaperFnoMarketController.Market(base.underlyingKey(),base.expiry(),base.source(),
+            base.status(),base.snapshotAt(),base.exchangeSpotTimeVerified(),base.displayRightsVerified(),false,false,
+            base.strikes(),base.underlyingReferenceSpot(),chainSnapshotIndicators(strikes,chain));
+    }
     private synchronized ContractMetadata metadataFor(String underlying, LocalDate expiry, Instant now) {
         String key = underlying + "@" + expiry;
         var existing = metadataByUnderlyingExpiry.get(key);

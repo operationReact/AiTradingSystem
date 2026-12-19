@@ -309,6 +309,22 @@ public class CustomerPaperFnoMarketController {
         return selectBounded(UNDERLYING, contracts, chain, live, marketOpen, false, 256, true);
     }
 
+    /** Research depth uses verified display observations only, with no order eligibility. */
+    static List<Strike> selectResearch(String underlying,List<UpstoxAnalyticsSource.FnoOptionContract> contracts,
+            UpstoxAnalyticsSource.OptionChainSnapshot chain,UpstoxFnoV3LiveFeedService live,boolean open){
+        return selectBounded(underlying,contracts,chain,live,open,false,24,true).stream()
+            .map(s->new Strike(s.strikePrice(),researchDepth(s.call(),live,open),researchDepth(s.put(),live,open))).toList();
+    }
+    private static Leg researchDepth(Leg leg,UpstoxFnoV3LiveFeedService live,boolean open){
+        if(!open||live==null||!leg.quoteFresh())return leg;
+        var d=live.eligibleDisplayQuote(leg.instrumentKey()).orElse(null);
+        if(d==null||!java.util.Objects.equals(d.exchangeAt(),leg.exchangeAt())||
+                !java.util.Objects.equals(d.observedAt(),leg.observedAt()))return leg;
+        return new Leg(leg.instrumentKey(),leg.tradingSymbol(),leg.side(),leg.lotSize(),leg.tickSize(),
+            d.bid(),d.ask(),d.exchangeAt(),d.observedAt(),true,false,d.ltp(),d.previousClose(),
+            d.openInterest(),d.iv(),d.delta(),d.theta(),d.gamma(),d.vega(),d.volume(),d.bidQuantity(),d.askQuantity(),d.lastTradedQuantity());
+    }
+
     private static List<Strike> selectBounded(String underlying,
             List<UpstoxAnalyticsSource.FnoOptionContract> contracts,
             UpstoxAnalyticsSource.OptionChainSnapshot chain,

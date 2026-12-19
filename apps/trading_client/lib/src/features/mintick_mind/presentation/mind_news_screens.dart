@@ -405,17 +405,8 @@ extension _MindNewsScreens on _MindWorkspaceState {
               ),
             ),
         ],
-        if (_newsScanCandidates.isNotEmpty) ...[
-          const SizedBox(height: 6),
-          Align(alignment: Alignment.centerLeft, child: OutlinedButton.icon(
-            onPressed: () => _go('trading-rooms'),
-            icon: const Icon(Icons.meeting_room_outlined, size: 16),
-            label: const Text('Open PAPER rooms'),
-            style: OutlinedButton.styleFrom(foregroundColor: MindPalette.mint),
-          )),
-        ],
         const SizedBox(height: 4),
-        const Text('Research context only · not a return forecast · PAPER/LIVE still apply their market and risk checks.',
+        const Text('Research context only · not a return forecast.',
             style: TextStyle(color: MindPalette.muted, fontSize: 9, height: 1.3)),
       ]),
     );
@@ -752,7 +743,7 @@ extension _MindNewsScreens on _MindWorkspaceState {
           ...[
             const SizedBox(height: 7),
             Text(
-              'These are article-level evidence scores, not a price forecast. Eligible news can create a separate research candidate; PAPER and LIVE still require their own market, risk, and confirmation gates.',
+              'These are article-level evidence scores, not a price forecast. Eligible news can create a separate research candidate.',
               style: const TextStyle(color: MindPalette.muted,
                   fontSize: 10, height: 1.4),
             ),

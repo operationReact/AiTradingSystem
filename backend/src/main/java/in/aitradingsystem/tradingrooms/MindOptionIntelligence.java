@@ -154,9 +154,15 @@ final class MindOptionIntelligence {
      * Exits deliberately do not use this filter. Delta is share-equivalent, not rupees.
      */
     static Qualification qualify(String id,List<FnoBasketPlan.Part> parts,Instant now,Snapshot near,Snapshot far){
+        return qualifyInternal(id,parts,now,near,far,true);
+    }
+    static Qualification qualifyResearch(String id,List<FnoBasketPlan.Part> parts,Instant now,Snapshot near,Snapshot far){
+        return qualifyInternal(id,parts,now,near,far,false);
+    }
+    private static Qualification qualifyInternal(String id,List<FnoBasketPlan.Part> parts,Instant now,Snapshot near,Snapshot far,boolean executionEligibility){
         if(parts==null||parts.isEmpty())return new Qualification("OPTIONS_STRIKES_UNAVAILABLE",null);
         if(score(id,near)==0)return new Qualification("OPTIONS_SHORT_IV_CONTEXT_REQUIRED",null);
-        if(MindOptionBasketService.crossExpiry(id)){
+        if(MindOptionStrategyResearch.crossExpiry(id)){
             if(near==null||far==null||near.atmIv()==null||far.atmIv()==null)
                 return new Qualification("OPTIONS_TERM_STRUCTURE_UNAVAILABLE",null);
             if("strategy.STR-199".equals(id)&&near.atmIv().compareTo(far.atmIv())<0)
@@ -167,7 +173,7 @@ final class MindOptionIntelligence {
         if(lot<=0)return new Qualification("OPTIONS_LOT_UNAVAILABLE",null);
         for(var p:parts){
             var l=p.leg();
-            if(!fresh(l,now)||!l.paperEligible()||!priced(l)||!FnoPaperOptionEntrySpread.acceptable(l.bid(),l.ask()))
+            if(!fresh(l,now)||(executionEligibility&&!l.paperEligible())||!priced(l)||!FnoPaperOptionEntrySpread.acceptable(l.bid(),l.ask()))
                 return new Qualification("OPTIONS_LEG_LIQUIDITY_UNAVAILABLE",null);
             if(l.lotSize()!=lot||p.lots()==0)return new Qualification("OPTIONS_LOT_MISMATCH",null);
             long units=(long)p.lots()*lot;

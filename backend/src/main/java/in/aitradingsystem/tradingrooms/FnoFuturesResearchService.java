@@ -245,7 +245,11 @@ public class FnoFuturesResearchService {
                 : live.eligiblePaperQuote(instrumentKey);
     }
 
-    public List<StrategyStatus> evaluateAll(Instant now) {
+    public List<StrategyStatus> evaluateAll(Instant now) {return evaluate(now,false);}
+
+    /** Account-specific feasibility/hedge evaluators need execution context and are not called here. */
+    public List<StrategyStatus> evaluateIndependent(Instant now){return evaluate(now,true);}
+    private List<StrategyStatus> evaluate(Instant now,boolean independent) {
         LocalDate today = now.atZone(IST).toLocalDate();
         boolean sessionOpen = calendar.isInsideFnoSession(now);
         // One rights-gated V102 read per evaluation cycle for STR-176 and STR-177.
@@ -256,10 +260,10 @@ public class FnoFuturesResearchService {
             evaluateRollover(now, today),
             evaluateOpenInterestTrend(now, today),
             evaluatePriceOiDivergence(now, today),
-            evaluateCashFuturesFeasibility(now, today, sessionOpen),
+            independent?status("strategy.STR-175","BLOCKED_DATA","ACCOUNT_FEASIBILITY_CONTEXT_REQUIRED",now,"NONE",0,0,0,"CONTEXT_REQUIRED"):evaluateCashFuturesFeasibility(now, today, sessionOpen),
             evaluateFuturesMomentum(now, today, completedWindow),
             evaluateFuturesMeanReversion(now, today, completedWindow),
-            evaluateIndexFuturesHedge(now, today, sessionOpen),
+            independent?status("strategy.STR-178","BLOCKED_DATA","PORTFOLIO_EXPOSURE_CONTEXT_REQUIRED",now,"NONE",0,0,0,"CONTEXT_REQUIRED"):evaluateIndexFuturesHedge(now, today, sessionOpen),
             evaluateContractLiquidityGate(now, today, sessionOpen),
             evaluateExpiryBasisReversion(now, today));
     }
