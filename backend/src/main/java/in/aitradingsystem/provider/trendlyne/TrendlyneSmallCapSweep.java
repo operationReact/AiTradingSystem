@@ -22,9 +22,9 @@ public class TrendlyneSmallCapSweep {
     private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(TrendlyneSmallCapSweep.class);
     static final Duration REFRESH_AFTER = Duration.ofDays(14);
     /** NSE main board (EQ, BE) and NSE Emerge SME board (SM, ST); report symbols carry -SM/-ST/-BE. */
-    static final String CODE_SQL = "regexp_replace(c.trading_symbol,'-(SM|ST|BE)$','')";
+    static final String CODE_SQL = "regexp_replace(c.trading_symbol,'-(EQ|SM|ST|BE)$','')";
     static final String UNIVERSE_SQL = """
-        SELECT regexp_replace(c.trading_symbol,'-(SM|ST|BE)$','') AS trading_symbol FROM market_cap_latest c
+        SELECT regexp_replace(c.trading_symbol,'-(EQ|SM|ST|BE)$','') AS trading_symbol FROM market_cap_latest c
         WHERE c.series IN ('EQ','BE','SM','ST') AND upper(c.category)='LISTED' AND c.market_cap_inr>0
           AND c.market_cap_inr<=50000000000 AND c.last_trade_date>=c.report_date-7
           AND upper(c.security_name) !~ '(ETF|MUTUAL FUND|REIT|INVIT|EXCHANGE TRADED FUND|INDEX FUND)'

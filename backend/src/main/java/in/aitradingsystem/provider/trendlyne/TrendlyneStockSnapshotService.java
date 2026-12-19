@@ -83,9 +83,9 @@ public class TrendlyneStockSnapshotService {
             }, wanted.toArray());
         // NSE's own daily market-cap report is fresher than the provider value and costs no quota.
         // SME-board stocks (NSE Emerge, series SM/ST) are flagged so research can label them.
-        jdbc.query("SELECT regexp_replace(trading_symbol,'-(SM|ST|BE)$',''), market_cap_inr/10000000, series "
+        jdbc.query("SELECT regexp_replace(trading_symbol,'-(EQ|SM|ST|BE)$',''), market_cap_inr/10000000, series "
                 + "FROM market_cap_latest WHERE series IN ('EQ','BE','SM','ST') AND market_cap_inr>0 "
-                + "AND regexp_replace(trading_symbol,'-(SM|ST|BE)$','') IN (" + in + ")",
+                + "AND regexp_replace(trading_symbol,'-(EQ|SM|ST|BE)$','') IN (" + in + ")",
             rs -> { var m = metrics.get(rs.getString(1));
                 if (m == null) return;
                 m.put("mcapq", rs.getBigDecimal(2).setScale(2, java.math.RoundingMode.HALF_UP));
