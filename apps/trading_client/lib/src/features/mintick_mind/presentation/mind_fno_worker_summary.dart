@@ -23,6 +23,7 @@ class _MindFnoWorkerSummaryState extends State<MindFnoWorkerSummary>
   DateTime? _checkedAt;
   bool _visible = true, _loading = false, _truncated = false, _unavailable = false;
   int _generation = 0;
+  bool _expanded = false;
 
   @override
   void initState() {
@@ -112,6 +113,34 @@ class _MindFnoWorkerSummaryState extends State<MindFnoWorkerSummary>
 
   String _human(String? value) => value?.replaceAll('_', ' ') ?? 'Not reported';
 
+  Widget _roomActivity(FnoPaperRoom room, FnoPaperAutomationState? state) {
+    final status = state == null ? 'Unavailable' : _human(state.lastStatus);
+    final enabled = state == null ? 'Status unknown' : state.enabled ? 'Enabled' : 'Disabled';
+    return Padding(
+      key: ValueKey('mind-room-activity-${room.id}'),
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(room.name, maxLines: 2, overflow: TextOverflow.ellipsis,
+          style: const TextStyle(color: MindLivePalette.text, fontSize: 13,
+            fontWeight: FontWeight.w700)),
+        const SizedBox(height: 3),
+        Wrap(spacing: 8, runSpacing: 3, children: [
+          Text(enabled, style: TextStyle(
+            color: state?.enabled == true ? MindLivePalette.mint : MindLivePalette.muted,
+            fontSize: 11)),
+          Text(status, style: const TextStyle(color: MindLivePalette.amber, fontSize: 11)),
+          if (state?.lastRunAt != null)
+            Text(mindMarketTime(state!.lastRunAt),
+              style: const TextStyle(color: MindLivePalette.muted, fontSize: 11)),
+        ]),
+        const SizedBox(height: 3),
+        Text(state?.lastReason == null ? 'No recent reason' : _human(state!.lastReason),
+          maxLines: 3, overflow: TextOverflow.ellipsis,
+          style: const TextStyle(color: MindLivePalette.muted, fontSize: 11)),
+      ]),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final checked = _checkedAt;
@@ -143,17 +172,30 @@ class _MindFnoWorkerSummaryState extends State<MindFnoWorkerSummary>
           Text('${rows.where((r) => r.state?.enabled == true).length} enabled · '
             '${rows.where((r) => r.state?.lastStatus == 'NO_TRADE').length} no trade',
             style: const TextStyle(color: MindLivePalette.muted, fontSize: 12)),
-          ExpansionTile(tilePadding: EdgeInsets.zero, childrenPadding: EdgeInsets.zero,
-            title: const Text('Room activity', style: TextStyle(color: MindLivePalette.text, fontSize: 13)),
-            children: [for (final row in rows) ListTile(
-              dense: true, visualDensity: VisualDensity.compact, contentPadding: EdgeInsets.zero,
-              title: Text(row.room.name, style: const TextStyle(color: MindLivePalette.text)),
-              subtitle: Text(row.state?.lastReason == null ? 'No recent reason' : _human(row.state!.lastReason),
-                maxLines: 1, overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: MindLivePalette.muted, fontSize: 11)),
-              trailing: Text(row.state?.lastRunAt == null ? '—' : mindMarketTime(row.state!.lastRunAt),
-                style: const TextStyle(color: MindLivePalette.amber, fontSize: 11)),
-            )]),
+          const SizedBox(height: 4),
+          Semantics(
+            button: true,
+            expanded: _expanded,
+            child: InkWell(
+              key: const ValueKey('mind-room-activity-toggle'),
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => setState(() => _expanded = !_expanded),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: Row(children: [
+                  const Expanded(child: Text('Room activity',
+                    style: TextStyle(color: MindLivePalette.text, fontSize: 13))),
+                  Icon(_expanded ? Icons.expand_less : Icons.expand_more,
+                    size: 20, color: MindLivePalette.muted),
+                ]),
+              ),
+            ),
+          ),
+          if (_expanded)
+            for (final row in rows) ...[
+              const Divider(height: 12, color: MindLivePalette.border),
+              _roomActivity(row.room, row.state),
+            ],
         ],
         if (rows != null && _truncated)
           const Text('Showing the first 10 funded rooms. Open details for more.',

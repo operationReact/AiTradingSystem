@@ -8,10 +8,11 @@ import 'mind_widgets.dart';
 /// the authenticated backend; anything missing is shown as unavailable, never zero.
 /// Refreshes quietly every 12 seconds and keeps the last verified data on screen.
 class MindAutoOptionsScreen extends StatefulWidget {
-  const MindAutoOptionsScreen({required this.repository, super.key, this.refreshEvery=const Duration(seconds:12), this.embedded=false});
+  const MindAutoOptionsScreen({required this.repository, super.key, this.refreshEvery=const Duration(seconds:12), this.embedded=false,this.focus});
   final MindFnoAutoPaperRepository repository;
   final Duration refreshEvery;
   final bool embedded;
+  final String? focus;
   @override
   State<MindAutoOptionsScreen> createState()=>_MindAutoOptionsScreenState();
 }
@@ -61,7 +62,8 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
 
   Future<void> _loadRooms() async {
     try {
-      final rooms=await widget.repository.rooms().timeout(const Duration(seconds:8));
+      final all=await widget.repository.rooms().timeout(const Duration(seconds:8));
+      final rooms=widget.focus==null?all:all.where((r)=>r.focus==widget.focus).toList();
       if(!mounted)return;
       setState((){_rooms=rooms;_roomId=rooms.isEmpty?null:rooms.first.id;});
       if(_roomId!=null)await _load();

@@ -92,16 +92,16 @@ void main() {
       initialRoute: '/mind',
     ));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('mind-product-tab-research-hub')));
+    await tester.tap(find.byKey(const ValueKey('mind-product-tab-engines-hub')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('mind-screen-research-hub')), findsOneWidget);
+    expect(find.byKey(const ValueKey('mind-screen-engines-hub')), findsOneWidget);
 
-    await tester.tap(find.text('Market'));
+    await tester.tap(find.text('Equity Intraday'));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('mind-screen-market-research')), findsOneWidget);
+    expect(find.byKey(const ValueKey('mind-screen-engine-equityIntraday')), findsOneWidget);
 
     await gestureBack(tester);
-    expect(find.byKey(const ValueKey('mind-screen-research-hub')), findsOneWidget);
+    expect(find.byKey(const ValueKey('mind-screen-engines-hub')), findsOneWidget);
     expect(find.byKey(const ValueKey('mobile-nav-mind')), findsOneWidget);
 
     await gestureBack(tester);

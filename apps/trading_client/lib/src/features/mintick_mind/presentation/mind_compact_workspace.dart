@@ -2,10 +2,10 @@ part of 'mind_workspace_page.dart';
 
 /// Production navigation is independent from the historical mock catalogue.
 abstract final class MindProductNavigation {
-  static const tabs = ['overview','trade-hub','research-hub','track-hub'];
+  static const tabs = ['overview','engines-hub','strategies-hub','decisions-hub','results-hub'];
   static const hidden = {'design-gallery','design-preview'};
   static const labels = <String,String>{
-    'overview':'Today','trade-hub':'Trade','research-hub':'Research','track-hub':'Track',
+    'overview':'Overview','engines-hub':'Engines','strategies-hub':'Strategies','decisions-hub':'Decisions','results-hub':'Results',
     'auto-options':'Auto Options','options-chain':'Option chain','option-builder':'Payoff builder',
     'trading-rooms':'Trading rooms','scanner':'Equity scanner','execution':'Execution qualification',
     'ideas':'Ideas','market-research':'Market','strategies':'Strategies & models',
@@ -14,21 +14,25 @@ abstract final class MindProductNavigation {
     'trendlyne-status':'Trendlyne connection','data-readiness':'Data readiness',
     'options-diagnostics':'Options diagnostics','assistant':'Ask Mind',
   };
-  static const trade = {'trade-hub','auto-options','options-chain','option-builder','trading-rooms','room-detail','scanner','execution'};
-  static const research = {'research-hub','ideas','market-research','strategies','strategy-detail','models','model-detail',
+  static const trade = {'auto-options','options-intraday-control','options-positional-control','options-chain','option-builder','trading-rooms','room-detail','scanner','execution'};
+  static const research = {'ideas','market-research','strategies','strategy-detail','models','model-detail',
     'research','charts','multibagger','thesis-detail','regimes','events','institutional-flow','news-analyzer'};
-  static const track = {'track-hub','decisions','decision-detail','journal','agent-evidence','intelligence-hub',
+  static const track = {'decisions','decision-detail','journal','agent-evidence','intelligence-hub',
     'performance','signal-scorecard','confidence-lab','shadow-arena','experiment-detail','risk-portfolio','risk','portfolio'};
   static const advanced = {'settings','advanced','runtime','trendlyne-status','data-readiness','options-diagnostics',
     'controls','regime-weights','agent-council','research-engines','culprit-catcher','decision-lab','dependencies'};
   static String canonical(String id)=>switch(id){
     'derivatives'=>'auto-options','coverage'=>'data-readiness','daily-verdict'=>'overview',
-    'app-home'=>'overview','multibagger'=>'ideas',_=>id,
+    'app-home'=>'overview','multibagger'=>'ideas','trade-hub'=>'engines-hub',
+    'research-hub'=>'strategies-hub','track-hub'=>'results-hub',_=>id,
   };
-  static bool reachable(String id)=>id=='overview'||id=='assistant'||trade.contains(id)||
+  static bool intelligenceRoute(String id)=>tabs.contains(id)||MindTradingEngine.values.any((e)=>id=='engine-${e.name}');
+  static bool reachable(String id)=>intelligenceRoute(id)||id=='assistant'||trade.contains(id)||
     research.contains(id)||track.contains(id)||advanced.contains(id);
-  static String tab(String id)=>trade.contains(id)?'trade-hub':research.contains(id)?'research-hub':
-    track.contains(id)?'track-hub':'overview';
+  static String tab(String id)=>tabs.contains(id)?id:
+    (trade.contains(id)||id.startsWith('engine-'))?'engines-hub':research.contains(id)?'strategies-hub':
+    const {'decisions','decision-detail','journal','agent-evidence','intelligence-hub'}.contains(id)?'decisions-hub':
+    track.contains(id)?'results-hub':'overview';
 }
 
 extension _CompactMindWorkspace on _MindWorkspaceState {
@@ -69,50 +73,23 @@ extension _CompactMindWorkspace on _MindWorkspaceState {
                     decoration:BoxDecoration(
                       color:id==selected?MindPalette.mint.withValues(alpha:.18):Colors.transparent,
                       borderRadius:BorderRadius.circular(8)),
-                    child:Text(MindProductNavigation.labels[id]!,style:TextStyle(
+                    child:FittedBox(fit:BoxFit.scaleDown,child:Text(MindProductNavigation.labels[id]!,style:TextStyle(
                       color:id==selected?MindPalette.text:MindPalette.muted,
-                      fontWeight:id==selected?FontWeight.w800:FontWeight.w600,fontSize:12)))))),
+                      fontWeight:id==selected?FontWeight.w800:FontWeight.w600,fontSize:11))))))),
             ]))),
           const SizedBox(height:4),
-          Expanded(child:KeyedSubtree(key:ValueKey('mind-product-page-$_route'),child:_compactScreen())),
+          Expanded(child:KeyedSubtree(key:ValueKey(MindProductNavigation.intelligenceRoute(_route)?'mind-intelligence-workspace':'mind-product-page-$_route'),child:_compactScreen())),
         ]),
       )),
     );
   }
 
   Widget _compactScreen() {
-    if (_route=='overview') {
-      return MindTodayPanel(
-        key:const ValueKey('mind-today'),
-        options:widget.fnoAutoPaperRepository,
-        loadRuntime:()=>_mindApi.getJson('/api/customer/mind/v1/live-processing'),
-        loadIdeas:()=>_mindApi.getJson('/api/customer/mind/v1/trendlyne/swing'),
-        onNavigate:_go,
-      );
-    }
-    if (_route=='trade-hub') {
-      return _compactDirectory('Trade',[
-        ('Auto Options','Automatic PAPER orders, open positions and bot activity',Icons.auto_graph,'auto-options'),
-        ('Option chain','Exchange-listed contracts and provider quotes',Icons.table_chart_outlined,'options-chain'),
-        ('Payoff builder','Build hypothetical baskets from listed contracts',Icons.show_chart,'option-builder'),
-        ('Trading rooms','Funded virtual rooms, positions and manual orders',Icons.meeting_room_outlined,'trading-rooms'),
-        ('Equity scanner','Live stock evaluation receipts',Icons.grid_view_outlined,'scanner'),
-        ('Execution qualification','Server routing and PAPER preflight',Icons.rule_outlined,'execution'),
-      ]);
-    }
-    if (_route=='research-hub') {
-      return _compactDirectory('Research',[
-        ('Ideas','Swing re-ranking, Trendlyne evidence and multibagger research',Icons.lightbulb_outline,'ideas'),
-        ('Market','Regimes, events, news and institutional flow',Icons.public,'market-research'),
-        ('Strategies & models','Strategy catalogue, evidence and backtests',Icons.layers_outlined,'strategies'),
-      ]);
-    }
-    if (_route=='track-hub') {
-      return _compactDirectory('Track',[
-        ('Decisions','Recorded PAPER cycles, reasons and evidence',Icons.timeline,'decisions'),
-        ('Performance','Realized results, calibration and experiments',Icons.bar_chart,'performance'),
-        ('Risk & portfolio','Virtual capital, exposure and room controls',Icons.shield_outlined,'risk-portfolio'),
-      ]);
+    if (MindProductNavigation.intelligenceRoute(_route)) {
+      return MindIntelligenceWorkspace(route:_route,options:widget.fnoAutoPaperRepository,
+        portfolio:widget.paperPortfolioRepository,journal:widget.paperJournalRepository,
+        progress:widget.progressRepository,
+        load:(path)=>_mindApi.getJson('/api/customer/mind/v1/$path'),onNavigate:_go);
     }
     if (_route=='market-research') {
       return _compactDirectory('Market',[
@@ -145,10 +122,12 @@ extension _CompactMindWorkspace on _MindWorkspaceState {
         ('Dependencies','Source and model relationships',Icons.account_tree_outlined,'dependencies'),
       ]);
     }
-    if(_route=='auto-options') {
+    if(const {'auto-options','options-intraday-control','options-positional-control'}.contains(_route)) {
       final repo=widget.fnoAutoPaperRepository;
       return repo==null?_surface('Auto Options','PAPER',[ _empty('Options repository unavailable.') ]):
-        MindAutoOptionsScreen(repository:repo,embedded:true);
+        MindAutoOptionsScreen(repository:repo,embedded:true,focus: switch(_route) {
+          'options-intraday-control'=>'Intraday','options-positional-control'=>'Swing',_=>null,
+        });
     }
     if(_route=='options-chain') {
       return _surface('Option chain','Read-only market data',[

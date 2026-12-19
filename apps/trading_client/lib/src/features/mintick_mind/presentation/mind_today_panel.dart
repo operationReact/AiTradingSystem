@@ -91,7 +91,9 @@ class _MindTodayPanelState extends State<MindTodayPanel> with WidgetsBindingObse
   Widget build(BuildContext context){
     final now=DateTime.now();
     final r=_runtime;
-    final live=_visible&&!_runtimeFailed&&r?.freshAt(now)==true;
+    final runtimeFresh=_visible&&!_runtimeFailed&&r?.freshAt(now)==true;
+    final streaming=runtimeFresh&&r?.streaming==true;
+    final workerLabel=runtimeFresh?r?.automaticResearchLabel(now):null;
     final i=_intel;
     final at=i?.at;
     final fresh=_visible&&!_intelFailed&&at!=null&&now.difference(at).abs()<=const Duration(seconds:45);
@@ -103,7 +105,7 @@ class _MindTodayPanelState extends State<MindTodayPanel> with WidgetsBindingObse
         MindPanel(highlight:true,child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
           Row(children:[
             const Expanded(child:Text('Market outlook',style:TextStyle(color:MindPalette.text,fontSize:15,fontWeight:FontWeight.w800))),
-            MindTag(live?_human(r?.state):'Feed unverified',color:live&&r?.streaming==true?MindPalette.mint:MindPalette.yellow),
+            MindTag(streaming?'Streaming':runtimeFresh?'Feed ${_human(r?.state).toLowerCase()}':'Feed unverified',color:streaming?MindPalette.mint:MindPalette.yellow),
           ]),
           const SizedBox(height:8),
           Text(regime,key:const ValueKey('mind-today-regime'),style:const TextStyle(color:MindPalette.text,fontWeight:FontWeight.w800,fontSize:23)),
@@ -115,8 +117,12 @@ class _MindTodayPanelState extends State<MindTodayPanel> with WidgetsBindingObse
             _metric('IV rank',_num(fresh?i?.ivRank:null,suffix:'%')),
           ]),
           const SizedBox(height:8),
-          Text(live?'Feed: ${r?.provider??'Unknown'} · ${mindMarketTime(r!.asOf)}':'Awaiting current market evidence',
+          Text(runtimeFresh?'Feed checked: ${r?.provider??'Not reported'} · ${mindMarketTime(r!.asOf)}':'Awaiting current market evidence',
             style:const TextStyle(color:MindPalette.muted,fontSize:11)),
+          if(workerLabel!=null) ...[
+            const SizedBox(height:4),
+            Text(workerLabel,style:const TextStyle(color:MindPalette.muted,fontSize:11)),
+          ],
         ])),
         const SizedBox(height:10),
         MindPanel(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[

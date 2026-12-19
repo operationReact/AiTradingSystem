@@ -97,6 +97,45 @@ public class CustomerMindResearchRuntimeEvidenceController {
             "mind.research-runtime-evidence.v1",now,start,strategies,signals,contracts,delivery,
             research.reuseMetrics(),enrichment.status(),false,"FORWARD_ONE_SHARE_V1_30D_ESTIMATED_COSTS",forward));
     }
+    /** Owner-scoped derived simulation receipts, not broker quotes or wallet orders.
+     * No raw provider prices are exposed by this read endpoint. */
+    public record ForwardReceipt(UUID signalId,String symbol,long instrumentId,String strategy,
+            String direction,String provider,String evaluatorRevision,Instant signalAt,Instant expiresAt,
+            Instant entryAt,Instant exitAt,String exitReason,java.math.BigDecimal netPnl){}
+    public record ForwardPeriod(int days,long closed,long wins,java.math.BigDecimal netPnl){}
+    public record ForwardReceipts(String contractVersion,Instant asOf,boolean liveMoney,
+            boolean orderDispatchAuthorized,boolean truncated,List<ForwardReceipt> receipts,List<ForwardPeriod> periods){}
+    @GetMapping("/equity-forward-receipts")
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ,timeout=10)
+    public ResponseEntity<ForwardReceipts> forwardReceipts(Authentication auth,
+            @RequestParam(defaultValue="100") int limit){
+        UUID owner=requireOwner(auth);
+        if(limit<1||limit>200)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Limit must be 1–200");
+        Instant now=clock.instant();
+        var rows=jdbc.query("""
+            SELECT p.signal_id,s.trading_symbol,p.instrument_id,p.strategy_id,p.direction,p.provider,
+                p.evaluator_revision,s.recorded_at,s.expires_at,p.entry_at,p.exit_at,p.exit_reason,p.net_pnl
+            FROM mind_equity_forward_paper p
+            JOIN mind_live_research_signal s ON s.signal_id=p.signal_id
+            WHERE p.owner_id=? AND p.entry_at>=? AND p.entry_at<=?
+            ORDER BY COALESCE(p.exit_at,p.entry_at) DESC,p.signal_id LIMIT ?
+            """,(rs,n)->new ForwardReceipt(rs.getObject(1,UUID.class),rs.getString(2),rs.getLong(3),
+                rs.getString(4),rs.getString(5),rs.getString(6),rs.getString(7),
+                rs.getTimestamp(8).toInstant(),rs.getTimestamp(9).toInstant(),rs.getTimestamp(10).toInstant(),
+                rs.getTimestamp(11)==null?null:rs.getTimestamp(11).toInstant(),rs.getString(12),rs.getBigDecimal(13)),
+                owner,Timestamp.from(now.minusSeconds(30L*86400)),Timestamp.from(now),limit+1);
+        var periods=jdbc.query("""
+            WITH periods(days) AS (VALUES (1),(7),(30))
+            SELECT days,count(p.signal_id),count(p.signal_id) FILTER(WHERE p.net_pnl>0),COALESCE(sum(p.net_pnl),0)
+            FROM periods LEFT JOIN mind_equity_forward_paper p ON p.owner_id=?
+              AND p.exit_at>=CAST(? AS timestamptz)-days*INTERVAL '1 day' AND p.exit_at<=?
+            GROUP BY days ORDER BY days
+            """,(rs,n)->new ForwardPeriod(rs.getInt(1),rs.getLong(2),rs.getLong(3),rs.getBigDecimal(4)),
+            owner,Timestamp.from(now),Timestamp.from(now));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new ForwardReceipts(
+                "mind.equity-forward-receipts.v1",now,false,false,rows.size()>limit,
+                List.copyOf(rows.subList(0,Math.min(limit,rows.size()))),List.copyOf(periods)));
+    }
     @GetMapping("/adaptive-outcomes")
     public ResponseEntity<MindAdaptiveOutcomeService.Report> adaptive(Authentication auth){
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(adaptive.inspect(requireOwner(auth)));

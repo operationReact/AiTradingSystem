@@ -50,4 +50,44 @@ void main() {
     expect(repo.mutations, 0);
     await tester.pumpWidget(const SizedBox());
   });
+  for (final width in [320.0, 390.0, 412.0]) {
+    testWidgets('expanded room activity stays compact in product scroll at ${width.toInt()}dp', (tester) async {
+      tester.view.physicalSize = Size(width, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final repo = _Rooms();
+      await tester.pumpWidget(MaterialApp(theme: ThemeData.dark(), home: Scaffold(
+        body: ListView(padding: const EdgeInsets.all(12), children: [
+          const Text('Today'),
+          MindFnoWorkerSummary(repository: repo, onDetails: () {}),
+          const Text('Ask Mind'),
+        ]),
+      )));
+      await tester.pumpAndSettle();
+      final card = find.byKey(const ValueKey('mind-fno-worker-summary'));
+      final before = tester.getSize(card).height;
+      final toggle = find.byKey(const ValueKey('mind-room-activity-toggle'));
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.byType(ErrorWidget), findsNothing);
+      expect(find.byKey(const ValueKey('mind-room-activity-a')), findsOneWidget);
+      expect(find.byKey(const ValueKey('mind-room-activity-b')), findsOneWidget);
+      expect(find.text('NO NEW DIRECTIONAL CROSSOVER'), findsOneWidget);
+      expect(tester.getSize(card).height, lessThan(before + 240));
+      expect(find.text('Ask Mind').hitTestable(), findsOneWidget);
+      await tester.pump(const Duration(seconds: 12));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('mind-room-activity-a')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('mind-room-activity-a')), findsNothing);
+      expect(tester.getSize(card).height, closeTo(before, 1));
+      expect(repo.mutations, 0);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
 }
