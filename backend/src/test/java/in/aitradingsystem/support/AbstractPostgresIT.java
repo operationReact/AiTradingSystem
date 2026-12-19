@@ -11,6 +11,7 @@ import org.testcontainers.containers.PostgreSQLContainer;
 @AutoConfigureMockMvc
 @TestPropertySource(properties = {
     "app.security.api-key=test-operator-key-0123456789",
+    "app.notifications.worker-enabled=false",
     // Integration tests share one Spring context and MockMvc client address. Keep the production
     // sensitive-mutation limit unchanged while preventing unrelated test classes from exhausting
     // one shared in-memory rate bucket. Dedicated SecurityHardeningFilterTest covers rate limiting.

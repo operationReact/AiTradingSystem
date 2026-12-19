@@ -29,6 +29,17 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // Native Firebase auto-init after process death requires public project resources.
+        // No credentials or private keys belong in the APK.
+        val firebaseConfig = System.getenv("MINTTICK_FIREBASE_ANDROID_RESOURCES")
+        if (!firebaseConfig.isNullOrBlank()) {
+            val options = groovy.json.JsonSlurper().parseText(firebaseConfig) as Map<*, *>
+            for (name in listOf("google_app_id", "gcm_defaultSenderId", "google_api_key", "project_id")) {
+                val value = options[name] as? String ?: error("Missing Firebase Android resource: $name")
+                resValue("string", name, value)
+            }
+        }
+
     }
 
     signingConfigs {
