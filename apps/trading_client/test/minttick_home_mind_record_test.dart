@@ -116,7 +116,9 @@ void main() {
       expect(find.byKey(const ValueKey('home-upstox-login')), findsOneWidget);
       expect(find.text('Paper auto: on'), findsOneWidget);
       expect(find.byKey(const ValueKey('home-portfolio-performance')), findsNothing);
-      expect(tester.takeException(), isNull);
+      final layout = tester.takeException();
+      if (layout is FlutterError) debugPrint('HOME-LAYOUT ${layout.toStringDeep()}');
+      expect(layout, isNull);
 
       final sell = find.byKey(const ValueKey('home-feed-sell-1'));
       await tester.scrollUntilVisible(sell, 150, scrollable: find.byType(Scrollable).first);
