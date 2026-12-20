@@ -43,7 +43,7 @@ public class MindHomeService {
             Long totalPnlPaise, Instant valueAsOf, int openPositions, int unpricedPositions,
             int closedTrades, int wins, Double winRatePercent, Double bestTradePercent,
             Double worstTradePercent, Long peakCapitalPaise, Double returnOnPeakPercent, LastSession lastSession,
-            List<Long> realizedCurvePaise) {}
+            List<Long> realizedCurvePaise, Double averageR, int rMeasuredTrades) {}
     /** One line of "What Mind did". Reasons are only what was recorded at the time. */
     public record Event(String id, Instant at, String kind, UUID roomId, String roomName, String symbol,
             Integer quantity, BigDecimal price, Long amountPaise, Long pnlPaise, Double pnlPercent,
@@ -51,9 +51,10 @@ public class MindHomeService {
             Instant signalAt, BigDecimal signalPrice, BigDecimal stopPrice, BigDecimal targetPrice,
             String exitReason, Integer heldMinutes, BigDecimal entryPrice, String trendlyneEffect,
             String trendlyneReasons, String regime, Integer selectionScore, String exitProfile,
-            String note, boolean mindSignalRecorded) {}
+            String note, boolean mindSignalRecorded, Long plannedRiskPaise, Double rMultiple) {}
     public record Room(UUID id, String name, String focus, String engine, int openPositions,
-            long openCostPaise, long realizedPnlPaise, int closedTrades, Instant lastActivityAt) {}
+            long openCostPaise, long realizedPnlPaise, int closedTrades, Instant lastActivityAt,
+            Double averageR, Integer wins) {}
     public record Home(String contractVersion, Instant generatedAt, boolean liveMoney, Market market,
             Automation automation, TrackRecord record, List<Event> feed, List<Room> rooms, List<String> limitations) {}
 
@@ -70,7 +71,10 @@ public class MindHomeService {
 
     private record RoomRow(UUID id, String name, String focus, String engine) {}
     private record Pos(UUID room, long instrument, String symbol, int qty, long avgCostPaise) {}
-    record Close(UUID room, Instant at, long pnl, long cost) {}
+    record Close(UUID room, Instant at, long pnl, long cost, Long plannedRisk) {
+        Close(UUID room, Instant at, long pnl, long cost) { this(room, at, pnl, cost, null); }
+        Double r() { return plannedRisk == null || plannedRisk <= 0 ? null : Math.round(pnl * 100.0 / plannedRisk) / 100.0; }
+    }
 
     @Transactional(readOnly = true, timeout = 15)
     public Home inspect(UUID owner) {
@@ -135,23 +139,30 @@ public class MindHomeService {
         var closes = new ArrayList<Close>();
         closes.addAll(jdbc.sql("""
                 SELECT o.room_id,o.created_at,o.realized_pnl_delta_paise,
-                       GREATEST(o.notional_paise-o.realized_pnl_delta_paise,1)
+                       GREATEST(o.notional_paise-o.realized_pnl_delta_paise,1),t.planned_risk_paise
                 FROM customer_paper_manual_order o
                 JOIN customer_trading_room r ON r.id=o.room_id AND r.user_id=o.user_id AND r.mode='PAPER'
+                LEFT JOIN mind_live_paper_trade t ON t.user_id=o.user_id AND t.exit_order_id=o.id
                 WHERE o.user_id=:o AND o.side='SELL' AND o.realized_pnl_delta_paise IS NOT NULL LIMIT 20000
                 """).param("o", owner).query((rs, n) -> new Close(rs.getObject(1, UUID.class),
-                    rs.getTimestamp(2).toInstant(), rs.getLong(3), rs.getLong(4))).list());
+                    rs.getTimestamp(2).toInstant(), rs.getLong(3), rs.getLong(4),
+                    (Long) rs.getObject(5, Long.class))).list());
         closes.addAll(jdbc.sql("""
-                SELECT room_id,closed_at,realized_pnl_paise,GREATEST(COALESCE(locked_paise,1),1)
+                SELECT room_id,closed_at,realized_pnl_paise,GREATEST(COALESCE(locked_paise,1),1),planned_max_loss_paise
                 FROM mind_option_paper_basket
                 WHERE user_id=:o AND closed_at IS NOT NULL AND realized_pnl_paise IS NOT NULL LIMIT 20000
                 """).param("o", owner).query((rs, n) -> new Close(rs.getObject(1, UUID.class),
-                    rs.getTimestamp(2).toInstant(), rs.getLong(3), rs.getLong(4))).list());
+                    rs.getTimestamp(2).toInstant(), rs.getLong(3), rs.getLong(4),
+                    (Long) rs.getObject(5, Long.class))).list());
         long realized = 0;
         int wins = 0;
         Double best = null, worst = null;
         var roomRealized = new HashMap<UUID, Long>();
         var roomClosed = new HashMap<UUID, Integer>();
+        var roomWins = new HashMap<UUID, Integer>();
+        var roomR = new HashMap<UUID, double[]>();
+        double rSum = 0;
+        int rCount = 0;
         var bySession = new LinkedHashMap<LocalDate, long[]>();
         for (var c : closes) {
             realized += c.pnl();
@@ -161,6 +172,12 @@ public class MindHomeService {
             worst = worst == null ? pct : Math.min(worst, pct);
             roomRealized.merge(c.room(), c.pnl(), Long::sum);
             roomClosed.merge(c.room(), 1, Integer::sum);
+            if (c.pnl() > 0) roomWins.merge(c.room(), 1, Integer::sum);
+            if (c.r() != null) {
+                rSum += c.r(); rCount++;
+                var rr = roomR.computeIfAbsent(c.room(), k -> new double[2]);
+                rr[0] += c.r(); rr[1]++;
+            }
             var d = c.at().atZone(IST).toLocalDate();
             var s = bySession.computeIfAbsent(d, k -> new long[2]);
             s[0] += c.pnl(); s[1]++;
@@ -176,7 +193,8 @@ public class MindHomeService {
         var record = new TrackRecord(realized, openCost, valued ? openValue : null, openPnl, total, oldestMark,
             positions.size() + openBaskets, unpriced, closes.size(), wins,
             closes.isEmpty() ? null : Math.round(wins * 1000.0 / closes.size()) / 10.0, best, worst,
-            peak, returnOnPeak, last, curve(closes));
+            peak, returnOnPeak, last, curve(closes),
+            rCount == 0 ? null : Math.round(rSum * 100.0 / rCount) / 100.0, rCount);
 
         var feed = feed(owner, roomNames);
         var roomActivity = new HashMap<UUID, Instant>();
@@ -192,7 +210,9 @@ public class MindHomeService {
             roomList.add(new Room(r.id(), r.name(), r.focus(), r.engine(),
                 roomOpen.containsKey(r.id()) ? roomOpen.get(r.id())[0] : 0,
                 roomOpenCost.getOrDefault(r.id(), 0L), roomRealized.getOrDefault(r.id(), 0L),
-                roomClosed.getOrDefault(r.id(), 0), roomActivity.get(r.id())));
+                roomClosed.getOrDefault(r.id(), 0), roomActivity.get(r.id()),
+                roomR.containsKey(r.id()) ? Math.round(roomR.get(r.id())[0] * 100.0 / roomR.get(r.id())[1]) / 100.0 : null,
+                roomWins.getOrDefault(r.id(), 0)));
         }
         roomList.sort(Comparator.comparing((Room r) -> r.openPositions() > 0 ? 0 : 1)
             .thenComparing(Room::lastActivityAt, Comparator.nullsLast(Comparator.reverseOrder())));
@@ -241,7 +261,8 @@ public class MindHomeService {
                 SELECT o.id,o.created_at,o.side,o.room_id,o.trading_symbol,o.quantity,o.fill_price,o.notional_paise,
                        o.realized_pnl_delta_paise,s.strategy_id,s.candle_interval,s.candle_at,s.reference_price,
                        s.invalidation_price,s.target_price,t.exit_reason,t.entry_at,e.fill_price,
-                       t.trendlyne_effect,t.trendlyne_reasons,t.stop_price,t.target_price,(t.signal_id IS NOT NULL)
+                       t.trendlyne_effect,t.trendlyne_reasons,t.stop_price,t.target_price,(t.signal_id IS NOT NULL),
+                       t.planned_risk_paise
                 FROM customer_paper_manual_order o
                 JOIN customer_trading_room r ON r.id=o.room_id AND r.user_id=o.user_id AND r.mode='PAPER'
                 LEFT JOIN mind_live_paper_trade t ON t.user_id=o.user_id AND (t.entry_order_id=o.id OR t.exit_order_id=o.id)
@@ -251,7 +272,7 @@ public class MindHomeService {
                 """).param("o", owner).param("n", FEED_LIMIT).query((rs, n) -> equity(rs, rooms)).list());
         events.addAll(jdbc.sql("""
                 SELECT id,created_at,closed_at,room_id,underlying_symbol,strategy_id,entry_regime,selection_score,
-                       trendlyne_effect,exit_profile,locked_paise,realized_pnl_paise,monitor_reason,signal_at
+                       trendlyne_effect,exit_profile,locked_paise,realized_pnl_paise,monitor_reason,signal_at,planned_max_loss_paise
                 FROM mind_option_paper_basket WHERE user_id=:o ORDER BY COALESCE(closed_at,created_at) DESC LIMIT :n
                 """).param("o", owner).param("n", FEED_LIMIT).query((rs, n) -> baskets(rs, rooms)).list()
             .stream().flatMap(List::stream).toList());
@@ -274,13 +295,15 @@ public class MindHomeService {
         BigDecimal stop = rs.getBigDecimal(21) != null ? rs.getBigDecimal(21) : rs.getBigDecimal(14);
         BigDecimal target = rs.getBigDecimal(22) != null ? rs.getBigDecimal(22) : rs.getBigDecimal(15);
         Timestamp signalAt = rs.getTimestamp(12);
+        Long plannedRisk = (Long) rs.getObject(24, Long.class);
         String note = linked ? null : "No Mind signal is linked to this order (placed manually or by an older flow).";
         return new Event(rs.getObject(1, UUID.class).toString(), at, sell ? "SELL" : "BUY", room,
             rooms.containsKey(room) ? rooms.get(room).name() : null, rs.getString(5), rs.getInt(6),
             rs.getBigDecimal(7), notional, pnl, pct, strategy, g == null ? null : g.name(),
             g == null ? null : g.plain(), rs.getString(11), signalAt == null ? null : signalAt.toInstant(),
             rs.getBigDecimal(13), stop, target, sell ? rs.getString(16) : null, held,
-            sell ? rs.getBigDecimal(18) : null, rs.getString(19), rs.getString(20), null, null, null, note, linked);
+            sell ? rs.getBigDecimal(18) : null, rs.getString(19), rs.getString(20), null, null, null, note, linked,
+            plannedRisk, pnl == null || plannedRisk == null || plannedRisk <= 0 ? null : Math.round(pnl * 100.0 / plannedRisk) / 100.0);
     }
 
     private static List<Event> baskets(ResultSet rs, Map<UUID, RoomRow> rooms) throws SQLException {
@@ -290,11 +313,12 @@ public class MindHomeService {
         String id = rs.getObject(1, UUID.class).toString();
         Long locked = rs.getObject(11) == null ? null : rs.getLong(11);
         Timestamp signal = rs.getTimestamp(14);
+        Long planned = (Long) rs.getObject(15, Long.class);
         var out = new ArrayList<Event>();
         out.add(new Event(id + ":open", rs.getTimestamp(2).toInstant(), "BASKET_OPEN", room, name, rs.getString(5),
             null, null, locked, null, null, rs.getString(6), g.name(), g.plain(), null,
             signal == null ? null : signal.toInstant(), null, null, null, null, null, null, rs.getString(9), null,
-            rs.getString(7), rs.getObject(8) == null ? null : rs.getInt(8), rs.getString(10), null, true));
+            rs.getString(7), rs.getObject(8) == null ? null : rs.getInt(8), rs.getString(10), null, true, planned, null));
         Timestamp closed = rs.getTimestamp(3);
         if (closed != null) {
             Long pnl = rs.getObject(12) == null ? null : rs.getLong(12);
@@ -303,7 +327,8 @@ public class MindHomeService {
             out.add(new Event(id + ":close", closed.toInstant(), "BASKET_CLOSE", room, name, rs.getString(5), null, null,
                 locked, pnl, pct, rs.getString(6), g.name(), g.plain(), null, null, null, null, null,
                 rs.getString(13), held, null, rs.getString(9), null, rs.getString(7),
-                rs.getObject(8) == null ? null : rs.getInt(8), rs.getString(10), null, true));
+                rs.getObject(8) == null ? null : rs.getInt(8), rs.getString(10), null, true, planned,
+                pnl == null || planned == null || planned <= 0 ? null : Math.round(pnl * 100.0 / planned) / 100.0));
         }
         return out;
     }

@@ -216,8 +216,8 @@ class _MintTickManualPaperTradingPanelState
         content: Text(
           '$quantity shares · limit ₹${_limit.text.trim()}\n'
           'Live quote ₹${quote.ltp} · ${instrument.exchange}\n\n'
-          'Virtual cash only. Backend applies price, market-hours, '
-          'fees, exposure and position checks. No real order is sent.'),
+          'Paper only, no real money. Backend applies price, market-hours, '
+          'fees and position checks. No real order is sent.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false),
               child: const Text('Cancel')),

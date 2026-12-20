@@ -154,7 +154,7 @@ public class MindOptionBasketService {
     public CustomerMindFnoPaperCycleService.CycleResult run(UUID owner,UUID room,Instant lease) {
         Instant now=clock.instant();
         var wallet=jdbc.sql("""
-            SELECT a.initial_cash_paise,a.available_cash_paise,a.halted,r.focus,a.option_debt_paise,COALESCE(r.mind_engine IN ('OPTIONS_INTRADAY','OPTIONS_POSITIONAL'),FALSE)
+            SELECT a.initial_cash_paise,a.available_cash_paise,a.halted,r.focus,a.option_debt_paise,TRUE
             FROM customer_paper_account a JOIN customer_trading_room r ON r.id=a.room_id AND r.user_id=a.user_id
             WHERE a.room_id=:room AND a.user_id=:owner AND r.mode='PAPER' AND r.status='PAPER_FUNDED'
               AND r.market_scope='FNO' AND r.focus IN ('INTRADAY','SWING') AND r.archived_at IS NULL
@@ -514,6 +514,14 @@ public class MindOptionBasketService {
         if(credit&&entry.net()<=0||!credit&&entry.net()>=0&&!eitherSign)
             return result(now,room,"NO_TRADE","BASKET_NET_PREMIUM_INVALID",signal.strategy(),null,null,null);
         if(risk>riskBudget(wallet,locked,margin!=null))return result(now,room,"NO_TRADE","BASKET_RISK_BUDGET_EXCEEDED",signal.strategy(),null,null,null);
+        // No paper wallet: one lot per basket, skipped when its bounded maximum loss is above the room cap.
+        // Unbounded (naked short) structures stay an experimental category measured against their stress reserve.
+        Long boundedLoss=boundedMaxLoss(legs);
+        if(boundedLoss!=null){
+            var sized=in.aitradingsystem.mind.PaperSizingPolicy.optionBasket(sizingEngine(wallet.focus()),boundedLoss);
+            if(sized.skipReason()!=null)return result(now,room,"NO_TRADE","SIZING_"+sized.skipReason(),signal.strategy(),null,null,null);
+        }
+        long plannedLoss=boundedLoss!=null?boundedLoss:Math.max(1,risk);
         Instant entryAt=clock.instant();
         if(!calendar.isInsideFnoSession(entryAt)||!entryAt.atZone(IST).toLocalTime().isBefore(LocalTime.of(14,55)))
             return result(now,room,"NO_TRADE","BASKET_ENTRY_CUTOFF",signal.strategy(),null,null,null);
@@ -553,10 +561,11 @@ public class MindOptionBasketService {
         if(!leaseValid(owner,room,lease))return result(now,room,"BLOCKED","BASKET_LEASE_EXPIRED",signal.strategy(),null,null,null);
         int inserted=jdbc.sql("""
             INSERT INTO mind_option_paper_basket(id,room_id,user_id,strategy_id,signal_at,expiry,locked_paise,entry_flow_paise,entry_fees_paise,created_at,margin_required_paise,margin_observed_at,intelligence_version,selection_score,
-              underlying_key,underlying_symbol,settlement_kind,entry_regime,trendlyne_effect,exit_profile,learning_priority_adjustment)
-            VALUES(:id,:room,:owner,:strategy,:signal,:expiry,:locked,:flow,:fees,:at,:margin,:marginAt,:intelligenceVersion,:selectionScore,:underlying,:symbol,:settlement,:regime,:trendlyne,:exitProfile,:learningBonus)
+              underlying_key,underlying_symbol,settlement_kind,entry_regime,trendlyne_effect,exit_profile,learning_priority_adjustment,planned_max_loss_paise)
+            VALUES(:id,:room,:owner,:strategy,:signal,:expiry,:locked,:flow,:fees,:at,:margin,:marginAt,:intelligenceVersion,:selectionScore,:underlying,:symbol,:settlement,:regime,:trendlyne,:exitProfile,:learningBonus,:plannedLoss)
             ON CONFLICT (room_id,underlying_key,strategy_id,signal_at) DO NOTHING
             """).param("id",id).param("underlying",underlying).param("symbol",symbol).param("settlement",stock?"PHYSICAL":"CASH")
+            .param("plannedLoss",plannedLoss)
             .param("exitProfile",opportunity==null?null:MindOptionExitPolicy.choose(signal.strategy(),signal.regime()).snapshot(),java.sql.Types.VARCHAR)
             .param("learningBonus",opportunity==null?null:learningBonus,java.sql.Types.INTEGER)
             .param("regime",signal.regime(),java.sql.Types.VARCHAR).param("trendlyne",evidence.effect()).param("room",room).param("owner",owner).param("strategy",signal.strategy()).param("signal",java.sql.Timestamp.from(signal.bar()))
@@ -587,6 +596,12 @@ public class MindOptionBasketService {
         long cash=wallet.cash()-risk;updateWallet(owner,room,cash,0);if(wallet.unlimited())cash=Math.max(0,cash);
         return result(now,room,"FILLED_PENDING_AUDIT","EXPIRY_ROLL".equals(signal.regime())?"BASKET_EXPIRY_ROLL_ENTRY":"BASKET_ATOMIC_ENTRY","ENTER",signal.strategy(),id,0L,cash);
     }
+    /** Expiry maximum loss of the basket, or null when it is unbounded (net short calls). */
+    static Long boundedMaxLoss(List<FnoBasketPayoff.Leg> legs){
+        try{return FnoBasketPayoff.maxLoss(legs);}catch(IllegalArgumentException|ArithmeticException unbounded){return null;}
+    }
+    static String sizingEngine(String focus){return "SWING".equals(focus)?"OPTIONS_POSITIONAL":"OPTIONS_INTRADAY";}
+
     static long riskBudget(Wallet wallet,long locked){
         // Keep at least half initial capital outside estimated expiry-risk locks;
         // individual structures retain the existing 10% initial-capital cap.

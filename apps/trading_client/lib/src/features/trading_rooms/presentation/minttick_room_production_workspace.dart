@@ -351,7 +351,9 @@ class _MintTickRoomProductionWorkspaceState
     final colors = Theme.of(context).colorScheme;
     final type = Theme.of(context).textTheme;
     final isPaper = widget.room.mode == 'PAPER';
-    final cash = widget.wallet?.availableCashPaise;
+    // Paper has no wallet: show what Mind has invested in open trades, never cash.
+    final invested = widget.wallet == null ? null : _positions.fold<int>(0,
+        (sum, p) => sum + (p.quantity > 0 ? p.avgCostPaise * p.quantity : 0));
     final pnl = widget.wallet?.realizedPnlPaise;
     final count = _positions.where((item) => item.quantity > 0).length;
     final fnoPnl = _fnoIndicativePnlPaise;
@@ -363,7 +365,7 @@ class _MintTickRoomProductionWorkspaceState
     final readyNote = isPaper
       ? widget.room.marketScope == 'FNO'
           ? 'PAPER · No real-money orders · server-verified execution only'
-          : 'PAPER · Virtual cash · manual simulated orders only'
+          : 'PAPER · No real money · Mind sizes each trade'
       : liveReady
           ? 'LIVE · Per-order server preflight and owner confirmation required'
           : 'LIVE · Order dispatch blocked · check Mind readiness';
@@ -477,9 +479,9 @@ class _MintTickRoomProductionWorkspaceState
                   borderRadius: BorderRadius.circular(10)),
                 child: Row(children: [
                   Expanded(flex: 12, child: _CompactMetric(
-                    key: cash != null ? const ValueKey('paper-wallet-cash') : null,
-                    label: widget.room.isOptionsMind ? 'SIMULATION' : 'VIRTUAL CASH', dense: true,
-                    value: widget.room.isOptionsMind ? 'On demand' : cash == null ? '—' : _moneyPaise(cash))),
+                    key: const ValueKey('paper-room-invested'),
+                    label: 'INVESTED', dense: true,
+                    value: !_fnoInventoryVerified ? '—' : _moneyPaise(fnoBasis))),
                   _MetricDivider(color: colors.outlineVariant),
                   Expanded(flex: 11, child: _CompactMetric(
                     label: 'OPTIONS P&L', dense: true,
@@ -507,10 +509,10 @@ class _MintTickRoomProductionWorkspaceState
                   borderRadius: BorderRadius.circular(8)),
                 child: Row(children: [
                   Expanded(flex: 11, child: _CompactMetric(
-                    key: isPaper && cash != null
-                      ? const ValueKey('paper-wallet-cash') : null,
-                    label: isPaper ? 'VIRTUAL CASH' : 'PLANNED CAPITAL',
-                    value: isPaper ? cash == null ? '—' : _moneyPaise(cash)
+                    key: isPaper && invested != null
+                      ? const ValueKey('paper-room-invested') : null,
+                    label: isPaper ? 'INVESTED' : 'PLANNED CAPITAL',
+                    value: isPaper ? invested == null ? '—' : _moneyPaise(invested)
                         : formatPaperRupees(widget.room.paperBudget))),
                   _MetricDivider(color: colors.outlineVariant),
                   Expanded(flex: 9, child: _CompactMetric(
@@ -782,7 +784,7 @@ class _MintTickRoomProductionWorkspaceState
               key: const ValueKey('activate-paper-wallet'),
               onPressed: widget.busy ? null : widget.onFundPaper,
               icon: const Icon(Icons.account_balance_wallet_outlined, size: 17),
-              label: const Text('Fund virtual Paper wallet'))))
+              label: const Text('Start Paper room'))))
       else
         SizedBox(height: 57, child: Row(children: [
           Expanded(child: _TradeAction(
@@ -920,8 +922,8 @@ class _MintTickRoomProductionWorkspaceState
               )),
       Padding(padding: const EdgeInsets.symmetric(vertical: 7),
         child: Text(
-          'Paper cash is separate. Marked value and unrealized P&L '
-          'use only verified Live / last-recorded prices; missing prices show —.',
+          'Marked value and unrealized P&L use only verified Live / '
+          'last-recorded prices; missing prices show —.',
           maxLines: 2, overflow: TextOverflow.ellipsis,
           style: type.labelSmall?.copyWith(color: scheme.onSurfaceVariant))),
       _actions(),
@@ -1012,7 +1014,7 @@ class _MintTickRoomProductionWorkspaceState
       mainAxisSize: MainAxisSize.min, children: [
       _PageTitle('MintTick Mind', trailing: 'READ ONLY',
         onRefresh: widget.onRefresh),
-      _DataLine(primary: live ? 'Room engine' : 'Manual paper wallet',
+      _DataLine(primary: live ? 'Room engine' : 'Manual paper orders',
         secondary: live ? 'No verified engine telemetry' : 'Server-reported wallet state; not Mind automation',
         middle: '', right: live || widget.wallet == null ? 'NOT VERIFIED'
           : widget.wallet!.halted ? 'PAUSED' : 'RESUMED'),
@@ -1105,7 +1107,7 @@ class _MintTickRoomProductionWorkspaceState
             child: Text(
               switch (blocker) {
                 'CUSTOMER_PAPER_ORDER_ENGINE_NOT_ENABLED' =>
-                  'Generic paper preflight is not supported. Manual virtual fills use a separate wallet service.',
+                  'Generic paper preflight is not supported. Manual virtual fills use a separate order service.',
                 'EXECUTION_DISABLED' => live ? 'Live dispatch is disabled by server policy.'
                   : 'Generic execution is disabled; this does not disable manual virtual fills.',
                 _ => blocker.replaceAll('_', ' '),
@@ -1130,11 +1132,6 @@ class _MintTickRoomProductionWorkspaceState
     return Column(children: [
       _PageTitle('Room activity', onRefresh: _refresh),
       Expanded(child: ListView(children: [
-        if (paper && !widget.room.isOptionsMind)
-          for (final e in widget.events)
-            _DataLine(primary: 'Virtual wallet allocation',
-              secondary: 'Server ledger · PAPER',
-              middle: '', right: _moneyPaise(e.cashDeltaPaise)),
         if (paper)
           for (final order in _paperOrders.take(20))
             _DataLine(primary: '${order.side} ${order.tradingSymbol}',
@@ -1145,14 +1142,14 @@ class _MintTickRoomProductionWorkspaceState
             _DataLine(primary: '${intent.side} ${intent.tradingSymbol}',
               secondary: 'Non-executing Live intent',
               middle: '${intent.quantity}', right: 'BLOCKED'),
-        if ((paper && widget.events.isEmpty && _paperOrders.isEmpty) ||
+        if ((paper && _paperOrders.isEmpty) ||
             (!paper && _liveIntents.isEmpty))
           Padding(padding: const EdgeInsets.symmetric(vertical: 22),
             child: Text('No verified activity in this room.',
               textAlign: TextAlign.center,
               style: type.bodySmall)),
         const SizedBox(height: 12),
-        Text('Virtual allocations are not real-money deposits.',
+        Text('Paper trades use no real money.',
           style: type.labelSmall?.copyWith(
             color: Theme.of(context).colorScheme.onSurfaceVariant)),
       ])),

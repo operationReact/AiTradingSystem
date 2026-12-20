@@ -470,7 +470,7 @@ class CustomerMindFnoPaperCycleLedgerIT extends AbstractPostgresIT {
     }
 
     @Test
-    void uncoveredLossBeyondVirtualCashRecordsDebtAndHaltsWithoutLosingExit() {
+    void unmanagedPaperRoomLossAlsoUsesSimulationCreditWithoutDebtOrHalt() {
         verifyUncoveredLoss(false);
     }
 
@@ -520,20 +520,13 @@ class CustomerMindFnoPaperCycleLedgerIT extends AbstractPostgresIT {
         assertThat(wallet.availableCashPaise()).isZero();
         assertThat(wallet.realizedPnlPaise()).isEqualTo(result.realizedPnlDeltaPaise());
         assertThat(wallet.realizedPnlPaise()).isLessThan(-INITIAL);
-        if(managed){
-            assertThat(wallet.optionDebtPaise()).isZero();
-            assertThat(wallet.halted()).isFalse();
-            long credit=jdbc.sql("SELECT COALESCE(SUM(amount_paise),0)::bigint FROM mind_paper_simulation_credit WHERE room_id=:room")
-                .param("room",room).query(Long.class).single();
-            assertThat(credit).isEqualTo(-INITIAL-wallet.realizedPnlPaise());
-        }else{
-            assertThat(result.reasonCode()).isEqualTo("BASKET_EXIT_VIRTUAL_DEBT");
-            assertThat(wallet.optionDebtPaise()).isPositive();
-            assertThat(wallet.halted()).isTrue();
-            assertThat(wallet.optionDebtPaise()).isEqualTo(-INITIAL-wallet.realizedPnlPaise());
-            assertThatThrownBy(()->wallets.setPaused(owner,room,false))
-                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
-        }
+        // PAPER has no wallet limit: any paper room's loss is covered by simulation credit,
+        // never recorded as debt and never halts the room. The loss itself stays fully visible.
+        assertThat(wallet.optionDebtPaise()).isZero();
+        assertThat(wallet.halted()).isFalse();
+        long credit=jdbc.sql("SELECT COALESCE(SUM(amount_paise),0)::bigint FROM mind_paper_simulation_credit WHERE room_id=:room")
+            .param("room",room).query(Long.class).single();
+        assertThat(credit).isEqualTo(-INITIAL-wallet.realizedPnlPaise());
         assertThat(new CustomerPaperSharedWalletAuditService(jdbc).inspect(owner,room).cashAndRealizedPnlReconciled()).isTrue();
         verifyNoInteractions(live);
     }

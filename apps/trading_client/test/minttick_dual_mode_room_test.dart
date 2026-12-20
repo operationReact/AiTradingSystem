@@ -125,8 +125,8 @@ void main() {
     await tester.tap(find.text('F&O · Positional').last);
     await tester.pumpAndSettle();
     expect(find.textContaining('Positional F&O is a plan only'), findsOneWidget);
-    await tester.enterText(find.byKey(const ValueKey('room-budget-input')),
-        '45000');
+    // Paper rooms have no budget field.
+    expect(find.byKey(const ValueKey('room-budget-input')), findsNothing);
     final cautious = find.byKey(const ValueKey('room-risk-cautious'));
     await tester.ensureVisible(cautious);
     await tester.tap(cautious);
@@ -138,7 +138,7 @@ void main() {
     expect(result?.marketScope, 'FNO');
     expect(result?.focus, 'Swing');
     expect(result?.riskPreference, 'Cautious');
-    expect(result?.paperBudget, 45000);
+    expect(result?.mode, 'PAPER');
     expect(result?.mode, 'PAPER');
     expect(tester.takeException(), isNull);
   });

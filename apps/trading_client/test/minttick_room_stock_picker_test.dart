@@ -325,7 +325,7 @@ void main() {
     await tester.ensureVisible(find.byKey(const ValueKey('room-ticket-review')));
     await tester.tap(find.byKey(const ValueKey('room-ticket-review')));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Virtual cash only.'), findsWidgets);
+    expect(find.textContaining('Paper only, no real money.'), findsWidgets);
     await tester.tap(find.byKey(const ValueKey('room-order-final-confirm')));
     await tester.pumpAndSettle();
     expect(orders.submits, 1);

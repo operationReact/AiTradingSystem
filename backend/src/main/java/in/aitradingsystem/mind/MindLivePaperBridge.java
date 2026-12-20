@@ -241,8 +241,10 @@ public class MindLivePaperBridge {
         if(!entryPriceValid(quote,s.reference(),s.stop(),s.target()))return result("QUOTE_OR_PROTECTION_INVALID",signalId);
         // Use a marketable tick-aligned limit no higher than the observed quote.
         BigDecimal limit=aligned(quote,instrument.tickSize(),RoundingMode.UNNECESSARY);
-        int qty=quantity(wallet,limit,s.stop());
-        if(qty<1)return result("RISK_OR_CASH_LIMIT",signalId);
+        // No paper wallet: size comes from the room's rule (fixed risk to the stop, capped investment).
+        var sized=PaperSizingPolicy.equity(ENGINE,limit,s.stop(),limit.multiply(COST_PER_SHARE_RATE));
+        int qty=sized.quantity();
+        if(qty<1)return result("SIZING_"+sized.skipReason(),signalId);
         CustomerPaperOrderService.Receipt fill;
         if(reservedEntry){
             if(capital==null)return result("RESERVATION_GATE_UNAVAILABLE",signalId);
@@ -266,10 +268,14 @@ public class MindLivePaperBridge {
                 ||!rights.isPermitted(s.provider(),"live_equity",GoldenSourceRightsRepository.Use.MODEL_INFERENCE,filledAt)
                 ||!rights.isPermitted(s.provider(),"live_equity",GoldenSourceRightsRepository.Use.RAW_RETENTION,filledAt))
             throw new IllegalStateException("Entry fill no longer qualified");
+        long plannedRisk=PaperSizingPolicy.paise(fill.fillPrice().subtract(s.stop())
+            .add(fill.fillPrice().multiply(COST_PER_SHARE_RATE)).multiply(BigDecimal.valueOf(qty)));
         jdbc.update("""
             INSERT INTO mind_live_paper_trade(user_id,room_id,signal_id,instrument_id,quantity,
-                stop_price,target_price,entry_order_id,entry_at) VALUES (?,?,?,?,?,?,?,?,?)
-            """,owner,room,signalId,s.instrument(),qty,s.stop(),s.target(),fill.id(),Timestamp.from(fill.createdAt()));
+                stop_price,target_price,entry_order_id,entry_at,planned_risk_paise,sizing_rule)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?)
+            """,owner,room,signalId,s.instrument(),qty,s.stop(),s.target(),fill.id(),Timestamp.from(fill.createdAt()),
+            plannedRisk,ENGINE+":FIXED_RISK");
         if(tl!=null){
             String reasons=String.join("; ",tl.reasons());
             jdbc.update("UPDATE mind_live_paper_trade SET trendlyne_effect=?,trendlyne_reasons=?,trendlyne_as_of=? WHERE room_id=? AND signal_id=?",
@@ -384,20 +390,10 @@ public class MindLivePaperBridge {
         if(tick==null||tick.signum()<=0)throw new IllegalArgumentException("Verified tick size required");
         return price.divide(tick,0,mode).multiply(tick).stripTrailingZeros();
     }
-    static int quantity(Wallet wallet,BigDecimal price,BigDecimal stop){
-        // PAPER automation has no daily-loss stop; only paper cash and per-trade sizing apply.
-        if(wallet.initial()<=0||(!wallet.unlimited()&&wallet.cash()<=0)||price.compareTo(stop)<=0)return 0;
-        var initial=BigDecimal.valueOf(wallet.initial(),2);
-        var cash=BigDecimal.valueOf(wallet.cash(),2);
-        // Include conservative fee reserve; exact wallet and exposure checks are also in the order service.
-        var feeReserve=new BigDecimal("2.00").add(price.multiply(new BigDecimal("0.002")));
-        var risk=price.subtract(stop).add(feeReserve);
-        var riskQty=initial.multiply(new BigDecimal("0.01")).divide(risk,0,RoundingMode.DOWN);
-        var exposureQty=initial.multiply(new BigDecimal("0.20")).divide(price,0,RoundingMode.DOWN);
-        var cashQty=cash.divide(price.add(feeReserve),0,RoundingMode.DOWN);
-        var sized=riskQty.min(exposureQty).min(BigDecimal.valueOf(10000));
-        return (wallet.unlimited()?sized:sized.min(cashQty)).intValueExact();
-    }
+    /** Charges allowance per share (about 0.1% of price), counted in the loss at the stop. */
+    static final BigDecimal COST_PER_SHARE_RATE=new BigDecimal("0.001");
+    static final String ENGINE="EQUITY_INTRADAY";
+
     /** Restart catch-up: an intraday position that survived an earlier session
      * is due for square-off on the first fresh, marketable quote in the next
      * open cash session, without waiting for that session's closing window. */

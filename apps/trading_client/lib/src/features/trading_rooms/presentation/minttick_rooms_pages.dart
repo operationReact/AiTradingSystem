@@ -201,7 +201,6 @@ class _MintTickTradingRoomsPageState extends State<MintTickTradingRoomsPage> wit
               return (ai<0?99:ai).compareTo(bi<0?99:bi);
             });
           final active=all.where((room)=>!room.isArchived).toList();
-          final managed=active.any((room)=>room.isMind);
           final archived=all.where((room)=>room.isArchived).length;
           final planned=active.fold<int>(0,(sum,room)=>sum+room.paperBudget);
           return MintTickCustomerScaffold(showHeader: false, children: [
@@ -227,8 +226,8 @@ class _MintTickTradingRoomsPageState extends State<MintTickTradingRoomsPage> wit
               child: Row(children: [
                 _RoomStat(label: 'Rooms', value: '${active.length}'),
                 const SizedBox(width: 16),
-                if(managed && widget.mode.isPaper)
-                  const _RoomStat(label:'Options simulation',value:'On demand')
+                if(widget.mode.isPaper)
+                  const _RoomStat(label:'Paper money',value:'No limit')
                 else _RoomStat(label: 'Planned', value: formatPaperRupees(planned)),
                 const Spacer(),
                 IconButton(
@@ -285,8 +284,8 @@ class _MintTickTradingRoomsPageState extends State<MintTickTradingRoomsPage> wit
                               style: type.bodyMedium?.copyWith(fontWeight: FontWeight.w700)),
                             const SizedBox(height: 3),
                             Text(
-                              room.isArchived ? 'Archived · history retained' : room.isOptionsMind ? 'Automatic simulation · date-wise sessions' : room.isMind ? (room.status=='DRAFT'?'Research workspace · execution pending':'Date-wise sessions') : '${_roomTypeLabel(room)} · ${room.mode == 'PAPER' && metrics[room.id]?.availableCashPaise != null
-                                ? 'Virtual cash ${_formatPaise(metrics[room.id]!.availableCashPaise!)} · ${metrics[room.id]!.positionCount} positions'
+                              room.isArchived ? 'Archived · history retained' : room.isOptionsMind ? 'Automatic simulation · date-wise sessions' : room.isMind ? (room.status=='DRAFT'?'Research workspace · execution pending':'Date-wise sessions') : '${_roomTypeLabel(room)} · ${room.mode == 'PAPER'
+                                ? (metrics[room.id] == null ? 'Paper' : '${metrics[room.id]!.positionCount} open positions')
                                 : '${formatPaperRupees(room.paperBudget)} planned'}',
                               maxLines: 1, overflow: TextOverflow.ellipsis,
                               style: type.labelSmall?.copyWith(color: scheme.onSurfaceVariant)),
@@ -340,7 +339,7 @@ class _MintTickTradingRoomsPageState extends State<MintTickTradingRoomsPage> wit
             ),
             const SizedBox(height: 8),
             Text(widget.mode.isPaper
-              ? (managed ? 'Options automation uses on-demand virtual accounting. No real money.' : 'PAPER uses virtual cash only. Open a funded room to place a simulated order.')
+              ? 'Paper has no wallet or budget. Mind sizes every trade by its room\'s rule. No real money.'
               : 'LIVE planned capital is not a broker balance. Real execution requires server authorization.',
               style: type.labelSmall?.copyWith(color: scheme.onSurfaceVariant)),
           ]);
@@ -526,6 +525,9 @@ class _MintTickRoomCreationPageState extends State<MintTickRoomCreationPage> {
                   Text(_availabilityNote,
                     key: const ValueKey('room-supported-instruments'),
                     style: style.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
+                  // Paper has no budget: Mind sizes every trade by the room's rule.
+                  // A LIVE plan keeps its real-money capital limit.
+                  if (_mode == 'LIVE') ...[
                   const SizedBox(height: 18),
                   const _FieldLabel('Planned capital (₹)'),
                   const SizedBox(height: 8),
@@ -541,6 +543,7 @@ class _MintTickRoomCreationPageState extends State<MintTickRoomCreationPage> {
                           ? 'Enter ₹1,000 to ₹1 crore' : null;
                     },
                   ),
+                  ],
                   const SizedBox(height: 18),
                   const _FieldLabel('Room risk preference'),
                   const SizedBox(height: 9),
@@ -755,11 +758,10 @@ class _MintTickRoomDetailPageState extends State<MintTickRoomDetailPage> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Fund your Paper room?'),
-        content: Text(
-          'MintTick will allocate ${formatPaperRupees(widget.room.paperBudget)} '
-          'in virtual cash to this room. This is not a deposit and cannot '
-          'place any trades yet.',
+        title: const Text('Start this Paper room?'),
+        content: const Text(
+          'Paper rooms have no wallet or budget. Mind sizes every trade by '
+          'the room\'s rule. Nothing is deposited and no real money is used.',
         ),
         actions: [
           TextButton(
@@ -769,7 +771,7 @@ class _MintTickRoomDetailPageState extends State<MintTickRoomDetailPage> {
           FilledButton(
             key: const ValueKey('confirm-paper-activation'),
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Fund virtual wallet'),
+            child: const Text('Start Paper room'),
           ),
         ],
       ),

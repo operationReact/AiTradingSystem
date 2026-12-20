@@ -43,4 +43,11 @@ class MindHomeServiceTest {
         assertEquals(1L, c.getFirst());
         assertEquals(200L, c.getLast());
     }
+
+    @Test void rMultipleIsNetPnlOverPlannedRisk() {
+        var t0 = Instant.parse("2026-12-18T04:00:00Z");
+        assertEquals(2.0, new MindHomeService.Close(null, t0, 100_000, 1, 50_000L).r());
+        assertEquals(-1.04, new MindHomeService.Close(null, t0, -52_000, 1, 50_000L).r());
+        assertNull(new MindHomeService.Close(null, t0, 100, 1).r());
+    }
 }

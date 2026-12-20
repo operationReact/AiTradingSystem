@@ -46,10 +46,11 @@ class MindHomeRecord {
     this.openPnlPaise, this.totalPnlPaise, this.valueAsOf, required this.openPositions,
     required this.unpricedPositions, required this.closedTrades, required this.wins, this.winRate,
     this.bestPercent, this.worstPercent, this.peakCapitalPaise, this.returnPercent,
-    this.lastSessionDate, this.lastSessionPaise, this.lastSessionTrades = 0, this.curve = const []});
-  final int realizedPaise, openCostPaise, openPositions, unpricedPositions, closedTrades, wins, lastSessionTrades;
+    this.lastSessionDate, this.lastSessionPaise, this.lastSessionTrades = 0, this.curve = const [],
+    this.averageR, this.rMeasuredTrades = 0});
+  final int realizedPaise, openCostPaise, openPositions, unpricedPositions, closedTrades, wins, lastSessionTrades, rMeasuredTrades;
   final int? openValuePaise, openPnlPaise, totalPnlPaise, peakCapitalPaise, lastSessionPaise;
-  final double? winRate, bestPercent, worstPercent, returnPercent;
+  final double? winRate, bestPercent, worstPercent, returnPercent, averageR;
   final DateTime? valueAsOf, lastSessionDate;
   final List<int> curve;
 
@@ -75,6 +76,8 @@ class MindHomeRecord {
       lastSessionPaise: last == null ? null : _int(last['realizedPnlPaise']),
       lastSessionTrades: last == null ? 0 : _int(last['closedTrades']) ?? 0,
       curve: [for (final v in (r['realizedCurvePaise'] is List ? r['realizedCurvePaise'] as List : const [])) if (v is num) v.toInt()],
+      averageR: _dbl(r['averageR']),
+      rMeasuredTrades: _int(r['rMeasuredTrades']) ?? 0,
     );
   }
 }
@@ -86,13 +89,13 @@ class MindHomeEvent {
     this.strategyId, this.strategyName, this.strategyExplanation, this.interval, this.signalAt,
     this.signalPrice, this.stopPrice, this.targetPrice, this.exitReason, this.heldMinutes, this.entryPrice,
     this.trendlyneEffect, this.trendlyneReasons, this.regime, this.selectionScore, this.exitProfile,
-    this.note, this.mindSignalRecorded = false});
+    this.note, this.mindSignalRecorded = false, this.plannedRiskPaise, this.rMultiple});
   final String id, kind, symbol;
   final DateTime at;
   final String? roomId, roomName, strategyId, strategyName, strategyExplanation, interval, exitReason,
       trendlyneEffect, trendlyneReasons, regime, exitProfile, note;
-  final int? quantity, amountPaise, pnlPaise, heldMinutes, selectionScore;
-  final double? price, pnlPercent, signalPrice, stopPrice, targetPrice, entryPrice;
+  final int? quantity, amountPaise, pnlPaise, heldMinutes, selectionScore, plannedRiskPaise;
+  final double? price, pnlPercent, signalPrice, stopPrice, targetPrice, entryPrice, rMultiple;
   final DateTime? signalAt;
   final bool mindSignalRecorded;
 
@@ -122,6 +125,7 @@ class MindHomeEvent {
       trendlyneReasons: _str(raw['trendlyneReasons']), regime: _str(raw['regime']),
       selectionScore: _int(raw['selectionScore']), exitProfile: _str(raw['exitProfile']),
       note: _str(raw['note']), mindSignalRecorded: raw['mindSignalRecorded'] == true,
+      plannedRiskPaise: _int(raw['plannedRiskPaise']), rMultiple: _dbl(raw['rMultiple']),
     );
   }
 }
@@ -129,11 +133,12 @@ class MindHomeEvent {
 class MindHomeRoom {
   const MindHomeRoom({required this.id, required this.name, this.focus, this.engine,
     required this.openPositions, required this.openCostPaise, required this.realizedPaise,
-    required this.closedTrades, this.lastActivityAt});
+    required this.closedTrades, this.lastActivityAt, this.averageR, this.wins = 0});
   final String id, name;
   final String? focus, engine;
-  final int openPositions, openCostPaise, realizedPaise, closedTrades;
+  final int openPositions, openCostPaise, realizedPaise, closedTrades, wins;
   final DateTime? lastActivityAt;
+  final double? averageR;
 
   static MindHomeRoom? tryParse(Object? raw) {
     if (raw is! Map || raw['id'] is! String || raw['name'] is! String) return null;
@@ -141,7 +146,8 @@ class MindHomeRoom {
       focus: _str(raw['focus']), engine: _str(raw['engine']),
       openPositions: _int(raw['openPositions']) ?? 0, openCostPaise: _int(raw['openCostPaise']) ?? 0,
       realizedPaise: _int(raw['realizedPnlPaise']) ?? 0, closedTrades: _int(raw['closedTrades']) ?? 0,
-      lastActivityAt: DateTime.tryParse('${raw['lastActivityAt']}'));
+      lastActivityAt: DateTime.tryParse('${raw['lastActivityAt']}'),
+      averageR: _dbl(raw['averageR']), wins: _int(raw['wins']) ?? 0);
   }
 }
 
