@@ -100,6 +100,20 @@ public class CustomerPaperWalletService {
         return get(owner, roomId);
     }
 
+    /** Internal provisioning for a canonical Mind workspace. Open the virtual
+     * wallet only on first activation; a later user pause must be preserved. */
+    @Transactional
+    public PaperWallet activateManaged(UUID owner, UUID roomId) {
+        String status=jdbc.sql("""
+            SELECT status FROM customer_trading_room WHERE id=:room AND user_id=:owner
+              AND mode='PAPER' AND mind_engine IS NOT NULL AND archived_at IS NULL
+            FOR UPDATE
+            """).param("room",roomId).param("owner",owner).query(String.class).optional()
+            .orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND,"Mind PAPER room not found"));
+        PaperWallet wallet=activate(owner,roomId);
+        return "DRAFT".equals(status)?setPaused(owner,roomId,false):wallet;
+    }
+
     /** Explicit manual Paper order control. Never changes a LIVE Room. */
     @Transactional
     public PaperWallet setPaused(UUID owner, UUID roomId, boolean paused) {

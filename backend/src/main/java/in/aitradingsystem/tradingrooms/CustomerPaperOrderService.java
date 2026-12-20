@@ -193,7 +193,7 @@ public class CustomerPaperOrderService {
         // including retries with the same idempotency key.
         Wallet wallet = jdbc.sql("""
                 SELECT a.initial_cash_paise, a.available_cash_paise,
-                       a.realized_pnl_paise, a.halted,COALESCE(r.mind_engine='EQUITY_INTRADAY',FALSE) AS unlimited
+                       a.realized_pnl_paise, a.halted,COALESCE(r.mind_engine IN ('EQUITY_INTRADAY','EQUITY_SWING','EQUITY_POSITIONAL','MULTIBAGGER'),FALSE) AS unlimited
                 FROM customer_paper_account a
                 JOIN customer_trading_room r
                   ON r.id = a.room_id AND r.user_id = a.user_id

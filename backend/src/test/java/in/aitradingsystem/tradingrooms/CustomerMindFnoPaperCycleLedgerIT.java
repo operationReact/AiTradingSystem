@@ -471,12 +471,23 @@ class CustomerMindFnoPaperCycleLedgerIT extends AbstractPostgresIT {
 
     @Test
     void uncoveredLossBeyondVirtualCashRecordsDebtAndHaltsWithoutLosingExit() {
+        verifyUncoveredLoss(false);
+    }
+
+    @Test
+    void managedPositionalLossUsesSimulationCreditWithoutHaltingOrHidingLoss() {
+        verifyUncoveredLoss(true);
+    }
+
+    private void verifyUncoveredLoss(boolean managed) {
         UUID room=fundedRoom();
         UUID owner=jdbc.sql("SELECT user_id FROM customer_trading_room WHERE id=:room")
             .param("room",room).query(UUID.class).single();
         UUID basket=UUID.randomUUID();
-        var expiry=LocalDate.of(2026,11,24);
-        var after=Instant.parse("2026-11-24T12:00:00Z");
+        if(managed)jdbc.sql("UPDATE customer_trading_room SET mind_engine='OPTIONS_POSITIONAL',focus='SWING' WHERE id=:room")
+            .param("room",room).update();
+        var expiry=managed?LocalDate.of(2026,11,25):LocalDate.of(2026,11,24);
+        var after=managed?Instant.parse("2026-11-25T12:00:00Z"):Instant.parse("2026-11-24T12:00:00Z");
         Instant lease=jdbc.sql("""
             INSERT INTO mind_fno_paper_automation(room_id,user_id,enabled,lease_until)
             VALUES(:room,:owner,TRUE,NOW()+INTERVAL '90 seconds') RETURNING lease_until
@@ -499,21 +510,31 @@ class CustomerMindFnoPaperCycleLedgerIT extends AbstractPostgresIT {
         var auth=mock(org.springframework.security.core.Authentication.class);
         when(auth.getName()).thenReturn("test-operator");
         operator.attest(new MindOptionSettlementController.Input(expiry,new BigDecimal("30000"),
-            "FOSett_prce_24112026.csv","b".repeat(64)),auth);
+            managed?"FOSett_prce_25112026.csv":"FOSett_prce_24112026.csv","b".repeat(64)),auth);
         var live=mock(UpstoxFnoV3LiveFeedService.class);
         var service=new MindOptionBasketService(jdbc,mock(CustomerFnoDiscoveryController.class),live,calendar,
             mock(CustomerMindFnoResearchController.class),Clock.fixed(after,ZoneOffset.UTC),false);
         var result=tx(()->service.run(owner,room,lease));
-        assertThat(result.reasonCode()).isEqualTo("BASKET_EXIT_VIRTUAL_DEBT");
         var wallet=wallets.get(owner,room);
+        assertThat(result.action()).isEqualTo("EXIT");
         assertThat(wallet.availableCashPaise()).isZero();
-        assertThat(wallet.optionDebtPaise()).isPositive();
-        assertThat(wallet.halted()).isTrue();
         assertThat(wallet.realizedPnlPaise()).isEqualTo(result.realizedPnlDeltaPaise());
-        assertThat(wallet.optionDebtPaise()).isEqualTo(-INITIAL-wallet.realizedPnlPaise());
+        assertThat(wallet.realizedPnlPaise()).isLessThan(-INITIAL);
+        if(managed){
+            assertThat(wallet.optionDebtPaise()).isZero();
+            assertThat(wallet.halted()).isFalse();
+            long credit=jdbc.sql("SELECT COALESCE(SUM(amount_paise),0)::bigint FROM mind_paper_simulation_credit WHERE room_id=:room")
+                .param("room",room).query(Long.class).single();
+            assertThat(credit).isEqualTo(-INITIAL-wallet.realizedPnlPaise());
+        }else{
+            assertThat(result.reasonCode()).isEqualTo("BASKET_EXIT_VIRTUAL_DEBT");
+            assertThat(wallet.optionDebtPaise()).isPositive();
+            assertThat(wallet.halted()).isTrue();
+            assertThat(wallet.optionDebtPaise()).isEqualTo(-INITIAL-wallet.realizedPnlPaise());
+            assertThatThrownBy(()->wallets.setPaused(owner,room,false))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
+        }
         assertThat(new CustomerPaperSharedWalletAuditService(jdbc).inspect(owner,room).cashAndRealizedPnlReconciled()).isTrue();
-        org.assertj.core.api.Assertions.assertThatThrownBy(()->wallets.setPaused(owner,room,false))
-            .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
         verifyNoInteractions(live);
     }
 
@@ -558,6 +579,26 @@ class CustomerMindFnoPaperCycleLedgerIT extends AbstractPostgresIT {
         assertThat(new CustomerPaperSharedWalletAuditService(jdbc).inspect(owner,room).cashAndRealizedPnlReconciled()).isTrue();
         verifyNoInteractions(live);
     }
+    @Test
+    void researchWorkspaceActivatesWithoutEnablingAutomationAndPreservesPause(){
+        UUID seed=fundedRoom();
+        UUID owner=jdbc.sql("SELECT user_id FROM customer_trading_room WHERE id=:room")
+            .param("room",seed).query(UUID.class).single();
+        var automation=mock(CustomerMindFnoPaperAutomationService.class);
+        var provisioner=new MindAutoPaperRoomProvisioner(jdbc,wallets,automation,owner.toString());
+        var spec=MindAutoPaperRoomProvisioner.RESEARCH_ROOMS.stream()
+            .filter(r->"EQUITY_SWING".equals(r.engine())).findFirst().orElseThrow();
+        provisioner.ensure(owner,spec);
+        UUID room=jdbc.sql("SELECT id FROM customer_trading_room WHERE user_id=:owner AND mind_engine='EQUITY_SWING'")
+            .param("owner",owner).query(UUID.class).single();
+        assertThat(wallets.get(owner,room).halted()).isFalse();
+        wallets.setPaused(owner,room,true);
+        provisioner.ensure(owner,spec);
+        assertThat(wallets.get(owner,room).halted()).isTrue();
+        assertThat(wallets.ledger(owner,room)).hasSize(1);
+        verifyNoInteractions(automation);
+    }
+
     @Test
     void managedOptionCreditsOnlyDeficitAndReconcilesWithoutProfit(){
         UUID room=fundedRoom();
