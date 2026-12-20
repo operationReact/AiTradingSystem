@@ -50,7 +50,7 @@ public class CustomerPaperWalletService {
         RoomState room = jdbc.sql("""
                 SELECT id, mode, status, planned_budget_inr
                 FROM customer_trading_room
-                WHERE id = :roomId AND user_id = :owner
+                WHERE id = :roomId AND user_id = :owner AND archived_at IS NULL
                 FOR UPDATE
                 """)
             .param("roomId", roomId).param("owner", owner)
@@ -109,7 +109,7 @@ public class CustomerPaperWalletService {
                 WHERE a.room_id=:room AND a.user_id=:owner AND (:halted OR a.option_debt_paise=0)
                   AND EXISTS(SELECT 1 FROM customer_trading_room r
                         WHERE r.id=a.room_id AND r.user_id=a.user_id
-                          AND r.mode='PAPER' AND r.status='PAPER_FUNDED')
+                          AND r.mode='PAPER' AND r.status='PAPER_FUNDED' AND r.archived_at IS NULL)
                 """)
             .param("halted", paused).param("room", roomId)
             .param("owner", owner).update();

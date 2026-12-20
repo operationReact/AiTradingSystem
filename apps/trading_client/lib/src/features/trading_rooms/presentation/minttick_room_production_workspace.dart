@@ -478,8 +478,8 @@ class _MintTickRoomProductionWorkspaceState
                 child: Row(children: [
                   Expanded(flex: 12, child: _CompactMetric(
                     key: cash != null ? const ValueKey('paper-wallet-cash') : null,
-                    label: 'VIRTUAL CASH', dense: true,
-                    value: cash == null ? '—' : _moneyPaise(cash))),
+                    label: widget.room.isOptionsMind ? 'SIMULATION' : 'VIRTUAL CASH', dense: true,
+                    value: widget.room.isOptionsMind ? 'On demand' : cash == null ? '—' : _moneyPaise(cash))),
                   _MetricDivider(color: colors.outlineVariant),
                   Expanded(flex: 11, child: _CompactMetric(
                     label: 'OPTIONS P&L', dense: true,
@@ -1130,7 +1130,7 @@ class _MintTickRoomProductionWorkspaceState
     return Column(children: [
       _PageTitle('Room activity', onRefresh: _refresh),
       Expanded(child: ListView(children: [
-        if (paper)
+        if (paper && !widget.room.isOptionsMind)
           for (final e in widget.events)
             _DataLine(primary: 'Virtual wallet allocation',
               secondary: 'Server ledger · PAPER',

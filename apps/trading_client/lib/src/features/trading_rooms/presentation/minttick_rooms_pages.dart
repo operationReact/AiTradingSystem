@@ -18,7 +18,7 @@ import 'minttick_room_rename_dialog.dart';
 
 
 /// Stable user-facing room type, including existing legacy ALL rooms.
-String _roomTypeLabel(TradingRoomDraft room) => switch (
+String _roomTypeLabel(TradingRoomDraft room) => room.isMind ? room.name : switch (
     (room.marketScope, room.focus)) {
   ('EQUITY', 'Intraday') => 'Equity · Intraday',
   ('EQUITY', 'Swing') => 'Equity · Swing',
@@ -48,6 +48,7 @@ class MintTickTradingRoomsPage extends StatefulWidget {
 class _MintTickTradingRoomsPageState extends State<MintTickTradingRoomsPage> with WidgetsBindingObserver {
   Future<List<CustomerRoomMetric>>? _dashboard;
   bool _deletingDraft = false;
+  bool _showArchived = false;
   bool _metricsBusy=false,_visible=true;
   Timer? _timer;
 
@@ -145,6 +146,38 @@ class _MintTickTradingRoomsPageState extends State<MintTickTradingRoomsPage> wit
     }
   }
 
+  Future<void> _sessions(TradingRoomDraft room) async {
+    final repo=widget.metricsRepository;
+    if(repo==null)return;
+    final future=repo.sessions(room.id);
+    await showModalBottomSheet<void>(context:context,isScrollControlled:true,useSafeArea:true,builder:(context)=>
+      FractionallySizedBox(heightFactor:.78,child:Padding(padding:const EdgeInsets.all(16),
+        child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          Text(room.name,style:Theme.of(context).textTheme.titleLarge),
+          const Text('Trading sessions · IST'),
+          const SizedBox(height:12),
+          Expanded(child:FutureBuilder<List<CustomerRoomSession>>(future:future,builder:(context,snapshot){
+            if(snapshot.hasError)return const Center(child:Text('Session history unavailable'));
+            if(!snapshot.hasData)return const Center(child:CircularProgressIndicator());
+            if(snapshot.data!.isEmpty)return const Center(child:Text('No recorded trading sessions yet'));
+            return ListView.separated(itemCount:snapshot.data!.length,
+              separatorBuilder:(_,index)=>const SizedBox(height:8),
+              itemBuilder:(context,index){
+                final d=snapshot.data![index];
+                return Card(child:Padding(padding:const EdgeInsets.all(12),child:Column(
+                  crossAxisAlignment:CrossAxisAlignment.start,children:[
+                    Text(d.date,style:Theme.of(context).textTheme.titleMedium),
+                    Text('${d.entries} entries · ${d.exits} exits · ${d.attempts} option attempts'),
+                    Text('Capital committed: ${_formatPaise(d.investedPaise)}'),
+                    Text('Realized P&L: ${_formatPaise(d.realizedPnlPaise)}'),
+                  ])));
+              });
+          })),
+          if(!room.isArchived && room.status=='PAPER_FUNDED')
+            FilledButton(onPressed:(){Navigator.pop(context);widget.onOpen(room);},child:const Text('Open positions & trades')),
+        ]))));
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -158,10 +191,19 @@ class _MintTickTradingRoomsPageState extends State<MintTickTradingRoomsPage> wit
             for (final item in (_visible && !snapshot.hasError ? snapshot.data : null) ?? <CustomerRoomMetric>[])
               item.roomId: item,
           };
-          final rooms = widget.store.drafts
-              .where((room) => room.mode == widget.mode.selected)
-              .toList(growable: false);
-          final planned = rooms.fold<int>(0, (sum, room) => sum + room.paperBudget);
+          final all = widget.store.drafts.where((room)=>room.mode==widget.mode.selected).toList();
+          const order=['OPTIONS_INTRADAY','OPTIONS_POSITIONAL','EQUITY_INTRADAY','EQUITY_SWING','EQUITY_POSITIONAL','FUTURES_INTRADAY','FUTURES_POSITIONAL','MULTIBAGGER'];
+          final rooms=all.where((room)=>!room.isArchived || _showArchived).toList()
+            ..sort((a,b){
+              final byArchive=(a.isArchived?1:0).compareTo(b.isArchived?1:0);
+              if(byArchive!=0)return byArchive;
+              final ai=order.indexOf(a.mindEngine??''),bi=order.indexOf(b.mindEngine??'');
+              return (ai<0?99:ai).compareTo(bi<0?99:bi);
+            });
+          final active=all.where((room)=>!room.isArchived).toList();
+          final managed=active.any((room)=>room.isMind);
+          final archived=all.where((room)=>room.isArchived).length;
+          final planned=active.fold<int>(0,(sum,room)=>sum+room.paperBudget);
           return MintTickCustomerScaffold(showHeader: false, children: [
             const SizedBox(height: 6),
             Row(children: [
@@ -183,9 +225,11 @@ class _MintTickTradingRoomsPageState extends State<MintTickTradingRoomsPage> wit
                 border: Border.all(color: scheme.outlineVariant)),
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
               child: Row(children: [
-                _RoomStat(label: 'Rooms', value: '${rooms.length}'),
+                _RoomStat(label: 'Rooms', value: '${active.length}'),
                 const SizedBox(width: 16),
-                _RoomStat(label: 'Planned', value: formatPaperRupees(planned)),
+                if(managed && widget.mode.isPaper)
+                  const _RoomStat(label:'Options simulation',value:'On demand')
+                else _RoomStat(label: 'Planned', value: formatPaperRupees(planned)),
                 const Spacer(),
                 IconButton(
                   tooltip: 'Refresh rooms and activity',
@@ -220,7 +264,13 @@ class _MintTickTradingRoomsPageState extends State<MintTickTradingRoomsPage> wit
                   child: InkWell(
                     key: ValueKey('draft-room-${room.id}'),
                     borderRadius: BorderRadius.circular(10),
-                    onTap: () => widget.onOpen(room),
+                    onTap: () {
+                      if ((room.isMind || room.isArchived) && widget.metricsRepository!=null) {
+                        _sessions(room);
+                      } else {
+                        widget.onOpen(room);
+                      }
+                    },
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                       decoration: BoxDecoration(
@@ -235,7 +285,7 @@ class _MintTickTradingRoomsPageState extends State<MintTickTradingRoomsPage> wit
                               style: type.bodyMedium?.copyWith(fontWeight: FontWeight.w700)),
                             const SizedBox(height: 3),
                             Text(
-                              '${_roomTypeLabel(room)} · ${room.mode == 'PAPER' && metrics[room.id]?.availableCashPaise != null
+                              room.isArchived ? 'Archived · history retained' : room.isOptionsMind ? 'Automatic simulation · date-wise sessions' : room.isMind ? (room.status=='DRAFT'?'Research workspace · execution pending':'Date-wise sessions') : '${_roomTypeLabel(room)} · ${room.mode == 'PAPER' && metrics[room.id]?.availableCashPaise != null
                                 ? 'Virtual cash ${_formatPaise(metrics[room.id]!.availableCashPaise!)} · ${metrics[room.id]!.positionCount} positions'
                                 : '${formatPaperRupees(room.paperBudget)} planned'}',
                               maxLines: 1, overflow: TextOverflow.ellipsis,
@@ -246,14 +296,14 @@ class _MintTickTradingRoomsPageState extends State<MintTickTradingRoomsPage> wit
                               style:type.labelSmall?.copyWith(color:scheme.onSurfaceVariant)),
                           ])),
                         const SizedBox(width: 6),
-                        Text(metrics[room.id]?.paperHalted==true ? 'PAUSED' :
+                        Text(room.isArchived ? 'ARCHIVED' : room.isMind && room.status=='DRAFT' ? 'RESEARCH' : metrics[room.id]?.paperHalted==true ? 'PAUSED' :
                           metrics[room.id]?.fnoAutomationEnabled==true ? 'AUTO OPT-IN' :
                           metrics[room.id]?.fnoAutomationEnabled==false ? 'AUTO OFF' :
-                          room.status == 'PAPER_FUNDED' ? 'FUNDED' : 'DRAFT',
+                          room.isOptionsMind ? 'STATUS —' : room.status == 'PAPER_FUNDED' ? 'FUNDED' : 'DRAFT',
                           style: type.labelSmall?.copyWith(
                             color: scheme.onSurfaceVariant, fontWeight: FontWeight.w700)),
                         const SizedBox(width: 3),
-                        IconButton(
+                        if(!room.isMind && !room.isArchived) IconButton(
                           key: ValueKey('room-rename-${room.id}'),
                           tooltip: 'Rename ${room.name}',
                           onPressed: widget.store.repository is RoomDraftRenaming
@@ -264,7 +314,7 @@ class _MintTickTradingRoomsPageState extends State<MintTickTradingRoomsPage> wit
                           padding: EdgeInsets.zero,
                           icon: const Icon(Icons.edit_outlined, size: 17),
                         ),
-                        if (room.status == 'DRAFT' && widget.store.repository is RoomDraftDeletion)
+                        if (!room.isMind && !room.isArchived && room.status == 'DRAFT' && widget.store.repository is RoomDraftDeletion)
                           IconButton(
                             key: ValueKey('room-delete-${room.id}'),
                             tooltip: 'Delete draft ${room.name}',
@@ -282,6 +332,7 @@ class _MintTickTradingRoomsPageState extends State<MintTickTradingRoomsPage> wit
                 const SizedBox(height: 6),
               ],
             ],
+            if(archived>0) TextButton.icon(onPressed:()=>setState(()=>_showArchived=!_showArchived),icon:const Icon(Icons.archive_outlined),label:Text(_showArchived?'Hide archived rooms':'Archived rooms ($archived)')),
             if (snapshot.hasError) Padding(
               padding: const EdgeInsets.only(top: 5),
               child: Text('Activity metrics unavailable. Room plans remain accessible.',
@@ -289,7 +340,7 @@ class _MintTickTradingRoomsPageState extends State<MintTickTradingRoomsPage> wit
             ),
             const SizedBox(height: 8),
             Text(widget.mode.isPaper
-              ? 'PAPER uses virtual cash only. Open a funded room to place a simulated order.'
+              ? (managed ? 'Options automation uses on-demand virtual accounting. No real money.' : 'PAPER uses virtual cash only. Open a funded room to place a simulated order.')
               : 'LIVE planned capital is not a broker balance. Real execution requires server authorization.',
               style: type.labelSmall?.copyWith(color: scheme.onSurfaceVariant)),
           ]);
@@ -809,7 +860,7 @@ class _MintTickRoomDetailPageState extends State<MintTickRoomDetailPage> {
   Widget build(BuildContext context) {
     return MintTickRoomProductionWorkspace(
       room: _renamedRoom ?? widget.room,
-      onRename: widget.repository == null ? null : _renameRoom,
+      onRename: widget.repository == null || widget.room.isMind || widget.room.isArchived ? null : _renameRoom,
       wallet: _wallet,
       readiness: _readiness,
       liveEquityCapability: _liveEquityCapability,

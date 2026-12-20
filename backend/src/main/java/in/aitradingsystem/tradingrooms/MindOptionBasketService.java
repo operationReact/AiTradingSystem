@@ -23,8 +23,9 @@ public class MindOptionBasketService {
     private final CustomerMindFnoResearchController research;
     private final Clock clock;
     private final boolean enabled;
-    record Wallet(long initial,long cash,boolean halted,String focus,long debt) {
-        Wallet(long initial,long cash,boolean halted,String focus){this(initial,cash,halted,focus,0);}
+    record Wallet(long initial,long cash,boolean halted,String focus,long debt,boolean unlimited) {
+        Wallet(long initial,long cash,boolean halted,String focus,long debt){this(initial,cash,halted,focus,debt,false);}
+        Wallet(long initial,long cash,boolean halted,String focus){this(initial,cash,halted,focus,0,false);}
     }
     record Basket(UUID id,String strategy,LocalDate expiry,long locked,long entryNet,Long marginRequired,Long currentMargin,Instant marginChecked,Long highWater,
                   String underlying,String settlementKind,boolean rolled,Instant createdAt,String exitProfile) {
@@ -132,8 +133,9 @@ public class MindOptionBasketService {
         String focus=jdbc.sql("""
             SELECT focus FROM customer_trading_room WHERE id=:room AND user_id=:owner
               AND mode='PAPER' AND status='PAPER_FUNDED' AND market_scope='FNO'
-              AND ((name='Mind Auto · F&O Intraday' AND focus='INTRADAY')
-                OR (name='Mind Auto · F&O Positional' AND focus='SWING'))
+              AND archived_at IS NULL
+              AND (((mind_engine='OPTIONS_INTRADAY' OR (mind_engine IS NULL AND name='Mind Auto · F&O Intraday')) AND focus='INTRADAY')
+                OR ((mind_engine='OPTIONS_POSITIONAL' OR (mind_engine IS NULL AND name='Mind Auto · F&O Positional')) AND focus='SWING'))
             """).param("room",room).param("owner",owner).query(String.class).optional().orElse(null);
         if("INTRADAY".equals(focus)&&forwardEnabled)return "OPTIONS_INTRADAY";
         if("SWING".equals(focus)&&positionalForwardEnabled)return "OPTIONS_POSITIONAL";
@@ -152,12 +154,12 @@ public class MindOptionBasketService {
     public CustomerMindFnoPaperCycleService.CycleResult run(UUID owner,UUID room,Instant lease) {
         Instant now=clock.instant();
         var wallet=jdbc.sql("""
-            SELECT a.initial_cash_paise,a.available_cash_paise,a.halted,r.focus,a.option_debt_paise
+            SELECT a.initial_cash_paise,a.available_cash_paise,a.halted,r.focus,a.option_debt_paise,COALESCE(r.mind_engine IN ('OPTIONS_INTRADAY','OPTIONS_POSITIONAL'),FALSE)
             FROM customer_paper_account a JOIN customer_trading_room r ON r.id=a.room_id AND r.user_id=a.user_id
             WHERE a.room_id=:room AND a.user_id=:owner AND r.mode='PAPER' AND r.status='PAPER_FUNDED'
-              AND r.market_scope='FNO' AND r.focus IN ('INTRADAY','SWING')
+              AND r.market_scope='FNO' AND r.focus IN ('INTRADAY','SWING') AND r.archived_at IS NULL
             FOR UPDATE OF a
-            """).param("room",room).param("owner",owner).query((rs,i)->new Wallet(rs.getLong(1),rs.getLong(2),rs.getBoolean(3),rs.getString(4),rs.getLong(5))).optional();
+            """).param("room",room).param("owner",owner).query((rs,i)->new Wallet(rs.getLong(1),rs.getLong(2),rs.getBoolean(3),rs.getString(4),rs.getLong(5),rs.getBoolean(6))).optional();
         if(wallet.isEmpty()||lease==null)return result(now,room,"BLOCKED","BASKET_ROOM_OR_LEASE_REQUIRED",null,null,null,null);
         var entryPause=jdbc.sql("""
             SELECT entries_paused FROM mind_fno_paper_automation WHERE room_id=:room AND user_id=:owner
@@ -542,7 +544,7 @@ public class MindOptionBasketService {
             if(from.isEmpty())throw new IllegalStateException("BASKET_ROLL_INTENT_MISSING");
             jdbc.sql("UPDATE mind_option_paper_basket SET rolled_from=:from WHERE id=:id").param("from",from.get()).param("id",id).update();
         }
-        long cash=wallet.cash()-risk;updateWallet(owner,room,cash,0);
+        long cash=wallet.cash()-risk;updateWallet(owner,room,cash,0);if(wallet.unlimited())cash=Math.max(0,cash);
         return result(now,room,"FILLED_PENDING_AUDIT","EXPIRY_ROLL".equals(signal.regime())?"BASKET_EXPIRY_ROLL_ENTRY":"BASKET_ATOMIC_ENTRY","ENTER",signal.strategy(),id,0L,cash);
     }
     static long riskBudget(Wallet wallet,long locked){
@@ -552,6 +554,7 @@ public class MindOptionBasketService {
     }
     static long riskBudget(Wallet wallet,long locked,boolean margin){
         if(wallet.debt()>0)return 0;
+        if(wallet.unlimited())return Long.MAX_VALUE;
         return Math.max(0,Math.min(Math.min(wallet.initial()/(margin?2:10),wallet.cash()),wallet.initial()/2-locked));
     }
     static Signal nextCandidate(List<Signal> candidates,Set<String> unavailable,Instant now){
@@ -823,6 +826,7 @@ public class MindOptionBasketService {
         }
         long net=Math.addExact(Math.subtractExact(wallet.cash(),wallet.debt()),Math.addExact(b.locked(),pnl));
         updateWallet(owner,room,net,pnl);
+        if(wallet.unlimited())net=Math.max(0,net);
         if(roll&&net>=0){
             jdbc.sql("""
                 INSERT INTO mind_option_roll_intent(id,room_id,user_id,from_basket,underlying_key,strategy_id,created_at,expires_at)
@@ -904,7 +908,7 @@ public class MindOptionBasketService {
         long newLocked=Math.max(b.locked(),required);
         long extra=newLocked-b.locked();
         // Not affordable: keep the basket as it is; the normal stop/target/drift exits still apply.
-        if(extra>wallet.cash())return null;
+        if(!wallet.unlimited()&&extra>wallet.cash())return null;
         if(!leaseValid(owner,room,lease))return result(now,room,"BLOCKED","BASKET_LEASE_EXPIRED",b.strategy(),null,null,null);
         UUID id=UUID.randomUUID();
         Instant at=clock.instant();
@@ -944,7 +948,7 @@ public class MindOptionBasketService {
             .param("margin",marginRequired,java.sql.Types.BIGINT).param("marginAt",marginAt==null?null:java.sql.Timestamp.from(marginAt),java.sql.Types.TIMESTAMP)
             .update()!=1)throw new IllegalStateException("BASKET_ADJUSTMENT_UPDATE_FAILED");
         long cash=wallet.cash()-extra;
-        if(extra>0)updateWallet(owner,room,cash,0);
+        if(extra>0)updateWallet(owner,room,cash,0);if(wallet.unlimited())cash=Math.max(0,cash);
         return result(now,room,"FILLED_PENDING_AUDIT","OPTIONS_"+decision.kind(),"ADJUST",b.strategy(),b.id(),0L,cash);
     }
     private boolean entrySignalFresh(Signal signal,ForwardOpportunity opportunity){
@@ -1080,7 +1084,9 @@ public class MindOptionBasketService {
     private boolean leaseValid(UUID owner,UUID room,Instant lease){return jdbc.sql("""
         SELECT EXISTS(SELECT 1 FROM mind_fno_paper_automation WHERE room_id=:room AND user_id=:owner AND enabled=TRUE AND lease_until=:lease AND lease_until>clock_timestamp())
         """).param("room",room).param("owner",owner).param("lease",java.sql.Timestamp.from(lease)).query(Boolean.class).single();}
-    private void updateWallet(UUID owner,UUID room,long cash,long pnl){if(jdbc.sql("""
+    private void updateWallet(UUID owner,UUID room,long cash,long pnl){
+        if(cash<0 && MindSimulationCredit.cover(jdbc,owner,room,cash))cash=0;
+        if(jdbc.sql("""
         UPDATE customer_paper_account SET available_cash_paise=:cash,option_debt_paise=:debt,halted=halted OR :debt>0,
           realized_pnl_paise=realized_pnl_paise+:pnl,ledger_version=ledger_version+1,updated_at=NOW()
         WHERE room_id=:room AND user_id=:owner

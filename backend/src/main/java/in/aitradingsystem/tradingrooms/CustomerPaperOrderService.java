@@ -59,7 +59,7 @@ public class CustomerPaperOrderService {
             long realizedPnlDeltaPaise, long cashAfterPaise,
             Instant exchangeAt, Instant createdAt) {}
     public record Position(long instrumentId, int quantity, long avgCostPaise) {}
-    private record Wallet(long initialCash, long cash, long realizedPnl, boolean halted) {}
+    private record Wallet(long initialCash, long cash, long realizedPnl, boolean halted,boolean unlimited) {}
 
     private static final String HOLD_KEY_PREFIX = "mm06-hold-";
 
@@ -193,19 +193,19 @@ public class CustomerPaperOrderService {
         // including retries with the same idempotency key.
         Wallet wallet = jdbc.sql("""
                 SELECT a.initial_cash_paise, a.available_cash_paise,
-                       a.realized_pnl_paise, a.halted
+                       a.realized_pnl_paise, a.halted,COALESCE(r.mind_engine='EQUITY_INTRADAY',FALSE) AS unlimited
                 FROM customer_paper_account a
                 JOIN customer_trading_room r
                   ON r.id = a.room_id AND r.user_id = a.user_id
                 WHERE a.room_id = :room AND a.user_id = :owner
                   AND r.mode = 'PAPER' AND r.status = 'PAPER_FUNDED'
-                  AND r.market_scope IN ('EQUITY', 'ALL')
+                  AND r.market_scope IN ('EQUITY', 'ALL') AND r.archived_at IS NULL
                 FOR UPDATE OF a
                 """)
             .param("room", roomId).param("owner", owner)
             .query((rs, row) -> new Wallet(rs.getLong("initial_cash_paise"),
                 rs.getLong("available_cash_paise"), rs.getLong("realized_pnl_paise"),
-                rs.getBoolean("halted")))
+                rs.getBoolean("halted"),rs.getBoolean("unlimited")))
             .optional().orElseThrow(() -> reject(HttpStatus.NOT_FOUND,
                 "Funded Paper Room not found"));
         Receipt prior = getByKey(owner, roomId, key);
@@ -243,7 +243,7 @@ public class CustomerPaperOrderService {
         long fees = simulatedFees(notional);
         // Hard single-order exposure cap: 20% of the starting virtual wallet
         // (and no leverage). No client-provided limit can raise this cap.
-        if ("BUY".equals(side) &&
+        if ("BUY".equals(side) && !wallet.unlimited() &&
                 notional > Math.max(100_000L, wallet.initialCash() / 5)) {
             throw reject(HttpStatus.CONFLICT, "Paper per-order exposure limit exceeded");
         }
@@ -264,7 +264,7 @@ public class CustomerPaperOrderService {
         long newAvg;
         if ("BUY".equals(side)) {
             long gross = Math.addExact(notional, fees);
-            if (gross > wallet.cash()) {
+            if (!wallet.unlimited() && gross > wallet.cash()) {
                 throw reject(HttpStatus.CONFLICT, "Insufficient Paper cash");
             }
             deltaCash = -gross;
@@ -291,7 +291,10 @@ public class CustomerPaperOrderService {
                     Math.multiplyExact(position.avgCostPaise(), qty));
         }
         long newCash = Math.addExact(wallet.cash(), deltaCash);
-        if (newCash < 0) throw reject(HttpStatus.CONFLICT, "Insufficient virtual funds");
+        if (newCash < 0) {
+            if(!wallet.unlimited()||!MindSimulationCredit.cover(jdbc,owner,roomId,newCash))throw reject(HttpStatus.CONFLICT,"Insufficient virtual funds");
+            newCash=0;
+        }
         int positionUpdates = jdbc.sql("""
                 INSERT INTO customer_paper_manual_position
                     (room_id,user_id,instrument_id,quantity,avg_cost_paise)

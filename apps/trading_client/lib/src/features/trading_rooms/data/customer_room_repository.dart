@@ -103,6 +103,13 @@ class HttpCustomerRoomRepository implements RoomDraftPersistence, RoomDraftRenam
     }
   }
 
+  Future<List<CustomerRoomSession>> sessions(String roomId) async {
+    _validateRoomId(roomId);
+    final raw = await api.getJson('$_path/$roomId/sessions');
+    if (raw is! List) throw const FormatException('Invalid room sessions');
+    return raw.map(CustomerRoomSession.decode).toList(growable: false);
+  }
+
   /// Read-only aggregate for compact tiles. Never treats planned LIVE capital
   /// as available brokerage cash. Server scopes every metric by customer.
   Future<List<CustomerRoomMetric>> dashboard() async {
@@ -176,6 +183,8 @@ class HttpCustomerRoomRepository implements RoomDraftPersistence, RoomDraftRenam
       mode: mode,
       marketScope: scope as String,
       status: status as String,
+      mindEngine: data['mindEngine'] as String?,
+      archivedAt: data['archivedAt'] == null ? null : DateTime.parse(data['archivedAt'] as String),
     );
   }
 }
@@ -371,5 +380,21 @@ class CustomerRoomMetric {
       fnoLastReason:raw['fnoLastReason'] as String?,
       fnoLastRunAt:raw['fnoLastRunAt']==null?null:DateTime.parse(raw['fnoLastRunAt'] as String),
     );
+  }
+}
+
+@immutable
+class CustomerRoomSession {
+  const CustomerRoomSession(this.date,this.attempts,this.entries,this.exits,this.investedPaise,this.realizedPnlPaise);
+  final String date;
+  final int attempts,entries,exits,investedPaise,realizedPnlPaise;
+  factory CustomerRoomSession.decode(Object? raw) {
+    if (raw is! Map<String,dynamic> || raw['date'] is! String ||
+        DateTime.tryParse(raw['date'] as String)==null ||
+        ['attempts','entries','exits','investedPaise','realizedPnlPaise'].any((k)=>raw[k] is! int)) {
+      throw const FormatException('Invalid trading session');
+    }
+    return CustomerRoomSession(raw['date'] as String,raw['attempts'] as int,raw['entries'] as int,
+      raw['exits'] as int,raw['investedPaise'] as int,raw['realizedPnlPaise'] as int);
   }
 }

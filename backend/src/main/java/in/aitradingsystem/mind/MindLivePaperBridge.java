@@ -93,7 +93,9 @@ public class MindLivePaperBridge {
     record Signal(UUID id,long instrument,UUID catalogue,String symbol,String strategy,String provider,
             String revision,String direction,Instant evaluated,Instant expires,
             BigDecimal reference,BigDecimal stop,BigDecimal target) {}
-    record Wallet(long initial,long cash,long realized) {}
+    record Wallet(long initial,long cash,long realized,boolean unlimited) {
+        Wallet(long initial,long cash,long realized){this(initial,cash,realized,false);}
+    }
     record Trade(UUID signal,long instrument,int quantity,BigDecimal stop,BigDecimal target,
             UUID entry,Instant enteredAt) {}
     public record Outcome(String state,UUID signalId,UUID orderId) {}
@@ -173,17 +175,17 @@ public class MindLivePaperBridge {
         if(!jdbc.query("SELECT singleton_id FROM instrument_catalogue_state WHERE singleton_id=1 FOR SHARE",
                 (rs,n)->rs.getInt(1)).equals(List.of(1)))return null;
         var wallets=jdbc.query("""
-            SELECT w.initial_cash_paise,w.available_cash_paise,w.realized_pnl_paise
+            SELECT w.initial_cash_paise,w.available_cash_paise,w.realized_pnl_paise,COALESCE(r.mind_engine='EQUITY_INTRADAY',FALSE)
             FROM customer_paper_account w JOIN customer_trading_room r
               ON r.id=w.room_id AND r.user_id=w.user_id
             JOIN app_user u ON u.id=w.user_id
             WHERE w.user_id=? AND w.room_id=? AND r.mode='PAPER' AND r.focus='INTRADAY'
-              AND r.market_scope='EQUITY' AND r.status='PAPER_FUNDED' AND w.halted=FALSE
+              AND r.market_scope='EQUITY' AND r.status='PAPER_FUNDED' AND r.archived_at IS NULL AND w.halted=FALSE
               AND u.status='ACTIVE' AND u.role='CUSTOMER'
               AND EXISTS(SELECT 1 FROM app_auth_identity i WHERE i.user_id=u.id
                 AND i.provider='cognito' AND i.subject=?)
             FOR UPDATE OF w
-            """,(rs,n)->new Wallet(rs.getLong(1),rs.getLong(2),rs.getLong(3)),owner,room,ownerSubject);
+            """,(rs,n)->new Wallet(rs.getLong(1),rs.getLong(2),rs.getLong(3),rs.getBoolean(4)),owner,room,ownerSubject);
         return wallets.size()==1?wallets.getFirst():null;
     }
 
@@ -384,7 +386,7 @@ public class MindLivePaperBridge {
     }
     static int quantity(Wallet wallet,BigDecimal price,BigDecimal stop){
         // PAPER automation has no daily-loss stop; only paper cash and per-trade sizing apply.
-        if(wallet.initial()<=0||wallet.cash()<=0||price.compareTo(stop)<=0)return 0;
+        if(wallet.initial()<=0||(!wallet.unlimited()&&wallet.cash()<=0)||price.compareTo(stop)<=0)return 0;
         var initial=BigDecimal.valueOf(wallet.initial(),2);
         var cash=BigDecimal.valueOf(wallet.cash(),2);
         // Include conservative fee reserve; exact wallet and exposure checks are also in the order service.
@@ -393,7 +395,8 @@ public class MindLivePaperBridge {
         var riskQty=initial.multiply(new BigDecimal("0.01")).divide(risk,0,RoundingMode.DOWN);
         var exposureQty=initial.multiply(new BigDecimal("0.20")).divide(price,0,RoundingMode.DOWN);
         var cashQty=cash.divide(price.add(feeReserve),0,RoundingMode.DOWN);
-        return riskQty.min(exposureQty).min(cashQty).min(BigDecimal.valueOf(10000)).intValueExact();
+        var sized=riskQty.min(exposureQty).min(BigDecimal.valueOf(10000));
+        return (wallet.unlimited()?sized:sized.min(cashQty)).intValueExact();
     }
     /** Restart catch-up: an intraday position that survived an earlier session
      * is due for square-off on the first fresh, marketable quote in the next

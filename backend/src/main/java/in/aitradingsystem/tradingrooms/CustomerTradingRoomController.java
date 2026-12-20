@@ -49,7 +49,11 @@ public class CustomerTradingRoomController {
     }
 
     public record RoomView(UUID id, String name, String focus, long plannedBudgetInr,
-                           String riskPreference, String mode, String marketScope, String status, Instant createdAt) {}
+                           String riskPreference, String mode, String marketScope, String status, Instant createdAt, String mindEngine, Instant archivedAt) {
+        public RoomView(UUID id,String name,String focus,long plannedBudgetInr,String riskPreference,String mode,String marketScope,String status,Instant createdAt){
+            this(id,name,focus,plannedBudgetInr,riskPreference,mode,marketScope,status,createdAt,null,null);
+        }
+    }
 
     public record RenameRoomRequest(@NotBlank @Size(max = 80) String name) {}
 
@@ -71,9 +75,9 @@ public class CustomerTradingRoomController {
     public List<RoomView> list(org.springframework.security.core.Authentication authentication) {
         UUID owner = customer(authentication);
         return jdbc.sql("""
-                SELECT id, name, focus, planned_budget_inr, risk_preference, mode, market_scope, status, created_at
+                SELECT id, name, focus, planned_budget_inr, risk_preference, mode, market_scope, status, created_at, mind_engine, archived_at
                 FROM customer_trading_room WHERE user_id = :user
-                ORDER BY created_at DESC, id DESC
+                ORDER BY (archived_at IS NOT NULL), created_at DESC, id DESC
                 LIMIT 100
                 """)
             .param("user", owner)
@@ -86,13 +90,42 @@ public class CustomerTradingRoomController {
                         org.springframework.security.core.Authentication authentication) {
         UUID owner = customer(authentication);
         return jdbc.sql("""
-                SELECT id, name, focus, planned_budget_inr, risk_preference, mode, market_scope, status, created_at
+                SELECT id, name, focus, planned_budget_inr, risk_preference, mode, market_scope, status, created_at, mind_engine, archived_at
                 FROM customer_trading_room WHERE id = :id AND user_id = :user
                 """)
             .param("id", roomId).param("user", owner)
             .query((rs, i) -> map(rs))
             .optional()
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Room not found"));
+    }
+
+    public record DailySession(java.time.LocalDate date,long attempts,long entries,long exits,long investedPaise,long realizedPnlPaise) {}
+    /** Historical activity grouped by exchange-local date. No hypothetical fills. */
+    @GetMapping("/{roomId}/sessions")
+    @Transactional(readOnly=true,timeout=10)
+    public List<DailySession> sessions(@PathVariable UUID roomId,org.springframework.security.core.Authentication authentication){
+        UUID owner=customer(authentication);
+        var room=get(roomId,authentication);
+        if(!"PAPER".equals(room.mode()))return List.of();
+        return jdbc.sql("""
+            WITH events AS (
+              SELECT cycle_at AS at,1 AS attempts,0 AS entries,0 AS exits,0::bigint AS invested,0::bigint AS pnl
+                FROM mind_option_forward_attempt WHERE user_id=:owner AND room_id=:room AND cycle_at>=NOW()-INTERVAL '90 days'
+              UNION ALL SELECT created_at,0,1,0,locked_paise,0 FROM mind_option_paper_basket
+                WHERE user_id=:owner AND room_id=:room AND created_at>=NOW()-INTERVAL '90 days'
+              UNION ALL SELECT closed_at,0,0,1,0,realized_pnl_paise FROM mind_option_paper_basket
+                WHERE user_id=:owner AND room_id=:room AND closed_at>=NOW()-INTERVAL '90 days'
+              UNION ALL SELECT created_at,0,CASE WHEN side='BUY' THEN 1 ELSE 0 END,CASE WHEN side='SELL' THEN 1 ELSE 0 END,
+                CASE WHEN side='BUY' THEN notional_paise ELSE 0 END,realized_pnl_delta_paise
+                FROM customer_paper_manual_order WHERE user_id=:owner AND room_id=:room AND created_at>=NOW()-INTERVAL '90 days'
+              UNION ALL SELECT created_at,0,CASE WHEN side='BUY' THEN 1 ELSE 0 END,CASE WHEN side='SELL' THEN 1 ELSE 0 END,
+                CASE WHEN side='BUY' THEN notional_paise ELSE 0 END,realized_pnl_delta_paise
+                FROM customer_paper_fno_order WHERE user_id=:owner AND room_id=:room AND created_at>=NOW()-INTERVAL '90 days'
+            )
+            SELECT (at AT TIME ZONE 'Asia/Kolkata')::date AS day,sum(attempts),sum(entries),sum(exits),sum(invested),sum(pnl)
+            FROM events GROUP BY day ORDER BY day DESC LIMIT 90
+            """).param("owner",owner).param("room",roomId).query((rs,n)->new DailySession(
+                rs.getObject(1,java.time.LocalDate.class),rs.getLong(2),rs.getLong(3),rs.getLong(4),rs.getLong(5),rs.getLong(6))).list();
     }
 
     @PostMapping
@@ -161,7 +194,7 @@ public class CustomerTradingRoomController {
             int updated = jdbc.sql("""
                     UPDATE customer_trading_room
                        SET name = :name, updated_at = NOW()
-                     WHERE id = :id AND user_id = :user
+                     WHERE id = :id AND user_id = :user AND archived_at IS NULL AND mind_engine IS NULL
                     """)
                 .param("name", normalized)
                 .param("id", roomId)
@@ -186,7 +219,7 @@ public class CustomerTradingRoomController {
         // a room foreign key must wait. Only an empty, owner-scoped draft may disappear.
         var state = jdbc.sql("""
                 SELECT status FROM customer_trading_room
-                WHERE id = :id AND user_id = :user FOR UPDATE
+                WHERE id = :id AND user_id = :user AND mind_engine IS NULL AND archived_at IS NULL FOR UPDATE
                 """).param("id",roomId).param("user",owner).query(String.class).optional()
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,"Room not found"));
         if (!"DRAFT".equals(state)) {
@@ -235,7 +268,8 @@ public class CustomerTradingRoomController {
             rs.getString("mode"),
             rs.getString("market_scope"),
             rs.getString("status"),
-            rs.getTimestamp("created_at").toInstant()
+            rs.getTimestamp("created_at").toInstant(), rs.getString("mind_engine"),
+            rs.getTimestamp("archived_at")==null?null:rs.getTimestamp("archived_at").toInstant()
         );
     }
 }

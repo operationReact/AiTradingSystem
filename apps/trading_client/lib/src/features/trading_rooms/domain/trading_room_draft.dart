@@ -12,6 +12,8 @@ class TradingRoomDraft {
     this.mode = 'PAPER',
     this.marketScope = 'EQUITY',
     this.status = 'DRAFT',
+    this.mindEngine,
+    this.archivedAt,
   });
 
   final String id;
@@ -25,6 +27,11 @@ class TradingRoomDraft {
   /// EQUITY, FNO or ALL. Never a market-data or broker-rights grant.
   final String marketScope;
   final String status;
+  final String? mindEngine;
+  final DateTime? archivedAt;
+  bool get isArchived => archivedAt != null;
+  bool get isMind => mindEngine != null;
+  bool get isOptionsMind => mindEngine == 'OPTIONS_INTRADAY' || mindEngine == 'OPTIONS_POSITIONAL';
 
   /// Unknown and unsupported legacy horizons must never become Positional.
   /// Existing inventory and server-authorized close paths stay accessible.

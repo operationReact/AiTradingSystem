@@ -558,4 +558,27 @@ class CustomerMindFnoPaperCycleLedgerIT extends AbstractPostgresIT {
         assertThat(new CustomerPaperSharedWalletAuditService(jdbc).inspect(owner,room).cashAndRealizedPnlReconciled()).isTrue();
         verifyNoInteractions(live);
     }
+    @Test
+    void managedOptionCreditsOnlyDeficitAndReconcilesWithoutProfit(){
+        UUID room=fundedRoom();
+        UUID owner=jdbc.sql("SELECT user_id FROM customer_trading_room WHERE id=:room")
+            .param("room",room).query(UUID.class).single();
+        jdbc.sql("UPDATE customer_trading_room SET mind_engine='OPTIONS_INTRADAY' WHERE id=:room")
+            .param("room",room).update();
+        var source=mock(UpstoxAnalyticsSource.class);
+        var feed=mock(UpstoxFnoV3LiveFeedService.class);
+        when(source.enabled()).thenReturn(true);
+        when(source.currentFnoOptionContracts(UNDERLYING,EXPIRY)).thenReturn(List.of(
+            new UpstoxAnalyticsSource.FnoOptionContract(UNDERLYING,CONTRACT,EXPIRY,
+                new BigDecimal("26000"),"CE",65,new BigDecimal(".05"),"NIFTY TEST LONG CE")));
+        quote(feed,"99.00","100.00");
+        var orders=new CustomerPaperFnoOrderService(jdbc,source,feed,calendar,Clock.fixed(NOW,ZoneOffset.UTC),true,true);
+        var fill=tx(()->orders.submit(owner,room,"managed-unlimited-entry",CONTRACT,EXPIRY,"BUY",20,new BigDecimal("100")));
+        assertThat(fill.cashAfterPaise()).isZero();
+        assertThat(fill.realizedPnlDeltaPaise()).isZero();
+        long credited=jdbc.sql("SELECT COALESCE(SUM(amount_paise),0)::bigint FROM mind_paper_simulation_credit WHERE room_id=:room")
+            .param("room",room).query(Long.class).single();
+        assertThat(credited).isEqualTo(fill.notionalPaise()+fill.estimatedFeesPaise()-INITIAL);
+        assertThat(new CustomerPaperSharedWalletAuditService(jdbc).inspect(owner,room).cashAndRealizedPnlReconciled()).isTrue();
+    }
 }

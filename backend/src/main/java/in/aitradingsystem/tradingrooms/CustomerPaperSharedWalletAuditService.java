@@ -104,7 +104,11 @@ public class CustomerPaperSharedWalletAuditService {
                 issues.add("INITIAL_ALLOCATION_MISMATCH");
             if(!issues.contains("INITIAL_ALLOCATION_MISMATCH")) {
                 try {
-                    long cash=initial.delta(),realized=0;
+                    long credits=jdbc.sql("""
+                        SELECT COALESCE(SUM(amount_paise),0)::bigint FROM mind_paper_simulation_credit
+                        WHERE room_id=:room AND user_id=:owner
+                        """).param("room",room).param("owner",owner).query(Long.class).single();
+                    long cash=Math.addExact(initial.delta(),credits),realized=0;
                     List<Fill> all=new ArrayList<>(equity.size()+options.size());
                     all.addAll(equity);
                     all.addAll(options);
