@@ -178,7 +178,12 @@ public class MarketOverviewService {
             // A newer verified constituent must never legitimize an older invalid
             // index row which happened to be included in the same snapshot.
             .map(snapshot -> withIndices(snapshot, snapshot.indices().stream()
-                .filter(index -> verifiedSessionTime(index.exchangeAt())).toList()))
+                .filter(index -> verifiedSessionTime(index.exchangeAt()))
+                // Legacy snapshots predate the per-index source field. The parent
+                // snapshot source and row's actual exchange session were just verified.
+                .map(index -> index.source()!=null ? index : new IndexRow(index.indexCode(),index.displayName(),
+                    index.ltp(),index.previousClose(),index.changePct(),index.open(),index.high(),index.low(),
+                    index.volume(),index.exchangeAt(),index.freshness(),SOURCE)).toList()))
             .map(MarketOverviewService::asStored)
             .map(snapshot -> {
                 MarketSession latest = latestStartedSession(clock.instant());
