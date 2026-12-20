@@ -403,7 +403,7 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
         final approved = await _confirm(
           '$_side $quantity ${stock.tradingSymbol} at ₹$limitPrice.\n'
           'Verified broker tick ₹${quote.ltp}.\n\n'
-          'Virtual cash only. The backend validates price, market hours, '
+          'Paper only, no real money. The backend validates price, market hours, '
           'fees and position limits. No real broker order will be sent.',
           'Confirm Paper order',
         );
@@ -627,10 +627,7 @@ class _MintTickRoomOrderSheetState extends State<MintTickRoomOrderSheet> {
                   onPressed: _busy || _unknown ? null : _verifyQuote,
                   icon: const Icon(Icons.refresh, size: 17), label: const Text('Refresh quote'))),
               _TicketValue('Order value (before charges)', _money(notional)),
-              if (isPaper)
-                _TicketValue('Available virtual cash',
-                  _money(widget.wallet == null ? null : widget.wallet!.availableCashPaise / 100))
-              else ...[
+              if (!isPaper) ...[
                 _TicketValue('Available broker funds',
                   _preview?['brokerCashVerified'] == true
                     ? _money(_preview?['availableBrokerFunds']) : 'Not verified'),

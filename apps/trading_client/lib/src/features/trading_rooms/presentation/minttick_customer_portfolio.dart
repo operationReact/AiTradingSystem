@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../data/authenticated_api_client.dart';
+import '../../mintick_mind/data/mind_home_repository.dart';
 import '../data/customer_angel_one_repository.dart';
 import '../data/customer_flattrade_repository.dart';
 import '../data/customer_execution_repository.dart';
@@ -14,6 +15,7 @@ import '../data/customer_paper_trading_repository.dart';
 import '../data/customer_upstox_repository.dart';
 import '../domain/trading_room_draft.dart';
 import '../domain/trading_workspace_mode.dart';
+import 'home_mind_sections.dart';
 import 'minttick_customer_widgets.dart';
 import 'trendlyne_dashboard_page.dart';
 
@@ -72,6 +74,7 @@ class MintTickCustomerPortfolioPage extends StatefulWidget {
     this.fnoRepository,
     this.executionRepository,
     this.liveFnoRepository,
+    this.homeRepository,
     required this.onRooms,
     required this.onBroker,
     super.key,
@@ -89,6 +92,8 @@ class MintTickCustomerPortfolioPage extends StatefulWidget {
   final CustomerPaperFnoRepository? fnoRepository;
   final HttpCustomerExecutionRepository? executionRepository;
   final CustomerUpstoxFnoLiveRepository? liveFnoRepository;
+  /// Paper record (invested, value, P&L, R). Paper has no wallet or cash.
+  final MindHomeRepository? homeRepository;
   final VoidCallback onRooms;
   final VoidCallback onBroker;
 
@@ -107,6 +112,7 @@ class _MintTickCustomerPortfolioPageState
   List<_BrokerPortfolio> _brokers = [];
   List<_PaperAccount> _paperAccounts = [];
   Map<int, CustomerLiveQuote> _paperMarks = {};
+  MindHome? _paperHome;
   Map<String, List<LiveEquityOrder>?>? _managedOrders;
   Map<String, List<UpstoxFnoLiveReceipt>?>? _managedFnoOrders;
   final Map<String, PortfolioHistory> _history = {};
@@ -283,6 +289,15 @@ class _MintTickCustomerPortfolioPageState
         final funded = widget.rooms.drafts.where(
           (room) => room.mode == 'PAPER' && room.status == 'PAPER_FUNDED',
         );
+        final homeRepo = widget.homeRepository;
+        if (homeRepo != null) {
+          try {
+            final home = await homeRepo.load();
+            if (mounted && generation == _generation) _paperHome = home;
+          } catch (_) {
+            // Room positions and fills still load; the record card shows as unavailable.
+          }
+        }
         final wallets = await Future.wait(
           funded.map((room) async {
             final wallet = await widget.paperRepository.paperAccount(room.id);
@@ -1035,71 +1050,40 @@ class _MintTickCustomerPortfolioPageState
   }
 
   Widget _paperContent() {
-    final scheme = Theme.of(context).colorScheme;
-    final cash = _paperAccounts.fold<int>(
-      0, (sum, account) => sum + account.wallet.availableCashPaise);
-    final reserved = _paperAccounts.fold<int>(
-      0, (sum, account) => sum + account.wallet.reservedCashPaise);
     final realized = _paperAccounts.fold<int>(
       0, (sum, account) => sum + account.wallet.realizedPnlPaise);
     final unrealized = _paperUnrealized();
+    final home = _paperHome;
+    final roomStats = {for (final r in home?.rooms ?? const <MindHomeRoom>[]) r.id: r};
     return Column(children: [
-      MintTickSurface(accent: true, padding: const EdgeInsets.all(10), child:
-        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const MintTickEyebrow('Virtual Paper cash · Not real money'),
-          const SizedBox(height: 6),
-          Text(_formatPaise(cash),
-            key: const ValueKey('paper-portfolio-available'),
-            style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-              fontWeight: FontWeight.w800)),
-          const SizedBox(height: 4),
-          Text('Available across ${_paperAccounts.length} funded Paper rooms',
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: scheme.onSurfaceVariant)),
-          const Divider(height: 18),
-          Row(children: [
-            _metric('Reserved cash', _formatPaise(reserved)),
-            const SizedBox(width: 9),
-            _metric('Realized P&L', _formatPaise(realized), color: _pnlColor(realized)),
+      if (home != null)
+        HomeMindRecordCard(home: home, onTap: () {})
+      else
+        MintTickSurface(accent: true, padding: const EdgeInsets.all(10), child:
+          Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const MintTickEyebrow('Paper trading · Not real money'),
+            const SizedBox(height: 6),
+            Row(children: [
+              _metric('Realised P&L', _formatPaise(realized), color: _pnlColor(realized)),
+              const SizedBox(width: 9),
+              _metric('Open P&L', unrealized == null ? '—' : _formatPaise(unrealized), color: _pnlColor(unrealized)),
+            ]),
+            _notice('Invested and current value are unavailable right now. Refresh to retry.'),
           ]),
-          const Divider(height: 12),
-          Row(children: [
-            _metric('Indicative unrealized P&L', unrealized == null ? '—' : _formatPaise(unrealized), color: _pnlColor(unrealized)),
-            _metric('Starting virtual cash', _formatPaise(_paperAccounts.fold<int>(0, (sum, a) => sum + a.wallet.initialCashPaise))),
-          ]),
-          if (unrealized == null && _paperAccounts.any((a) => (a.positions ?? const []).isNotEmpty))
-            _notice('Unrealized P&L updates during market hours.'),
-        ]),
-      ),
+        ),
       const SizedBox(height: 4),
       _section('Paper trading rooms', [
-        if (cash > 0 && _paperAccounts.every((a) => a.wallet.availableCashPaise >= 0)) ...[
-          const Text('Available cash allocation'),
-          _allocation([
-            for (final account in _paperAccounts)
-              MapEntry(account.room.name, account.wallet.availableCashPaise),
-          ]),
-        ],
         if (_paperAccounts.isEmpty)
           Padding(padding: const EdgeInsets.symmetric(vertical: 12),
-            child: Text('No funded Paper rooms. Create and fund a virtual room '
-              'to begin testing.',
+            child: Text('No Paper rooms yet. Mind trades in each room automatically.',
               style: Theme.of(context).textTheme.bodySmall)),
         for (final account in _paperAccounts)
-          _row(account.room.name, _formatPaise(account.wallet.availableCashPaise),
-            Icons.layers_outlined, () => _openPaperRoom(account)),
+          _row(account.room.name, _roomSummary(roomStats[account.room.id], account),
+            Icons.layers_outlined, () => _openPaperRoom(account, roomStats[account.room.id])),
       ], icon: Icons.layers_outlined, action: widget.onRooms),
       const SizedBox(height: 10),
       if (widget.portfolioRepository != null)
-        _historyPanel('PAPER', 'Virtual portfolio history'),
-      _collapsed('Paper portfolio breakdown', [
-        _row('Available virtual cash', _formatPaise(cash),
-          Icons.account_balance_wallet_outlined, () => _openPaperBalances()),
-        _row('Reserved virtual cash', _formatPaise(reserved),
-          Icons.lock_outline_rounded, () => _openPaperBalances()),
-        _row('Paper transaction ledger', 'By room',
-          Icons.receipt_long_outlined, () => _openPaperBalances()),
-      ], icon: Icons.pie_chart_outline_rounded),
+        _historyPanel('PAPER', 'Paper performance history'),
       const SizedBox(height: 4),
       if (widget.marketRepository != null)
         _row('Trendlyne view of holdings', 'Scores & effect',
@@ -1154,6 +1138,17 @@ class _MintTickCustomerPortfolioPageState
   }
 
   String _formatPaise(int paise) => portfolioRupees(paise / 100);
+
+  /// Room line: P&L and how much Mind has in it. Never cash or a budget.
+  String _roomSummary(MindHomeRoom? stats, _PaperAccount account) {
+    if (stats == null) {
+      final realized = account.wallet.realizedPnlPaise;
+      return realized == 0 ? 'No closed trades' : '${homeRupees(realized, signed: true)} P&L';
+    }
+    final pnl = stats.closedTrades == 0 ? 'No closed trades' : '${homeRupees(stats.realizedPaise, signed: true)} P&L';
+    final invested = stats.openPositions == 0 ? '' : ' · ${homeRupees(stats.openCostPaise)} in';
+    return '$pnl$invested';
+  }
   String _symbol(String s) => s.endsWith('-EQ') ? s.substring(0, s.length - 3) : s;
   String _shares(int qty, int avgPaise) =>
       '$qty ${qty == 1 ? 'share' : 'shares'} · avg ${_formatPaise(avgPaise)}';
@@ -1269,30 +1264,26 @@ class _MintTickCustomerPortfolioPageState
     ]);
   }
 
-  void _openPaperBalances() {
-    _open('Virtual Paper ledger', [
-      const MintTickInfoText('Paper balances are entirely simulated. '
-        'Select a room to inspect its actual persisted cash events.'),
-      for (final account in _paperAccounts)
-        _row(account.room.name, _formatPaise(account.wallet.availableCashPaise),
-          Icons.receipt_long_outlined, () => _openPaperRoom(account)),
-      if (_paperAccounts.isEmpty) const MintTickInfoText('No funded rooms yet.'),
-    ]);
-  }
-
-  void _openPaperRoom(_PaperAccount account) {
+  void _openPaperRoom(_PaperAccount account, [MindHomeRoom? stats]) {
+    final realized = stats?.realizedPaise ?? account.wallet.realizedPnlPaise;
     _open(account.room.name, [
       MintTickSurface(accent: true, child: Column(
         crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const MintTickEyebrow('Virtual wallet · Paper only'),
+          const MintTickEyebrow('Room performance · Paper only'),
           const SizedBox(height: 9),
-          Text('Available: ${_formatPaise(account.wallet.availableCashPaise)}'),
-          const SizedBox(height: 7),
-          Text('Initial: ${_formatPaise(account.wallet.initialCashPaise)}'),
-          const SizedBox(height: 7),
-          Text('Reserved: ${_formatPaise(account.wallet.reservedCashPaise)}'),
-          const SizedBox(height: 7),
-          Text('Realized P&L: ${_formatPaise(account.wallet.realizedPnlPaise)}'),
+          Row(children: [
+            _metric('Invested now', stats == null ? '—' : homeRupees(stats.openCostPaise)),
+            const SizedBox(width: 9),
+            _metric('Realised P&L', homeRupees(realized, signed: true), color: _pnlColor(realized)),
+          ]),
+          const Divider(height: 14),
+          Row(children: [
+            _metric('Open trades', stats == null ? '—' : '${stats.openPositions}'),
+            const SizedBox(width: 9),
+            _metric('Closed trades', stats == null ? '—' : '${stats.closedTrades}'),
+            const SizedBox(width: 9),
+            _metric('Average R', stats?.averageR == null ? '—' : '${stats!.averageR! >= 0 ? '+' : ''}${stats.averageR!.toStringAsFixed(2)}R'),
+          ]),
         ],
       )),
       const SizedBox(height: 12),
@@ -1333,27 +1324,6 @@ class _MintTickCustomerPortfolioPageState
         _row('${order.side} ${_symbol(order.tradingSymbol)}\n${_when(order.exchangeAt)}',
           '${order.quantity} × ${portfolioRupees(order.fillPrice)}',
           Icons.receipt_long_outlined, () {}),
-      const SizedBox(height: 12),
-      const Text('Cash history', style: TextStyle(fontWeight: FontWeight.w800)),
-      FutureBuilder<List<CustomerPaperCashEvent>>(
-        future: widget.paperRepository.paperLedger(account.room.id),
-        builder: (context, snapshot) {
-          if (snapshot.connectionState != ConnectionState.done) {
-            return const LinearProgressIndicator(minHeight: 2);
-          }
-          if (snapshot.hasError) {
-            return const MintTickInfoText('Cash ledger could not be verified.');
-          }
-          final events = snapshot.data ?? const <CustomerPaperCashEvent>[];
-          if (events.isEmpty) return const Text('No recorded cash events.');
-          return Column(children: [
-            for (final event in events)
-              _row(event.eventKind.replaceAll('_', ' '),
-                  _formatPaise(event.cashDeltaPaise),
-                Icons.receipt_long_outlined, () {}),
-          ]);
-        },
-      ),
     ]);
   }
 }

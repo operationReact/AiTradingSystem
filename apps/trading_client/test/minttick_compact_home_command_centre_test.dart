@@ -141,7 +141,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('home-portfolio-performance')), findsOneWidget);
       expect(find.text('Long-term Compounding'), findsOneWidget);
-      expect(find.textContaining('20,000 planned'), findsWidgets);
+      // Paper rooms have no budget.
+      expect(find.textContaining('20,000 planned'), findsNothing);
+      expect(find.textContaining('Mind sizes each trade'), findsWidgets);
       // 320dp ListViews build offscreen rows lazily; scroll before checking.
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey('home-mind-status')),

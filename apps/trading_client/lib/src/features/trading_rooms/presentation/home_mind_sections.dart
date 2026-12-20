@@ -14,6 +14,7 @@ String homeRupees(int paise, {bool signed = false}) {
 }
 
 String homePrice(double? v) => v == null ? '—' : '₹${v.toStringAsFixed(2)}';
+String homeR(double? v) => v == null ? '—' : '${v > 0 ? '+' : v < 0 ? '−' : ''}${v.abs().toStringAsFixed(2)}R';
 String _pct(double? v) => v == null ? '—' : '${v > 0 ? '+' : v < 0 ? '−' : ''}${v.abs().toStringAsFixed(1)}%';
 const _days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 String _hm(DateTime t) => '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
@@ -122,7 +123,7 @@ class HomeMindRecordCard extends StatelessWidget {
           ]),
           Text(total == null
               ? 'Closed-trade profit · ${r.unpricedPositions} open trade${r.unpricedPositions == 1 ? '' : 's'} not priced yet'
-              : 'Total profit since start · return on the most capital Mind used at once',
+              : 'Total profit after charges · return on the most capital Mind used at once',
             style: theme.textTheme.bodySmall?.copyWith(color: c.onSurfaceVariant)),
           if (r.curve.length >= 2) ...[
             const SizedBox(height: 10),
@@ -141,8 +142,11 @@ class HomeMindRecordCard extends StatelessWidget {
           Row(children: [
             metric('Trades', '${r.closedTrades}'),
             metric('Win rate', r.winRate == null ? '—' : '${r.winRate!.round()}%'),
-            metric('Best trade', _pct(r.bestPercent),
-              color: r.bestPercent == null ? null : r.bestPercent! >= 0 ? c.primary : c.error),
+            if (r.averageR != null)
+              metric('Average R', homeR(r.averageR), color: r.averageR! >= 0 ? c.primary : c.error)
+            else
+              metric('Best trade', _pct(r.bestPercent),
+                color: r.bestPercent == null ? null : r.bestPercent! >= 0 ? c.primary : c.error),
           ]),
         ]),
       )),
@@ -282,7 +286,8 @@ class HomeActiveRooms extends StatelessWidget {
                   Text(r.closedTrades == 0 ? '—' : homeRupees(r.realizedPaise, signed: true),
                     style: theme.textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w800,
                       color: r.closedTrades == 0 ? c.onSurfaceVariant : _pnlColor(c, r.realizedPaise))),
-                  Text(r.closedTrades == 0 ? 'no closed trades' : '${r.closedTrades} closed',
+                  Text(r.closedTrades == 0 ? 'no closed trades'
+                      : r.averageR == null ? '${r.closedTrades} closed' : '${r.closedTrades} closed · ${homeR(r.averageR)}',
                     style: theme.textTheme.labelSmall?.copyWith(color: c.onSurfaceVariant)),
                 ]),
                 Icon(Icons.chevron_right_rounded, size: 17, color: c.onSurfaceVariant),
@@ -347,6 +352,7 @@ class MindTradeDetailPage extends StatelessWidget {
           if (e.stopPrice != null) kv('Stop loss', '${homePrice(e.stopPrice)}${risk == null ? '' : ' · risk ₹${risk.toStringAsFixed(2)}'}', color: c.error),
           if (e.targetPrice != null) kv('Target', '${homePrice(e.targetPrice)}${reward == null ? '' : ' · reward ₹${reward.toStringAsFixed(2)}'}', color: c.primary),
           if (risk != null && reward != null && risk > 0) kv('Reward : risk', '${(reward / risk).toStringAsFixed(1)} : 1'),
+          if (e.plannedRiskPaise != null) kv('Planned risk (incl. charges)', homeRupees(e.plannedRiskPaise!)),
         ]);
       }
     } else if (e.isSell) {
@@ -355,6 +361,8 @@ class MindTradeDetailPage extends StatelessWidget {
       children.addAll([
         head('Result', color: _pnlColor(c, pnl)),
         if (pnl != null) kv('P&L after costs', '${homeRupees(pnl, signed: true)}${e.pnlPercent == null ? '' : ' (${_pct(e.pnlPercent)})'}', color: _pnlColor(c, pnl)),
+        if (e.rMultiple != null) kv('Result in R', '${homeR(e.rMultiple)} (risk planned ${homeRupees(e.plannedRiskPaise ?? 0)})',
+          color: _pnlColor(c, pnl)),
         if (e.entryPrice != null) kv('Bought → sold', '${homePrice(e.entryPrice)} → ${homePrice(e.price)}'),
         if (e.heldMinutes != null) kv('Held for', _held(e.heldMinutes!)),
         head('Why Mind sold', color: _pnlColor(c, pnl)),
@@ -383,6 +391,7 @@ class MindTradeDetailPage extends StatelessWidget {
         if (close && e.pnlPaise != null) ...[
           head('Result', color: _pnlColor(c, e.pnlPaise)),
           kv('P&L after costs', '${homeRupees(e.pnlPaise!, signed: true)}${e.pnlPercent == null ? '' : ' (${_pct(e.pnlPercent)})'}', color: _pnlColor(c, e.pnlPaise)),
+          if (e.rMultiple != null) kv('Result in R', homeR(e.rMultiple), color: _pnlColor(c, e.pnlPaise)),
           if (e.heldMinutes != null) kv('Held for', _held(e.heldMinutes!)),
           if (e.exitReason != null) kv('Last check', exitReasonText(e.exitReason)),
         ],
@@ -390,6 +399,7 @@ class MindTradeDetailPage extends StatelessWidget {
         if (setup != null) para(setup),
         if (e.regime != null) kv('Market regime', e.regime!.replaceAll('_', ' ').toLowerCase()),
         if (e.selectionScore != null) kv('Selection score', '${e.selectionScore}'),
+        if (e.plannedRiskPaise != null) kv('Planned maximum loss', homeRupees(e.plannedRiskPaise!)),
         if (e.exitProfile != null) kv('Exit plan', e.exitProfile!.replaceAll('_', ' ').toLowerCase()),
       ]);
     }

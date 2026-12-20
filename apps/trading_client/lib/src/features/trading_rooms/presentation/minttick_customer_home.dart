@@ -354,7 +354,8 @@ class _DraftHomeTile extends StatelessWidget {
               Text(room.name, maxLines: 1, overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontWeight: FontWeight.w700)),
               const SizedBox(height: 3),
-              Text('${room.mode} · ${room.focus} · ${formatPaperRupees(room.paperBudget)} planned',
+              Text(room.mode == 'PAPER' ? 'PAPER · ${room.focus}'
+                  : '${room.mode} · ${room.focus} · ${formatPaperRupees(room.paperBudget)} planned',
                 style: Theme.of(context).textTheme.bodySmall),
             ],
           )),

@@ -84,22 +84,22 @@ void main() {
       ),
     ));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('paper-wallet-cash')), findsNothing);
+    expect(find.byKey(const ValueKey('paper-room-invested')), findsNothing);
     expect(find.text('LIVE'), findsNothing);
 
     await tester.tap(find.byKey(const ValueKey('activate-paper-wallet')));
     await tester.pumpAndSettle();
-    expect(find.text('Fund your Paper room?'), findsOneWidget);
+    expect(find.text('Start this Paper room?'), findsOneWidget);
     expect(repo.activationCalls, 0);
     await tester.tap(find.byKey(const ValueKey('confirm-paper-activation')));
     await tester.pumpAndSettle();
     expect(repo.activationCalls, 1);
     expect(reloads, 1);
-    expect(find.byKey(const ValueKey('paper-wallet-cash')), findsOneWidget);
-    expect(find.text('₹20,000.00'), findsAtLeastNWidgets(1));
+    expect(find.byKey(const ValueKey('paper-room-invested')), findsOneWidget);
+    expect(find.text('₹20,000.00'), findsNothing);
     await tester.tap(find.byKey(const ValueKey('room-tab-mind')));
     await tester.pumpAndSettle();
-    expect(find.text('Manual paper wallet'), findsOneWidget);
+    expect(find.text('Manual paper orders'), findsOneWidget);
     expect(find.text('Mind room runtime'), findsOneWidget);
     expect(find.text('NOT VERIFIED'), findsOneWidget);
     expect(tester.takeException(), isNull);

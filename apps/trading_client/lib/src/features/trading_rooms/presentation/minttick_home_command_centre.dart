@@ -457,10 +457,12 @@ class _MintTickHomeCommandCentreState extends State<MintTickHomeCommandCentre> {
       else
         for (final room in featured) ...[
           _row(room.name,
-            '${room.mode} · ${room.focus.replaceAll('_', ' ')} · '
-              '${formatPaperRupees(room.plannedBudgetInr)} planned',
+            room.mode == 'PAPER'
+              ? 'PAPER · ${room.focus.replaceAll('_', ' ')} · Mind sizes each trade'
+              : '${room.mode} · ${room.focus.replaceAll('_', ' ')} · '
+                '${formatPaperRupees(room.plannedBudgetInr)} planned',
             Icons.layers_outlined, () => _openRoom(room.id),
-            tag: room.status == 'PAPER_FUNDED' ? 'FUNDED' : 'DRAFT',
+            tag: room.status == 'PAPER_FUNDED' ? 'ACTIVE' : room.mode == 'PAPER' ? 'NEW' : 'DRAFT',
             key: ValueKey('home-room-${room.id}')),
           const SizedBox(height: 5),
         ],

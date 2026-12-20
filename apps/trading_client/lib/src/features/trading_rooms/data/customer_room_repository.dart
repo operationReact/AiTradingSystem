@@ -22,7 +22,8 @@ class HttpCustomerRoomRepository implements RoomDraftPersistence, RoomDraftRenam
     final data = await api.postJson(_path, body: {
       'name': draft.name,
       'focus': _focusToWire(draft.focus),
-      'plannedBudgetInr': draft.paperBudget,
+      // Paper rooms have no budget; only a LIVE plan sends its capital limit.
+      'plannedBudgetInr': draft.mode == 'LIVE' ? draft.paperBudget : null,
       'riskPreference': draft.riskPreference.toUpperCase(),
       'mode': draft.mode,
       'marketScope': draft.marketScope,
@@ -32,7 +33,7 @@ class HttpCustomerRoomRepository implements RoomDraftPersistence, RoomDraftRenam
         saved.focus != draft.focus ||
         saved.riskPreference != draft.riskPreference ||
         saved.mode != draft.mode ||
-        saved.paperBudget != draft.paperBudget) {
+        (draft.mode == 'LIVE' && saved.paperBudget != draft.paperBudget)) {
       throw const FormatException('Server did not persist selected room configuration');
     }
     return saved;

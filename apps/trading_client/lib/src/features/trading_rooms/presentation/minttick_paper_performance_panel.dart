@@ -107,11 +107,6 @@ class _MintTickPaperPerformancePanelState
     final scheme = Theme.of(context).colorScheme;
     final styles = Theme.of(context).textTheme;
     final realized = widget.wallet.realizedPnlPaise;
-    final initial = widget.wallet.initialCashPaise;
-    // Display-only percentage; never used for money/risk authorization.
-    final realizedPercent = initial > 0
-        ? (realized * 100 / initial).toStringAsFixed(2)
-        : '—';
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       MintTickSurface(child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -138,12 +133,6 @@ class _MintTickPaperPerformancePanelState
               fontWeight: FontWeight.w800,
               color: realized < 0 ? scheme.error : scheme.onSurface)),
           const SizedBox(height: 9),
-          _Metric('Realized / opening virtual cash', '$realizedPercent%'),
-          _Metric('Starting virtual allocation', formatVirtualPaise(initial)),
-          _Metric('Available virtual cash',
-            formatVirtualPaise(widget.wallet.availableCashPaise)),
-          if(widget.wallet.optionDebtPaise>0)
-            _Metric('Virtual options debt · PAPER only',formatVirtualPaise(widget.wallet.optionDebtPaise)),
           _Metric('Manual order state',
             widget.wallet.halted ? 'Paused' : 'Enabled'),
           const SizedBox(height: 10),
