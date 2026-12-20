@@ -37,9 +37,11 @@ public class MindAdvancedOptionAnalysisScheduler {
     private MindOptionOwnedEquity ownedEquity;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     void setOwnedEquity(MindOptionOwnedEquity ownedEquity){this.ownedEquity=ownedEquity;}
+    /** Index options only by default; owned-stock option research is opt-in. */
+    @Value("${app.mind.advanced-option-analysis.include-owned-equity:false}") private boolean includeOwnedEquity=false;
     private List<String> scanKeys(){
         var keys=new LinkedHashSet<>(underlyings);
-        if(ownedEquity!=null)try{
+        if(includeOwnedEquity&&ownedEquity!=null)try{
             for(var key:ownedEquity.underlyings(UUID.fromString(ownerId))){
                 if(keys.size()>=12)break;
                 keys.add(key);
@@ -51,7 +53,7 @@ public class MindAdvancedOptionAnalysisScheduler {
     public MindAdvancedOptionAnalysisScheduler(CustomerMindFnoResearchController research,CustomerFnoDiscoveryController discovery,
         UpstoxAnalyticsSource source,ObjectProvider<FnoIvRankResearchService> ivRank,MarketSessionCalendar calendar,
         MindEngineObservationStore store,JdbcClient jdbc,Clock clock,
-        @Value("${app.mind.advanced-option-analysis.underlyings:NSE_INDEX|Nifty Bank,NSE_INDEX|Nifty Fin Service,NSE_INDEX|NIFTY MID SELECT}") String extra){
+        @Value("${app.mind.advanced-option-analysis.underlyings:NSE_INDEX|Nifty Bank}") String extra){
         this.research=research;this.discovery=discovery;this.source=source;this.ivRank=ivRank;this.calendar=calendar;
         this.store=store;this.jdbc=jdbc;this.clock=clock;
         var keys=new LinkedHashSet<String>();keys.add(NIFTY);
