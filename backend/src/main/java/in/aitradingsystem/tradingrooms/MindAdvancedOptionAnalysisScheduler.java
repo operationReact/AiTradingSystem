@@ -34,6 +34,7 @@ public class MindAdvancedOptionAnalysisScheduler {
     private final List<String> underlyings;
     private final Map<String,DailyRegime> daily=new HashMap<>();
     private int quoteUniverseCursor;
+    @Value("${minttick.upstox-fno.auto-expand-discover-universe:false}") private boolean expandResearchUniverse=false;
     @Value("${minttick.owner-feed.user-id:}") private String ownerId="";
     private MindOptionOwnedEquity ownedEquity;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
@@ -48,6 +49,7 @@ public class MindAdvancedOptionAnalysisScheduler {
                 keys.add(key);
             }
         }catch(RuntimeException unavailable){/* No invented equity holdings. */}
+        if(!expandResearchUniverse)return List.copyOf(keys);
         // Reserve configured engines and rotate across dynamically observable underlyings.
         var others=coverage.keySet().stream().filter(k->!keys.contains(k)).sorted().toList();
         int take=Math.min(Math.max(0,12-keys.size()),others.size());

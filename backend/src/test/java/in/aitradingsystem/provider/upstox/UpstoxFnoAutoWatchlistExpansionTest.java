@@ -235,4 +235,26 @@ class UpstoxFnoAutoWatchlistExpansionTest {
         assertThat(ordered.subList(0,2)).containsExactly(strikes.getFirst(),strikes.get(4));
     }
 
+    @Test
+    void focusedTwoIndexBudgetAccountsForOverlappingInitialNiftySubscriptions(){
+        assertThat(UpstoxFnoAutoWatchlistExpansion.expiryBudget(256,0,2)).isEqualTo(42);
+        assertThat(UpstoxFnoAutoWatchlistExpansion.expiryBudget(256,254,2)).isEqualTo(2);
+    }
+
+    @Test
+    void existingKeysDoNotConsumeFinalFreeSlotsAndPairsStayWhole(){
+        var call=c("NSE_FO|201","CE",25600);
+        var put=c("NSE_FO|202","PE",25600);
+        var secondCall=c("NSE_FO|203","CE",25650);
+        var secondPut=c("NSE_FO|204","PE",25650);
+        var planned=List.of(call.instrumentKey(),put.instrumentKey(),secondCall.instrumentKey(),secondPut.instrumentKey());
+        var rows=List.of(call,put,secondCall,secondPut);
+        assertThat(UpstoxFnoAutoWatchlistExpansion.selectAdditionalKeys(planned,rows,
+            k->k.equals(call.instrumentKey())||k.equals(put.instrumentKey()),2))
+            .containsExactly(secondCall.instrumentKey(),secondPut.instrumentKey());
+        assertThat(UpstoxFnoAutoWatchlistExpansion.selectAdditionalKeys(planned,rows,
+            k->k.equals(call.instrumentKey()),1)).containsExactly(put.instrumentKey());
+        assertThat(UpstoxFnoAutoWatchlistExpansion.selectAdditionalKeys(planned,rows,k->false,1)).isEmpty();
+    }
+
 }

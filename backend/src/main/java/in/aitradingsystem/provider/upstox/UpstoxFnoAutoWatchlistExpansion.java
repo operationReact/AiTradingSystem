@@ -71,9 +71,9 @@ public final class UpstoxFnoAutoWatchlistExpansion {
             MarketSessionCalendar calendar,
             @Value("${minttick.upstox-fno.display-rights-verified:false}")
             boolean displayRights,
-            @Value("${minttick.upstox-fno.auto-expand-underlyings:}")
+            @Value("${minttick.upstox-fno.auto-expand-underlyings:NSE_INDEX|Nifty Bank;NSE_INDEX|Nifty 50}")
             String targetKeys,
-            @Value("${minttick.upstox-fno.auto-expand-discover-universe:true}") boolean discoverUniverse) {
+            @Value("${minttick.upstox-fno.auto-expand-discover-universe:false}") boolean discoverUniverse) {
         this(source, catalog, feed, calendar, Clock.systemUTC(),
             displayRights, targetKeys,discoverUniverse);
     }
@@ -205,7 +205,8 @@ public final class UpstoxFnoAutoWatchlistExpansion {
             var expiry=expiries.get(Math.floorMod(cursor,expiries.size()));
             expiryCursor.put(underlying,cursor+1); // Also advance on failed provider reads.
             var snapshot = source.currentFnoOptionChain(underlying, expiry);
-            int budget=Math.min(capacity,expiryBudget(feed.subscriptionLimit(),status.subscriptions(),targets.size()));
+            // Plan enough ATM/liquid pairs to use the final free slots even when earlier rounds overlap.
+            int budget=expiryBudget(feed.subscriptionLimit(),0,targets.size());
             if(budget<2){
                 lastState="CAPACITY_REACHED";
                 return;
@@ -220,7 +221,12 @@ public final class UpstoxFnoAutoWatchlistExpansion {
             }
             // Same connection, exact provider-listed keys. The socket tracks
             // idempotence and never marks any key FRESH until an exchange tick.
-            feed.subscribeAdditionalListed(keys);
+            var additions=selectAdditionalKeys(keys,planningRows,k->feed.tracksKey(k)||feed.hasActiveFnoSubscription(k),capacity);
+            if(additions.isEmpty()){
+                lastState="TARGET_ALREADY_SUBSCRIBED_OR_CAPACITY_RESERVED";
+                return;
+            }
+            feed.subscribeAdditionalListed(additions);
             lastState = "ADD_SENT_AWAITING_EXCHANGE_TICKS";
         } catch (RuntimeException unavailable) {
             nextAttempt = now.plus(FAILURE_BACKOFF);
@@ -228,6 +234,31 @@ public final class UpstoxFnoAutoWatchlistExpansion {
             lastState = "PROVIDER_OR_SOCKET_UNAVAILABLE";
         }
     }
+    /** Keep pairs complete even when a planned key is already on the socket.
+     * Only newly required identities consume the remaining subscription budget. */
+    static List<String> selectAdditionalKeys(List<String> planned,List<UpstoxFnoInstrumentUniverse.Contract> rows,
+            java.util.function.Predicate<String> tracked,int capacity){
+        var byKey=new HashMap<String,UpstoxFnoInstrumentUniverse.Contract>();
+        for(var c:rows)byKey.put(c.instrumentKey(),c);
+        var result=new ArrayList<String>();
+        for(int i=0;i<planned.size();i++){
+            var a=byKey.get(planned.get(i));
+            if(a==null)continue;
+            List<String> group;
+            if("FUT".equals(a.type()))group=List.of(a.instrumentKey());
+            else{
+                if(!"CE".equals(a.type())||i+1>=planned.size())continue;
+                var b=byKey.get(planned.get(i+1));
+                if(b==null||!"PE".equals(b.type())||!a.expiry().equals(b.expiry())
+                    ||a.strikePrice().compareTo(b.strikePrice())!=0)continue;
+                i++;group=List.of(a.instrumentKey(),b.instrumentKey());
+            }
+            var missing=group.stream().filter(k->!tracked.test(k)).toList();
+            if(result.size()+missing.size()<=capacity)result.addAll(missing);
+        }
+        return List.copyOf(result);
+    }
+
     /** One session's bounded target universe: configured names first, then listed
      * indices, then stock options. The full master remains discoverable; stream
      * capacity is shared in small groups rather than promising every strike. */
@@ -264,7 +295,9 @@ public final class UpstoxFnoAutoWatchlistExpansion {
     static int expiryBudget(int limit,int subscribed,int underlyings){
         if(underlyings<1||subscribed>=limit)return 0;
         int extra=Math.max(0,limit-UpstoxFnoV3LiveFeedService.MAX_INITIAL_SUBSCRIPTIONS);
-        int fair=Math.max(4,(extra/(underlyings*3)/2)*2);
+        // The initial 64 are mostly overlapping NIFTY pairs in the focused two-index plan.
+        int distributable=underlyings==2?limit:extra;
+        int fair=Math.max(4,(distributable/(underlyings*3)/2)*2);
         return Math.min(Math.min(fair,limit-subscribed),UpstoxFnoV3LiveFeedService.MAX_INCREMENTAL_KEYS);
     }
 
