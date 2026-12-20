@@ -144,8 +144,8 @@ public class CustomerMindFnoPaperAutomationService {
         if(!owner.toString().equalsIgnoreCase(forwardOwner))return List.of();
         String focus=jdbc.sql("""
             SELECT focus FROM customer_trading_room WHERE id=:room AND user_id=:owner AND mode='PAPER'
-                AND ((name='Mind Auto · F&O Intraday' AND focus='INTRADAY')
-                    OR (name='Mind Auto · F&O Positional' AND focus='SWING'))
+                AND (( (mind_engine='OPTIONS_INTRADAY' OR (mind_engine IS NULL AND name='Mind Auto · F&O Intraday')) AND focus='INTRADAY')
+                    OR ((mind_engine='OPTIONS_POSITIONAL' OR (mind_engine IS NULL AND name='Mind Auto · F&O Positional')) AND focus='SWING'))
             """).param("room",room).param("owner",owner).query(String.class).optional().orElse(null);
         if(focus==null)return List.of();
         String engine="SWING".equals(focus)?"OPTIONS_POSITIONAL":"OPTIONS_INTRADAY";
@@ -258,7 +258,7 @@ public class CustomerMindFnoPaperAutomationService {
         boolean valid=jdbc.sql("""
             SELECT EXISTS(SELECT 1 FROM customer_trading_room
               WHERE id=:room AND user_id=:owner AND mode='PAPER'
-                AND status='PAPER_FUNDED' AND market_scope='FNO'
+                AND status='PAPER_FUNDED' AND archived_at IS NULL AND market_scope='FNO' AND (mind_engine IS NULL OR mind_engine IN ('OPTIONS_INTRADAY','OPTIONS_POSITIONAL'))
                 AND focus IN ('INTRADAY','SWING'))
             """).param("room",room).param("owner",owner)
             .query(Boolean.class).single();
@@ -290,7 +290,7 @@ public class CustomerMindFnoPaperAutomationService {
             SET lease_until=NOW()+INTERVAL '90 seconds',
                 next_run_at=NOW()+CASE WHEN EXISTS (
                     SELECT 1 FROM customer_trading_room r WHERE r.id=w.room_id AND r.user_id=w.user_id
-                      AND r.name='Mind Auto · F&O Intraday' AND r.mode='PAPER' AND r.focus='INTRADAY')
+                      AND (r.mind_engine='OPTIONS_INTRADAY' OR (r.mind_engine IS NULL AND r.name='Mind Auto · F&O Intraday')) AND r.mode='PAPER' AND r.focus='INTRADAY')
                     THEN INTERVAL '2 seconds' ELSE INTERVAL '20 seconds' END,updated_at=NOW()
             FROM due WHERE w.room_id=due.room_id
             RETURNING w.room_id,w.user_id,w.lease_until
@@ -365,7 +365,7 @@ public class CustomerMindFnoPaperAutomationService {
                   JOIN customer_trading_room r
                     ON r.id=w.room_id AND r.user_id=w.user_id
                   WHERE w.room_id=:room AND w.user_id=:owner AND w.enabled=TRUE
-                    AND r.mode='PAPER' AND r.status='PAPER_FUNDED'
+                    AND r.mode='PAPER' AND r.status='PAPER_FUNDED' AND r.archived_at IS NULL
                     AND r.market_scope='FNO' AND r.focus IN ('INTRADAY','SWING')
                     AND w.lease_until=:lease AND w.lease_until>NOW())
                 """).param("owner",due.owner()).param("room",due.room())

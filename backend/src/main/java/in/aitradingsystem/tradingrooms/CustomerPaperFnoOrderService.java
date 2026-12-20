@@ -71,7 +71,7 @@ public class CustomerPaperFnoOrderService {
     public record Position(String instrumentKey, String optionType,
             LocalDate expiry, int lotSize, int quantity,
             long costBasisPaise, Long indicativeUnrealizedPnlPaise, boolean priceFresh) {}
-    private record Wallet(long initial, long cash, boolean halted, String roomFocus) {}
+    private record Wallet(long initial, long cash, boolean halted, String roomFocus,boolean unlimited) {}
     private record Holding(int quantity, long basis, String kind, LocalDate expiry,
                            BigDecimal strike, int lotSize) {}
 
@@ -117,16 +117,16 @@ public class CustomerPaperFnoOrderService {
                 +limit.stripTrailingZeros().toPlainString());
         // Exclusive existing PAPER-wallet lock serializes F&O and cash-equity writes.
         Wallet wallet=jdbc.sql("""
-            SELECT a.initial_cash_paise,a.available_cash_paise,a.halted,r.focus
+            SELECT a.initial_cash_paise,a.available_cash_paise,a.halted,r.focus,COALESCE(r.mind_engine IN ('OPTIONS_INTRADAY','OPTIONS_POSITIONAL'),FALSE) AS unlimited
             FROM customer_paper_account a JOIN customer_trading_room r
               ON r.id=a.room_id AND r.user_id=a.user_id
             WHERE a.room_id=:room AND a.user_id=:owner
               AND r.mode='PAPER' AND r.status='PAPER_FUNDED'
-              AND r.market_scope IN ('FNO','ALL')
+              AND r.market_scope IN ('FNO','ALL') AND r.archived_at IS NULL
             FOR UPDATE OF a
             """).param("room",room).param("owner",owner)
             .query((rs,n)->new Wallet(rs.getLong("initial_cash_paise"),
-                    rs.getLong("available_cash_paise"),rs.getBoolean("halted"),rs.getString("focus")))
+                    rs.getLong("available_cash_paise"),rs.getBoolean("halted"),rs.getString("focus"),rs.getBoolean("unlimited")))
             .optional().orElseThrow(()->reject(HttpStatus.NOT_FOUND,"Funded PAPER Room not found"));
 
         Fill previous=byIdempotencyKey(owner,room,idem);
@@ -282,9 +282,9 @@ public class CustomerPaperFnoOrderService {
         int nextQty;
         if("BUY".equals(side)){
             long cost=Math.addExact(notional,fees);
-            if(cost>wallet.initial()/3L)
+            if(!wallet.unlimited()&&cost>wallet.initial()/3L)
                 throw reject(HttpStatus.CONFLICT,"F&O PAPER per-order premium cap exceeded");
-            if(cost>wallet.cash())
+            if(!wallet.unlimited()&&cost>wallet.cash())
                 throw reject(HttpStatus.CONFLICT,"Insufficient virtual PAPER cash");
             cashDelta=-cost;
             nextQty=Math.addExact(holding==null?0:holding.quantity(),quantity);
@@ -304,7 +304,10 @@ public class CustomerPaperFnoOrderService {
             realized=Math.subtractExact(net,allocated);
         }
         long cashAfter=Math.addExact(wallet.cash(),cashDelta);
-        if(cashAfter<0) throw reject(HttpStatus.CONFLICT,"Insufficient virtual cash");
+        if(cashAfter<0){
+            if(!wallet.unlimited()||!MindSimulationCredit.cover(jdbc,owner,room,cashAfter))throw reject(HttpStatus.CONFLICT,"Insufficient virtual cash");
+            cashAfter=0;
+        }
         if(managedExit && !jdbc.sql("""
             SELECT EXISTS(SELECT 1 FROM mind_fno_paper_automation
                 WHERE room_id=:room AND user_id=:owner AND enabled=TRUE

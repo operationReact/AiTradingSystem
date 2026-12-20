@@ -51,13 +51,15 @@ public class CustomerRoomDashboardController {
                       AND r.mode = 'PAPER' AND p.quantity > 0) +
                 (SELECT COUNT(*) FROM customer_paper_fno_position p
                     WHERE p.user_id = :user AND p.room_id = r.id
-                      AND r.mode = 'PAPER' AND p.quantity > 0) AS position_count,
+                      AND r.mode = 'PAPER' AND p.quantity > 0) +
+                (SELECT COUNT(*) FROM mind_option_paper_basket b WHERE b.user_id=:user AND b.room_id=r.id AND b.closed_at IS NULL) AS position_count,
                 (SELECT COUNT(*) FROM customer_paper_manual_order o
                     WHERE o.user_id = :user AND o.room_id = r.id
                       AND r.mode = 'PAPER') +
                 (SELECT COUNT(*) FROM customer_paper_fno_order o
                     WHERE o.user_id = :user AND o.room_id = r.id
-                      AND r.mode = 'PAPER') AS paper_fill_count,
+                      AND r.mode = 'PAPER') +
+                (SELECT COUNT(*) FROM mind_option_paper_basket b WHERE b.user_id=:user AND b.room_id=r.id) AS paper_fill_count,
                 (SELECT COUNT(*) FROM customer_trade_intent i
                     WHERE i.user_id = :user AND i.room_id = r.id) AS intent_count
             FROM customer_trading_room r

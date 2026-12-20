@@ -27,4 +27,9 @@ class MindOptionBasketSelectionTest {
         assertEquals(0,MindOptionBasketService.riskBudget(wallet,500000));
         assertEquals(5000,MindOptionBasketService.riskBudget(new MindOptionBasketService.Wallet(1000000,5000,false,"SWING"),0));
     }
+    @Test void managedSimulationHasNoFixedCashBudget(){
+        var managed=new MindOptionBasketService.Wallet(1000000,0,false,"SWING",0,true);
+        assertEquals(Long.MAX_VALUE,MindOptionBasketService.riskBudget(managed,999999999));
+        assertEquals(0,MindOptionBasketService.riskBudget(new MindOptionBasketService.Wallet(1000000,0,false,"SWING"),0));
+    }
 }
