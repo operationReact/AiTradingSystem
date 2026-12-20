@@ -664,6 +664,8 @@ class AccountProxyTest(unittest.TestCase):
         self.assertTrue(proxy.allowed("GET",base))
         self.assertTrue(proxy.allowed("GET",base+"/history"))
         self.assertTrue(proxy.allowed("POST",base+"/control"))
+        self.assertTrue(proxy.allowed("POST",base+"/entry-pause"))
+        self.assertFalse(proxy.allowed("GET",base+"/entry-pause"))
         self.assertFalse(proxy.allowed("POST",base))
         self.assertFalse(proxy.allowed("GET",base+"/control"))
         self.assertFalse(proxy.allowed("POST",base+"/history"))

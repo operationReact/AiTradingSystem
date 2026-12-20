@@ -151,7 +151,7 @@ public final class AccountApiOnlyFilter extends OncePerRequestFilter {
             "^/api/customer/trading-rooms/[0-9a-fA-F-]{36}/mind/fno/paper-cycles$");
     private static final java.util.regex.Pattern MIND_FNO_PAPER_AUTOMATION =
         java.util.regex.Pattern.compile(
-            "^/api/customer/trading-rooms/[0-9a-fA-F-]{36}/mind/fno/paper-automation(/control|/history|/performance|/strategy-analytics|/open-baskets|/opportunity-audit|/position-events/[0-9a-fA-F-]{36})?$");
+            "^/api/customer/trading-rooms/[0-9a-fA-F-]{36}/mind/fno/paper-automation(/control|/entry-pause|/history|/performance|/strategy-analytics|/open-baskets|/opportunity-audit|/position-events/[0-9a-fA-F-]{36})?$");
     private static final java.util.regex.Pattern MIND_FNO_LIVE_PROPOSAL =
         java.util.regex.Pattern.compile(
             "^/api/customer/trading-rooms/[0-9a-fA-F-]{36}/mind/fno/live-proposal$");
@@ -240,8 +240,8 @@ public final class AccountApiOnlyFilter extends OncePerRequestFilter {
                 && Set.of("POST", "OPTIONS").contains(method))
             || (MIND_FNO_PAPER_AUTOMATION.matcher(path).matches()
                 && ("OPTIONS".equals(method)
-                    || ("POST".equals(method)&&path.endsWith("/control"))
-                    || ("GET".equals(method)&&!path.endsWith("/control"))))
+                    || ("POST".equals(method)&&(path.endsWith("/control")||path.endsWith("/entry-pause")))
+                    || ("GET".equals(method)&&!path.endsWith("/control")&&!path.endsWith("/entry-pause"))))
             || (MIND_FNO_LIVE_PROPOSAL.matcher(path).matches()
                 && Set.of("GET","OPTIONS").contains(method))
             || (OWNER_LIVE_FNO.matcher(path).matches()

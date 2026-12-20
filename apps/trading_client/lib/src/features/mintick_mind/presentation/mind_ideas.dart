@@ -240,9 +240,10 @@ class MindIdeaDetail extends StatelessWidget {
 
 /// Ranked ideas for one engine, one card per stock.
 class MindEngineIdeasPage extends StatefulWidget {
-  const MindEngineIdeasPage({required this.engine,required this.load,super.key});
+  const MindEngineIdeasPage({required this.engine,required this.load,this.onNavigate,super.key});
   final MindTradingEngine engine;
   final MindIdeasLoad load;
+  final ValueChanged<String>? onNavigate;
   @override State<MindEngineIdeasPage> createState()=>_MindEngineIdeasPageState();
 }
 class _MindEngineIdeasPageState extends State<MindEngineIdeasPage>{
@@ -281,6 +282,19 @@ class _MindEngineIdeasPageState extends State<MindEngineIdeasPage>{
       body:RefreshIndicator(onRefresh:_load,color:MindPalette.mint,child:ListView(physics:const AlwaysScrollableScrollPhysics(),padding:const EdgeInsets.all(12),children:[
         MindPanel(child:Text(_about[widget.engine.code]??'',style:const TextStyle(color:MindPalette.muted,fontSize:12.5,height:1.4))),
         const SizedBox(height:10),
+        if(widget.onNavigate!=null&&(widget.engine==MindTradingEngine.optionsIntraday||widget.engine==MindTradingEngine.optionsPositional))...[
+          MindPanel(highlight:true,onTap:(){
+            final go=widget.onNavigate!;
+            Navigator.of(context).pop();
+            go(widget.engine==MindTradingEngine.optionsPositional?'auto-options-positional':'auto-options-intraday');
+          },child:const Row(children:[
+            Icon(Icons.layers_outlined,color:MindPalette.mint),
+            SizedBox(width:10),
+            Expanded(child:Text('Paper positions & baskets',style:TextStyle(color:MindPalette.text,fontWeight:FontWeight.w700))),
+            Icon(Icons.chevron_right,color:MindPalette.muted),
+          ])),
+          const SizedBox(height:10),
+        ],
         Wrap(spacing:6,runSpacing:6,children:[
           for(final f in [('strong','Strong'),('watch','Watching'),('expired','Expired'),('all','All')])
             ChoiceChip(label:Text('${f.$2} ${counts[f.$1]}'),selected:_filter==f.$1,onSelected:(_)=>setState(()=>_filter=f.$1),

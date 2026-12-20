@@ -6,8 +6,9 @@ abstract final class MindProductNavigation {
   static const hidden={'design-gallery','design-preview','trading-rooms','room-detail','portfolio','risk','execution','risk-portfolio'};
   static const labels=<String,String>{'overview':'Overview','engines-hub':'Engines','strategies-hub':'Strategies','decisions-hub':'Decisions','results-hub':'Results'};
   static String canonical(String id)=>switch(id){
-    'derivatives'||'auto-options'||'options-intraday-control'||'options-diagnostics'=>'engine-optionsIntraday',
-    'options-positional-control'=>'engine-optionsPositional',
+    'derivatives'||'auto-options'||'options-intraday-control'=>'auto-options-intraday',
+    'options-positional-control'=>'auto-options-positional',
+    'options-diagnostics'=>'engine-optionsIntraday',
     'coverage'||'runtime'||'data-readiness'||'research-engines'||'controls'=>'engines-hub',
     'daily-verdict'||'app-home'=>'overview','multibagger'=>'engine-multibagger',
     'ideas'||'thesis-detail'=>'engine-equitySwing','trade-hub'=>'engines-hub',
@@ -16,9 +17,9 @@ abstract final class MindProductNavigation {
     'track-hub'||'performance'||'signal-scorecard'=>'results-hub',_=>id,
   };
   static bool intelligenceRoute(String id)=>tabs.contains(id)||MindTradingEngine.values.any((e)=>id=='engine-${e.name}');
-  static bool reachable(String id)=>intelligenceRoute(id)||const {'settings','advanced','trendlyne-status','scanner','news-analyzer','options-chain','option-builder'}.contains(id);
+  static bool reachable(String id)=>intelligenceRoute(id)||const {'settings','advanced','trendlyne-status','scanner','news-analyzer','options-chain','option-builder','auto-options-intraday','auto-options-positional'}.contains(id);
   static String tab(String id)=>tabs.contains(id)?id:
-    id.startsWith('engine-')||const {'scanner','options-chain','option-builder'}.contains(id)?'engines-hub':'overview';
+    id.startsWith('engine-')||const {'scanner','options-chain','option-builder','auto-options-intraday','auto-options-positional'}.contains(id)?'engines-hub':'overview';
 }
 
 extension _CompactMindWorkspace on _MindWorkspaceState {
@@ -79,6 +80,11 @@ extension _CompactMindWorkspace on _MindWorkspaceState {
     if(MindProductNavigation.intelligenceRoute(_route)){
       return MindIntelligenceWorkspace(
       route:_route,load:(path)=>_mindApi.getJson('/api/customer/mind/v1/$path'),onNavigate:_go);
+    }
+    if(_route=='auto-options-intraday'||_route=='auto-options-positional'){
+      // Open paper baskets, payoff charts, legs, adjustments and rolls for the Mind Auto F&O rooms.
+      return MindAutoOptionsScreen(key:ValueKey('mind-compact-$_route'),repository:HttpMindFnoAutoPaperRepository(_mindApi),
+        embedded:true,focus:_route=='auto-options-positional'?'Swing':'Intraday');
     }
     if(_route=='settings'||_route=='advanced'){
       return _surface('Mind settings','Research sources',[

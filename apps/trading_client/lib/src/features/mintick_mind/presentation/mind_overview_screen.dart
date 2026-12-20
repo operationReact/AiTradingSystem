@@ -179,7 +179,7 @@ class _MindOverviewScreenState extends State<MindOverviewScreen> with WidgetsBin
     }
     final dim=count=='—';
     return MindPanel(padding:const EdgeInsets.all(12),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(
-        builder:(_)=>MindEngineIdeasPage(engine:engine,load:widget.load))),
+        builder:(_)=>MindEngineIdeasPage(engine:engine,load:widget.load,onNavigate:widget.onNavigate))),
       child:ConstrainedBox(constraints:const BoxConstraints(minHeight:84),child:Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisSize:MainAxisSize.min,children:[
         Text(engine.label,style:const TextStyle(color:MindPalette.text,fontSize:12.5,fontWeight:FontWeight.w600)),
         const SizedBox(height:4),

@@ -66,7 +66,7 @@ class _MindAutoOptionsScreenState extends State<MindAutoOptionsScreen> with Widg
       final all=await widget.repository.rooms().timeout(const Duration(seconds:8));
       final rooms=widget.focus==null?all:all.where((r)=>r.focus==widget.focus).toList();
       if(!mounted)return;
-      setState((){_rooms=rooms;_roomId=rooms.isEmpty?null:(rooms.where((r)=>r.name==(widget.focus=='SWING'?'Mind Auto · F&O Positional':'Mind Auto · F&O Intraday')).firstOrNull??rooms.first).id;});
+      setState((){_rooms=rooms;_roomId=rooms.isEmpty?null:(rooms.where((r)=>r.name==(widget.focus?.toUpperCase()=='SWING'?'Mind Auto · F&O Positional':'Mind Auto · F&O Intraday')).firstOrNull??rooms.first).id;});
       if(_roomId!=null)await _load();
     } catch(_) {
       if(mounted)setState(()=>_error='PAPER rooms could not be loaded.');

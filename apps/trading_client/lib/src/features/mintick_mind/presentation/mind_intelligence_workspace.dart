@@ -199,6 +199,23 @@ class _MindIntelligenceWorkspaceState extends State<MindIntelligenceWorkspace> w
         Text(e.label,style:const TextStyle(color:MindPalette.text,fontWeight:FontWeight.w700)),_small(_status(e)),
       ])),const Icon(Icons.chevron_right,color:MindPalette.muted),
     ])));
+  /// Paper baskets (legs, payoff, adjustments, rolls) live in the Auto options screen.
+  Widget _positionsLink(MindTradingEngine e)=>Padding(padding:const EdgeInsets.only(bottom:10),child:Material(
+    color:MindPalette.card,borderRadius:BorderRadius.circular(14),child:InkWell(
+      key:ValueKey('mind-engine-positions-${e.name}'),borderRadius:BorderRadius.circular(14),
+      onTap:()=>widget.onNavigate(e==MindTradingEngine.optionsPositional?'auto-options-positional':'auto-options-intraday'),
+      child:Container(padding:const EdgeInsets.all(13),
+        decoration:BoxDecoration(borderRadius:BorderRadius.circular(14),border:Border.all(color:MindPalette.mint)),
+        child:const Row(children:[
+          Icon(Icons.layers_outlined,color:MindPalette.mint),
+          SizedBox(width:10),
+          Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+            Text('Paper positions & baskets',style:TextStyle(color:MindPalette.text,fontWeight:FontWeight.w700,fontSize:14)),
+            SizedBox(height:2),
+            Text('Open trades with legs, payoff chart, exits, adjustments and rolls',style:TextStyle(color:MindPalette.muted,fontSize:11.5)),
+          ])),
+          Icon(Icons.chevron_right,color:MindPalette.muted),
+        ])))));
   Widget _link(String title,String route)=>TextButton(onPressed:()=>widget.onNavigate(route),child:Text(title));
   String _reason(Map row)=>switch(row['reason']){
     'STRATEGY_OBSERVATION_RECORDED'=>'The evaluator recorded a directional observation. Individual rule measurements were not retained.',
@@ -303,7 +320,10 @@ class _MindIntelligenceWorkspaceState extends State<MindIntelligenceWorkspace> w
       return [_heading(e.label),_panel([_small(_status(e))]),
       if(e.research)..._ideas(e),
       if(e==MindTradingEngine.equityIntraday)_link('Equity scanner','scanner'),
-      if(e==MindTradingEngine.optionsIntraday||e==MindTradingEngine.optionsPositional)..._optionMarket(),
+      if(e==MindTradingEngine.optionsIntraday||e==MindTradingEngine.optionsPositional)...[
+        _positionsLink(e),
+        ..._optionMarket(),
+      ],
       _trendlyneIntelligence(e),
        _heading('Research activity · last 24h'),
       _engineCounts(e,1),
