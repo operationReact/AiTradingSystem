@@ -11,7 +11,7 @@ class MindIdeasReadServiceTest {
         assertTrue(MindIdeasReadService.score(2, "SUPPORTS", false) > MindIdeasReadService.score(2, null, false));
         assertTrue(MindIdeasReadService.score(2, "CAUTION", false) < MindIdeasReadService.score(2, null, false));
         assertTrue(MindIdeasReadService.score(3, null, true) < MindIdeasReadService.score(3, null, false));
-        assertEquals(99, MindIdeasReadService.score(9, "SUPPORTS", false) > 99 ? 99 : Math.min(99, MindIdeasReadService.score(9, "SUPPORTS", false)));
+        assertTrue(MindIdeasReadService.score(9, "SUPPORTS", false) <= 99);
     }
 
     @Test void statusAndNextStepAreReadable() {
