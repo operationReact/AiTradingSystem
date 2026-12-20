@@ -180,6 +180,7 @@ String homeEventTitle(MindHomeEvent e) => switch (e.kind) {
   'BUY' => 'Bought ${e.displaySymbol}',
   'SELL' => 'Sold ${e.displaySymbol}',
   'BASKET_OPEN' => 'Opened ${e.displaySymbol} ${e.strategyName ?? 'basket'}',
+  'SKIP' => 'Skipped ${e.displaySymbol}',
   _ => 'Closed ${e.displaySymbol} ${e.strategyName ?? 'basket'}',
 };
 
@@ -191,7 +192,43 @@ String exitReasonText(String? r) => switch (r) {
   _ => r.replaceAll('_', ' ').toLowerCase().replaceFirstMapped(RegExp(r'^.'), (m) => m[0]!.toUpperCase()),
 };
 
+/// Why Mind did not take a signal, in plain words. Unknown codes are shown as written, never guessed.
+String skipReasonText(String? code) => switch (code) {
+  'SIZING_STOP_TOO_WIDE' => 'The stop loss was further away than this room allows, so the trade was too loose.',
+  'SIZING_PRICE_ABOVE_MAX_INVESTMENT' => 'One share costs more than this room allows per trade.',
+  'SIZING_RISK_TOO_SMALL_FOR_ONE_SHARE' => 'Even one share would risk more than this room\'s risk per trade.',
+  'SIZING_STOP_INVALID' => 'The stop loss was not below the price.',
+  'SIZING_PRICE_ABOVE_FIXED_INVESTMENT' => 'One share costs more than this room\'s fixed amount per stock.',
+  'TRENDLYNE_CAUTION' => 'Trendlyne\'s quality check flagged caution on this stock.',
+  'QUOTE_OR_PROTECTION_INVALID' => 'The live price had moved too far from the signal (over 3%), or was already outside the stop or target.',
+  'POSITION_ALREADY_OPEN' => 'Mind already holds this stock in this room.',
+  'SIGNAL_INELIGIBLE' => 'The signal had expired or was not a buy signal.',
+  'EXACT_PAPER_CONTRACT_NOT_CERTIFIED' => 'This strategy is not yet certified for paper trading.',
+  'SOURCE_USE_UNAVAILABLE' => 'Market-data usage rights were not available at that moment.',
+  'INSTRUMENT_CHANGED' => 'The stock\'s listing details changed after the signal.',
+  'OPEN_TRADE_LIMIT' => 'Open trades could not be counted, so Mind did not add another.',
+  null => 'No reason was recorded.',
+  _ => humanizeCode(code),
+};
+
+String _skipShort(String? code) => switch (code) {
+  'SIZING_STOP_TOO_WIDE' => 'stop too wide',
+  'SIZING_PRICE_ABOVE_MAX_INVESTMENT' || 'SIZING_PRICE_ABOVE_FIXED_INVESTMENT' => 'price above per-trade limit',
+  'SIZING_RISK_TOO_SMALL_FOR_ONE_SHARE' => 'one share risks too much',
+  'TRENDLYNE_CAUTION' => 'Trendlyne caution',
+  'QUOTE_OR_PROTECTION_INVALID' => 'price moved past the signal',
+  'POSITION_ALREADY_OPEN' => 'already holding it',
+  'EXACT_PAPER_CONTRACT_NOT_CERTIFIED' => 'strategy not certified',
+  _ => 'not taken',
+};
+
+String humanizeCode(String code) {
+  final t = code.replaceAll('_', ' ').toLowerCase().trim();
+  return t.isEmpty ? code : '${t[0].toUpperCase()}${t.substring(1)}';
+}
+
 String homeEventSubtitle(MindHomeEvent e) {
+  if (e.isSkip) return '${_skipShort(e.exitReason)} · ${e.strategyName ?? 'Mind signal'}';
   if (e.isSell || e.isBasketClose) {
     final why = e.isSell ? exitReasonText(e.exitReason) : 'Basket closed';
     return e.strategyName == null ? why : '$why · ${e.strategyName}';
@@ -335,7 +372,49 @@ class MindTradeDetailPage extends StatelessWidget {
           '${_hm(e.signalAt!.toLocal())}${e.signalPrice == null ? '' : ', price ${homePrice(e.signalPrice)}'}.';
     final children = <Widget>[];
     String subtitle;
-    if (e.isBuy) {
+    String num2(Object? v, {String suffix = '', bool signed = false}) {
+      if (v is! num) return '—';
+      final d = v.toDouble();
+      return '${signed && d > 0 ? '+' : ''}${d.toStringAsFixed(d.abs() >= 100 ? 0 : 2)}$suffix';
+    }
+    // The numbers behind the signal, recorded at the signal candle.
+    List<Widget> signalEvidence() {
+      final sig = e.section('signal');
+      final reasons = e.signalReasons.where((r) => r != 'RESEARCH_CANDIDATE_ONLY').toList();
+      if (sig.isEmpty && reasons.isEmpty) return const [];
+      return [
+        head('The numbers behind the signal'),
+        for (final r in reasons) para(humanizeCode(r)),
+        if (sig['rsi14'] != null) kv('RSI 14', num2(sig['rsi14'])),
+        if (sig['volumeRatio20'] != null) kv('Volume vs 20-candle average', '${num2(sig['volumeRatio20'])}×'),
+        if (sig['vwapDistancePercent'] != null) kv('Price vs VWAP (day average)', num2(sig['vwapDistancePercent'], suffix: '%', signed: true)),
+        if (sig['aboveEma20'] is bool) kv('Above 20-candle average', sig['aboveEma20'] == true ? 'Yes' : 'No'),
+        if (sig['atr14Percent'] != null) kv('Typical candle range (ATR 14)', num2(sig['atr14Percent'], suffix: '%')),
+        if (sig['sessionChangePercent'] != null) kv('Day change at signal', num2(sig['sessionChangePercent'], suffix: '%', signed: true)),
+      ];
+    }
+    List<Widget> backdrop(Map<String, Object?> section, String title) {
+      final b = section['backdrop'];
+      if (b is! Map || b['nifty50Advancers'] == null) return const [];
+      return [
+        head(title, color: c.onSurfaceVariant),
+        kv('Nifty 50 stocks', '${b['nifty50Advancers']} up · ${b['nifty50Decliners']} down'),
+        if (b['nifty50AvgChangePercent'] != null) kv('Nifty 50 average move', num2(b['nifty50AvgChangePercent'], suffix: '%', signed: true)),
+      ];
+    }
+    if (e.isSkip) {
+      subtitle = '$when · signal not traded';
+      children.addAll([
+        head('Why Mind skipped it', color: c.onSurfaceVariant),
+        para(skipReasonText(e.exitReason)),
+        head('The signal it saw'),
+        if (setup != null) para(setup),
+        if (signal != null) para(signal),
+        if (e.stopPrice != null) kv('Stop loss it suggested', homePrice(e.stopPrice)),
+        if (e.targetPrice != null) kv('Target it suggested', homePrice(e.targetPrice)),
+        ...signalEvidence(),
+      ]);
+    } else if (e.isBuy) {
       subtitle = '$when · ${e.quantity ?? '—'} at ${homePrice(e.price)}'
           '${e.amountPaise == null ? '' : ' · ${homeRupees(e.amountPaise!)}'}';
       children.addAll([
@@ -355,6 +434,28 @@ class MindTradeDetailPage extends StatelessWidget {
           if (e.plannedRiskPaise != null) kv('Planned risk (incl. charges)', homeRupees(e.plannedRiskPaise!)),
         ]);
       }
+      final entry = e.section('entry');
+      final checks = entry['checks'] is Map ? entry['checks'] as Map : const {};
+      final sizing = entry['sizing'] is Map ? entry['sizing'] as Map : const {};
+      children.addAll([
+        ...signalEvidence(),
+        if (checks.isNotEmpty) ...[
+          head('Checks passed'),
+          if (checks['priceDriftPercent'] != null)
+            kv('Price vs signal', '${num2(checks['priceDriftPercent'], suffix: '%')} (limit ${checks['maxPriceDriftPercent'] ?? 3}%)'),
+          if (checks['trendlyne'] != null) kv('Trendlyne', humanizeCode('${checks['trendlyne']}')),
+          if (checks['certifiedStrategy'] == true) kv('Strategy certified for paper', 'Yes'),
+          if (checks['entryWindow'] != null) kv('Entry time', '${checks['entryWindow']}'),
+        ],
+        if (sizing.isNotEmpty) ...[
+          head('How the size was chosen'),
+          if (sizing['riskPerTradePaise'] is num) kv('Risk allowed per trade', homeRupees((sizing['riskPerTradePaise'] as num).toInt())),
+          if (sizing['stopDistancePercent'] != null) kv('Stop distance', num2(sizing['stopDistancePercent'], suffix: '%')),
+          if (sizing['quantity'] != null) kv('Shares', '${sizing['quantity']}'),
+          if (sizing['investPaise'] is num) kv('Invested', homeRupees((sizing['investPaise'] as num).toInt())),
+        ],
+        ...backdrop(entry, 'Market backdrop at entry'),
+      ]);
     } else if (e.isSell) {
       subtitle = '$when · ${e.quantity ?? '—'} at ${homePrice(e.price)} · ${exitReasonText(e.exitReason).toLowerCase()}';
       final pnl = e.pnlPaise;
@@ -365,6 +466,14 @@ class MindTradeDetailPage extends StatelessWidget {
           color: _pnlColor(c, pnl)),
         if (e.entryPrice != null) kv('Bought → sold', '${homePrice(e.entryPrice)} → ${homePrice(e.price)}'),
         if (e.heldMinutes != null) kv('Held for', _held(e.heldMinutes!)),
+        ...() {
+          final x = e.section('exit');
+          if (x['bestPercent'] == null) return const <Widget>[];
+          return <Widget>[
+            kv('Best point while open', '${num2(x['bestPercent'], suffix: '%', signed: true)} (₹${num2(x['bestPrice'])})', color: c.primary),
+            kv('Worst point while open', '${num2(x['worstPercent'], suffix: '%', signed: true)} (₹${num2(x['worstPrice'])})', color: c.error),
+          ];
+        }(),
         head('Why Mind sold', color: _pnlColor(c, pnl)),
         para(switch (e.exitReason) {
           'TARGET' => 'Target ${homePrice(e.targetPrice)} reached, so Mind took the profit as planned.',
@@ -383,6 +492,8 @@ class MindTradeDetailPage extends StatelessWidget {
           }),
         ],
         if (setup != null) ...[head('Original buy reason'), para(setup), if (signal != null) para(signal)],
+        ...signalEvidence(),
+        ...backdrop(e.section('exit'), 'Market backdrop at exit'),
       ]);
     } else {
       final close = e.isBasketClose;

@@ -62,19 +62,24 @@ public class MindLiveResearchSignalStore {
                 INSERT INTO mind_live_research_signal
                 (signal_id,instrument_id,catalogue_version,exchange,trading_symbol,strategy_id,direction,
                  candle_interval,candle_at,evaluated_at,expires_at,reference_price,invalidation_price,target_price,
-                 data_provider,source_tag,source_digest,evaluator_revision)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                 data_provider,source_tag,source_digest,evaluator_revision,signal_reasons,signal_context)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?::jsonb,?::jsonb)
                 ON CONFLICT (instrument_id,catalogue_version,strategy_id,direction,candle_interval,candle_at) DO NOTHING
                 """,id,context.instrumentId(),catalogue,context.exchange(),context.tradingSymbol(),signal.strategyId(),
                 signal.direction().name(),context.interval(),utc(batch.candleTime()),utc(context.evaluatedAt()),
                 utc(expires),signal.referencePrice(),signal.invalidationPrice(),signal.hypotheticalTarget(),
-                broker.name(),source,digest,revision);
+                broker.name(),source,digest,revision,json(signal.reasons()),json(SignalFeatures.of(context.candles())));
             if(rows==1)inserted++;
             else if(rows==0)duplicates++;
             else throw new IllegalStateException("Unexpected research signal insert result");
         }
         if(!permitted(broker,clock.instant()))throw new IllegalStateException("Signal retention rights changed");
         return new Receipt(inserted,duplicates,0);
+    }
+    private static final com.fasterxml.jackson.databind.ObjectMapper JSON=new com.fasterxml.jackson.databind.ObjectMapper();
+    /** Evidence is best-effort: a serialisation problem must never block recording the signal itself. */
+    static String json(Object value){
+        try{return JSON.writeValueAsString(value);}catch(Exception e){return null;}
     }
     private static void validateSignal(IntradayDirectionalResearchScanner.Signal signal,ScanContext ctx,Instant at){
         if(signal==null||signal.instrumentId()!=ctx.instrumentId()||!signal.tradingSymbol().equals(ctx.tradingSymbol())
