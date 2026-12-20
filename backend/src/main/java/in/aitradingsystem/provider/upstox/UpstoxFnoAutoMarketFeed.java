@@ -23,8 +23,8 @@ import org.springframework.stereotype.Service;
  *
  * Uses the existing SSM Upstox source and SAME in-memory market feed as the
  * operator, paper and customer discovery APIs. Starts at most one 64-key
- * connection after market open. Splits that fixed budget across the three
- * nearest listed expiries so other upcoming weeks do not remain all-dash.
+ * connection after market open. Splits that fixed budget across up to three
+ * listed expiries, including a farther calendar-month candidate.
  * Stops only its own socket on session close. No order, persistence,
  * redistribution, training or automatic flag activation is performed.
  *
@@ -227,17 +227,14 @@ public final class UpstoxFnoAutoMarketFeed {
      * premiums then remain empty despite a healthy CONNECTED feed.
      *
      * Reserve complete CE/PE pairs for each of up to three currently listed
-     * expiries. Future expiries are best-effort: an unavailable later chain
+     * expiries, with a farther date represented when available. Future expiries are best-effort: an unavailable later chain
      * does not destroy a verified nearest-expiry subscription. A missing
      * nearest source still fails closed. There is NO socket side effect here.
      */
     static List<String> planUpcomingExpiryKeys(UpstoxAnalyticsSource source,
             List<LocalDate> listed, LocalDate today) {
         if (listed == null || today == null) return List.of();
-        var expiries = listed.stream()
-            .filter(d -> d != null && !d.isBefore(today)
-                && !d.isAfter(today.plusDays(90)))
-            .distinct().sorted().limit(3).toList();
+        var expiries = subscriptionExpiries(listed,today);
         if (expiries.isEmpty()) return List.of();
         final int limit = UpstoxFnoV3LiveFeedService.MAX_INITIAL_SUBSCRIPTIONS;
         final int evenPerExpiry = (limit / expiries.size() / 2) * 2;
@@ -259,6 +256,21 @@ public final class UpstoxFnoAutoMarketFeed {
             return List.of();
         }
         return List.copyOf(selected);
+    }
+
+    /** The two nearest listings preserve short-tenor coverage. The third is the
+     * last actually listed date in the next represented month within 45 days.
+     * No claim that a date is a monthly series without provider metadata. */
+    static List<LocalDate> subscriptionExpiries(List<LocalDate> listed,LocalDate today){
+        if(listed==null||today==null)return List.of();
+        var dates=listed.stream().filter(d->d!=null&&!d.isBefore(today)&&!d.isAfter(today.plusDays(90)))
+            .distinct().sorted().toList();
+        if(dates.size()<=3)return dates;
+        var third=dates.get(2);
+        var month=java.time.YearMonth.from(third);
+        var farther=dates.stream().filter(d->!d.isBefore(third)&&!d.isAfter(today.plusDays(45))
+            &&java.time.YearMonth.from(d).equals(month)).reduce((a,b)->b).orElse(third);
+        return List.of(dates.getFirst(),dates.get(1),farther);
     }
 
     private void stopOwned() {
