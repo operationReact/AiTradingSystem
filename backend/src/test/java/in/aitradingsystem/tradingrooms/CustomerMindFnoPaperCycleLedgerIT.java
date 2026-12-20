@@ -486,8 +486,8 @@ class CustomerMindFnoPaperCycleLedgerIT extends AbstractPostgresIT {
         UUID basket=UUID.randomUUID();
         if(managed)jdbc.sql("UPDATE customer_trading_room SET mind_engine='OPTIONS_POSITIONAL',focus='SWING' WHERE id=:room")
             .param("room",room).update();
-        var expiry=managed?LocalDate.of(2026,11,25):LocalDate.of(2026,11,24);
-        var after=managed?Instant.parse("2026-11-25T12:00:00Z"):Instant.parse("2026-11-24T12:00:00Z");
+        var expiry=managed?LocalDate.of(2026,11,26):LocalDate.of(2026,11,24);
+        var after=managed?Instant.parse("2026-11-26T12:00:00Z"):Instant.parse("2026-11-24T12:00:00Z");
         Instant lease=jdbc.sql("""
             INSERT INTO mind_fno_paper_automation(room_id,user_id,enabled,lease_until)
             VALUES(:room,:owner,TRUE,NOW()+INTERVAL '90 seconds') RETURNING lease_until
@@ -510,7 +510,7 @@ class CustomerMindFnoPaperCycleLedgerIT extends AbstractPostgresIT {
         var auth=mock(org.springframework.security.core.Authentication.class);
         when(auth.getName()).thenReturn("test-operator");
         operator.attest(new MindOptionSettlementController.Input(expiry,new BigDecimal("30000"),
-            managed?"FOSett_prce_25112026.csv":"FOSett_prce_24112026.csv","b".repeat(64)),auth);
+            managed?"FOSett_prce_26112026.csv":"FOSett_prce_24112026.csv","b".repeat(64)),auth);
         var live=mock(UpstoxFnoV3LiveFeedService.class);
         var service=new MindOptionBasketService(jdbc,mock(CustomerFnoDiscoveryController.class),live,calendar,
             mock(CustomerMindFnoResearchController.class),Clock.fixed(after,ZoneOffset.UTC),false);
