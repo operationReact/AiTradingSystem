@@ -635,7 +635,7 @@ class CustomerIndexRow {
   /// The server independently verifies these index quote identities and session timestamps.
   /// A stale verified record may be shown only as historical evidence, never as a live price.
   bool get hasVerifiedRecordedValue =>
-      const {'ANGEL_ONE_SMARTAPI_FULL_BULK', 'ANGEL_ONE_INDEX_DAILY_CLOSE', 'UPSTOX_INDEX_DAILY_CLOSE', 'UPSTOX_INDEX_SNAPSHOT'}.contains(source) &&
+      const {'ANGEL_ONE_SMARTAPI_FULL_BULK', 'ANGEL_ONE_INDEX_DAILY_CLOSE'}.contains(source) &&
       ltp.isFinite && ltp > 0 && !exchangeAt.isAfter(DateTime.now());
 
   factory CustomerIndexRow.fromJson(Map<String, dynamic> value) => CustomerIndexRow(

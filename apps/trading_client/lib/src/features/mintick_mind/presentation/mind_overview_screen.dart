@@ -188,7 +188,7 @@ class _MindOverviewScreenState extends State<MindOverviewScreen> with WidgetsBin
               Text(shown!=null?shown.ltp.toStringAsFixed(2):'—',style:const TextStyle(color:MindPalette.text,fontSize:17,fontWeight:FontWeight.w700)),
               if(shown!=null)Text('${shown.changePct>=0?'+':''}${shown.changePct.toStringAsFixed(2)}%',style:TextStyle(fontSize:12,color:historical?MindPalette.muted:shown.changePct>=0?MindPalette.mint:MindPalette.red)),
               _label(shown==null?'Quote unavailable':current?'Live · ${mindMarketTime(shown.exchangeAt)}':historical?'Historical · ${mindMarketTime(shown.exchangeAt)}':'Last close · ${mindMarketTime(shown.exchangeAt)}'),
-              if(shown!=null)_label(switch(shown.source){'ANGEL_ONE_INDEX_DAILY_CLOSE'=>'Angel One daily close','UPSTOX_INDEX_DAILY_CLOSE'=>'Upstox daily close','UPSTOX_INDEX_SNAPSHOT'=>'Upstox live',_=>'Angel One quote'}),
+              if(shown!=null)_label(shown.source=='ANGEL_ONE_INDEX_DAILY_CLOSE'?'Angel One daily close':'Angel One quote'),
             ]);
           })),
       ])),

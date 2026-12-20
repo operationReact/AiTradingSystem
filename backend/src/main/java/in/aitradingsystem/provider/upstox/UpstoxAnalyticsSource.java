@@ -458,32 +458,6 @@ public final class UpstoxAnalyticsSource {
         return java.util.Map.copyOf(mapped);
     }
 
-    /** Display-only index snapshot values keyed by instrument key; never an executable quote. */
-    public record IndexSnapshot(String key, BigDecimal value, Instant providerSnapshotAt) {}
-    public java.util.Map<String, IndexSnapshot> indexSnapshots(List<String> keys, Instant now) {
-        if (!enabled || now == null || keys == null || keys.isEmpty() || keys.size() > 12
-                || keys.stream().anyMatch(k -> k == null || !k.matches("(NSE|BSE)_INDEX\\|[A-Za-z0-9 ._-]{1,80}")))
-            return java.util.Map.of();
-        return parseIndexSnapshots(get("/v3/market-quote/quotes?instrument_key={keys}", String.join(",", keys)).path("data"),
-            java.util.Set.copyOf(keys), now);
-    }
-    static java.util.Map<String, IndexSnapshot> parseIndexSnapshots(JsonNode data, java.util.Set<String> expected, Instant now) {
-        var result = new java.util.HashMap<String, IndexSnapshot>();
-        if (data == null || !data.isObject()) return java.util.Map.of();
-        for (var it = data.elements(); it.hasNext();) {
-            var quote = it.next();
-            try {
-                String key = quote.path("instrument_token").asText();
-                if (!expected.contains(key) || !quote.path("last_price").isNumber()) continue;
-                BigDecimal value = quote.path("last_price").decimalValue();
-                Instant at = java.time.OffsetDateTime.parse(quote.path("timestamp").asText()).toInstant();
-                if (value.signum() <= 0 || at.isAfter(now.plusSeconds(2)) || at.isBefore(now.minusSeconds(120))) continue;
-                result.put(key, new IndexSnapshot(key, value, at));
-            } catch (RuntimeException invalid) { /* drop malformed rows */ }
-        }
-        return java.util.Map.copyOf(result);
-    }
-
     /** Index snapshot, not an executable quote and not a traded instrument.
      * The provider snapshot timestamp is kept distinct from last-trade time. */
     public record IndiaVix(BigDecimal value,Instant providerSnapshotAt) {}
