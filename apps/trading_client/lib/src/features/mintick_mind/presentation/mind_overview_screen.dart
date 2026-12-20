@@ -120,11 +120,13 @@ class _MindOverviewScreenState extends State<MindOverviewScreen> with WidgetsBin
           if(mounted&&_visible&&generation==_generation)setState((){_snapshot=snapshot;_failed=false;});
         }catch(error){
           debugPrint('Mind overview read failed: ${error.runtimeType}');
-          if(mounted&&_visible&&generation==_generation)setState((){
+          if(mounted&&_visible&&generation==_generation){
+          setState((){
             _failed=true;
             _failureMessage=error is ApiFailure&&(error.statusCode==401||error.statusCode==403)?'Research access denied':
               error is TimeoutException?'Research request timed out':error is FormatException?'Research response invalid':'Research service unavailable';
           });
+          }
         }
       }(),
       if(forceMarket||_marketFetched==null||DateTime.now().difference(_marketFetched!)>=const Duration(seconds:60))
