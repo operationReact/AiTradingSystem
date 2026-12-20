@@ -52,6 +52,7 @@ import 'features/mintick_mind/data/mind_progress_repository.dart';
 import 'features/trading_delivery/trading_delivery_progress_page.dart';
 import 'features/mintick_mind/data/mind_paper_cycle_repository.dart';
 import 'features/mintick_mind/data/mind_paper_portfolio_repository.dart';
+import 'features/mintick_mind/data/mind_home_repository.dart';
 import 'features/mintick_mind/data/mind_paper_journal_repository.dart';
 import 'features/mintick_mind/data/mind_assistant_repository.dart';
 import 'features/mintick_mind/data/mind_research_engine_repository.dart';
@@ -741,6 +742,7 @@ class _TradingAppState extends State<TradingApp> {
           livePortfolioRepository: HttpCustomerHomeLivePortfolioRepository(HttpCustomerAngelOneRepository(_api), HttpCustomerUpstoxRepository(_api)),
           marketRepository: HttpCustomerMarketRepository(_api),
           paperPortfolioRepository: HttpMindPaperPortfolioRepository(_api),
+          homeRepository: HttpMindHomeRepository(_api),
           mindHistoryRepository: HttpMindDecisionHistoryRepository(_api),
           mindProgressRepository: HttpMindProgressRepository(_api),
           drafts: _roomDrafts,

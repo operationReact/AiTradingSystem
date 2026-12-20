@@ -7,6 +7,9 @@ import '../data/customer_market_repository.dart';
 import '../../mintick_mind/data/mind_paper_portfolio_repository.dart';
 import '../../mintick_mind/data/mind_decision_history_repository.dart';
 import '../../mintick_mind/data/mind_progress_repository.dart';
+import '../../mintick_mind/data/mind_home_repository.dart';
+import '../../mintick_mind/presentation/mind_ideas.dart';
+import 'home_mind_sections.dart';
 import '../domain/trading_room_draft.dart';
 import '../domain/trading_workspace_mode.dart';
 import 'minttick_customer_widgets.dart';
@@ -18,6 +21,7 @@ class MintTickHomeCommandCentre extends StatefulWidget {
     required this.loadProfile, required this.summaryRepository,
     this.paperPortfolioRepository, this.mindHistoryRepository,
     this.mindProgressRepository, this.livePortfolioRepository, this.marketRepository,
+    this.homeRepository,
     required this.drafts, required this.mode,
     required this.onCreateRoom, required this.onOpenRoom,
     required this.onRooms, required this.onMarkets,
@@ -34,6 +38,8 @@ class MintTickHomeCommandCentre extends StatefulWidget {
   final MindProgressRepository? mindProgressRepository;
   final CustomerHomeLivePortfolioRepository? livePortfolioRepository;
   final CustomerOverviewRepository? marketRepository;
+  /// PAPER home summary (Mind's record, what it did, active rooms). Optional for older hosts.
+  final MindHomeRepository? homeRepository;
   final TradingRoomDraftStore drafts;
   final TradingWorkspaceMode mode;
   final VoidCallback onCreateRoom;
@@ -64,6 +70,9 @@ class _MintTickHomeCommandCentreState extends State<MintTickHomeCommandCentre> {
   MindProgressDetail? _multibaggerProgress;
   HomeLivePortfolio? _livePortfolio;
   CustomerMarketOverview? _market;
+  MindHome? _home;
+  MindIdeasSnapshot? _ideas;
+  MindMultibaggerCoverage? _multibagger;
   bool _liveLoading = false;
   int _generation = 0;
 
@@ -173,6 +182,11 @@ class _MintTickHomeCommandCentreState extends State<MintTickHomeCommandCentre> {
         read(() => widget.mindProgressRepository!.detail('screen.multibagger'), (value) => _multibaggerProgress = value),
       if (widget.marketRepository != null)
         read(widget.marketRepository!.overview, (value) => _market = value),
+      if (mode == 'PAPER' && widget.homeRepository != null) ...[
+        read(widget.homeRepository!.load, (value) => _home = value),
+        read(widget.homeRepository!.ideas, (value) => _ideas = value),
+        read(widget.homeRepository!.multibagger, (value) => _multibagger = value),
+      ],
     ]);
     if (current()) setState(() => _loadingSummary = false);
   }
@@ -350,11 +364,54 @@ class _MintTickHomeCommandCentreState extends State<MintTickHomeCommandCentre> {
         for (final i in indices) Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(i.displayName, style: theme.textTheme.labelSmall),
           Text(i.ltp.toStringAsFixed(2), style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800)),
-          Text('${i.changePct >= 0 ? '+' : ''}${i.changePct.toStringAsFixed(2)}% · ${i.freshness == 'LIVE' && DateTime.now().difference(i.exchangeAt).abs() < const Duration(seconds: 30) ? 'Live' : 'Recorded'}',
+          Text('${i.changePct >= 0 ? '+' : ''}${i.changePct.toStringAsFixed(2)}% · ${i.freshness == 'LIVE' && DateTime.now().difference(i.exchangeAt).abs() < const Duration(seconds: 30) ? 'Live' : 'Last close'}',
             style: theme.textTheme.labelSmall?.copyWith(color: i.changePct >= 0 ? theme.colorScheme.primary : theme.colorScheme.error)),
         ])),
       ]),
     ));
+  }
+
+  MindHome? get _paperHome => widget.mode.isPaper ? _home : null;
+
+  void _openEvent(MindHomeEvent event) {
+    Navigator.of(context).push(MaterialPageRoute<void>(
+      settings: const RouteSettings(name: '/home/trade'),
+      builder: (_) => MindTradeDetailPage(event: event)));
+  }
+
+  /// PAPER home: what Mind did (each line opens its reasons), active rooms, top ideas.
+  List<Widget> _paperHomeContent(MindHome home) {
+    final theme = Theme.of(context);
+    final ideas = _ideas?.ideas.take(3).toList() ?? const <MindIdea>[];
+    final rooms = home.rooms.take(4).toList();
+    final mb = _multibagger;
+    return [
+      const SizedBox(height: 8),
+      _heading('What Mind did', 'Portfolio', widget.onPortfolio),
+      HomeMindFeed(key: const ValueKey('home-mind-feed'), events: home.feed.take(6).toList(), onOpen: _openEvent),
+      const SizedBox(height: 8),
+      _heading('Active rooms', 'All ${home.rooms.length}', widget.onRooms),
+      if (rooms.isEmpty)
+        _row('No Paper rooms', 'Create a room for Mind to trade in', Icons.layers_outlined, widget.onCreateRoom)
+      else
+        HomeActiveRooms(key: const ValueKey('home-active-rooms'), rooms: rooms, onOpen: (r) => _openRoom(r.id)),
+      const SizedBox(height: 8),
+      _heading("Mind's top ideas", 'Explore', widget.onMind),
+      if (ideas.isEmpty)
+        _row('Mind findings', _ideas == null ? 'Ideas unavailable right now' : 'No ranked ideas right now',
+          Icons.psychology_outlined, widget.onMind, key: const ValueKey('home-mind-status'))
+      else
+        for (final idea in ideas)
+          _row('${idea.displaySymbol} · ${idea.status.toLowerCase()}', '${idea.headline} · score ${idea.score}',
+            Icons.psychology_outlined, () => showMindIdeaDetail(context, idea),
+            key: ValueKey('home-idea-${idea.engine}-${idea.symbol}')),
+      _row('Multibagger shortlist', mb == null ? 'Micro & nano caps · coverage unavailable'
+          : '${mb.supports} pass the checks · ${mb.checked} of ${mb.universe} micro & nano caps checked',
+        Icons.trending_up_rounded, widget.onMind, key: const ValueKey('home-multibagger-status')),
+      const SizedBox(height: 10),
+      Text('Virtual Paper values only. Selecting Live does not enable order execution.',
+        style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, height: 1.3)),
+    ];
   }
 
   List<Widget> _verifiedContent(CustomerHomeSummary s) {
@@ -461,9 +518,16 @@ class _MintTickHomeCommandCentreState extends State<MintTickHomeCommandCentre> {
               icon: const Icon(Icons.refresh_rounded, size: 20)),
           ]),
           const SizedBox(height: 4),
+          if (_paperHome != null) ...[
+            HomeStatusChips(home: _paperHome!, upstox: _summary?.brokers.upstox, onUpstox: widget.onBroker),
+            const SizedBox(height: 6),
+          ],
           _marketStrip(),
           const SizedBox(height: 4),
-          _portfolioCard(widget.mode.isPaper),
+          if (_paperHome != null)
+            HomeMindRecordCard(home: _paperHome!, onTap: widget.onPortfolio)
+          else
+            _portfolioCard(widget.mode.isPaper),
           if (_loadingSummary && _summary == null)
             const LinearProgressIndicator(minHeight: 2),
           if (_summaryError != null) ...[
@@ -476,7 +540,8 @@ class _MintTickHomeCommandCentreState extends State<MintTickHomeCommandCentre> {
               icon: const Icon(Icons.refresh_rounded),
               label: const Text('Retry Home summary')),
           ],
-          if (_summary != null) ..._verifiedContent(_summary!),
+          if (_paperHome != null) ..._paperHomeContent(_paperHome!)
+          else if (_summary != null) ..._verifiedContent(_summary!),
         ],
       ],
     );
