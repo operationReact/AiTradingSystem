@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:trading_client/src/features/mintick_mind/data/mind_home_repository.dart';
 import 'package:trading_client/src/features/mintick_mind/presentation/mind_ideas.dart';
@@ -117,7 +119,20 @@ void main() {
       expect(find.text('Paper auto: on'), findsOneWidget);
       expect(find.byKey(const ValueKey('home-portfolio-performance')), findsNothing);
       final layout = tester.takeException();
-      if (layout is FlutterError) debugPrint('HOME-LAYOUT ${layout.toStringDeep()}');
+      if (layout != null) {
+        for (final ro in tester.allRenderObjects.whereType<RenderFlex>()) {
+          if (ro.direction != Axis.horizontal || !ro.hasSize) continue;
+          var used = 0.0;
+          var child = ro.firstChild;
+          while (child != null) { used += child.size.width; child = ro.childAfter(child); }
+          if (used > ro.size.width + 1) {
+            final creator = ro.debugCreator;
+            final chain = creator is DebugCreator
+                ? creator.element.debugGetCreatorChain(12) : '$creator';
+            debugPrint('HOME-OVERFLOW used=$used width=${ro.size.width} chain=$chain');
+          }
+        }
+      }
       expect(layout, isNull);
 
       final sell = find.byKey(const ValueKey('home-feed-sell-1'));
