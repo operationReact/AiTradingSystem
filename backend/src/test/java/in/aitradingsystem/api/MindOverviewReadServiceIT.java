@@ -18,6 +18,15 @@ class MindOverviewReadServiceIT extends AbstractPostgresIT {
     @Autowired JdbcTemplate jdbc;
 
     @Test
+    void optionRuntimeStatesNeverFabricateEvaluations(){
+        Instant now=Instant.parse("2026-12-20T08:00:00Z");
+        assertThat(MindOverviewReadService.optionRuntimeState(true,false,null,now)).isEqualTo("MARKET_CLOSED");
+        assertThat(MindOverviewReadService.optionRuntimeState(true,true,null,now)).isEqualTo("AWAITING_FIRST_EVALUATION");
+        assertThat(MindOverviewReadService.optionRuntimeState(true,true,now.minusSeconds(1800),now)).isEqualTo("OBSERVATION_DELAYED");
+        assertThat(MindOverviewReadService.optionRuntimeState(false,true,null,now)).isEqualTo("DISABLED");
+    }
+
+    @Test
     void latestStatusSuppressesOlderCandidateAndMissingPlanCannotAuthorizeOrder() {
         Instant now=Instant.parse("2026-12-19T10:00:00Z");
         var reader=new MindOverviewReadService(jdbc,Clock.fixed(now,ZoneOffset.UTC),mock(GoldenSourceRightsRepository.class));

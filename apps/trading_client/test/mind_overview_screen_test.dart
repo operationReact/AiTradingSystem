@@ -21,6 +21,27 @@ void main(){
     expect(()=>MindOverviewSnapshot.parse({...valid,'readOnly':false}),throwsFormatException);
     expect(()=>MindOverviewSnapshot.parse({...valid,'engines':[]}),throwsFormatException);
   });
+  testWidgets('options closed-session state and preparation are not opportunities',(tester)async{
+    tester.view.devicePixelRatio=1;
+    tester.view.physicalSize=const Size(390,1800);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final data=fixture();
+    for(final row in (data['engines'] as List).where((r)=>r['engine'].toString().startsWith('OPTIONS_'))){
+      row['runtimeState']='MARKET_CLOSED';
+    }
+    data['optionPreparation']=[{'underlying':'NSE_INDEX|Nifty 50','regime':'RANGE','state':'WATCHLIST_ONLY','hypotheses':3}];
+    await tester.pumpWidget(MaterialApp(home:Scaffold(body:MindOverviewScreen(
+      load:(_)async=>data,loadMarket:()async=>throw StateError('Unavailable'),onNavigate:(_){},
+    ))));
+    await tester.pumpAndSettle();
+    expect(find.text('Market closed · awaiting session'),findsNWidgets(2));
+    expect(find.textContaining('No qualifying setup'),findsOneWidget);
+    expect(MindOverviewSnapshot.parse(data).optionPreparation,hasLength(1));
+    expect(MindOverviewSnapshot.parse(data).opportunities,isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('refresh failure keeps previous evidence at compact width',(tester)async{
     tester.view.devicePixelRatio=1;
     tester.view.physicalSize=const Size(320,844);

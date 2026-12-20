@@ -665,7 +665,7 @@ class _MintTickCustomerMarketPageState extends State<MintTickCustomerMarketPage>
       ],
       const SizedBox(height: 8),
       SizedBox(
-        height: 90,
+        height: 104,
         child: ListView.separated(
           key: const ValueKey('market-index-strip'),
           scrollDirection: Axis.horizontal,

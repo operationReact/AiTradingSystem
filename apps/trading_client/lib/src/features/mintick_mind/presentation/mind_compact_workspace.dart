@@ -72,7 +72,7 @@ extension _CompactMindWorkspace on _MindWorkspaceState {
   Widget _compactScreen() {
     if(_route=='overview') {
       return MindOverviewScreen(
-        load:(path)=>_mindApi.getJson('/api/customer/mind/v1/$path'),
+        load:(path)=>_mindApi.getJson('/api/customer/mind/v1/$path',timeout:const Duration(seconds:20)),
         loadMarket:HttpCustomerMarketRepository(_mindApi).overview,
         onNavigate:_go,reviewOrder:(context,row)=>openMindOverviewOrder(context,_mindApi,row));
     }

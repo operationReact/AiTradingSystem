@@ -232,7 +232,7 @@ class IndexTickerCard extends StatelessWidget {
         child: Container(
           key: ValueKey('customer-market-index-${index.indexCode}'),
           width: 154,
-          padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+          padding: const EdgeInsets.fromLTRB(10, 3, 10, 3),
           decoration: BoxDecoration(
             color: scheme.surfaceContainerLow,
             borderRadius: BorderRadius.circular(12),
@@ -242,7 +242,7 @@ class IndexTickerCard extends StatelessWidget {
             Text(index.displayName, maxLines: 1, overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.labelMedium?.copyWith(
                     fontWeight: FontWeight.w700, color: scheme.onSurfaceVariant)),
-            const SizedBox(height: 3),
+            const SizedBox(height: 1),
             if (hidden) ...[
               Text('—', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
               Text('Value hidden', style: theme.textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant)),
@@ -277,7 +277,7 @@ class MissingIndexTickerCard extends StatelessWidget {
     return Container(
       key: ValueKey('customer-market-index-missing-$code'),
       width: 154,
-      padding: const EdgeInsets.all(10),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
         color: theme.colorScheme.surfaceContainerLow,
         borderRadius: BorderRadius.circular(12),
@@ -345,7 +345,7 @@ class SegmentTile extends StatelessWidget {
                       style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w800))),
                   Icon(Icons.chevron_right_rounded, size: 15, color: scheme.onSurfaceVariant),
                 ]),
-                Text(customNano ? 'Below ₹500 Cr' : (segmentRanks[segment.segment] ?? 'NSE tier'),
+                Text(customNano ? 'MintTick · below ₹500 Cr' : (segmentRanks[segment.segment] ?? 'NSE tier'),
                     maxLines: 1, overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant)),
                 const SizedBox(height: 5),

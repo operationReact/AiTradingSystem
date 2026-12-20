@@ -18,10 +18,18 @@ public class MindOverviewReadService {
     private final JdbcTemplate jdbc;
     private final Clock clock;
     private final GoldenSourceRightsRepository rights;
+    private in.aitradingsystem.marketdata.MarketSessionCalendar optionCalendar;
+    @org.springframework.beans.factory.annotation.Value("${app.mind.advanced-option-analysis.enabled:true}")
+    private boolean advancedOptionsEnabled=true;
+    @org.springframework.beans.factory.annotation.Autowired
+    void setOptionCalendar(in.aitradingsystem.marketdata.MarketSessionCalendar calendar){optionCalendar=calendar;}
     public MindOverviewReadService(JdbcTemplate jdbc, Clock clock, GoldenSourceRightsRepository rights) {
         this.jdbc=jdbc; this.clock=clock; this.rights=rights;
     }
-    public record Engine(String engine,long candidates,long abstentions,long blocked,Instant latestAt,long recordedCandidates) {
+    public record Engine(String engine,long candidates,long abstentions,long blocked,Instant latestAt,long recordedCandidates,String runtimeState) {
+        public Engine(String engine,long candidates,long abstentions,long blocked,Instant latestAt,long recordedCandidates){
+            this(engine,candidates,abstentions,blocked,latestAt,recordedCandidates,null);
+        }
         public Engine(String engine,long candidates,long abstentions,long blocked,Instant latestAt){
             this(engine,candidates,abstentions,blocked,latestAt,candidates);
         }
@@ -32,8 +40,13 @@ public class MindOverviewReadService {
     public record Assessment(String effect,String reason,Instant assessedAt,java.time.LocalDate providerAsOf) {}
     public record Analyst(String symbol,BigDecimal averageTarget,BigDecimal reportedUpsidePercent,
             Integer covering,Integer buy1y,Integer hold1y,Integer sell1y,Instant providerUpdatedAt,Instant acquiredAt) {}
+    public record Preparation(String underlying,String regime,Instant barAt,Instant preparedAt,long hypotheses,String state) {}
     public record Overview(String contractVersion,boolean readOnly,Instant asOf,Instant windowStart,
-            List<Engine> engines,List<Opportunity> opportunities,List<Analyst> analysts,String analystState) {}
+            List<Engine> engines,List<Opportunity> opportunities,List<Analyst> analysts,String analystState,List<Preparation> optionPreparation) {
+        public Overview(String contractVersion,boolean readOnly,Instant asOf,Instant windowStart,List<Engine> engines,List<Opportunity> opportunities,List<Analyst> analysts,String analystState){
+            this(contractVersion,readOnly,asOf,windowStart,engines,opportunities,analysts,analystState,List.of());
+        }
+    }
     public record Recheck(String contractVersion,boolean readOnly,Instant asOf,String state,String explanation,
             Opportunity opportunity,BigDecimal referenceQuote,Instant quoteAt) {}
     private static final String COLUMNS="engine,symbol,strategy,signal,status,reason,evaluated_at,bar_at,expires_at,source";
@@ -98,7 +111,8 @@ public class MindOverviewReadService {
             """,(r,n)->new Engine(r.getString(1),r.getLong(2),r.getLong(3),r.getLong(4),time(r,5),r.getLong(6)),
             Timestamp.from(now),Timestamp.from(start),Timestamp.from(now));
         var engines=CustomerMindAnalysisController.ENGINES.stream().map(e->counts.stream()
-            .filter(r->e.equals(r.engine())).findFirst().orElse(new Engine(e,0,0,0,null))).toList();
+            .filter(r->e.equals(r.engine())).findFirst().orElse(new Engine(e,0,0,0,null)))
+            .map(e->withRuntime(e,now)).toList();
         // Latest status wins: a newer NO_TRADE/BLOCKED must hide an older candidate.
         var observations=jdbc.query("""
             SELECT %s FROM (
@@ -121,9 +135,26 @@ public class MindOverviewReadService {
             """,(r,n)->new Analyst(r.getString(1),r.getBigDecimal(2),r.getBigDecimal(3),
                 (Integer)r.getObject(4),(Integer)r.getObject(5),(Integer)r.getObject(6),(Integer)r.getObject(7),
                 time(r,8),time(r,9)),Timestamp.from(now),Timestamp.from(now.minusSeconds(7*86400L)),Timestamp.from(now));
+        var preparation=jdbc.query("""
+            SELECT underlying,regime,bar_at,prepared_at,hypotheses,state FROM mind_option_preparation
+            WHERE prepared_at>=? AND prepared_at<=? ORDER BY prepared_at DESC,underlying LIMIT 8
+            """,(r,n)->new Preparation(r.getString(1),r.getString(2),time(r,3),time(r,4),r.getLong(5),r.getString(6)),Timestamp.from(start),Timestamp.from(now));
         return new Overview("mind.overview.v1",true,now,start,engines,observations.stream().map(this::withPlan)
             .map(o->permitted?withAssessment(o,now):o).toList(),
-            analysts,permitted?(analysts.isEmpty()?"NO_STORED_RECOMMENDATIONS":"AVAILABLE"):"DISPLAY_UNVERIFIED");
+            analysts,permitted?(analysts.isEmpty()?"NO_STORED_RECOMMENDATIONS":"AVAILABLE"):"DISPLAY_UNVERIFIED",preparation);
+    }
+    private Engine withRuntime(Engine e,Instant now){
+        if(!e.engine().startsWith("OPTIONS_"))return e;
+        String state=optionRuntimeState(advancedOptionsEnabled,optionCalendar==null?null:optionCalendar.isInsideFnoSession(now),e.latestAt(),now);
+        return new Engine(e.engine(),e.candidates(),e.abstentions(),e.blocked(),e.latestAt(),e.recordedCandidates(),state);
+    }
+    static String optionRuntimeState(boolean enabled,Boolean open,Instant latest,Instant now){
+        if(!enabled)return "DISABLED";
+        if(open==null)return "SESSION_UNKNOWN";
+        if(!open)return "MARKET_CLOSED";
+        if(latest==null)return "AWAITING_FIRST_EVALUATION";
+        if(latest.isBefore(now.minusSeconds(20*60)))return "OBSERVATION_DELAYED";
+        return "RECENT_EVALUATION";
     }
     private Opportunity withAssessment(Opportunity o,Instant now){
         if(!o.engine().startsWith("EQUITY_")&&!"MULTIBAGGER".equals(o.engine()))return o;
