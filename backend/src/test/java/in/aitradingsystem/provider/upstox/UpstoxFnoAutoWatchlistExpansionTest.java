@@ -173,4 +173,19 @@ class UpstoxFnoAutoWatchlistExpansionTest {
         verify(feed, never()).subscribeAdditionalListed(anyList());
         verify(feed, never()).stop();
     }
+    @Test
+    void expansionSharesCapacityAcrossUnderlyingsAndListedExpiries(){
+        assertThat(UpstoxFnoAutoWatchlistExpansion.expiryBudget(256,64,4)).isEqualTo(16);
+        assertThat(UpstoxFnoAutoWatchlistExpansion.expiryBudget(256,64,1)).isEqualTo(64);
+        assertThat(UpstoxFnoAutoWatchlistExpansion.expiryBudget(256,254,4)).isEqualTo(2);
+        assertThat(UpstoxFnoAutoWatchlistExpansion.expiryBudget(256,256,4)).isZero();
+        var today=LocalDate.of(2026,12,1);
+        var dates=List.of(today,today.plusDays(7),today.plusDays(14),today.plusDays(21),today.plusDays(28));
+        var rows=dates.stream().map(d->new UpstoxFnoInstrumentUniverse.Contract(
+            "NSE_FO|"+d.getDayOfMonth(),NIFTY,"NIFTY","NIFTY CE","CE",d,
+            BigDecimal.valueOf(25600),65,BigDecimal.valueOf(5),null,true)).toList();
+        assertThat(UpstoxFnoAutoWatchlistExpansion.expiryCandidates(rows,today))
+            .containsExactly(today,today.plusDays(7),today.plusDays(28));
+    }
+
 }

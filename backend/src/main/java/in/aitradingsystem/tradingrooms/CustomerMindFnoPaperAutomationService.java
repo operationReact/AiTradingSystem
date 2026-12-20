@@ -194,12 +194,19 @@ public class CustomerMindFnoPaperAutomationService {
     public record StrategyAnalytics(List<MindOptionStrategyAnalytics.Metrics> strategies,
         List<MindOptionStrategyCatalog.Entry> catalog,int minimumSample,boolean liveMoney,
         List<MindOptionStrategyAnalytics.Metrics> byRegime,List<MindOptionStrategyAnalytics.Allocation> advisoryAllocation,
-        List<Adjustment> recentAdjustments,List<MindOptionForwardLearning.Evidence> forwardEvidence) {
+        List<Adjustment> recentAdjustments,List<MindOptionForwardLearning.Evidence> forwardEvidence,
+        List<MindOptionForwardLearning.ExpiryEvidence> expiryEvidence) {
         public StrategyAnalytics(List<MindOptionStrategyAnalytics.Metrics> strategies,
             List<MindOptionStrategyCatalog.Entry> catalog,int minimumSample,boolean liveMoney,
             List<MindOptionStrategyAnalytics.Metrics> byRegime,List<MindOptionStrategyAnalytics.Allocation> advisoryAllocation,
             List<Adjustment> recentAdjustments){
-            this(strategies,catalog,minimumSample,liveMoney,byRegime,advisoryAllocation,recentAdjustments,List.of());
+            this(strategies,catalog,minimumSample,liveMoney,byRegime,advisoryAllocation,recentAdjustments,List.of(),List.of());
+        }
+        public StrategyAnalytics(List<MindOptionStrategyAnalytics.Metrics> strategies,
+            List<MindOptionStrategyCatalog.Entry> catalog,int minimumSample,boolean liveMoney,
+            List<MindOptionStrategyAnalytics.Metrics> byRegime,List<MindOptionStrategyAnalytics.Allocation> advisoryAllocation,
+            List<Adjustment> recentAdjustments,List<MindOptionForwardLearning.Evidence> forwardEvidence){
+            this(strategies,catalog,minimumSample,liveMoney,byRegime,advisoryAllocation,recentAdjustments,forwardEvidence,List.of());
         }
     }
     public record Adjustment(UUID basketId,String strategyId,String underlyingKey,String kind,String reason,Instant decidedAt,
@@ -227,29 +234,34 @@ public class CustomerMindFnoPaperAutomationService {
             .query((rs,i)->new Adjustment(rs.getObject(1,UUID.class),rs.getString(2),rs.getString(3),rs.getString(4),rs.getString(5),
                 rs.getTimestamp(6).toInstant(),rs.getBigDecimal(7),rs.getBigDecimal(8),rs.getLong(9),rs.getLong(10),rs.getLong(11))).list();
         var strategies=MindOptionStrategyAnalytics.compute(rows);
+        var evidence=forwardEvidence(owner,room);
         return new StrategyAnalytics(strategies,MindOptionStrategyCatalog.ENTRIES,
             MindOptionStrategyAnalytics.MIN_SAMPLE,false,MindOptionStrategyAnalytics.byRegime(rows),
-            MindOptionStrategyAnalytics.advisoryAllocation(strategies),adjustments,forwardEvidence(owner,room));
+            MindOptionStrategyAnalytics.advisoryAllocation(strategies),adjustments,MindOptionForwardLearning.summarize(evidence.stream().map(MindOptionForwardLearning.ExpiryOutcome::outcome).toList()),
+            MindOptionForwardLearning.summarizeByExpiry(evidence));
     }
 
     // Only actual virtual baskets with reconciled entry AND exit receipts;
     // never use research candidates, hypothetical fills, manually placed orders or open P&L.
     // Bounded latest 5000 observations; reports automatically refresh with the existing analytics read.
-    private List<MindOptionForwardLearning.Evidence> forwardEvidence(UUID owner,UUID room){
+    private List<MindOptionForwardLearning.ExpiryOutcome> forwardEvidence(UUID owner,UUID room){
         var rows=jdbc.sql("""
-            SELECT b.strategy_id,b.entry_regime,b.exit_profile,b.realized_pnl_paise,b.locked_paise,b.closed_at
+            SELECT b.strategy_id,b.entry_regime,b.exit_profile,b.realized_pnl_paise,b.locked_paise,b.closed_at,
+                   b.underlying_key,b.expiry,b.created_at
             FROM mind_option_paper_basket b
             WHERE b.room_id=:room AND b.user_id=:owner AND b.exit_profile IS NOT NULL
               AND b.closed_at IS NOT NULL AND b.realized_pnl_paise IS NOT NULL AND b.locked_paise>0
+              AND b.strategy_id NOT IN ('strategy.STR-187','strategy.STR-188','strategy.STR-189')
               AND EXISTS (SELECT 1 FROM mind_fno_paper_cycle_event c WHERE c.room_id=b.room_id
                 AND c.user_id=b.user_id AND c.fill_id=b.id AND c.action='ENTER' AND c.status='FILLED_RECONCILED')
               AND EXISTS (SELECT 1 FROM mind_fno_paper_cycle_event c WHERE c.room_id=b.room_id
                 AND c.user_id=b.user_id AND c.fill_id=b.id AND c.action='EXIT' AND c.status='FILLED_RECONCILED')
             ORDER BY b.closed_at DESC,b.id DESC LIMIT 5000
             """).param("room",room).param("owner",owner)
-            .query((rs,i)->new MindOptionForwardLearning.Outcome(rs.getString(1),rs.getString(2),rs.getString(3),
-                rs.getLong(4),rs.getLong(5),rs.getTimestamp(6).toInstant())).list();
-        return MindOptionForwardLearning.summarize(rows);
+            .query((rs,i)->new MindOptionForwardLearning.ExpiryOutcome(rs.getString(7),rs.getObject(8,java.time.LocalDate.class),rs.getTimestamp(9).toInstant(),
+                new MindOptionForwardLearning.Outcome(rs.getString(1),rs.getString(2),rs.getString(3),
+                    rs.getLong(4),rs.getLong(5),rs.getTimestamp(6).toInstant()))).list();
+        return rows;
     }
 
     void verifyRoom(UUID owner,UUID room) {

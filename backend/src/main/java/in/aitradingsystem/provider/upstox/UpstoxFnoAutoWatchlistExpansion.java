@@ -9,6 +9,8 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -19,8 +21,8 @@ import org.springframework.stereotype.Service;
 /**
  * Optional additive-only, source-proven watchlist expansion into the EXISTING
  * one-account Upstox V3 socket. The initial 64-key NIFTY stream starts through
- * its own existing AUTO policy; this service may add up to three further
- * bounded 64-key rounds, without starting/stopping/rotating an active socket.
+ * its own existing AUTO policy; this service adds fairly bounded near/far
+ * expiry rounds without starting/stopping/rotating an active socket.
  *
  * This is a bridge for approved watchlist underlyings, not a surrogate for
  * Mintick Mind's original independently validated model scores or positions.
@@ -46,6 +48,7 @@ public final class UpstoxFnoAutoWatchlistExpansion {
     private final List<String> configured;
     private final boolean configValid;
     private int nextTarget;
+    private final Map<String,Integer> expiryCursor=new HashMap<>();
     private Instant nextAttempt = Instant.EPOCH;
     private String lastState = "WAITING_FOR_CONNECTED_SOCKET";
 
@@ -123,6 +126,8 @@ public final class UpstoxFnoAutoWatchlistExpansion {
             return;
         }
         if (!calendar.isInsideFnoSession(now)) {
+            expiryCursor.clear();
+            nextTarget=0;
             lastState = "MARKET_CLOSED";
             return;
         }
@@ -148,7 +153,8 @@ public final class UpstoxFnoAutoWatchlistExpansion {
         }
 
         LocalDate today = now.atZone(IST).toLocalDate();
-        String underlying = configured.get(nextTarget % configured.size());
+        String underlying = configured.get(Math.floorMod(nextTarget,configured.size()));
+        nextTarget++; // A missing underlying must not starve the remaining watchlist.
         nextAttempt = now.plus(COOLDOWN);
         try {
             var rows = catalog.livePlanningCandidates(underlying);
@@ -157,23 +163,24 @@ public final class UpstoxFnoAutoWatchlistExpansion {
                 nextAttempt = now.plus(FAILURE_BACKOFF);
                 return;
             }
-            var expiry = rows.stream()
-                .filter(c -> ("CE".equals(c.type()) || "PE".equals(c.type()))
-                    && !c.expiry().isBefore(today)
-                    && !c.expiry().isAfter(today.plusDays(90)))
-                .map(UpstoxFnoInstrumentUniverse.Contract::expiry)
-                .distinct().sorted().findFirst().orElse(null);
-            if (expiry == null) {
-                lastState = "NO_VERIFIED_LISTED_OPTION_EXPIRY";
-                nextAttempt = now.plus(FAILURE_BACKOFF);
+            var expiries=expiryCandidates(rows,today);
+            if(expiries.isEmpty()){
+                lastState="NO_VERIFIED_LISTED_OPTION_EXPIRY";
+                nextAttempt=now.plus(FAILURE_BACKOFF);
                 return;
             }
+            int cursor=expiryCursor.getOrDefault(underlying,0);
+            var expiry=expiries.get(Math.floorMod(cursor,expiries.size()));
+            expiryCursor.put(underlying,cursor+1); // Also advance on failed provider reads.
             var snapshot = source.currentFnoOptionChain(underlying, expiry);
-            var keys = UpstoxFnoListedSubscriptionPlanner.plan(
-                rows, snapshot, underlying, expiry, today,
-                Math.min(UpstoxFnoV3LiveFeedService.MAX_INCREMENTAL_KEYS,
-                    feed.subscriptionLimit() -
-                        status.subscriptions()));
+            int budget=expiryBudget(feed.subscriptionLimit(),status.subscriptions(),configured.size());
+            if(budget<2){
+                lastState="CAPACITY_REACHED";
+                return;
+            }
+            // Futures are only reserved on the first tenor; a tight option budget must still contain a full CE/PE pair.
+            var planningRows=expiry.equals(expiries.getFirst())&&budget>=4?rows:rows.stream().filter(c->!"FUT".equals(c.type())).toList();
+            var keys = UpstoxFnoListedSubscriptionPlanner.plan(planningRows,snapshot,underlying,expiry,today,budget);
             if (keys.isEmpty()) {
                 lastState = "NO_MATCHED_CURRENT_CONTRACTS";
                 nextAttempt = now.plus(FAILURE_BACKOFF);
@@ -182,7 +189,6 @@ public final class UpstoxFnoAutoWatchlistExpansion {
             // Same connection, exact provider-listed keys. The socket tracks
             // idempotence and never marks any key FRESH until an exchange tick.
             feed.subscribeAdditionalListed(keys);
-            nextTarget++;
             lastState = "ADD_SENT_AWAITING_EXCHANGE_TICKS";
         } catch (RuntimeException unavailable) {
             nextAttempt = now.plus(FAILURE_BACKOFF);
@@ -190,4 +196,20 @@ public final class UpstoxFnoAutoWatchlistExpansion {
             lastState = "PROVIDER_OR_SOCKET_UNAVAILABLE";
         }
     }
+    /** Source-listed near and farther tenors; no fabricated monthly label. */
+    static List<LocalDate> expiryCandidates(List<UpstoxFnoInstrumentUniverse.Contract> rows,LocalDate today){
+        var dates=rows.stream().filter(c->("CE".equals(c.type())||"PE".equals(c.type()))&&c.expiry()!=null
+            &&!c.expiry().isBefore(today)&&!c.expiry().isAfter(today.plusDays(45)))
+            .map(UpstoxFnoInstrumentUniverse.Contract::expiry).distinct().sorted().toList();
+        return UpstoxFnoAutoMarketFeed.subscriptionExpiries(dates,today);
+    }
+
+    /** Leave capacity for every configured underlying and its alternate maturities. */
+    static int expiryBudget(int limit,int subscribed,int underlyings){
+        if(underlyings<1||subscribed>=limit)return 0;
+        int extra=Math.max(0,limit-UpstoxFnoV3LiveFeedService.MAX_INITIAL_SUBSCRIPTIONS);
+        int fair=Math.max(4,(extra/(underlyings*3)/2)*2);
+        return Math.min(Math.min(fair,limit-subscribed),UpstoxFnoV3LiveFeedService.MAX_INCREMENTAL_KEYS);
+    }
+
 }

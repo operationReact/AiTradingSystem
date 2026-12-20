@@ -88,4 +88,18 @@ class MindOptionLifecycleModelsTest {
         assertEquals(37_500_000,MindOptionPhysicalSettlement.deliveryReserve(List.of(shortPut,call)));
         assertEquals(0,MindOptionPhysicalSettlement.deliveryReserve(List.of(longPut,call)));
     }
+    @org.junit.jupiter.api.Test
+    void forwardRollRequiresANewLaterExactPlanBeforeDeadline(){
+        var old=java.time.LocalDate.of(2026,12,22);
+        var created=java.time.Instant.parse("2026-12-22T09:10:00Z");
+        var expires=created.plusSeconds(900);
+        var now=created.plusSeconds(60);
+        var later=java.util.List.of(old.plusDays(7));
+        org.junit.jupiter.api.Assertions.assertTrue(MindOptionRolling.forwardCandidate(old,created,expires,now,now,later));
+        org.junit.jupiter.api.Assertions.assertFalse(MindOptionRolling.forwardCandidate(old,created,expires,created.minusSeconds(1),now,later));
+        org.junit.jupiter.api.Assertions.assertFalse(MindOptionRolling.forwardCandidate(old,created,expires,now,expires,later));
+        org.junit.jupiter.api.Assertions.assertFalse(MindOptionRolling.forwardCandidate(old,created,expires,now,now,java.util.List.of(old)));
+        org.junit.jupiter.api.Assertions.assertFalse(MindOptionRolling.forwardCandidate(old,created,expires,now,now,java.util.List.of(old.plusDays(7),old.plusDays(14))));
+    }
+
 }

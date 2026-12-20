@@ -127,9 +127,7 @@ public class MindAdvancedOptionAnalysisScheduler {
         final CustomerMindFnoResearchController.BasketRegime regime;
         try { regime=intraday?research.analysisIntradayRegime(key,now):dailyRegime(key,now); }
         catch(RuntimeException barsUnavailable){return all(engine,cycle,key,"BLOCKED",intraday?"INTRADAY_BARS_UNAVAILABLE":"POSITIONAL_DAILY_BARS_UNAVAILABLE");}
-        var expiries=listing.expiries().stream().filter(Objects::nonNull)
-            .filter(d->!d.isBefore(today.plusDays(intraday?(MindOptionStrategyResearch.stock(key)?2:0):3))&&!d.isAfter(today.plusDays(45)))
-            .distinct().sorted().toList();
+        var expiries=MindOptionExpiryIntelligence.shortlist(listing.expiries(),today,intraday,MindOptionStrategyResearch.stock(key));
         if(expiries.isEmpty())return all(engine,cycle,key,"BLOCKED","HORIZON_EXPIRY_UNAVAILABLE");
         if(regime.anchor()==null||regime.bar()==null||"UNCLASSIFIED".equals(regime.kind()))
             return all(engine,cycle,key,"BLOCKED","MARKET_REGIME_UNVERIFIED");
@@ -148,50 +146,70 @@ public class MindAdvancedOptionAnalysisScheduler {
             boolean overlay=MindOptionStrategyResearch.CONTEXT.contains(id),eventTrade=MindOptionEventForward.ID.equals(id);
             String ivRegime=ivReversal?MindOptionIvRankExecution.regime(context,clock.instant()):null;
             String eventStrategy=MindOptionIvRankExecution.HIGH.equals(ivRegime)?"strategy.STR-196":id;
-            var eligibleExpiries=expiries.stream().filter(d->!cross||!intraday||d.isAfter(today)).toList();
-            var selectedEvent=eventTrade&&!eligibleExpiries.isEmpty()?MindOptionEventForward.select(key,intraday,eligibleExpiries.getFirst(),clock.instant(),context,events,calendar):null;
+            var tenors=MindOptionExpiryIntelligence.tenors(expiries,today,cross);
             if(overlay&&!MindOptionOwnedEquity.eligible(id,key.startsWith("NSE_EQ|"),!intraday,regime.kind())){
                 status="BLOCKED";reason="OWNED_EQUITY_POSITIONAL_REGIME_REQUIRED";
             }
             else if(ivReversal&&ivRegime==null){status=context==null||context.rank()==null?"BLOCKED":"NO_TRADE";reason=context==null||context.rank()==null?"IV_RANK_UNAVAILABLE":"IV_RANK_NO_VERIFIED_REVERSAL";}
-            else if(eventTrade&&selectedEvent==null){status="BLOCKED";reason="VOL_CRUSH_NO_VERIFIED_PRE_EVENT_SETUP";}
             else if(ivReversal||overlay||eventTrade||MindOptionStrategyResearch.matches(id,regime.kind())){
                 if(MindOptionStrategyResearch.stock(key)&&Set.of("strategy.STR-190","strategy.STR-194","strategy.STR-195","strategy.STR-191").contains(id)){
                     status="BLOCKED";reason="STOCK_PHYSICAL_DELIVERY_CONTEXT_REQUIRED";
-                }else if(eligibleExpiries.isEmpty()||cross&&eligibleExpiries.size()<2){
+                }else if(tenors.isEmpty()){
                     status="BLOCKED";reason=cross?"FAR_EXPIRY_UNAVAILABLE":"HORIZON_EXPIRY_UNAVAILABLE";
-                }else if(MindOptionEventGate.blocking(eventStrategy,key,today,eligibleExpiries.getFirst(),events)!=null){
-                    reason="ATTESTED_EVENT_RISK_WINDOW";
                 }else{
-                    try{
-                        LocalDate nearDate=eligibleExpiries.getFirst();
-                        if(attempted.add(nearDate))chains.put(nearDate,discovery.internalResearchMarket(key,nearDate));
-                        var near=chains.get(nearDate);
-                        if(near==null)throw new IllegalStateException("Near source unavailable");
-                        CustomerPaperFnoMarketController.Market far=null;
-                        if(cross){
-                            LocalDate farDate=eligibleExpiries.get(1);
-                            if(attempted.add(farDate))chains.put(farDate,discovery.internalResearchMarket(key,farDate));
-                            far=chains.get(farDate);
-                            if(far==null)throw new IllegalStateException("Far source unavailable");
-                        }
-                        Instant at=clock.instant();
-                        var parts=cross?FnoBasketPlan.crossExpiry(id,near.strikes(),far.strikes(),regime.anchor()):
-                            ivReversal?MindOptionIvRankExecution.select(ivRegime,near.strikes(),regime.anchor(),at):FnoBasketPlan.selectIntelligent(id,near.strikes(),regime.anchor(),at);
-                        var nearIntel=MindOptionIntelligence.inspect(near,regime.anchor(),context,at);
-                        var farIntel=cross?MindOptionIntelligence.inspect(far,regime.anchor(),context,at):null;
-                        var decision=MindOptionIntelligence.qualifyResearch(id,parts,at,nearIntel,farIntel);
-                        if(decision.eligible()){
-                            optionPlan=optionPlan(parts,near,far,regime.anchor(),at);
+                    var qualified=new ArrayList<MindOptionExpiryIntelligence.Ranked<ExpiryEvaluation>>();
+                    var rejected=new LinkedHashMap<String,Integer>();
+                    for(var tenor:tenors){
+                        try{
+                            LocalDate nearDate=tenor.near();
+                            var selectedEvent=eventTrade?MindOptionEventForward.select(key,intraday,nearDate,clock.instant(),context,events,calendar):null;
+                            if(eventTrade&&selectedEvent==null){
+                                rejected.merge("VOL_CRUSH_NO_VERIFIED_PRE_EVENT_SETUP",1,Integer::sum);continue;
+                            }
+                            if(MindOptionEventGate.blocking(eventStrategy,key,today,nearDate,events)!=null
+                                    ||cross&&MindOptionEventGate.blocking(eventStrategy,key,today,tenor.far(),events)!=null){
+                                rejected.merge("ATTESTED_EVENT_RISK_WINDOW",1,Integer::sum);continue;
+                            }
+                            var near=expiryMarket(key,nearDate,chains,attempted);
+                            var far=cross?expiryMarket(key,tenor.far(),chains,attempted):null;
+                            Instant at=clock.instant();
+                            var parts=cross?FnoBasketPlan.crossExpiry(id,near.strikes(),far.strikes(),regime.anchor()):
+                                ivReversal?MindOptionIvRankExecution.select(ivRegime,near.strikes(),regime.anchor(),at):FnoBasketPlan.selectIntelligent(id,near.strikes(),regime.anchor(),at);
+                            var nearIntel=MindOptionIntelligence.inspect(near,regime.anchor(),context,at);
+                            var farIntel=cross?MindOptionIntelligence.inspect(far,regime.anchor(),context,at):null;
+                            var decision=MindOptionIntelligence.qualifyResearch(id,parts,at,nearIntel,farIntel);
+                            if(!decision.eligible()){
+                                rejected.merge(decision.reason(),1,Integer::sum);continue;
+                            }
+                            var plan=optionPlan(parts,near,far,regime.anchor(),at);
                             if(eventTrade){
                                 if(!MindOptionEventForward.shape(parts,near.underlyingReferenceSpot()))throw new IllegalStateException("EVENT_SHAPE_INVALID");
-                                optionPlan=MindOptionEventForward.attach(optionPlan,selectedEvent,context);
+                                plan=MindOptionEventForward.attach(plan,selectedEvent,context);
                             }
-                            status="RESEARCH_CANDIDATE";
-                        }else status="BLOCKED";
-                        reason=(eventTrade?"EVENT_PREMIUM":ivReversal?ivRegime:regime.kind())+" | "+decision.reason()+" | Near expiry: "+eligibleExpiries.getFirst()+
-                            (cross?" | Far expiry: "+eligibleExpiries.get(1):"")+" | Event coverage: operator-attested only";
-                    }catch(RuntimeException unavailable){status="BLOCKED";optionPlan=null;reason="OPTION_CHAIN_OR_GREEKS_UNAVAILABLE";}
+                            qualified.add(new MindOptionExpiryIntelligence.Ranked<>(tenor,
+                                MindOptionExpiryIntelligence.quality(parts),new ExpiryEvaluation(parts,nearIntel,farIntel,plan)));
+                        }catch(RuntimeException unavailable){
+                            rejected.merge("OPTION_CHAIN_OR_GREEKS_UNAVAILABLE",1,Integer::sum);
+                        }
+                    }
+                    // A slow chain request must never make an earlier, now-stale quote executable.
+                    var at=clock.instant();
+                    var fresh=qualified.stream().filter(c->MindOptionIntelligence.qualifyResearch(id,c.value().parts(),at,
+                        c.value().near(),c.value().far()).eligible()).sorted(MindOptionExpiryIntelligence.ranking(intraday)).toList();
+                    if(qualified.size()>fresh.size())rejected.merge("OPTIONS_EXPIRY_QUOTES_STALE",qualified.size()-fresh.size(),Integer::sum);
+                    if(fresh.isEmpty()){
+                        status=rejected.size()==1&&rejected.containsKey("ATTESTED_EVENT_RISK_WINDOW")?"NO_TRADE":"BLOCKED";
+                        reason=rejected.entrySet().stream().max(Map.Entry.comparingByValue()).map(Map.Entry::getKey)
+                            .orElse("OPTIONS_EXPIRY_NO_QUALIFIED_CANDIDATE")+" | Expiries checked: "+tenors.size();
+                    }else{
+                        var best=fresh.getFirst();
+                        status="RESEARCH_CANDIDATE";
+                        optionPlan=expiryAudit(best,tenors.size(),fresh.size(),today,rejected);
+                        reason=(eventTrade?"EVENT_PREMIUM":ivReversal?ivRegime:regime.kind())+
+                            " | OPTIONS_INTELLIGENCE_QUALIFIED | Near expiry: "+best.tenor().near()+
+                            (cross?" | Far expiry: "+best.tenor().far():"")+" | Qualified: "+fresh.size()+"/"+tenors.size()+
+                            " | Event coverage: operator-attested only";
+                    }
                 }
             }
             var observation=receipt(engine,cycle,key,id,status,reason,regime.bar());
@@ -200,6 +218,36 @@ public class MindAdvancedOptionAnalysisScheduler {
                 observation.source(),observation.barAt(),observation.revision(),optionPlan));
         }
         return rows;
+    }
+    private record ExpiryEvaluation(List<FnoBasketPlan.Part> parts,MindOptionIntelligence.Snapshot near,
+        MindOptionIntelligence.Snapshot far,String plan){}
+    private CustomerPaperFnoMarketController.Market expiryMarket(String key,LocalDate date,
+            Map<LocalDate,CustomerPaperFnoMarketController.Market> chains,Set<LocalDate> attempted){
+        if(attempted.add(date)){
+            var market=discovery.internalResearchMarket(key,date);
+            if(market!=null&&key.equals(market.underlyingKey())&&date.equals(market.expiry()))chains.put(date,market);
+        }
+        var market=chains.get(date);
+        if(market==null)throw new IllegalStateException("Listed expiry source unavailable");
+        return market;
+    }
+    private static String expiryAudit(MindOptionExpiryIntelligence.Ranked<ExpiryEvaluation> best,int checked,int qualified,
+            LocalDate today,Map<String,Integer> rejected){
+        var om=new com.fasterxml.jackson.databind.ObjectMapper();
+        var json=(com.fasterxml.jackson.databind.node.ObjectNode)MindOptionForwardPlan.parse(best.value().plan());
+        var audit=json.putObject("expirySelection");
+        audit.put("method","QUALIFIED_RELATIVE_SPREAD_DEPTH_V1");
+        audit.put("compared",checked);audit.put("qualified",qualified);
+        audit.put("nearExpiry",best.tenor().near().toString());
+        audit.put("nearDte",ChronoUnit.DAYS.between(today,best.tenor().near()));
+        if(best.tenor().far()!=null){
+            audit.put("farExpiry",best.tenor().far().toString());
+            audit.put("farDte",ChronoUnit.DAYS.between(today,best.tenor().far()));
+        }
+        audit.put("relativeSpread",best.quality().relativeSpread());
+        audit.put("depthCoverage",best.quality().depthCoverage());
+        audit.set("rejections",om.valueToTree(rejected));
+        return json.toString();
     }
     static String optionPlan(List<FnoBasketPlan.Part> parts,CustomerPaperFnoMarketController.Market near,
             CustomerPaperFnoMarketController.Market far,BigDecimal anchor,Instant at){
@@ -233,7 +281,7 @@ public class MindAdvancedOptionAnalysisScheduler {
     }
     private Observation receipt(String engine,Instant cycle,String key,String id,String status,String reason,Instant bar){
         return new Observation(engine,cycle,clock.instant(),key,id,status,"RESEARCH_CANDIDATE".equals(status)?"STRUCTURE_SETUP":"NONE",
-            reason,"UPSTOX_RESEARCH",bar,"option-structure-analysis-v1");
+            reason,"UPSTOX_RESEARCH",bar,"option-structure-analysis-expiry-v2");
     }
     private CustomerMindFnoResearchController.BasketRegime dailyRegime(String key,Instant now){
         var today=now.atZone(IST).toLocalDate();

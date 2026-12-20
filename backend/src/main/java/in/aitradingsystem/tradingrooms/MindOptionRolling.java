@@ -22,4 +22,13 @@ final class MindOptionRolling {
     static Instant intentExpiry(ZonedDateTime local){
         return local.toLocalDate().atTime(ENTRY_CUTOFF).atZone(local.getZone()).toInstant();
     }
+    /** Forward-room rollover must use a newly evaluated exact, later listed single-expiry
+     * plan; the ordinary execution path still performs its full current quote/risk validation. */
+    static boolean forwardCandidate(LocalDate oldExpiry,Instant created,Instant expires,Instant evaluated,Instant now,
+            java.util.List<LocalDate> dates){
+        return oldExpiry!=null&&created!=null&&expires!=null&&evaluated!=null&&now!=null
+            &&!evaluated.isBefore(created)&&!evaluated.isAfter(now)&&now.isBefore(expires)
+            &&dates!=null&&dates.size()==1&&dates.getFirst().isAfter(oldExpiry);
+    }
+
 }

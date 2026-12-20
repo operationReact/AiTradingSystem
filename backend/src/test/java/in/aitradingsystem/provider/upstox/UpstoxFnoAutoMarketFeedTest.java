@@ -159,6 +159,18 @@ class UpstoxFnoAutoMarketFeedTest {
     }
 
     @Test
+    void expirySubscriptionRepresentsFartherListedDateWithoutAddingSlots(){
+        var today=LocalDate.of(2026,12,20);
+        var near=LocalDate.of(2026,12,22);
+        var next=LocalDate.of(2026,12,29);
+        var farther=LocalDate.of(2027,1,26);
+        var dates=List.of(farther,near,next,LocalDate.of(2027,1,5),LocalDate.of(2027,1,12),
+            LocalDate.of(2027,1,19),LocalDate.of(2027,2,2));
+        assertThat(UpstoxFnoAutoMarketFeed.subscriptionExpiries(dates,today))
+            .containsExactly(near,next,farther);
+    }
+
+    @Test
     void unavailableLaterExpiryKeepsVerifiedNearestWithoutNewUnverifiedKeys() {
         eligibleSource();
         var second = EXPIRY.plusDays(7);
