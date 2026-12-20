@@ -647,6 +647,18 @@ class AccountProxyTest(unittest.TestCase):
         self.assertEqual(denied["statusCode"],401)
         upstream.assert_not_called()
 
+    def test_room_sessions_authenticated_read_only(self):
+        path = "/api/customer/trading-rooms/12345678-1234-1234-1234-123456789012/sessions"
+        self.assertTrue(proxy.allowed("GET", path))
+        for method in ("POST", "PUT", "DELETE"):
+            self.assertFalse(proxy.allowed(method, path))
+        self.assertFalse(proxy.allowed("GET", path + "/raw"))
+        self.assertFalse(proxy.allowed("GET", "/api/customer/trading-rooms/invalid/sessions"))
+        with mock.patch.object(proxy.urllib.request, "urlopen", return_value=Reply()) as upstream:
+            self.assertEqual(proxy.handler(event("GET", path, jwt={"claims": {}}), None)["statusCode"], 401)
+            upstream.assert_not_called()
+            self.assertEqual(proxy.handler(event("GET", path), None)["statusCode"], 200)
+
     def test_mind_fno_paper_automation_is_room_scoped_and_no_live(self):
         base="/api/customer/trading-rooms/12345678-1234-1234-1234-123456789012/mind/fno/paper-automation"
         self.assertTrue(proxy.allowed("GET",base))
@@ -657,10 +669,12 @@ class AccountProxyTest(unittest.TestCase):
         self.assertFalse(proxy.allowed("POST",base+"/history"))
         self.assertFalse(proxy.allowed("POST",base+"/live"))
         self.assertFalse(proxy.allowed("GET","/api/customer/trading-rooms/bad/mind/fno/paper-automation"))
-        for suffix in ("/performance","/strategy-analytics","/open-baskets"):
+        for suffix in ("/performance","/strategy-analytics","/open-baskets","/opportunity-audit",
+                       "/position-events/12345678-1234-1234-1234-123456789012"):
             self.assertTrue(proxy.allowed("GET",base+suffix))
             self.assertFalse(proxy.allowed("POST",base+suffix))
         self.assertFalse(proxy.allowed("GET",base+"/open-baskets/x"))
+        self.assertFalse(proxy.allowed("GET",base+"/position-events/invalid"))
         self.assertTrue(proxy.allowed("GET","/api/customer/mind/v1/fno-intelligence"))
         self.assertFalse(proxy.allowed("POST","/api/customer/mind/v1/fno-intelligence"))
         with mock.patch.object(proxy.urllib.request,"urlopen") as remote:
