@@ -50,9 +50,9 @@ class MindIdeaStrategy {
 }
 
 class MindEngineSummary {
-  const MindEngineSummary(this.engine,this.activeStocks,this.expiredStocks,this.signals,this.latestAt);
+  const MindEngineSummary(this.engine,this.activeStocks,this.expiredStocks,this.signals,this.latestAt,[this.preparedStocks=0]);
   final String engine;
-  final int activeStocks,expiredStocks,signals;
+  final int activeStocks,expiredStocks,signals,preparedStocks;
   final DateTime? latestAt;
 }
 
@@ -71,7 +71,7 @@ class MindIdeasSnapshot {
     for(final e in (raw['engines'] is List?raw['engines'] as List:const [])){
       if(e is Map&&e['engine'] is String){
         engines[e['engine'] as String]=MindEngineSummary(e['engine'] as String,(e['activeStocks'] as num?)?.toInt()??0,
-          (e['expiredStocks'] as num?)?.toInt()??0,(e['signals'] as num?)?.toInt()??0,DateTime.tryParse('${e['latestAt']}'));
+          (e['expiredStocks'] as num?)?.toInt()??0,(e['signals'] as num?)?.toInt()??0,DateTime.tryParse('${e['latestAt']}'),(e['preparedStocks'] as num?)?.toInt()??0);
       }
     }
     return MindIdeasSnapshot(asOf,(raw['totalStocks'] as num?)?.toInt()??ideas.length,ideas,engines);
@@ -86,6 +86,7 @@ Color mindScoreColor(int score)=>score>=72?MindPalette.mint:score>=55?MindPalett
   'WATCHING'=>(label:'Watching',color:MindPalette.yellow),
   'CLOSE'=>(label:'Close',color:MindPalette.yellow),
   'EXPIRED'=>(label:'Expired',color:MindPalette.muted),
+  'PREPARED'=>(label:'For next open',color:MindPalette.yellow),
   _=>(label:status.replaceAll('_',' ').toLowerCase(),color:MindPalette.muted),
 };
 
@@ -259,8 +260,8 @@ class _MindEngineIdeasPageState extends State<MindEngineIdeasPage>{
     'EQUITY_INTRADAY':'5-minute candles. Positions are closed by 15:20, and setups expire at the close.',
     'EQUITY_SWING':'Daily candles, held for days to weeks. Each stock appears once with the strategies that agree.',
     'EQUITY_POSITIONAL':'Daily candles, held for weeks to months.',
-    'OPTIONS_INTRADAY':'NIFTY options, paper only, closed the same day.',
-    'OPTIONS_POSITIONAL':'NIFTY options held across days, paper only.',
+    'OPTIONS_INTRADAY':'Nifty 50 and Bank Nifty options, paper only, closed the same day. Needs live prices, so it runs 09:15 to 15:40.',
+    'OPTIONS_POSITIONAL':'Nifty 50 and Bank Nifty options held across days, paper only. While the market is closed, Mind prepares the strategies that fit the last close.',
     'FUTURES_INTRADAY':'Index and stock futures, same day.',
     'FUTURES_POSITIONAL':'Futures held across days.',
     'MULTIBAGGER':'Micro, nano and SME companies (up to ₹5,000 Cr) checked for quality and growth with Trendlyne. Research only.',
@@ -269,12 +270,12 @@ class _MindEngineIdeasPageState extends State<MindEngineIdeasPage>{
     final all=_data?.ideas??const <MindIdea>[];
     final ideas=switch(_filter){
       'strong'=>all.where((i)=>i.status=='READY'||i.status=='PASSES').toList(),
-      'watch'=>all.where((i)=>i.status=='WATCHING'||i.status=='CLOSE').toList(),
+      'watch'=>all.where((i)=>i.status=='WATCHING'||i.status=='CLOSE'||i.status=='PREPARED').toList(),
       'expired'=>all.where((i)=>i.status=='EXPIRED').toList(),
       _=>all,
     };
     final counts={'strong':all.where((i)=>i.status=='READY'||i.status=='PASSES').length,
-      'watch':all.where((i)=>i.status=='WATCHING'||i.status=='CLOSE').length,'expired':all.where((i)=>i.status=='EXPIRED').length,'all':all.length};
+      'watch':all.where((i)=>i.status=='WATCHING'||i.status=='CLOSE'||i.status=='PREPARED').length,'expired':all.where((i)=>i.status=='EXPIRED').length,'all':all.length};
     return Scaffold(backgroundColor:MindPalette.background,
       appBar:AppBar(backgroundColor:MindPalette.background,foregroundColor:MindPalette.text,title:Text(widget.engine.label)),
       body:RefreshIndicator(onRefresh:_load,color:MindPalette.mint,child:ListView(physics:const AlwaysScrollableScrollPhysics(),padding:const EdgeInsets.all(12),children:[

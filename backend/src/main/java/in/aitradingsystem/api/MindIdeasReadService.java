@@ -26,13 +26,21 @@ public class MindIdeasReadService {
     public record Idea(String engine, String symbol, String direction, int score, String status, String headline,
                        List<StrategyRef> strategies, Instant evaluatedAt, Instant expiresAt, BigDecimal price,
                        String priceLabel, Plan plan, Trendlyne trendlyne, String next) {}
-    public record EngineSummary(String engine, int activeStocks, int expiredStocks, int signals, Instant latestAt) {}
+    public record EngineSummary(String engine, int activeStocks, int expiredStocks, int signals, Instant latestAt,
+                                int preparedStocks) {
+        public EngineSummary(String engine, int activeStocks, int expiredStocks, int signals, Instant latestAt) {
+            this(engine, activeStocks, expiredStocks, signals, latestAt, 0);
+        }
+    }
     public record Ideas(String contractVersion, boolean readOnly, Instant asOf, String engine, int totalStocks,
                         List<Idea> ideas, List<EngineSummary> engines) {}
 
     private final JdbcTemplate jdbc;
     private final Clock clock;
     private final ObjectProvider<in.aitradingsystem.provider.trendlyne.TrendlyneMindResearchFlows> flows;
+    private ObjectProvider<in.aitradingsystem.marketdata.MarketSessionCalendar> calendar;
+    @org.springframework.beans.factory.annotation.Autowired
+    void setCalendar(ObjectProvider<in.aitradingsystem.marketdata.MarketSessionCalendar> calendar) { this.calendar = calendar; }
 
     public MindIdeasReadService(JdbcTemplate jdbc, Clock clock,
             ObjectProvider<in.aitradingsystem.provider.trendlyne.TrendlyneMindResearchFlows> flows) {
@@ -142,10 +150,58 @@ public class MindIdeasReadService {
             }
         }
 
+        var prepared = preparedOptionIdeas(now);
+        if (!prepared.isEmpty()) {
+            var existing = summaries.stream().filter(x -> "OPTIONS_POSITIONAL".equals(x.engine())).findFirst();
+            existing.ifPresent(summaries::remove);
+            var base = existing.orElse(new EngineSummary("OPTIONS_POSITIONAL", 0, 0, 0, null));
+            summaries.add(new EngineSummary("OPTIONS_POSITIONAL", base.activeStocks(), base.expiredStocks(), base.signals(),
+                base.latestAt(), prepared.size()));
+            if (all || "OPTIONS_POSITIONAL".equals(engine)) { total += prepared.size(); ideas.addAll(prepared); }
+        }
+
         ideas.sort(Comparator.comparingInt(Idea::score).reversed()
             .thenComparing(Idea::evaluatedAt, Comparator.nullsLast(Comparator.reverseOrder())).thenComparing(Idea::symbol));
         var shown = ideas.subList(0, Math.min(cap, ideas.size())).stream().map(this::withPlan).toList();
         return new Ideas("mind.ideas.v1", true, now, all ? "ALL" : engine, total, shown, List.copyOf(summaries));
+    }
+
+    static String regimeText(String regime) {
+        return switch (regime) {
+            case "RANGE" -> "Range-bound market";
+            case "TREND_UP" -> "Uptrend";
+            case "TREND_DOWN" -> "Downtrend";
+            case "EXPANSION" -> "Volatility expanding";
+            default -> regime.replace('_', ' ').toLowerCase();
+        };
+    }
+
+    /**
+     * Index options prepared from the last completed daily bars while the market is closed: the structures that
+     * fit the regime, to be priced at the next open. Never shown as a live setup and never priced from old quotes.
+     */
+    private List<Idea> preparedOptionIdeas(Instant now) {
+        var cal = calendar.getIfAvailable();
+        if (cal == null || cal.isInsideFnoSession(now)) return List.of(); // live engines own the session
+        try {
+            return jdbc.query("""
+                SELECT underlying,regime,bar_at,prepared_at FROM mind_option_preparation
+                WHERE state='WATCHLIST_ONLY' AND prepared_at>=? AND prepared_at<=?
+                  AND underlying IN ('NSE_INDEX|Nifty 50','NSE_INDEX|Nifty Bank') ORDER BY underlying
+                """, (r, n) -> {
+                    String regime = r.getString(2);
+                    var refs = in.aitradingsystem.tradingrooms.MindOptionPreparedHypotheses.forRegime(regime).stream()
+                        .map(id -> { var g = MindStrategyGlossary.of(id); return new StrategyRef(g.code(), g.name(), g.plain()); })
+                        .toList();
+                    if (refs.isEmpty()) return null;
+                    String name = r.getString(1).replaceFirst("^[A-Z_]+\\|", "");
+                    return new Idea("OPTIONS_POSITIONAL", r.getString(1), "PREPARED", 50, "PREPARED",
+                        regimeText(regime) + " on " + name + ": " + refs.size() + " option strategies fit",
+                        refs, time(r, 4), null, null, "From last close", null, null,
+                        "At the next open Mind prices these with live option quotes and keeps only those with fair prices and enough liquidity.");
+                }, Timestamp.from(now.minusSeconds(4 * 86400L)), Timestamp.from(now))
+                .stream().filter(Objects::nonNull).toList();
+        } catch (org.springframework.dao.DataAccessException unavailable) { return List.of(); }
     }
 
     private boolean isExpired(String engine, List<Obs> list, Instant now) {

@@ -170,6 +170,8 @@ class _MindOverviewScreenState extends State<MindOverviewScreen> with WidgetsBin
       count='$active';sub='${active==1?'company passes':'companies pass'} · $expired close';
     }else if(active>0){
       count='$active';sub='${active==1?'stock':'stocks'} with a live idea${expired>0?' · $expired expired':''}';
+    }else if((summary?.preparedStocks??0)>0){
+      count='${summary!.preparedStocks}';sub='${summary.preparedStocks==1?'index':'indices'} prepared for the next open';
     }else if(expired>0){
       count='0';sub='$expired expired setups · last ${mindMarketTime(summary!.latestAt)}';
     }else{

@@ -39,4 +39,9 @@ class MindIdeasReadServiceTest {
         assertEquals("Call backspread", MindStrategyGlossary.of("experimental.CALL_BACKSPREAD").name());
         assertEquals("Some new rule", MindStrategyGlossary.of("SWING_SOME_NEW_RULE_V1").name());
     }
+
+    @Test void regimeIsReadable() {
+        assertEquals("Range-bound market", MindIdeasReadService.regimeText("RANGE"));
+        assertEquals("Uptrend", MindIdeasReadService.regimeText("TREND_UP"));
+    }
 }
