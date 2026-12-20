@@ -628,9 +628,15 @@ class CustomerIndexRow {
   final num low;
   final int volume;
   final DateTime exchangeAt;
-  /// LIVE, STALE or LAST_CLOSE. STALE rows never show their values.
+  /// LIVE, STALE or LAST_CLOSE. Stale values are never live.
   final String freshness;
   final String? source;
+
+  /// The server independently verifies these index quote identities and session timestamps.
+  /// A stale verified record may be shown only as historical evidence, never as a live price.
+  bool get hasVerifiedRecordedValue =>
+      const {'ANGEL_ONE_SMARTAPI_FULL_BULK', 'ANGEL_ONE_INDEX_DAILY_CLOSE'}.contains(source) &&
+      ltp.isFinite && ltp > 0 && !exchangeAt.isAfter(DateTime.now());
 
   factory CustomerIndexRow.fromJson(Map<String, dynamic> value) => CustomerIndexRow(
     indexCode: _overviewText(value['indexCode']),

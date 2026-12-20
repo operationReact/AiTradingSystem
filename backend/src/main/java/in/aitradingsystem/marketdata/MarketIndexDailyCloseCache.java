@@ -15,6 +15,7 @@ import org.springframework.stereotype.Component;
  */
 @Component
 public class MarketIndexDailyCloseCache {
+    private static final org.slf4j.Logger LOG=org.slf4j.LoggerFactory.getLogger(MarketIndexDailyCloseCache.class);
     private static final ZoneId IST=ZoneId.of("Asia/Kolkata");
     private static final Set<String> CORE=Set.of("NIFTY50","BANKNIFTY","SENSEX","INDIAVIX");
     private final MarketOverviewRepository repository;
@@ -23,6 +24,7 @@ public class MarketIndexDailyCloseCache {
     private final GoldenSourceRightsRepository rights;
     private final Clock clock;
     private volatile Map<String,MarketOverviewService.IndexRow> rows=Map.of();
+    private LocalDate lastPermissionWarning;
     public MarketIndexDailyCloseCache(MarketOverviewRepository repository,DailyPreviewSource source,
             MarketSessionCalendar calendar,GoldenSourceRightsRepository rights,Clock clock){
         this.repository=repository;this.source=source;this.calendar=calendar;this.rights=rights;this.clock=clock;
@@ -50,7 +52,15 @@ public class MarketIndexDailyCloseCache {
     @Scheduled(initialDelayString="30000",fixedDelayString="600000")
     public void refresh(){
         Instant now=clock.instant();
-        if(calendar.isInsideCashSession(now)||!permitted(now))return;
+        if(calendar.isInsideCashSession(now))return;
+        if(!permitted(now)){
+            LocalDate date=now.atZone(IST).toLocalDate();
+            if(!date.equals(lastPermissionWarning)){
+                LOG.warn("Index daily-close fallback unavailable: historical_index END_USER_DISPLAY evidence not verified");
+                lastPermissionWarning=date;
+            }
+            return;
+        }
         var sessions=completed(now);
         if(sessions.size()!=2)return;
         var recent=sessions.getFirst();var previous=sessions.getLast();
@@ -63,7 +73,9 @@ public class MarketIndexDailyCloseCache {
                 var bars=source.dailyCandles(index.exchange(),index.symbolToken(),
                     previous.tradeDate()+" 00:00",recent.tradeDate()+" 23:59");
                 build(index,bars,recent,previous).ifPresent(r->updated.put(index.indexCode(),r));
-            }catch(RuntimeException ignored){ /* Unavailable remains unavailable; no substitute symbol. */ }
+            }catch(RuntimeException unavailable){
+                LOG.debug("Index daily-close acquisition unavailable for {} ({})",index.indexCode(),unavailable.getClass().getSimpleName());
+            }
         }
         rows=Map.copyOf(updated);
     }

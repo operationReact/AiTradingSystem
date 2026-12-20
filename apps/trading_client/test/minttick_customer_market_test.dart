@@ -1059,6 +1059,20 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('verified stale index is historical, never live', (tester) async {
+    final index = CustomerIndexRow.fromJson({
+      ...((overviewJson(indexFreshness: 'STALE')['indices'] as List).first as Map<String,dynamic>),
+      'source': 'ANGEL_ONE_SMARTAPI_FULL_BULK',
+    });
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: Center(child: SizedBox(
+      width: 154, height: 90, child: IndexTickerCard(index: index, stored: true),
+    )))));
+    expect(find.text('24,000.00'), findsOneWidget);
+    expect(find.textContaining('Historical ·'), findsOneWidget);
+    expect(find.textContaining('Live ·'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('a stale index hides its value and labels the last tick', (tester) async {
     final fake = _CustomerMarketFake()..indexFreshness = 'STALE';
     await tester.pumpWidget(MaterialApp(

@@ -211,72 +211,85 @@ class IndexTickerCard extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final stale = index.freshness == 'STALE';
-    final time = clockText(index.exchangeAt.toLocal());
+    final historical = stale && index.hasVerifiedRecordedValue;
+    final hidden = (stale && !historical) || index.exchangeAt.isAfter(DateTime.now());
+    final time = dayClock(index.exchangeAt.toUtc().add(const Duration(hours: 5, minutes: 30)));
     final change = index.ltp - index.previousClose;
-    final color = directionColor(scheme, index.changePct);
-    final range = index.high - index.low;
-    final position = range <= 0 ? 0.5 : ((index.ltp - index.low) / range).clamp(0.0, 1.0).toDouble();
-    final freshness = stored
-        ? 'Stored quote · ${dayClock(index.exchangeAt.toLocal())}'
+    final color = historical ? scheme.onSurfaceVariant : directionColor(scheme, index.changePct);
+    final freshness = historical ? 'Historical · $time IST'
+        : stored ? 'Stored quote · $time'
         : switch (index.freshness) {
             'LIVE' => 'Live · $time',
             'STALE' => 'Stale · last tick $time',
-            _ => 'Last recorded · ${dayClock(index.exchangeAt.toLocal())}',
+            _ => 'Last close · $time',
           };
     return Semantics(
       container: true,
-      label: stale
-          ? '${index.displayName}, stale, value hidden, last tick $time.'
+      label: hidden
+          ? '${index.displayName}, value hidden, $freshness.'
           : '${index.displayName}, ${formatInr(index.ltp)}, change ${signedPct(index.changePct)}, $freshness.',
       child: ExcludeSemantics(
         child: Container(
           key: ValueKey('customer-market-index-${index.indexCode}'),
-          width: 168,
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+          width: 154,
+          padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
           decoration: BoxDecoration(
             color: scheme.surfaceContainerLow,
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(12),
             border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.8)),
           ),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(index.displayName, maxLines: 1, overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.labelMedium?.copyWith(
                     fontWeight: FontWeight.w700, color: scheme.onSurfaceVariant)),
-            const SizedBox(height: 4),
-            if (stale) ...[
+            const SizedBox(height: 3),
+            if (hidden) ...[
               Text('—', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
-              Text('Value hidden', style: theme.textTheme.labelSmall
-                  ?.copyWith(color: scheme.onSurfaceVariant)),
+              Text('Value hidden', style: theme.textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant)),
             ] else ...[
-              Text(formatInr(index.ltp), maxLines: 1,
+              Text(formatInr(index.ltp), maxLines: 1, overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800,
+                      color: historical ? scheme.onSurfaceVariant : scheme.onSurface,
                       fontFeatures: const [FontFeature.tabularFigures()])),
-              const SizedBox(height: 1),
               Text('${signedNumber(change)} (${signedPct(index.changePct)})', maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.labelSmall?.copyWith(color: color,
-                      fontWeight: FontWeight.w800,
-                      fontFeatures: const [FontFeature.tabularFigures()])),
-              const SizedBox(height: 7),
-              LayoutBuilder(builder: (context, constraints) => SizedBox(
-                height: 6,
-                child: Stack(clipBehavior: Clip.none, children: [
-                  Positioned(left: 0, right: 0, top: 2, child: Container(height: 2,
-                      decoration: BoxDecoration(color: scheme.outlineVariant,
-                          borderRadius: BorderRadius.circular(2)))),
-                  Positioned(left: (constraints.maxWidth - 6) * position, top: 0,
-                      child: Container(width: 6, height: 6,
-                          decoration: BoxDecoration(color: color, shape: BoxShape.circle))),
-                ]),
-              )),
+                      fontWeight: FontWeight.w700)),
             ],
-            const SizedBox(height: 5),
+            const Spacer(),
             Text(freshness, maxLines: 1, overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.labelSmall?.copyWith(
                     color: scheme.onSurfaceVariant, fontSize: 10.5)),
           ]),
         ),
       ),
+    );
+  }
+}
+
+class MissingIndexTickerCard extends StatelessWidget {
+  const MissingIndexTickerCard({required this.code, required this.label, super.key});
+  final String code, label;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      key: ValueKey('customer-market-index-missing-$code'),
+      width: 154,
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: theme.colorScheme.outlineVariant),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(label, style: theme.textTheme.labelMedium),
+        const SizedBox(height: 4),
+        Text('—', style: theme.textTheme.titleMedium),
+        const Spacer(),
+        Text('No verified quote', style: theme.textTheme.labelSmall),
+      ]),
     );
   }
 }
@@ -319,8 +332,7 @@ class SegmentTile extends StatelessWidget {
             borderRadius: BorderRadius.circular(18),
             onTap: onTap,
             child: Container(
-              constraints: const BoxConstraints(minHeight: 150),
-              padding: const EdgeInsets.all(13),
+              padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(18),
                 border: Border.all(color: customNano
@@ -329,81 +341,31 @@ class SegmentTile extends StatelessWidget {
               ),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Row(children: [
-                  Container(
-                    width: 30,
-                    height: 30,
-                    decoration: BoxDecoration(
-                      color: accent.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(9),
-                    ),
-                    child: Icon(customNano ? Icons.auto_graph_rounded
-                        : Icons.stacked_line_chart_rounded, size: 17, color: accent),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(child: Text(segment.label, maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.labelLarge?.copyWith(
-                          fontWeight: FontWeight.w800))),
-                  Icon(Icons.chevron_right_rounded, size: 17,
-                      color: scheme.onSurfaceVariant),
+                  Expanded(child: Text(segment.label, maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w800))),
+                  Icon(Icons.chevron_right_rounded, size: 15, color: scheme.onSurfaceVariant),
                 ]),
-                const SizedBox(height: 5),
-                Text(customNano ? 'MintTick · below ₹500 Cr'
-                    : (segmentRanks[segment.segment] ?? 'NSE constituent tier'),
+                Text(customNano ? 'Below ₹500 Cr' : (segmentRanks[segment.segment] ?? 'NSE tier'),
                     maxLines: 1, overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelSmall?.copyWith(
-                        color: customNano ? accent : scheme.onSurfaceVariant,
-                        fontWeight: customNano ? FontWeight.w700 : FontWeight.w500)),
-                const SizedBox(height: 11),
-                Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                  Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                    Text('$count', style: theme.textTheme.headlineSmall?.copyWith(
-                        fontWeight: FontWeight.w800, height: 1,
-                        fontFeatures: const [FontFeature.tabularFigures()])),
-                    const SizedBox(height: 3),
-                    Text('eligible stocks', style: theme.textTheme.labelSmall?.copyWith(
-                        color: scheme.onSurfaceVariant)),
-                  ])),
-                  if (ready)
-                    Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                      Text(signedPct(avg), style: theme.textTheme.titleMedium?.copyWith(
-                          color: accent, fontWeight: FontWeight.w800,
-                          fontFeatures: const [FontFeature.tabularFigures()])),
-                      Text('session avg', style: theme.textTheme.labelSmall?.copyWith(
-                          color: scheme.onSurfaceVariant)),
-                    ])
-                  else
-                    Text(segment.available ? '—' : 'Not ready',
-                        style: theme.textTheme.labelMedium?.copyWith(
-                            color: scheme.onSurfaceVariant,
-                            fontWeight: FontWeight.w700)),
+                    style: theme.textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant)),
+                const SizedBox(height: 5),
+                Row(children: [
+                  Expanded(child: Text('$count stocks', maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w700))),
+                  if (ready) Text(signedPct(avg), style: theme.textTheme.labelLarge?.copyWith(
+                      color: accent, fontWeight: FontWeight.w800)),
                 ]),
                 const Spacer(),
                 if (ready) ...[
-                  BreadthBar(advancers: breadth.advancers,
-                      decliners: breadth.decliners, unchanged: breadth.unchanged,
-                      height: 4, showCounts: false),
-                  const SizedBox(height: 6),
+                  BreadthBar(advancers: breadth.advancers, decliners: breadth.decliners,
+                      unchanged: breadth.unchanged, height: 4, showCounts: false),
+                  const SizedBox(height: 5),
                 ],
-                Row(children: [
-                  Icon(segment.available ? Icons.check_circle_outline_rounded
-                      : Icons.info_outline_rounded,
-                      size: 14, color: segment.available
-                          ? scheme.onSurfaceVariant : scheme.error),
-                  const SizedBox(width: 5),
-                  Expanded(child: Text(quotedLabel, maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.labelSmall?.copyWith(
-                          color: scheme.onSurfaceVariant))),
-                  if (!segment.available)
-                    const SizedBox(width: 2)
-                  else if (ready)
-                    Text('▲ ${breadth.advancers}  ▼ ${breadth.decliners}',
-                        style: theme.textTheme.labelSmall?.copyWith(
-                            color: scheme.onSurfaceVariant,
-                            fontFeatures: const [FontFeature.tabularFigures()])),
-                ]),
+                Text(quotedLabel, maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant)),
+                if (ready) Text('▲ ${breadth.advancers}  ▼ ${breadth.decliners}',
+                    maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant)),
               ]),
             ),
           ),

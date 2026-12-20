@@ -21,7 +21,11 @@ public class MindOverviewReadService {
     public MindOverviewReadService(JdbcTemplate jdbc, Clock clock, GoldenSourceRightsRepository rights) {
         this.jdbc=jdbc; this.clock=clock; this.rights=rights;
     }
-    public record Engine(String engine,long candidates,long abstentions,long blocked,Instant latestAt) {}
+    public record Engine(String engine,long candidates,long abstentions,long blocked,Instant latestAt,long recordedCandidates) {
+        public Engine(String engine,long candidates,long abstentions,long blocked,Instant latestAt){
+            this(engine,candidates,abstentions,blocked,latestAt,candidates);
+        }
+    }
     public record Plan(long instrumentId,String exchange,BigDecimal entry,BigDecimal stop,BigDecimal target) {}
     public record Opportunity(String engine,String symbol,String strategy,String signal,String status,String reason,
             Instant evaluatedAt,Instant barAt,Instant expiresAt,String source,Plan plan,Assessment assessment,com.fasterxml.jackson.databind.JsonNode optionPlan) {}
@@ -85,27 +89,28 @@ public class MindOverviewReadService {
         Instant now=clock.instant(),start=now.minusSeconds(7*86400L);
         var counts=jdbc.query("""
             SELECT engine,count(*) FILTER(WHERE status='RESEARCH_CANDIDATE' AND (expires_at IS NULL OR expires_at>?)),
-                count(*) FILTER(WHERE status='NO_TRADE'),count(*) FILTER(WHERE status='BLOCKED'),max(evaluated_at)
+                count(*) FILTER(WHERE status='NO_TRADE'),count(*) FILTER(WHERE status='BLOCKED'),max(evaluated_at),
+                count(*) FILTER(WHERE status='RESEARCH_CANDIDATE')
             FROM (SELECT DISTINCT ON(engine,symbol,strategy) engine,status,expires_at,evaluated_at
                 FROM mind_analysis_observations WHERE evaluated_at>=? AND evaluated_at<=?
                 ORDER BY engine,symbol,strategy,evaluated_at DESC,
                     CASE status WHEN 'BLOCKED' THEN 0 WHEN 'NO_TRADE' THEN 1 ELSE 2 END) latest GROUP BY engine
-            """,(r,n)->new Engine(r.getString(1),r.getLong(2),r.getLong(3),r.getLong(4),time(r,5)),
+            """,(r,n)->new Engine(r.getString(1),r.getLong(2),r.getLong(3),r.getLong(4),time(r,5),r.getLong(6)),
             Timestamp.from(now),Timestamp.from(start),Timestamp.from(now));
         var engines=CustomerMindAnalysisController.ENGINES.stream().map(e->counts.stream()
             .filter(r->e.equals(r.engine())).findFirst().orElse(new Engine(e,0,0,0,null))).toList();
         // Latest status wins: a newer NO_TRADE/BLOCKED must hide an older candidate.
         var observations=jdbc.query("""
             SELECT %s FROM (
-              SELECT latest.*,row_number() OVER(PARTITION BY engine ORDER BY evaluated_at DESC,symbol,strategy) AS engine_rank FROM (
+              SELECT latest.*,row_number() OVER(PARTITION BY engine ORDER BY (expires_at IS NULL OR expires_at>?) DESC,evaluated_at DESC,symbol,strategy) AS engine_rank FROM (
                 SELECT DISTINCT ON(engine,symbol,strategy) %s FROM mind_analysis_observations
                 WHERE evaluated_at>=? AND evaluated_at<=?
                 ORDER BY engine,symbol,strategy,evaluated_at DESC,
                     CASE status WHEN 'BLOCKED' THEN 0 WHEN 'NO_TRADE' THEN 1 ELSE 2 END
-            ) latest WHERE status='RESEARCH_CANDIDATE' AND (expires_at IS NULL OR expires_at>?)
+            ) latest WHERE status='RESEARCH_CANDIDATE'
             ) ranked ORDER BY engine_rank,CASE WHEN engine IN ('OPTIONS_INTRADAY','OPTIONS_POSITIONAL') THEN 0 ELSE 1 END,evaluated_at DESC,engine,symbol,strategy LIMIT 12
-            """.formatted(COLUMNS,COLUMNS),MindOverviewReadService::row,Timestamp.from(start),
-            Timestamp.from(now),Timestamp.from(now));
+            """.formatted(COLUMNS,COLUMNS),MindOverviewReadService::row,Timestamp.from(now),
+            Timestamp.from(start),Timestamp.from(now));
         List<Analyst> analysts=List.of();
         boolean permitted=rights.isPermitted("TRENDLYNE","stock_parameters",GoldenSourceRightsRepository.Use.END_USER_DISPLAY,now);
         if(permitted) analysts=jdbc.query("""

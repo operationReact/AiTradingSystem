@@ -37,6 +37,26 @@ class MindOverviewReadServiceIT extends AbstractPostgresIT {
     }
 
     @Test
+    void expiredIntradayCandidateRemainsRecordedButCannotAuthorizeReview(){
+        Instant now=Instant.parse("2026-12-20T08:00:00Z");
+        var reader=new MindOverviewReadService(jdbc,Clock.fixed(now,ZoneOffset.UTC),mock(GoldenSourceRightsRepository.class));
+        Instant bar=Instant.parse("2026-12-18T09:15:00Z"), evaluated=bar.plusSeconds(300), expires=bar.plusSeconds(600);
+        jdbc.update("""
+            INSERT INTO mind_live_research_signal(signal_id,instrument_id,catalogue_version,exchange,trading_symbol,
+                strategy_id,direction,candle_interval,candle_at,evaluated_at,expires_at,reference_price,invalidation_price,
+                target_price,data_provider,source_tag,source_digest,evaluator_revision)
+            VALUES(gen_random_uuid(),999999,gen_random_uuid(),'NSE','HISTORY-TEST-EQ','STR-007','LONG','FIVE_MINUTE',
+                ?,?,?,100,95,110,'ANGEL_ONE','test',repeat('a',64),'test')
+            """,Timestamp.from(bar),Timestamp.from(evaluated),Timestamp.from(expires));
+        var overview=reader.read();
+        var engine=overview.engines().stream().filter(row->row.engine().equals("EQUITY_INTRADAY")).findFirst().orElseThrow();
+        assertThat(engine.recordedCandidates()).isGreaterThan(engine.candidates());
+        assertThat(overview.opportunities()).anyMatch(o->"HISTORY-TEST-EQ".equals(o.symbol()) && expires.equals(o.expiresAt()));
+        assertThat(reader.recheck("EQUITY_INTRADAY","HISTORY-TEST-EQ","STR-007",evaluated).state())
+            .isIn("UNAVAILABLE","INVALIDATED");
+    }
+
+    @Test
     void recordedOptionPlanIsDisplayedButNeverAuthorizesOrderReview(){
         Instant now=Instant.parse("2026-12-18T08:00:00Z"),at=now.minusSeconds(60);
         var reader=new MindOverviewReadService(jdbc,Clock.fixed(now,ZoneOffset.UTC),mock(GoldenSourceRightsRepository.class));

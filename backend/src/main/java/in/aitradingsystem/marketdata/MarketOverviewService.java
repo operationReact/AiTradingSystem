@@ -271,13 +271,15 @@ public class MarketOverviewService {
         // the official session calendar, including special Muhurat sessions.
         // Resolve each date once to avoid one PostgreSQL holiday lookup per row.
         Map<LocalDate, MarketSession> sessions = new HashMap<>();
-        Map<String, AngelOneQuoteDetailParser.Detail> stockDetails =
-            validSessionQuotes(fetchInBatches(stockExpected), clock.instant(), sessions);
+        // Capture the small index batches first. The broad constituent request can consume
+        // the shared provider budget; a successful index result must not wait behind it.
         Map<String, AngelOneQuoteDetailParser.Detail> indexDetails = new HashMap<>();
         for (String exchange : List.of("NSE", "BSE")) {
             var expected = indexExpectations(indexDefinitions.stream().filter(d -> exchange.equals(d.exchange())).toList());
             indexDetails.putAll(validSessionQuotes(fetchInBatches(exchange, expected), clock.instant(), sessions));
         }
+        Map<String, AngelOneQuoteDetailParser.Detail> stockDetails =
+            validSessionQuotes(fetchInBatches(stockExpected), clock.instant(), sessions);
         // Do not mix constituents from different market sessions in the breadth calculation.
         MarketSession latestSession = latestStartedSession(clock.instant());
         stockDetails.entrySet().removeIf(e -> !currentSessionTime(e.getValue().exchangeAt(), latestSession));
