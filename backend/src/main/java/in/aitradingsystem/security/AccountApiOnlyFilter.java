@@ -121,6 +121,7 @@ public final class AccountApiOnlyFilter extends OncePerRequestFilter {
         "/api/customer/mind/v1/analysis/decisions",
         "/api/customer/mind/v1/analysis/overview",
         "/api/customer/mind/v1/analysis/ideas",
+        "/api/customer/mind/v1/home",
         "/api/customer/mind/v1/analysis/overview/recheck",
         "/api/customer/mind/v1/analysis/intelligence",
         "/api/customer/mind/v1/adaptive-outcomes",

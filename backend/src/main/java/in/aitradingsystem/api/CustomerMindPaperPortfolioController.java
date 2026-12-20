@@ -1,5 +1,6 @@
 package in.aitradingsystem.api;
 
+import in.aitradingsystem.mind.MindHomeService;
 import in.aitradingsystem.mind.MindPaperCycleService;
 import in.aitradingsystem.mind.MindPaperPortfolioService;
 import in.aitradingsystem.user.CustomerIdentityStore;
@@ -19,13 +20,22 @@ public class CustomerMindPaperPortfolioController {
     private final MindPaperPortfolioService portfolio;
     private final MindPaperCycleService cycles;
     private final CustomerIdentityStore identities;
+    private final MindHomeService home;
 
     public CustomerMindPaperPortfolioController(MindPaperPortfolioService portfolio,
                                                 MindPaperCycleService cycles,
-                                                CustomerIdentityStore identities) {
+                                                CustomerIdentityStore identities,
+                                                MindHomeService home) {
         this.portfolio = portfolio;
         this.cycles = cycles;
         this.identities = identities;
+        this.home = home;
+    }
+
+    /** Home summary: Mind's PAPER record, what it did with recorded reasons, active rooms. */
+    @GetMapping("/api/customer/mind/v1/home")
+    public ResponseEntity<MindHomeService.Home> home(Authentication auth) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(home.inspect(customer(auth)));
     }
 
     /** Owner's Mind PAPER decision journal across rooms, with closed-trade performance. */
