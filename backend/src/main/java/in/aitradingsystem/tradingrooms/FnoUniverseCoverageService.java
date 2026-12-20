@@ -60,7 +60,15 @@ public final class FnoUniverseCoverageService {
             int subscribedNseFno, int freshExchangeLtp,
             int freshTwoSidedDepth, int subscribedWithoutFreshLtp,
             int freshWithOi, int freshWithVolume, int freshWithGreeks,
-            Instant checkedAt, boolean liveOrdersAuthorized) {}
+            Instant checkedAt, boolean liveOrdersAuthorized,
+            Integer configuredFullKeyLimit,Integer availablePrimaryCapacity) {
+        public Summary(String catalogState,String catalogSha,int catalogContracts,String realtimeState,
+                int subscribedNseFno,int freshExchangeLtp,int freshTwoSidedDepth,int subscribedWithoutFreshLtp,
+                int freshWithOi,int freshWithVolume,int freshWithGreeks,Instant checkedAt,boolean liveOrdersAuthorized){
+            this(catalogState,catalogSha,catalogContracts,realtimeState,subscribedNseFno,freshExchangeLtp,freshTwoSidedDepth,
+                subscribedWithoutFreshLtp,freshWithOi,freshWithVolume,freshWithGreeks,checkedAt,liveOrdersAuthorized,null,null);
+        }
+    }
 
     public Summary summary() {
         Instant now = clock.instant();
@@ -70,8 +78,11 @@ public final class FnoUniverseCoverageService {
             : "V3_FEED_NOT_CONFIGURED";
         int subscribed = 0, fresh = 0, depth = 0, missing = 0;
         int oi = 0, volume = 0, greeks = 0;
+        var configured=displayRights?feed.getIfAvailable():null;
+        Integer cap=configured!=null&&configured.configuredSubscriptionLimit()>0?configured.configuredSubscriptionLimit():null;
+        Integer remaining=cap==null?null:configured.availablePrimarySubscriptionCapacity();
         if (displayRights && calendar.isInsideFnoSession(now)) {
-            var live = feed.getIfAvailable();
+            var live = configured;
             if (live != null) {
                 var counts = live.streamingCoverage();
                 state = counts.socketState();
@@ -90,7 +101,7 @@ public final class FnoUniverseCoverageService {
         return new Summary(universe.state(),
             "LOADED".equals(universe.state()) ? universe.sha256() : null,
             catalogContracts, state, subscribed, fresh, depth, missing,
-            oi, volume, greeks, now, false);
+            oi, volume, greeks, now, false,cap,remaining);
     }
 
     public Evidence inspect(String instrumentKey) {

@@ -48,9 +48,12 @@ class CustomerFnoRealtimeCoverage {
     required this.freshWithVolume,
     required this.freshWithGreeks,
     required this.checkedAt,
+    this.configuredFullKeyLimit,
+    this.availablePrimaryCapacity,
   });
 
   final String catalogState, realtimeState;
+  final int? configuredFullKeyLimit, availablePrimaryCapacity;
   final String? catalogSha;
   final int catalogContracts, subscribedNseFno, freshExchangeLtp;
   final int freshTwoSidedDepth, subscribedWithoutFreshLtp;
@@ -84,7 +87,13 @@ class CustomerFnoRealtimeCoverage {
     final total = counts['catalogContracts']!;
     final subscribed = counts['subscribedNseFno']!;
     final fresh = counts['freshExchangeLtp']!;
-    if (subscribed > 256 ||
+    final cap = raw['configuredFullKeyLimit'];
+    final remaining = raw['availablePrimaryCapacity'];
+    if ((cap != null && (cap is! int || cap < 64 || cap > 1500)) ||
+        (remaining != null && (remaining is! int || remaining < 0 || remaining > (cap is int ? cap : 256)))) {
+      throw const FormatException('Invalid configured F&O subscription capacity');
+    }
+    if (subscribed > (cap is int ? cap : 256) ||
         (total > 0 && subscribed > total) ||
         subscribed != fresh + counts['subscribedWithoutFreshLtp']! ||
         counts['freshTwoSidedDepth']! > fresh ||
@@ -115,6 +124,8 @@ class CustomerFnoRealtimeCoverage {
       freshWithVolume: counts['freshWithVolume']!,
       freshWithGreeks: counts['freshWithGreeks']!,
       checkedAt: timestamp.toUtc(),
+      configuredFullKeyLimit: cap as int?,
+      availablePrimaryCapacity: remaining as int?,
     );
   }
 }

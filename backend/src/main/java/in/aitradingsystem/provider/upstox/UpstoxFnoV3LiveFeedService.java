@@ -190,9 +190,10 @@ public class UpstoxFnoV3LiveFeedService {
             throw new IllegalStateException("UPSTOX_FNO_SOCKET_NOT_READY_FOR_ADD");
         }
         var newKeys = verifiedKeys.stream()
-            .filter(k -> !subscribed.contains(k)).toList();
+            .filter(k -> !subscribed.contains(k))
+            .filter(k -> {var pool=supplementaryPool();return pool==null||!pool.tracksSupplementaryKey(k);}).toList();
         if (newKeys.isEmpty()) return status();
-        if (subscribed.size() + newKeys.size() > subscriptionLimit) {
+        if (newKeys.size() > availablePrimarySubscriptionCapacity()) {
             throw new IllegalStateException("UPSTOX_FNO_SUBSCRIPTION_CAP_REACHED");
         }
         WebSocket current = socket;
@@ -223,6 +224,17 @@ public class UpstoxFnoV3LiveFeedService {
 
     /** Local conservative full-mode quota, never a live account entitlement grant. */
     int subscriptionLimit() { return subscriptionLimit; }
+
+    /** Remaining local full-mode capacity across this primary and any supplementary sockets. */
+    public int availablePrimarySubscriptionCapacity(){
+        int local=subscriptionLimit-subscribed.size();
+        var pool=supplementaryPool();
+        if(pool!=null)local=Math.min(local,UpstoxFnoPlusMultiSocketPool.MAX_LOCAL_FULL_SUBSCRIPTIONS
+            -subscribed.size()-pool.supplementaryTrackedSubscriptions());
+        return Math.max(0,local);
+    }
+    public int configuredSubscriptionLimit(){return subscriptionLimit;}
+    boolean tracksKey(String key){return subscribed.contains(key);}
 
     private void connectOnce() {
         if (!wanted || destroyed) return;

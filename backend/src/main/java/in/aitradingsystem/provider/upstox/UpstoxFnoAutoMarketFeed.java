@@ -166,6 +166,7 @@ public final class UpstoxFnoAutoMarketFeed {
                 state = "STALE_SOCKET_BACKOFF";
                 return;
             }
+            if("CONNECTED".equals(socketState))restoreHeldSubscriptions(now);
             state = "AUTO_" + socketState;
             return;
         }
@@ -219,6 +220,22 @@ public final class UpstoxFnoAutoMarketFeed {
             log.warn("Upstox F&O auto feed start failed: {}", failure.getClass().getSimpleName());
             state = "SOURCE_OR_SOCKET_UNAVAILABLE";
         }
+    }
+
+    boolean hasUncoveredHeld(Instant now){
+        return heldKeys(now.atZone(IST).toLocalDate()).stream().anyMatch(k->!feed.hasActiveFnoSubscription(k));
+    }
+
+    /** Held contracts may exceed the 64 initial keys after a restart. Add them
+     * before new watchlist research, up to the already verified aggregate quota. */
+    private void restoreHeldSubscriptions(Instant now){
+        try{
+            var missing=heldKeys(now.atZone(IST).toLocalDate()).stream()
+                .filter(k->!feed.hasActiveFnoSubscription(k)).toList();
+            int capacity=Math.min(feed.availablePrimarySubscriptionCapacity(),UpstoxFnoV3LiveFeedService.MAX_INCREMENTAL_KEYS);
+            if(capacity>0&&!missing.isEmpty())feed.subscribeAdditionalListed(missing.stream().limit(capacity).toList());
+            if(missing.size()>capacity)log.warn("Open option contracts awaiting additional subscription capacity: {}",missing.size()-capacity);
+        }catch(RuntimeException unavailable){log.warn("Open option subscription refresh unavailable: {}",unavailable.getClass().getSimpleName());}
     }
 
     /**

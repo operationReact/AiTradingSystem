@@ -37,7 +37,7 @@ import org.springframework.stereotype.Service;
 }, havingValue = "true")
 public final class UpstoxFnoAutoWatchlistExpansion {
     private static final ZoneId IST = ZoneId.of("Asia/Kolkata");
-    private static final Duration COOLDOWN = Duration.ofMinutes(1);
+    private static final Duration COOLDOWN = Duration.ofSeconds(15);
     private static final Duration FAILURE_BACKOFF = Duration.ofMinutes(3);
     private final UpstoxAnalyticsSource source;
     private final FnoFuturesContractRegistry catalog;
@@ -47,6 +47,13 @@ public final class UpstoxFnoAutoWatchlistExpansion {
     private final boolean displayRights;
     private final List<String> configured;
     private final boolean configValid;
+    private final boolean discoverUniverse;
+    private UpstoxFnoAutoMarketFeed autoFeed;
+    @Autowired(required=false)
+    void setAutoFeed(UpstoxFnoAutoMarketFeed autoFeed){this.autoFeed=autoFeed;}
+    private List<String> targetSnapshot=List.of();
+    private String targetDigest;
+    private LocalDate targetSession;
     private int nextTarget;
     private final Map<String,Integer> expiryCursor=new HashMap<>();
     private Instant nextAttempt = Instant.EPOCH;
@@ -65,9 +72,10 @@ public final class UpstoxFnoAutoWatchlistExpansion {
             @Value("${minttick.upstox-fno.display-rights-verified:false}")
             boolean displayRights,
             @Value("${minttick.upstox-fno.auto-expand-underlyings:}")
-            String targetKeys) {
+            String targetKeys,
+            @Value("${minttick.upstox-fno.auto-expand-discover-universe:true}") boolean discoverUniverse) {
         this(source, catalog, feed, calendar, Clock.systemUTC(),
-            displayRights, targetKeys);
+            displayRights, targetKeys,discoverUniverse);
     }
 
     UpstoxFnoAutoWatchlistExpansion(UpstoxAnalyticsSource source,
@@ -75,6 +83,12 @@ public final class UpstoxFnoAutoWatchlistExpansion {
             UpstoxFnoV3LiveFeedService feed,
             MarketSessionCalendar calendar, Clock clock,
             boolean displayRights, String targetKeys) {
+        this(source,catalog,feed,calendar,clock,displayRights,targetKeys,false);
+    }
+    UpstoxFnoAutoWatchlistExpansion(UpstoxAnalyticsSource source,
+            FnoFuturesContractRegistry catalog,UpstoxFnoV3LiveFeedService feed,
+            MarketSessionCalendar calendar,Clock clock,boolean displayRights,String targetKeys,boolean discoverUniverse){
+        this.discoverUniverse=discoverUniverse;
         this.source = source;
         this.catalog = catalog;
         this.feed = feed;
@@ -97,17 +111,17 @@ public final class UpstoxFnoAutoWatchlistExpansion {
                 cleaned.add(key);
             }
         }
-        this.configValid = valid;
+        this.configValid = valid || discoverUniverse && (targetKeys==null||targetKeys.isBlank());
         this.configured = valid ? List.copyOf(cleaned) : List.of();
     }
 
     public synchronized State status() {
-        return new State(lastState, configured.size(), nextTarget,
+        return new State(lastState, (discoverUniverse?targetSnapshot.size():configured.size()), nextTarget,
             nextAttempt, false);
     }
 
     @Scheduled(
-        fixedDelayString = "${minttick.upstox-fno.auto-expand-check-ms:60000}",
+        fixedDelayString = "${minttick.upstox-fno.auto-expand-check-ms:15000}",
         initialDelayString = "${minttick.upstox-fno.auto-expand-initial-ms:20000}")
     public void tick() { reconcile(); }
 
@@ -126,7 +140,7 @@ public final class UpstoxFnoAutoWatchlistExpansion {
             return;
         }
         if (!calendar.isInsideFnoSession(now)) {
-            expiryCursor.clear();
+            expiryCursor.clear();targetSnapshot=List.of();targetDigest=null;targetSession=null;
             nextTarget=0;
             lastState = "MARKET_CLOSED";
             return;
@@ -140,7 +154,14 @@ public final class UpstoxFnoAutoWatchlistExpansion {
             lastState = "WAITING_FOR_CONNECTED_SOCKET";
             return;
         }
-        if (status.subscriptions() >= feed.subscriptionLimit()) {
+        if(autoFeed!=null){
+            if(!autoFeed.status().autoOwned()){lastState="MANUAL_FEED_CONTROL";return;}
+            try{
+                if(autoFeed.hasUncoveredHeld(now)){lastState="OPEN_POSITIONS_FIRST";return;}
+            }catch(RuntimeException unavailable){lastState="OPEN_POSITION_COVERAGE_UNVERIFIED";return;}
+        }
+        int capacity=feed.availablePrimarySubscriptionCapacity();
+        if (status.subscriptions() >= feed.subscriptionLimit()||capacity<2) {
             lastState = "CAPACITY_REACHED";
             return;
         }
@@ -153,7 +174,18 @@ public final class UpstoxFnoAutoWatchlistExpansion {
         }
 
         LocalDate today = now.atZone(IST).toLocalDate();
-        String underlying = configured.get(Math.floorMod(nextTarget,configured.size()));
+        List<String> targets=configured;
+        if(discoverUniverse){
+            if(!today.equals(targetSession)||!master.sha256().equals(targetDigest)){
+                var snapshot=catalog.loadedUniverseSnapshot();
+                if(snapshot.isEmpty()){lastState="BOD_CATALOG_UNVERIFIED";return;}
+                targetSnapshot=targetUnderlyings(configured,snapshot.get().catalog().byUnderlying(),today,feed.subscriptionLimit());
+                targetSession=today;targetDigest=master.sha256();nextTarget=0;expiryCursor.clear();
+            }
+            targets=targetSnapshot;
+        }
+        if(targets.isEmpty()){lastState="NO_LISTED_WATCHLIST_TARGETS";return;}
+        String underlying = targets.get(Math.floorMod(nextTarget,targets.size()));
         nextTarget++; // A missing underlying must not starve the remaining watchlist.
         nextAttempt = now.plus(COOLDOWN);
         try {
@@ -173,14 +205,14 @@ public final class UpstoxFnoAutoWatchlistExpansion {
             var expiry=expiries.get(Math.floorMod(cursor,expiries.size()));
             expiryCursor.put(underlying,cursor+1); // Also advance on failed provider reads.
             var snapshot = source.currentFnoOptionChain(underlying, expiry);
-            int budget=expiryBudget(feed.subscriptionLimit(),status.subscriptions(),configured.size());
+            int budget=Math.min(capacity,expiryBudget(feed.subscriptionLimit(),status.subscriptions(),targets.size()));
             if(budget<2){
                 lastState="CAPACITY_REACHED";
                 return;
             }
             // Futures are only reserved on the first tenor; a tight option budget must still contain a full CE/PE pair.
             var planningRows=expiry.equals(expiries.getFirst())&&budget>=4?rows:rows.stream().filter(c->!"FUT".equals(c.type())).toList();
-            var keys = UpstoxFnoListedSubscriptionPlanner.plan(planningRows,snapshot,underlying,expiry,today,budget);
+            var keys = UpstoxFnoListedSubscriptionPlanner.planMind(planningRows,snapshot,underlying,expiry,today,budget);
             if (keys.isEmpty()) {
                 lastState = "NO_MATCHED_CURRENT_CONTRACTS";
                 nextAttempt = now.plus(FAILURE_BACKOFF);
@@ -196,12 +228,36 @@ public final class UpstoxFnoAutoWatchlistExpansion {
             lastState = "PROVIDER_OR_SOCKET_UNAVAILABLE";
         }
     }
+    /** One session's bounded target universe: configured names first, then listed
+     * indices, then stock options. The full master remains discoverable; stream
+     * capacity is shared in small groups rather than promising every strike. */
+    static List<String> targetUnderlyings(List<String> configured,Map<String,List<UpstoxFnoInstrumentUniverse.Contract>> catalog,
+            LocalDate today,int limit){
+        int max=Math.min(128,Math.max(configured.size(),Math.max(0,limit-UpstoxFnoV3LiveFeedService.MAX_INITIAL_SUBSCRIPTIONS)/24));
+        var listed=catalog.entrySet().stream().filter(e->e.getKey().startsWith("NSE_INDEX|")||e.getKey().startsWith("NSE_EQ|"))
+            .filter(e->e.getValue().stream().anyMatch(c->("CE".equals(c.type())||"PE".equals(c.type()))
+                &&c.expiry()!=null&&!c.expiry().isBefore(today)&&!c.expiry().isAfter(today.plusDays(45))))
+            .map(Map.Entry::getKey)
+            .sorted(java.util.Comparator.comparing((String k)->!k.startsWith("NSE_INDEX|")).thenComparing(k->k)).toList();
+        var chosen=new java.util.LinkedHashSet<String>();
+        for(var key:configured)if(listed.contains(key))chosen.add(key);
+        for(var key:listed){if(chosen.size()>=max)break;chosen.add(key);}
+        return List.copyOf(chosen);
+    }
+
     /** Source-listed near and farther tenors; no fabricated monthly label. */
     static List<LocalDate> expiryCandidates(List<UpstoxFnoInstrumentUniverse.Contract> rows,LocalDate today){
         var dates=rows.stream().filter(c->("CE".equals(c.type())||"PE".equals(c.type()))&&c.expiry()!=null
             &&!c.expiry().isBefore(today)&&!c.expiry().isAfter(today.plusDays(45)))
             .map(UpstoxFnoInstrumentUniverse.Contract::expiry).distinct().sorted().toList();
-        return UpstoxFnoAutoMarketFeed.subscriptionExpiries(dates,today);
+        if(dates.size()<=3)return dates;
+        if(rows.stream().noneMatch(c->dates.contains(c.expiry())&&c.weekly()))
+            return UpstoxFnoAutoMarketFeed.subscriptionExpiries(dates,today);
+        var nonWeekly=rows.stream().filter(c->("CE".equals(c.type())||"PE".equals(c.type()))&&!c.weekly()
+                &&c.expiry()!=null&&dates.contains(c.expiry())&&c.expiry().isAfter(dates.get(1)))
+            .map(UpstoxFnoInstrumentUniverse.Contract::expiry).distinct().sorted().findFirst();
+        return nonWeekly.map(d->List.of(dates.getFirst(),dates.get(1),d))
+            .orElseGet(()->UpstoxFnoAutoMarketFeed.subscriptionExpiries(dates,today));
     }
 
     /** Leave capacity for every configured underlying and its alternate maturities. */

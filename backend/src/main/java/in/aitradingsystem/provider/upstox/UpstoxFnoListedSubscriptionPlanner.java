@@ -28,6 +28,15 @@ public final class UpstoxFnoListedSubscriptionPlanner {
             UpstoxAnalyticsSource.OptionChainSnapshot chain,
             String underlying, LocalDate expiry, LocalDate today,
             int budget) {
+        return plan(master,chain,underlying,expiry,today,budget,false);
+    }
+    static List<String> planMind(List<Contract> master,UpstoxAnalyticsSource.OptionChainSnapshot chain,
+            String underlying,LocalDate expiry,LocalDate today,int budget){
+        return plan(master,chain,underlying,expiry,today,budget,true);
+    }
+    private static List<String> plan(List<Contract> master,
+            UpstoxAnalyticsSource.OptionChainSnapshot chain,String underlying,LocalDate expiry,LocalDate today,
+            int budget,boolean prioritizeLiquidity) {
         if (master == null || chain == null || underlying == null ||
                 expiry == null || today == null || expiry.isBefore(today) ||
                 budget < 2 || budget > UpstoxFnoV3LiveFeedService.MAX_INCREMENTAL_KEYS ||
@@ -60,11 +69,13 @@ public final class UpstoxFnoListedSubscriptionPlanner {
         for (int i = 0; i < futures.size() && i < 2 && selected.size() < budget; i++) {
             selected.add(futures.get(i).instrumentKey());
         }
-        var strikes = new ArrayList<>(chain.strikes());
+        var strikes = new ArrayList<>(chain.strikes().stream().filter(s->s!=null&&s.strikePrice()!=null&&s.strikePrice().signum()>0
+            &&s.call()!=null&&s.put()!=null&&underlying.equals(s.underlyingKey())&&expiry.equals(s.expiry())).toList());
         strikes.sort(Comparator
             .comparing((UpstoxAnalyticsSource.FnoOptionStrike s) ->
                 s.strikePrice().subtract(spot).abs())
             .thenComparing(UpstoxAnalyticsSource.FnoOptionStrike::strikePrice));
+        if(prioritizeLiquidity)strikes=new ArrayList<>(liquidityOrder(strikes,(budget-selected.size())/2));
         Set<String> seen = new HashSet<>(selected);
         for (var row : strikes) {
             if (selected.size() + 2 > budget) break;
@@ -92,4 +103,21 @@ public final class UpstoxFnoListedSubscriptionPlanner {
         }
         return List.copyOf(selected);
     }
+    /** Preserve ATM pairs and diversify the rest using V2 reference volume/OI,
+     * within a bounded near-ATM band. These are discovery hints, never fills. */
+    static List<UpstoxAnalyticsSource.FnoOptionStrike> liquidityOrder(
+            List<UpstoxAnalyticsSource.FnoOptionStrike> atmOrdered,int pairs){
+        if(pairs<=1||atmOrdered.size()<=pairs)return atmOrdered;
+        int anchor=Math.min(atmOrdered.size(),Math.max(1,(pairs+1)/2));
+        int band=Math.min(atmOrdered.size(),Math.max(anchor,pairs*3));
+        var ordered=new ArrayList<>(atmOrdered.subList(0,anchor));
+        var liquid=new ArrayList<>(atmOrdered.subList(anchor,band));
+        liquid.sort(Comparator.comparingLong((UpstoxAnalyticsSource.FnoOptionStrike s)->
+                Math.max(0,Math.min(s.call().volume(),s.put().volume()))).reversed()
+            .thenComparing(Comparator.comparingLong((UpstoxAnalyticsSource.FnoOptionStrike s)->
+                Math.max(0,Math.min(s.call().openInterest(),s.put().openInterest()))).reversed()));
+        ordered.addAll(liquid);ordered.addAll(atmOrdered.subList(band,atmOrdered.size()));
+        return List.copyOf(ordered);
+    }
+
 }

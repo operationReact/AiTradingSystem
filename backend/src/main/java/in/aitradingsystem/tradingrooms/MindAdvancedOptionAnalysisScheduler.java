@@ -33,13 +33,14 @@ public class MindAdvancedOptionAnalysisScheduler {
     private final Clock clock;
     private final List<String> underlyings;
     private final Map<String,DailyRegime> daily=new HashMap<>();
+    private int quoteUniverseCursor;
     @Value("${minttick.owner-feed.user-id:}") private String ownerId="";
     private MindOptionOwnedEquity ownedEquity;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     void setOwnedEquity(MindOptionOwnedEquity ownedEquity){this.ownedEquity=ownedEquity;}
     /** Index options only by default; owned-stock option research is opt-in. */
     @Value("${app.mind.advanced-option-analysis.include-owned-equity:false}") private boolean includeOwnedEquity=false;
-    private List<String> scanKeys(){
+    private List<String> scanKeys(Map<String,List<LocalDate>> coverage){
         var keys=new LinkedHashSet<>(underlyings);
         if(includeOwnedEquity&&ownedEquity!=null)try{
             for(var key:ownedEquity.underlyings(UUID.fromString(ownerId))){
@@ -47,6 +48,11 @@ public class MindAdvancedOptionAnalysisScheduler {
                 keys.add(key);
             }
         }catch(RuntimeException unavailable){/* No invented equity holdings. */}
+        // Reserve configured engines and rotate across dynamically observable underlyings.
+        var others=coverage.keySet().stream().filter(k->!keys.contains(k)).sorted().toList();
+        int take=Math.min(Math.max(0,12-keys.size()),others.size());
+        for(int i=0;i<take;i++)keys.add(others.get(Math.floorMod(quoteUniverseCursor+i,others.size())));
+        if(take>0)quoteUniverseCursor=Math.floorMod(quoteUniverseCursor+take,others.size());
         return List.copyOf(keys);
     }
     private record DailyRegime(LocalDate session,CustomerMindFnoResearchController.BasketRegime result){}
@@ -69,11 +75,14 @@ public class MindAdvancedOptionAnalysisScheduler {
         Instant now=clock.instant();
         if(!calendar.isInsideFnoSession(now))return;
         Instant cycle=now.truncatedTo(ChronoUnit.MINUTES);
-        for(var key:scanKeys())for(boolean intraday:List.of(true,false)){
+        Optional<Map<String,List<LocalDate>>> coverage;
+        try{coverage=discovery.internalResearchQuoteCoverage();if(coverage==null)coverage=Optional.empty();}
+        catch(RuntimeException unavailable){coverage=Optional.empty();}
+        for(var key:scanKeys(coverage.orElse(Map.of())))for(boolean intraday:List.of(true,false)){
             if(!calendar.isInsideFnoSession(clock.instant()))break;
             String engine=intraday?"OPTIONS_INTRADAY":"OPTIONS_POSITIONAL";
             List<Observation> rows;
-            try { rows=evaluate(key,engine,intraday,cycle); }
+            try { rows=evaluate(key,engine,intraday,cycle,coverage); }
             catch(RuntimeException ex) {
                 rows=all(engine,cycle,key,"BLOCKED","OPTION_ANALYSIS_SOURCE_UNAVAILABLE");
             }
@@ -115,11 +124,12 @@ public class MindAdvancedOptionAnalysisScheduler {
                 .param("at",java.sql.Timestamp.from(at)).param("count",hypotheses).param("state",state).update();
         }
     }
-    private List<Observation> evaluate(String key,String engine,boolean intraday,Instant cycle){
+    private List<Observation> evaluate(String key,String engine,boolean intraday,Instant cycle,Optional<Map<String,List<LocalDate>>> coverage){
         Instant now=clock.instant();
         var cap=discovery.internalCapability();
         if(cap==null||!cap.sourceReady()||!cap.displayRightsVerified()||!cap.contractDiscoveryVerified())
             return all(engine,cycle,key,"BLOCKED","OPTION_RESEARCH_SOURCE_RIGHTS_UNVERIFIED");
+        if(coverage.isPresent()&&!coverage.get().containsKey(key))return all(engine,cycle,key,"BLOCKED","OPTIONS_NO_FRESH_STREAMING_EXPIRY");
         var listing=discovery.internalExpiries(key);
         if(listing==null||!"VERIFIED".equals(listing.status())||listing.expiries()==null||!key.equals(listing.underlyingKey()))
             return all(engine,cycle,key,"BLOCKED","LISTED_OPTION_EXPIRIES_UNAVAILABLE");
@@ -127,7 +137,10 @@ public class MindAdvancedOptionAnalysisScheduler {
         final CustomerMindFnoResearchController.BasketRegime regime;
         try { regime=intraday?research.analysisIntradayRegime(key,now):dailyRegime(key,now); }
         catch(RuntimeException barsUnavailable){return all(engine,cycle,key,"BLOCKED",intraday?"INTRADAY_BARS_UNAVAILABLE":"POSITIONAL_DAILY_BARS_UNAVAILABLE");}
-        var expiries=MindOptionExpiryIntelligence.shortlist(listing.expiries(),today,intraday,MindOptionStrategyResearch.stock(key));
+        var observable=coverage.isPresent()?listing.expiries().stream()
+            .filter(coverage.get().getOrDefault(key,List.of())::contains).toList():listing.expiries();
+        if(coverage.isPresent()&&observable.isEmpty())return all(engine,cycle,key,"BLOCKED","OPTIONS_NO_FRESH_STREAMING_EXPIRY");
+        var expiries=MindOptionExpiryIntelligence.shortlist(observable,today,intraday,MindOptionStrategyResearch.stock(key));
         if(expiries.isEmpty())return all(engine,cycle,key,"BLOCKED","HORIZON_EXPIRY_UNAVAILABLE");
         if(regime.anchor()==null||regime.bar()==null||"UNCLASSIFIED".equals(regime.kind()))
             return all(engine,cycle,key,"BLOCKED","MARKET_REGIME_UNVERIFIED");

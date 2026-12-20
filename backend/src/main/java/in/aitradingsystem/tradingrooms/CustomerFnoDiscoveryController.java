@@ -299,6 +299,34 @@ public final class CustomerFnoDiscoveryController {
     }
 
     /** Quote and listed-strike evidence for analysis only; no execution consent or mode required. */
+    /** A fresh, source-joined map of research-observable tenors. Empty optional
+     * means identity/stream evidence is unavailable, not an empty universe.
+     * This never grants PAPER eligibility; the exact chain must still qualify. */
+    java.util.Optional<java.util.Map<String,List<LocalDate>>> internalResearchQuoteCoverage(){
+        if(!displayRightsVerified||!contractDiscoveryVerified||!feedConfigured)return java.util.Optional.empty();
+        var catalog=registry;
+        var stream=feed.getIfAvailable();
+        if(catalog==null||stream==null)return java.util.Optional.empty();
+        var snapshot=catalog.loadedUniverseSnapshot();
+        if(snapshot.isEmpty())return java.util.Optional.empty();
+        return java.util.Optional.of(researchQuoteCoverage(snapshot.get().catalog().byInstrumentKey(),stream.eligibleDisplaySnapshot()));
+    }
+    static java.util.Map<String,List<LocalDate>> researchQuoteCoverage(
+            java.util.Map<String,UpstoxFnoInstrumentUniverse.Contract> listed,List<UpstoxFnoV3LiveFeedService.DisplayQuote> quotes){
+        var dates=new java.util.TreeMap<String,java.util.TreeSet<LocalDate>>();
+        for(var quote:quotes){
+            var contract=listed.get(quote.instrumentKey());
+            if(contract==null||!("CE".equals(contract.type())||"PE".equals(contract.type()))
+                ||contract.expiry()==null||quote.bid()==null||quote.ask()==null||quote.bid().signum()<=0
+                ||quote.ask().compareTo(quote.bid())<0||quote.iv()==null||quote.delta()==null
+                ||quote.gamma()==null||quote.theta()==null||quote.vega()==null)continue;
+            dates.computeIfAbsent(contract.underlyingKey(),key->new java.util.TreeSet<>()).add(contract.expiry());
+        }
+        var result=new java.util.TreeMap<String,List<LocalDate>>();
+        dates.forEach((key,values)->result.put(key,List.copyOf(values)));
+        return java.util.Collections.unmodifiableMap(result);
+    }
+
     CustomerPaperFnoMarketController.Market internalResearchMarket(String underlying,LocalDate expiry){
         Instant now=clock.instant();
         if(!displayRightsVerified||!contractDiscoveryVerified||!source.enabled()||!feedConfigured

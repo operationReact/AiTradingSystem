@@ -172,6 +172,8 @@ class _MintTickFnoUniversePanelState extends State<MintTickFnoUniversePanel> {
         if (_coverage case final live?) ...[
           Wrap(spacing: 14, runSpacing: 5, children: [
             _metric('V3 sub', live.subscribedNseFno.toString()),
+            if (live.configuredFullKeyLimit != null) _metric('Local cap', live.configuredFullKeyLimit.toString()),
+            if (live.availablePrimaryCapacity != null) _metric('Free slots', live.availablePrimaryCapacity.toString()),
             _metric('Fresh LTP', live.freshExchangeLtp.toString()),
             _metric('Depth', live.freshTwoSidedDepth.toString()),
             _metric('OI', live.freshWithOi.toString()),
