@@ -102,6 +102,8 @@ EXACT = {
     ("GET", "/api/customer/mind/v1/analysis"),
     ("GET", "/api/customer/mind/v1/analysis/decisions"),
     ("GET", "/api/customer/mind/v1/analysis/intelligence"),
+    ("GET", "/api/customer/mind/v1/analysis/overview"),
+    ("GET", "/api/customer/mind/v1/analysis/overview/recheck"),
     ("GET", "/api/customer/mind/v1/evidence"),
     ("GET", "/api/customer/mind/v1/strategy-replay"),
     ("GET", "/api/customer/mind/v1/decision-history"),

@@ -71,7 +71,8 @@ class AccountProxyTest(unittest.TestCase):
 
     def test_mind_analysis_routes(self):
         for path in ("/api/customer/mind/v1/analysis", "/api/customer/mind/v1/analysis/decisions",
-                     "/api/customer/mind/v1/analysis/intelligence"):
+                     "/api/customer/mind/v1/analysis/intelligence", "/api/customer/mind/v1/analysis/overview",
+                     "/api/customer/mind/v1/analysis/overview/recheck"):
             self.assertTrue(proxy.allowed("GET", path))
             self.assertFalse(proxy.allowed("POST", path))
         self.assertFalse(proxy.allowed("GET", "/api/customer/mind/v1/analysis/other"))
