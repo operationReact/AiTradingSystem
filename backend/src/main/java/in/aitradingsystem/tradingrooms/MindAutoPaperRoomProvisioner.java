@@ -94,9 +94,10 @@ public class MindAutoPaperRoomProvisioner {
               AND (mind_engine IS NULL OR mind_engine=:engine)
             """).param("engine",spec.engine()).param("name",spec.name()).param("room",room).param("owner",owner).update();
         if(bound!=1)return;
-        // Research workspaces are not connected to an execution path merely by existing.
+        // All canonical PAPER workspaces are immediately usable for simulation.
+        // This does not enable an automated execution path for research-only engines.
+        wallets.activateManaged(owner,room);
         if(!ROOMS.contains(spec))return;
-        wallets.activate(owner,room);
         boolean optedBefore=jdbc.sql(
             "SELECT EXISTS(SELECT 1 FROM mind_fno_paper_automation WHERE room_id=:room)")
             .param("room",room).query(Boolean.class).single();
