@@ -66,11 +66,33 @@ public final class MindStrategyGlossary {
         Map.entry("SWING_STOCHASTIC_MOMENTUM_V1", e("SWING_STOCHASTIC_MOMENTUM_V1", "Stochastic momentum", "Stochastic crossed up from below 20: selling pressure is fading.")),
         Map.entry("SWING_SUPERTREND_FLIP_V1", e("SWING_SUPERTREND_FLIP_V1", "Supertrend flip", "Daily Supertrend flipped to bullish.")),
         // Options
-        Map.entry("strategy.STR-181", e("STR-181", "Long call", "Buy a call option to profit if the index rises.")),
-        Map.entry("strategy.STR-182", e("STR-182", "Long put", "Buy a put option to profit if the index falls.")),
-        Map.entry("strategy.STR-183", e("STR-183", "Bull call spread", "Buy a call and sell a higher call: a cheaper bet on a moderate rise.")),
-        Map.entry("strategy.STR-184", e("STR-184", "Bear put spread", "Buy a put and sell a lower put: a cheaper bet on a moderate fall.")),
-        Map.entry("strategy.STR-196", e("STR-196", "Iron condor", "Sell options on both sides to profit if the index stays in a range.")));
+        Map.entry("strategy.STR-181", e("STR-181", "Long call", "Buy a call: profits if the index rises.")),
+        Map.entry("strategy.STR-182", e("STR-182", "Long put", "Buy a put: profits if the index falls.")),
+        Map.entry("strategy.STR-183", e("STR-183", "Bull call spread", "Buy a call and sell a higher call: a cheaper bet on a moderate rise, with capped profit.")),
+        Map.entry("strategy.STR-184", e("STR-184", "Bear put spread", "Buy a put and sell a lower put: a cheaper bet on a moderate fall, with capped profit.")),
+        Map.entry("strategy.STR-185", e("STR-185", "Bull put spread", "Sell a put and buy a lower put for protection: earns premium if the index stays above the sold strike.")),
+        Map.entry("strategy.STR-186", e("STR-186", "Bear call spread", "Sell a call and buy a higher call for protection: earns premium if the index stays below the sold strike.")),
+        Map.entry("strategy.STR-187", e("STR-187", "Protective put", "Hold the underlying and buy a put as insurance against a fall.")),
+        Map.entry("strategy.STR-188", e("STR-188", "Covered call", "Hold the underlying and sell a call to earn premium, giving up gains above the strike.")),
+        Map.entry("strategy.STR-189", e("STR-189", "Collar", "Hold the underlying, buy a put and sell a call: limits both loss and gain.")),
+        Map.entry("strategy.STR-190", e("STR-190", "Call ratio spread", "Buy one call and sell two higher calls: profits from a modest rise, risky if the index shoots up.")),
+        Map.entry("strategy.STR-191", e("STR-191", "Put ratio spread", "Buy one put and sell two lower puts: profits from a modest fall, risky if the index crashes.")),
+        Map.entry("strategy.STR-192", e("STR-192", "Long straddle", "Buy a call and a put at the same strike: profits from a big move either way.")),
+        Map.entry("strategy.STR-193", e("STR-193", "Long strangle", "Buy an out-of-the-money call and put: a cheaper bet on a big move either way.")),
+        Map.entry("strategy.STR-194", e("STR-194", "Short straddle", "Sell a call and a put at the same strike: profits if the index stays still. High risk.")),
+        Map.entry("strategy.STR-195", e("STR-195", "Short strangle", "Sell an out-of-the-money call and put: profits if the index stays in a range. High risk.")),
+        Map.entry("strategy.STR-196", e("STR-196", "Iron condor", "Sell a call spread and a put spread: earns premium if the index stays in a range, with limited risk.")),
+        Map.entry("strategy.STR-197", e("STR-197", "Iron butterfly", "Sell an at-the-money straddle with protective wings: profits if the index pins near one level.")),
+        Map.entry("strategy.STR-198", e("STR-198", "Long butterfly", "Buy one low, sell two middle, buy one high: a low-cost bet that the index ends near the middle strike.")),
+        Map.entry("strategy.STR-199", e("STR-199", "Calendar spread", "Sell a near expiry and buy a later expiry at the same strike: profits from faster time decay on the near option.")),
+        Map.entry("strategy.STR-200", e("STR-200", "Diagonal spread", "Like a calendar spread but with different strikes: a directional bet that also earns time decay.")),
+        Map.entry("strategy.STR-201", e("STR-201", "IV rank mean reversion", "Option prices (implied volatility) are unusually high or low versus the past year and tend to revert.")),
+        Map.entry("strategy.STR-202", e("STR-202", "Volatility crush", "Option prices tend to drop right after a scheduled event; this trades that drop.")),
+        Map.entry("experimental.CALL_BACKSPREAD", e("CALL_BACKSPREAD", "Call backspread", "Sell one call and buy two higher calls: profits from a sharp rise.")),
+        Map.entry("experimental.PUT_BACKSPREAD", e("PUT_BACKSPREAD", "Put backspread", "Sell one put and buy two lower puts: profits from a sharp fall.")),
+        Map.entry("experimental.CALL_BROKEN_WING_BUTTERFLY", e("CALL_BROKEN_WING_BUTTERFLY", "Call broken-wing butterfly", "A butterfly with one wider wing: little or no cost, profits if the index ends near the middle.")),
+        Map.entry("experimental.PUT_BROKEN_WING_BUTTERFLY", e("PUT_BROKEN_WING_BUTTERFLY", "Put broken-wing butterfly", "A put butterfly with one wider wing: profits if the index drifts down to the middle strike.")),
+        Map.entry("experimental.PUT_DIAGONAL", e("PUT_DIAGONAL", "Put diagonal", "Sell a near put and buy a later, lower put: a bearish bet that also earns time decay.")));
 
     public static Entry of(String code) {
         if (code == null) return new Entry("", "Unnamed strategy", "");

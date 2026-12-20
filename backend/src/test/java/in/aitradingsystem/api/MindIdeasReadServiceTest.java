@@ -35,6 +35,8 @@ class MindIdeasReadServiceTest {
         assertFalse(e.plain().isBlank());
         assertEquals("Stochastic momentum", MindStrategyGlossary.of("SWING_STOCHASTIC_MOMENTUM_V1").name());
         assertEquals("Long call", MindStrategyGlossary.of("strategy.STR-181").name());
+        assertEquals("Iron condor", MindStrategyGlossary.of("strategy.STR-196").name());
+        assertEquals("Call backspread", MindStrategyGlossary.of("experimental.CALL_BACKSPREAD").name());
         assertEquals("Some new rule", MindStrategyGlossary.of("SWING_SOME_NEW_RULE_V1").name());
     }
 }
