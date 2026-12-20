@@ -101,10 +101,7 @@ public class MindAdvancedOptionAnalysisScheduler {
                 var result=dailyRegime(key,clock.instant());
                 regime=result.kind(); bar=result.bar();
                 final String kind=regime;
-                hypotheses=MindOptionStrategyResearch.STRATEGIES.stream()
-                    .filter(id->!MindOptionStrategyResearch.CONTEXT.contains(id))
-                    .filter(id->!MindOptionIvRankExecution.ID.equals(id)&&!MindOptionEventForward.ID.equals(id))
-                    .filter(id->MindOptionStrategyResearch.matches(id,kind)).count();
+                hypotheses=MindOptionPreparedHypotheses.forRegime(kind).size();
                 if(hypotheses==0)state="NO_REGIME_MATCH";
             }catch(RuntimeException unavailable){state="DAILY_BARS_UNAVAILABLE";}
             var at=clock.instant();
