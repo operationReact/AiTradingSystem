@@ -132,6 +132,7 @@ FLATTRADE_POSTBACK = "/api/customer/brokers/flattrade/postback"
 ROOM = re.compile(r"^/api/customer/trading-rooms/[0-9a-fA-F-]{36}$")
 ROOM_RENAME = re.compile(r"^/api/customer/trading-rooms/[0-9a-fA-F-]{36}/name$")
 ROOM_THESIS = re.compile(r"^/api/customer/trading-rooms/[0-9a-fA-F-]{36}/thesis$")
+ROOM_SESSIONS = re.compile(r"^/api/customer/trading-rooms/[0-9a-fA-F-]{36}/sessions$")
 PAPER = re.compile(r"^/api/customer/trading-rooms/[0-9a-fA-F-]{36}/paper/(activate|account|ledger|resume|pause|orders|positions)$")
 PAPER_FNO = re.compile(r"^/api/customer/trading-rooms/[0-9a-fA-F-]{36}/paper/fno/(capability|orders|positions|market|expiries|reconciliation|wallet-reconciliation)$")
 LIVE_FNO = re.compile(r"^/api/customer/trading-rooms/[0-9a-fA-F-]{36}/live/fno/(capability|orders|market|expiries)$")
@@ -145,7 +146,7 @@ MIND_PROGRESS_ITEM = re.compile(r"^/api/customer/mind/v1/progress/items/[a-z]+\.
 MIND_PROGRESS_NOTES = re.compile(r"^/api/customer/mind/v1/progress/items/[a-z]+\.[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*/notes$")
 MIND_PAPER_CYCLES = re.compile(r"^/api/customer/trading-rooms/[0-9a-fA-F-]{36}/mind/paper-cycles$")
 MIND_FNO_PAPER_CYCLES = re.compile(r"^/api/customer/trading-rooms/[0-9a-fA-F-]{36}/mind/fno/paper-cycles$")
-MIND_FNO_PAPER_AUTOMATION = re.compile(r"^/api/customer/trading-rooms/[0-9a-fA-F-]{36}/mind/fno/paper-automation(/control|/history|/performance|/strategy-analytics|/open-baskets)?$")
+MIND_FNO_PAPER_AUTOMATION = re.compile(r"^/api/customer/trading-rooms/[0-9a-fA-F-]{36}/mind/fno/paper-automation(/control|/history|/performance|/strategy-analytics|/open-baskets|/opportunity-audit|/position-events/[0-9a-fA-F-]{36})?$")
 MIND_FNO_LIVE_PROPOSAL = re.compile(r"^/api/customer/trading-rooms/[0-9a-fA-F-]{36}/mind/fno/live-proposal$")
 MIND_CYCLE_INTERVALS = {"FIVE_MINUTE", "FIFTEEN_MINUTE", "ONE_HOUR", "ONE_DAY"}
 ALLOWED_RESPONSES = {200, 201, 202, 204, 400, 401, 403, 404, 409, 422, 428, 429, 500, 502, 503}
@@ -192,6 +193,7 @@ def allowed(method, path):
             or (method in {"GET", "DELETE"} and ROOM.fullmatch(path))
             or (method == "PUT" and ROOM_RENAME.fullmatch(path))
             or (method in {"GET", "PUT"} and ROOM_THESIS.fullmatch(path))
+            or (method == "GET" and ROOM_SESSIONS.fullmatch(path))
             or (method == "GET" and READINESS.fullmatch(path))
             or (method == "POST" and LIVE_BROKER_SELECTION.fullmatch(path))
             or (method == "GET" and re.fullmatch(r"/api/customer/mind/v1/live-processing/stocks/[1-9][0-9]{0,17}", path))

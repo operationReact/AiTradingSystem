@@ -47,6 +47,12 @@ class AccountApiOnlyFilterTest {
         assertPasses("GET", "/api/customer/trading-rooms/12345678-1234-1234-1234-123456789012");
         assertPasses("DELETE", "/api/customer/trading-rooms/12345678-1234-1234-1234-123456789012");
         String roomThesis = "/api/customer/trading-rooms/12345678-1234-1234-1234-123456789012/thesis";
+        String sessions = "/api/customer/trading-rooms/12345678-1234-1234-1234-123456789012/sessions";
+        assertPasses("GET", sessions);
+        assertPasses("OPTIONS", sessions);
+        for (String method : List.of("POST", "PUT", "DELETE")) assertBlocked(method, sessions);
+        assertBlocked("GET", "/api/customer/trading-rooms/not-a-room/sessions");
+        assertBlocked("GET", sessions+"/raw");
         assertPasses("GET", roomThesis);
         assertPasses("PUT", roomThesis);
         assertPasses("OPTIONS", roomThesis);
@@ -178,6 +184,12 @@ class AccountApiOnlyFilterTest {
         String autoBase="/api/customer/trading-rooms/12345678-1234-1234-1234-123456789012/mind/fno/paper-automation";
         assertPasses("GET",autoBase);
         assertPasses("GET",autoBase+"/history");
+        for (String suffix : List.of("/performance", "/strategy-analytics", "/open-baskets", "/opportunity-audit",
+                "/position-events/12345678-1234-1234-1234-123456789012")) {
+            assertPasses("GET",autoBase+suffix);
+            assertBlocked("POST",autoBase+suffix);
+        }
+        assertBlocked("GET",autoBase+"/position-events/invalid");
         assertPasses("POST",autoBase+"/control");
         assertBlocked("POST",autoBase);
         assertBlocked("GET",autoBase+"/control");

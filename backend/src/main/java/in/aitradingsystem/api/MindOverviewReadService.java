@@ -137,7 +137,9 @@ public class MindOverviewReadService {
                 time(r,8),time(r,9)),Timestamp.from(now),Timestamp.from(now.minusSeconds(7*86400L)),Timestamp.from(now));
         var preparation=jdbc.query("""
             SELECT underlying,regime,bar_at,prepared_at,hypotheses,state FROM mind_option_preparation
-            WHERE prepared_at>=? AND prepared_at<=? ORDER BY prepared_at DESC,underlying LIMIT 8
+            WHERE prepared_at>=? AND prepared_at<=?
+              AND underlying IN ('NSE_INDEX|Nifty 50','NSE_INDEX|Nifty Bank')
+            ORDER BY prepared_at DESC,underlying LIMIT 8
             """,(r,n)->new Preparation(r.getString(1),r.getString(2),time(r,3),time(r,4),r.getLong(5),r.getString(6)),Timestamp.from(start),Timestamp.from(now));
         return new Overview("mind.overview.v1",true,now,start,engines,observations.stream().map(this::withPlan)
             .map(o->permitted?withAssessment(o,now):o).toList(),
