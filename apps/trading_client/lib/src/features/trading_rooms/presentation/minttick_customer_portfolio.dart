@@ -287,7 +287,7 @@ class _MintTickCustomerPortfolioPageState
           throw StateError('Paper room list unavailable');
         }
         final funded = widget.rooms.drafts.where(
-          (room) => room.mode == 'PAPER' && room.status == 'PAPER_FUNDED',
+          (room) => room.mode == 'PAPER' && room.status == 'PAPER_FUNDED' && !room.isArchived,
         );
         final homeRepo = widget.homeRepository;
         if (homeRepo != null) {

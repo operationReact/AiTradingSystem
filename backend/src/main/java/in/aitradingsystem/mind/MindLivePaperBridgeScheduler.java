@@ -24,8 +24,10 @@ public class MindLivePaperBridgeScheduler {
         for(UUID signal:bridge.openTrades()){
             try{
                 var result=bridge.exit(signal);
-                if(result.orderId()!=null)log.info("Mind PAPER exit signal={} order={} reason={}",
-                        signal,result.orderId(),result.state());
+                if(result.orderId()!=null){
+                    log.info("Mind PAPER exit signal={} order={} reason={}",signal,result.orderId(),result.state());
+                    evidence(()->bridge.recordExitEvidence(signal));
+                }
                 else if(!"HOLD".equals(result.state())&&!"NO_OPEN_TRADE".equals(result.state())){
                     exitsHealthy=false;
                     log.warn("Mind PAPER protective exit unavailable signal={} reason={}",signal,result.state());
@@ -48,12 +50,22 @@ public class MindLivePaperBridgeScheduler {
         for(UUID signal:bridge.candidates()){
             try{
                 var result=bridge.enter(signal);
-                if(result.orderId()!=null)log.info("Mind PAPER entry signal={} order={}",signal,result.orderId());
+                if(result.orderId()!=null){
+                    log.info("Mind PAPER entry signal={} order={}",signal,result.orderId());
+                    evidence(()->bridge.recordEntryEvidence(signal));
+                }else evidence(()->bridge.recordDecision(signal,result.state()));
             }catch(RuntimeException ex){
                 log.warn("Mind PAPER entry transaction failed signal={} type={}",signal,ex.getClass().getSimpleName());
                 // Stop this pass on an unknown transaction outcome.
                 return;
             }
+        }
+    }
+
+    /** Trade-card evidence is separate from trading: a failure is logged and never stops a pass. */
+    private static void evidence(Runnable write){
+        try{write.run();}catch(RuntimeException ex){
+            log.warn("Mind PAPER trade evidence not recorded type={}",ex.getClass().getSimpleName());
         }
     }
 }

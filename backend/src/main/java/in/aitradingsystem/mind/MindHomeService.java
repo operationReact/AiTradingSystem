@@ -51,7 +51,8 @@ public class MindHomeService {
             Instant signalAt, BigDecimal signalPrice, BigDecimal stopPrice, BigDecimal targetPrice,
             String exitReason, Integer heldMinutes, BigDecimal entryPrice, String trendlyneEffect,
             String trendlyneReasons, String regime, Integer selectionScore, String exitProfile,
-            String note, boolean mindSignalRecorded, Long plannedRiskPaise, Double rMultiple) {}
+            String note, boolean mindSignalRecorded, Long plannedRiskPaise, Double rMultiple,
+            Map<String, Object> evidence) {}
     public record Room(UUID id, String name, String focus, String engine, int openPositions,
             long openCostPaise, long realizedPnlPaise, int closedTrades, Instant lastActivityAt,
             Double averageR, Integer wins) {}
@@ -139,10 +140,11 @@ public class MindHomeService {
         var closes = new ArrayList<Close>();
         closes.addAll(jdbc.sql("""
                 SELECT o.room_id,o.created_at,o.realized_pnl_delta_paise,
-                       GREATEST(o.notional_paise-o.realized_pnl_delta_paise,1),t.planned_risk_paise
+                       GREATEST(o.notional_paise-o.realized_pnl_delta_paise,1),COALESCE(t.planned_risk_paise,rt.planned_risk_paise)
                 FROM customer_paper_manual_order o
                 JOIN customer_trading_room r ON r.id=o.room_id AND r.user_id=o.user_id AND r.mode='PAPER'
                 LEFT JOIN mind_live_paper_trade t ON t.user_id=o.user_id AND t.exit_order_id=o.id
+                LEFT JOIN mind_room_paper_trade rt ON rt.user_id=o.user_id AND rt.exit_order_id=o.id
                 WHERE o.user_id=:o AND o.side='SELL' AND o.realized_pnl_delta_paise IS NOT NULL LIMIT 20000
                 """).param("o", owner).query((rs, n) -> new Close(rs.getObject(1, UUID.class),
                     rs.getTimestamp(2).toInstant(), rs.getLong(3), rs.getLong(4),
@@ -259,15 +261,22 @@ public class MindHomeService {
     private List<Event> feed(UUID owner, Map<UUID, RoomRow> rooms) {
         var events = new ArrayList<Event>(jdbc.sql("""
                 SELECT o.id,o.created_at,o.side,o.room_id,o.trading_symbol,o.quantity,o.fill_price,o.notional_paise,
-                       o.realized_pnl_delta_paise,s.strategy_id,s.candle_interval,s.candle_at,s.reference_price,
-                       s.invalidation_price,s.target_price,t.exit_reason,t.entry_at,e.fill_price,
-                       t.trendlyne_effect,t.trendlyne_reasons,t.stop_price,t.target_price,(t.signal_id IS NOT NULL),
-                       t.planned_risk_paise
+                       o.realized_pnl_delta_paise,COALESCE(s.strategy_id,rt.strategy_id),
+                       COALESCE(s.candle_interval,CASE WHEN rt.id IS NOT NULL AND rt.engine<>'MULTIBAGGER' THEN 'ONE_DAY' END),
+                       COALESCE(s.candle_at,rt.signal_at),s.reference_price,
+                       COALESCE(s.invalidation_price,rt.stop_price),COALESCE(s.target_price,rt.target_price),
+                       COALESCE(t.exit_reason,rt.exit_reason),COALESCE(t.entry_at,rt.entry_at),e.fill_price,
+                       t.trendlyne_effect,t.trendlyne_reasons,COALESCE(t.stop_price,rt.stop_price),
+                       COALESCE(t.target_price,rt.target_price),(t.signal_id IS NOT NULL OR rt.id IS NOT NULL),
+                       COALESCE(t.planned_risk_paise,rt.planned_risk_paise),
+                       COALESCE(s.signal_reasons,rt.entry_context->'signalReasons')::text,s.signal_context::text,
+                       COALESCE(t.entry_context,rt.entry_context)::text,COALESCE(t.exit_context,rt.exit_context)::text
                 FROM customer_paper_manual_order o
                 JOIN customer_trading_room r ON r.id=o.room_id AND r.user_id=o.user_id AND r.mode='PAPER'
                 LEFT JOIN mind_live_paper_trade t ON t.user_id=o.user_id AND (t.entry_order_id=o.id OR t.exit_order_id=o.id)
+                LEFT JOIN mind_room_paper_trade rt ON rt.user_id=o.user_id AND (rt.entry_order_id=o.id OR rt.exit_order_id=o.id)
                 LEFT JOIN mind_live_research_signal s ON s.signal_id=t.signal_id
-                LEFT JOIN customer_paper_manual_order e ON e.id=t.entry_order_id AND o.side='SELL'
+                LEFT JOIN customer_paper_manual_order e ON e.id=COALESCE(t.entry_order_id,rt.entry_order_id) AND o.side='SELL'
                 WHERE o.user_id=:o ORDER BY o.created_at DESC LIMIT :n
                 """).param("o", owner).param("n", FEED_LIMIT).query((rs, n) -> equity(rs, rooms)).list());
         events.addAll(jdbc.sql("""
@@ -276,8 +285,48 @@ public class MindHomeService {
                 FROM mind_option_paper_basket WHERE user_id=:o ORDER BY COALESCE(closed_at,created_at) DESC LIMIT :n
                 """).param("o", owner).param("n", FEED_LIMIT).query((rs, n) -> baskets(rs, rooms)).list()
             .stream().flatMap(List::stream).toList());
+        events.addAll(jdbc.sql("""
+                SELECT d.signal_id,d.decided_at,d.room_id,d.symbol,d.strategy_id,d.outcome,
+                       COALESCE(s.reference_price,(d.detail->>'signalPrice')::numeric),
+                       COALESCE(s.invalidation_price,(d.detail->>'stopPrice')::numeric),
+                       COALESCE(s.target_price,(d.detail->>'targetPrice')::numeric),s.candle_at,s.candle_interval,
+                       COALESCE(s.signal_reasons,d.detail->'signalReasons')::text,s.signal_context::text
+                FROM mind_paper_decision d LEFT JOIN mind_live_research_signal s ON s.signal_id=d.signal_id
+                WHERE d.user_id=:o ORDER BY d.decided_at DESC LIMIT :n
+                """).param("o", owner).param("n", SKIP_LIMIT).query((rs, n) -> skipped(rs, rooms)).list());
         events.sort(Comparator.comparing(Event::at).reversed());
         return List.copyOf(events.subList(0, Math.min(FEED_LIMIT, events.size())));
+    }
+
+    static final int SKIP_LIMIT = 10;
+    private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
+
+    /** Recorded evidence as plain JSON maps; anything unreadable is left out rather than guessed. */
+    static Map<String, Object> evidence(String reasons, String signal, String entry, String exit) {
+        var out = new LinkedHashMap<String, Object>();
+        put(out, "signalReasons", reasons);
+        put(out, "signal", signal);
+        put(out, "entry", entry);
+        put(out, "exit", exit);
+        return out;
+    }
+
+    private static void put(Map<String, Object> out, String key, String json) {
+        if (json == null || json.isBlank()) return;
+        try { out.put(key, JSON.readValue(json, Object.class)); } catch (Exception ignored) { }
+    }
+
+    private static Event skipped(ResultSet rs, Map<UUID, RoomRow> rooms) throws SQLException {
+        UUID room = rs.getObject(3, UUID.class);
+        String strategy = rs.getString(5);
+        var g = strategy == null ? null : MindStrategyGlossary.of(strategy);
+        Timestamp signalAt = rs.getTimestamp(10);
+        return new Event(rs.getObject(1, UUID.class) + ":skip", rs.getTimestamp(2).toInstant(), "SKIP", room,
+            rooms.containsKey(room) ? rooms.get(room).name() : null, rs.getString(4), null, null, null, null, null,
+            strategy, g == null ? null : g.name(), g == null ? null : g.plain(), rs.getString(11),
+            signalAt == null ? null : signalAt.toInstant(), rs.getBigDecimal(7), rs.getBigDecimal(8), rs.getBigDecimal(9),
+            rs.getString(6), null, null, null, null, null, null, null, null, true, null, null,
+            evidence(rs.getString(12), rs.getString(13), null, null));
     }
 
     private static Event equity(ResultSet rs, Map<UUID, RoomRow> rooms) throws SQLException {
@@ -303,7 +352,8 @@ public class MindHomeService {
             g == null ? null : g.plain(), rs.getString(11), signalAt == null ? null : signalAt.toInstant(),
             rs.getBigDecimal(13), stop, target, sell ? rs.getString(16) : null, held,
             sell ? rs.getBigDecimal(18) : null, rs.getString(19), rs.getString(20), null, null, null, note, linked,
-            plannedRisk, pnl == null || plannedRisk == null || plannedRisk <= 0 ? null : Math.round(pnl * 100.0 / plannedRisk) / 100.0);
+            plannedRisk, pnl == null || plannedRisk == null || plannedRisk <= 0 ? null : Math.round(pnl * 100.0 / plannedRisk) / 100.0,
+            evidence(rs.getString(25), rs.getString(26), rs.getString(27), sell ? rs.getString(28) : null));
     }
 
     private static List<Event> baskets(ResultSet rs, Map<UUID, RoomRow> rooms) throws SQLException {
@@ -318,7 +368,7 @@ public class MindHomeService {
         out.add(new Event(id + ":open", rs.getTimestamp(2).toInstant(), "BASKET_OPEN", room, name, rs.getString(5),
             null, null, locked, null, null, rs.getString(6), g.name(), g.plain(), null,
             signal == null ? null : signal.toInstant(), null, null, null, null, null, null, rs.getString(9), null,
-            rs.getString(7), rs.getObject(8) == null ? null : rs.getInt(8), rs.getString(10), null, true, planned, null));
+            rs.getString(7), rs.getObject(8) == null ? null : rs.getInt(8), rs.getString(10), null, true, planned, null, Map.of()));
         Timestamp closed = rs.getTimestamp(3);
         if (closed != null) {
             Long pnl = rs.getObject(12) == null ? null : rs.getLong(12);
@@ -328,7 +378,7 @@ public class MindHomeService {
                 locked, pnl, pct, rs.getString(6), g.name(), g.plain(), null, null, null, null, null,
                 rs.getString(13), held, null, rs.getString(9), null, rs.getString(7),
                 rs.getObject(8) == null ? null : rs.getInt(8), rs.getString(10), null, true, planned,
-                pnl == null || planned == null || planned <= 0 ? null : Math.round(pnl * 100.0 / planned) / 100.0));
+                pnl == null || planned == null || planned <= 0 ? null : Math.round(pnl * 100.0 / planned) / 100.0, Map.of()));
         }
         return out;
     }

@@ -62,6 +62,10 @@ public class MindLivePaperBridge {
     /** Optional Trendlyne research context. ANNOTATE (default) records the effect on each
      * entry; FILTER additionally skips entries whose stored evidence is CAUTION. Trendlyne
      * can never create an entry or set a price. */
+    private in.aitradingsystem.marketdata.MarketBoardService board;
+    @Autowired(required=false)
+    void setBoard(in.aitradingsystem.marketdata.MarketBoardService board){this.board=board;}
+
     @Autowired(required=false)
     void setTrendlyne(in.aitradingsystem.provider.trendlyne.TrendlyneMindResearchFlows trendlyne,
             @Value("${app.mind.live-paper.trendlyne-filter:false}") boolean filter){
@@ -390,6 +394,111 @@ public class MindLivePaperBridge {
         if(tick==null||tick.signum()<=0)throw new IllegalArgumentException("Verified tick size required");
         return price.divide(tick,0,mode).multiply(tick).stripTrailingZeros();
     }
+    /** Trade card at entry: checks passed, sizing and market backdrop. Runs in its own transaction
+     * after the fill commits, so evidence can never undo or block a paper trade. */
+    @Transactional
+    public void recordEntryEvidence(UUID signalId){
+        var rows=jdbc.query("""
+            SELECT t.quantity,t.stop_price,o.fill_price,s.reference_price,t.trendlyne_effect,t.planned_risk_paise
+            FROM mind_live_paper_trade t JOIN customer_paper_manual_order o ON o.id=t.entry_order_id
+            JOIN mind_live_research_signal s ON s.signal_id=t.signal_id
+            WHERE t.room_id=? AND t.signal_id=? AND t.entry_context IS NULL
+            """,(rs,n)->new Object[]{rs.getInt(1),rs.getBigDecimal(2),rs.getBigDecimal(3),rs.getBigDecimal(4),
+                rs.getString(5),rs.getObject(6)},room,signalId);
+        if(rows.size()!=1)return;
+        var r=rows.getFirst();
+        int qty=(Integer)r[0];BigDecimal stop=(BigDecimal)r[1],fill=(BigDecimal)r[2],reference=(BigDecimal)r[3];
+        var ctx=new java.util.LinkedHashMap<String,Object>();
+        var checks=new java.util.LinkedHashMap<String,Object>();
+        checks.put("priceDriftPercent",SignalFeatures.round(fill.subtract(reference).abs()
+            .multiply(BigDecimal.valueOf(100)).divide(reference,4,RoundingMode.HALF_UP).doubleValue(),2));
+        checks.put("maxPriceDriftPercent",3);
+        checks.put("insideProtection",true);
+        checks.put("entryWindow","Session open, more than 30 minutes before close");
+        checks.put("certifiedStrategy",requireCertification);
+        checks.put("trendlyne",r[4]==null?"NOT_CHECKED":r[4]);
+        ctx.put("checks",checks);
+        var sizing=new java.util.LinkedHashMap<String,Object>();
+        sizing.put("rule",ENGINE+":FIXED_RISK");
+        sizing.put("riskPerTradePaise",PaperSizingPolicy.rule(ENGINE).riskPaise());
+        sizing.put("maxInvestPaise",PaperSizingPolicy.rule(ENGINE).maxInvestPaise());
+        sizing.put("quantity",qty);
+        sizing.put("investPaise",PaperSizingPolicy.paise(fill.multiply(BigDecimal.valueOf(qty))));
+        if(r[5]!=null)sizing.put("plannedRiskPaise",r[5]);
+        sizing.put("stopDistancePercent",SignalFeatures.round(fill.subtract(stop).multiply(BigDecimal.valueOf(100))
+            .divide(fill,4,RoundingMode.HALF_UP).doubleValue(),2));
+        ctx.put("sizing",sizing);
+        ctx.put("backdrop",backdrop());
+        jdbc.update("UPDATE mind_live_paper_trade SET entry_context=?::jsonb WHERE room_id=? AND signal_id=?",
+            MindLiveResearchSignalStore.json(ctx),room,signalId);
+    }
+
+    /** Trade card at exit: how far the trade went for and against Mind while open. Own transaction. */
+    @Transactional
+    public void recordExitEvidence(UUID signalId){
+        var rows=jdbc.query("""
+            SELECT t.instrument_id,t.entry_at,t.exit_at,e.fill_price,x.fill_price
+            FROM mind_live_paper_trade t JOIN customer_paper_manual_order e ON e.id=t.entry_order_id
+            JOIN customer_paper_manual_order x ON x.id=t.exit_order_id
+            WHERE t.room_id=? AND t.signal_id=? AND t.exit_context IS NULL
+            """,(rs,n)->new Object[]{rs.getLong(1),rs.getTimestamp(2),rs.getTimestamp(3),rs.getBigDecimal(4),rs.getBigDecimal(5)},
+            room,signalId);
+        if(rows.size()!=1)return;
+        var r=rows.getFirst();
+        BigDecimal entry=(BigDecimal)r[3],exitPrice=(BigDecimal)r[4];
+        var range=jdbc.query("""
+            SELECT max(m.high),min(m.low),count(*) FROM market_candle m
+            JOIN instrument_master i ON i.exchange=m.exchange AND i.symbol_token=m.symbol_token
+            WHERE i.instrument_id=? AND m.interval='FIVE_MINUTE' AND m.candle_time>=? AND m.candle_time<?
+            """,(rs,n)->new Object[]{rs.getBigDecimal(1),rs.getBigDecimal(2),rs.getInt(3)},
+            r[0],Timestamp.from(((Timestamp)r[1]).toInstant().minusSeconds(300)),r[2]);
+        var ctx=new java.util.LinkedHashMap<String,Object>();
+        ctx.put("entryPrice",entry);
+        ctx.put("exitPrice",exitPrice);
+        if(!range.isEmpty()&&range.getFirst()[0]!=null&&entry!=null&&entry.signum()>0){
+            var high=(BigDecimal)range.getFirst()[0];var low=(BigDecimal)range.getFirst()[1];
+            ctx.put("bestPrice",high);ctx.put("worstPrice",low);
+            ctx.put("bestPercent",SignalFeatures.round(high.subtract(entry).multiply(BigDecimal.valueOf(100)).divide(entry,4,RoundingMode.HALF_UP).doubleValue(),2));
+            ctx.put("worstPercent",SignalFeatures.round(low.subtract(entry).multiply(BigDecimal.valueOf(100)).divide(entry,4,RoundingMode.HALF_UP).doubleValue(),2));
+            ctx.put("candlesObserved",range.getFirst()[2]);
+        }
+        ctx.put("backdrop",backdrop());
+        jdbc.update("UPDATE mind_live_paper_trade SET exit_context=?::jsonb WHERE room_id=? AND signal_id=?",
+            MindLiveResearchSignalStore.json(ctx),room,signalId);
+    }
+
+    /** Nifty 50 breadth and average move from the market board, when it is available. */
+    private java.util.Map<String,Object> backdrop(){
+        var out=new java.util.LinkedHashMap<String,Object>();
+        if(board==null)return out;
+        try{
+            var summary=board.summary();
+            for(var seg:summary.segments()){
+                if(!"NIFTY50".equals(seg.segment())||!seg.available()||seg.breadth()==null)continue;
+                out.put("nifty50Advancers",seg.breadth().advancers());
+                out.put("nifty50Decliners",seg.breadth().decliners());
+                if(seg.avgChangePct()!=null)out.put("nifty50AvgChangePercent",seg.avgChangePct().doubleValue());
+            }
+        }catch(RuntimeException unavailable){
+            out.put("unavailable",true);
+        }
+        return out;
+    }
+
+    /** Signals that were not traded, recorded once per room and signal with the reason. */
+    @Transactional
+    public void recordDecision(UUID signalId,String outcome){
+        if(!configured()||signalId==null||outcome==null)return;
+        if(java.util.Set.of("ENTRY_FILLED","ALREADY_PROCESSED","AUTOMATION_OR_ROOM_DISABLED","EXECUTION_ACCOUNT_DISABLED",
+                "ENTRY_WINDOW_CLOSED","SIGNAL_UNAVAILABLE").contains(outcome))return;
+        jdbc.update("""
+            INSERT INTO mind_paper_decision(room_id,user_id,signal_id,engine,symbol,strategy_id,decided_at,outcome,detail)
+            SELECT ?,?,s.signal_id,?,s.trading_symbol,s.strategy_id,now(),?,NULL
+            FROM mind_live_research_signal s WHERE s.signal_id=?
+            ON CONFLICT (room_id,signal_id) DO NOTHING
+            """,room,owner,ENGINE,outcome.length()>80?outcome.substring(0,80):outcome,signalId);
+    }
+
     /** Charges allowance per share (about 0.1% of price), counted in the loss at the stop. */
     static final BigDecimal COST_PER_SHARE_RATE=new BigDecimal("0.001");
     static final String ENGINE="EQUITY_INTRADAY";

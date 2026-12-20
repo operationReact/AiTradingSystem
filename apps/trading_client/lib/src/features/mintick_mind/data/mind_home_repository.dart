@@ -89,7 +89,8 @@ class MindHomeEvent {
     this.strategyId, this.strategyName, this.strategyExplanation, this.interval, this.signalAt,
     this.signalPrice, this.stopPrice, this.targetPrice, this.exitReason, this.heldMinutes, this.entryPrice,
     this.trendlyneEffect, this.trendlyneReasons, this.regime, this.selectionScore, this.exitProfile,
-    this.note, this.mindSignalRecorded = false, this.plannedRiskPaise, this.rMultiple});
+    this.note, this.mindSignalRecorded = false, this.plannedRiskPaise, this.rMultiple,
+    this.evidence = const {}});
   final String id, kind, symbol;
   final DateTime at;
   final String? roomId, roomName, strategyId, strategyName, strategyExplanation, interval, exitReason,
@@ -98,11 +99,22 @@ class MindHomeEvent {
   final double? price, pnlPercent, signalPrice, stopPrice, targetPrice, entryPrice, rMultiple;
   final DateTime? signalAt;
   final bool mindSignalRecorded;
+  /// Recorded evidence: signalReasons (list), signal / entry / exit (maps). Empty when none was recorded.
+  final Map<String, Object?> evidence;
 
   bool get isBuy => kind == 'BUY';
   bool get isSell => kind == 'SELL';
   bool get isBasketOpen => kind == 'BASKET_OPEN';
   bool get isBasketClose => kind == 'BASKET_CLOSE';
+  bool get isSkip => kind == 'SKIP';
+  Map<String, Object?> section(String key) {
+    final v = evidence[key];
+    return v is Map ? v.map((k, value) => MapEntry('$k', value)) : const {};
+  }
+  List<String> get signalReasons {
+    final v = evidence['signalReasons'];
+    return v is List ? [for (final r in v) if (r is String && r.isNotEmpty) r] : const [];
+  }
   String get displaySymbol => symbol.split('|').last.replaceFirst(RegExp(r'-(EQ|BE|SM|ST)$'), '');
 
   static MindHomeEvent? tryParse(Object? raw) {
@@ -110,7 +122,7 @@ class MindHomeEvent {
     final at = DateTime.tryParse('${raw['at']}');
     final kind = raw['kind'], id = raw['id'];
     if (at == null || kind is! String || id is! String) return null;
-    if (!const {'BUY', 'SELL', 'BASKET_OPEN', 'BASKET_CLOSE'}.contains(kind)) return null;
+    if (!const {'BUY', 'SELL', 'BASKET_OPEN', 'BASKET_CLOSE', 'SKIP'}.contains(kind)) return null;
     return MindHomeEvent(
       id: id, at: at, kind: kind, symbol: _str(raw['symbol']) ?? '—',
       roomId: _str(raw['roomId']), roomName: _str(raw['roomName']),
@@ -126,6 +138,7 @@ class MindHomeEvent {
       selectionScore: _int(raw['selectionScore']), exitProfile: _str(raw['exitProfile']),
       note: _str(raw['note']), mindSignalRecorded: raw['mindSignalRecorded'] == true,
       plannedRiskPaise: _int(raw['plannedRiskPaise']), rMultiple: _dbl(raw['rMultiple']),
+      evidence: raw['evidence'] is Map ? (raw['evidence'] as Map).map((k, v) => MapEntry('$k', v)) : const {},
     );
   }
 }

@@ -154,4 +154,42 @@ void main() {
     expect(find.text('Not checked for this trade.'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('trade cards show recorded evidence and skipped signals', (tester) async {
+    final buy = MindHomeEvent.tryParse({
+      'id': 'buy-2', 'at': '2026-12-21T05:12:00Z', 'kind': 'BUY', 'symbol': 'AEROFLEX-EQ', 'quantity': 98,
+      'price': 142.6, 'amountPaise': 1397480, 'strategyName': 'Volume breakout', 'stopPrice': 140.1,
+      'targetPrice': 147.6, 'plannedRiskPaise': 50000, 'mindSignalRecorded': true,
+      'evidence': {
+        'signalReasons': ['VOLUME_ABOVE_TWICE_AVERAGE', 'RESEARCH_CANDIDATE_ONLY'],
+        'signal': {'rsi14': 61.2, 'volumeRatio20': 2.6, 'vwapDistancePercent': 0.8, 'aboveEma20': true},
+        'entry': {
+          'checks': {'priceDriftPercent': 0.3, 'maxPriceDriftPercent': 3, 'trendlyne': 'NOT_CHECKED'},
+          'sizing': {'riskPerTradePaise': 50000, 'quantity': 98, 'investPaise': 1397480, 'stopDistancePercent': 1.75},
+          'backdrop': {'nifty50Advancers': 32, 'nifty50Decliners': 18, 'nifty50AvgChangePercent': 0.4},
+        },
+      },
+    })!;
+    await tester.pumpWidget(MaterialApp(theme: buildTheme(Brightness.dark), home: MindTradeDetailPage(event: buy)));
+    await tester.pumpAndSettle();
+    expect(find.text('THE NUMBERS BEHIND THE SIGNAL'), findsOneWidget);
+    expect(find.text('Volume above twice average'), findsOneWidget);
+    expect(find.text('Research candidate only'), findsNothing);
+    expect(find.text('2.60×'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('MARKET BACKDROP AT ENTRY'), 200);
+    expect(find.text('32 up · 18 down'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    final skip = MindHomeEvent.tryParse({
+      'id': 'sig:skip', 'at': '2026-12-21T05:20:00Z', 'kind': 'SKIP', 'symbol': 'TATAPOWER-EQ',
+      'exitReason': 'SIZING_STOP_TOO_WIDE', 'strategyName': 'VWAP momentum', 'mindSignalRecorded': true,
+    })!;
+    expect(homeEventTitle(skip), 'Skipped TATAPOWER');
+    expect(homeEventSubtitle(skip), startsWith('stop too wide'));
+    await tester.pumpWidget(MaterialApp(theme: buildTheme(Brightness.dark), home: MindTradeDetailPage(event: skip)));
+    await tester.pumpAndSettle();
+    expect(find.text('WHY MIND SKIPPED IT'), findsOneWidget);
+    expect(find.textContaining('further away than this room allows'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }
