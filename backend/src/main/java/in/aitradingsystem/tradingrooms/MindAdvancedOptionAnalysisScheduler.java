@@ -32,6 +32,20 @@ public class MindAdvancedOptionAnalysisScheduler {
     private final Clock clock;
     private final List<String> underlyings;
     private final Map<String,DailyRegime> daily=new HashMap<>();
+    @Value("${minttick.owner-feed.user-id:}") private String ownerId="";
+    private MindOptionOwnedEquity ownedEquity;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    void setOwnedEquity(MindOptionOwnedEquity ownedEquity){this.ownedEquity=ownedEquity;}
+    private List<String> scanKeys(){
+        var keys=new LinkedHashSet<>(underlyings);
+        if(ownedEquity!=null)try{
+            for(var key:ownedEquity.underlyings(UUID.fromString(ownerId))){
+                if(keys.size()>=12)break;
+                keys.add(key);
+            }
+        }catch(RuntimeException unavailable){/* No invented equity holdings. */}
+        return List.copyOf(keys);
+    }
     private record DailyRegime(LocalDate session,CustomerMindFnoResearchController.BasketRegime result){}
     public MindAdvancedOptionAnalysisScheduler(CustomerMindFnoResearchController research,CustomerFnoDiscoveryController discovery,
         UpstoxAnalyticsSource source,ObjectProvider<FnoIvRankResearchService> ivRank,MarketSessionCalendar calendar,
@@ -52,7 +66,7 @@ public class MindAdvancedOptionAnalysisScheduler {
         Instant now=clock.instant();
         if(!calendar.isInsideFnoSession(now))return;
         Instant cycle=now.truncatedTo(ChronoUnit.MINUTES);
-        for(var key:underlyings)for(boolean intraday:List.of(true,false)){
+        for(var key:scanKeys())for(boolean intraday:List.of(true,false)){
             if(!calendar.isInsideFnoSession(clock.instant()))break;
             String engine=intraday?"OPTIONS_INTRADAY":"OPTIONS_POSITIONAL";
             List<Observation> rows;
@@ -93,13 +107,17 @@ public class MindAdvancedOptionAnalysisScheduler {
             String optionPlan=null;
             boolean cross=MindOptionStrategyResearch.crossExpiry(id);
             boolean ivReversal=MindOptionIvRankExecution.ID.equals(id);
+            boolean overlay=MindOptionStrategyResearch.CONTEXT.contains(id),eventTrade=MindOptionEventForward.ID.equals(id);
             String ivRegime=ivReversal?MindOptionIvRankExecution.regime(context,clock.instant()):null;
             String eventStrategy=MindOptionIvRankExecution.HIGH.equals(ivRegime)?"strategy.STR-196":id;
             var eligibleExpiries=expiries.stream().filter(d->!cross||!intraday||d.isAfter(today)).toList();
-            if(MindOptionStrategyResearch.CONTEXT.contains(id)){status="BLOCKED";reason="OWNED_EQUITY_CONTEXT_REQUIRED";}
+            var selectedEvent=eventTrade&&!eligibleExpiries.isEmpty()?MindOptionEventForward.select(key,intraday,eligibleExpiries.getFirst(),clock.instant(),context,events,calendar):null;
+            if(overlay&&!MindOptionOwnedEquity.eligible(id,key.startsWith("NSE_EQ|"),!intraday,regime.kind())){
+                status="BLOCKED";reason="OWNED_EQUITY_POSITIONAL_REGIME_REQUIRED";
+            }
             else if(ivReversal&&ivRegime==null){status=context==null||context.rank()==null?"BLOCKED":"NO_TRADE";reason=context==null||context.rank()==null?"IV_RANK_UNAVAILABLE":"IV_RANK_NO_VERIFIED_REVERSAL";}
-            else if("strategy.STR-202".equals(id)){status="BLOCKED";reason="VOL_CRUSH_RETROSPECTIVE_ONLY_NO_PROSPECTIVE_ENTRY";}
-            else if(ivReversal||MindOptionStrategyResearch.matches(id,regime.kind())){
+            else if(eventTrade&&selectedEvent==null){status="BLOCKED";reason="VOL_CRUSH_NO_VERIFIED_PRE_EVENT_SETUP";}
+            else if(ivReversal||overlay||eventTrade||MindOptionStrategyResearch.matches(id,regime.kind())){
                 if(MindOptionStrategyResearch.stock(key)&&Set.of("strategy.STR-190","strategy.STR-194","strategy.STR-195","strategy.STR-191").contains(id)){
                     status="BLOCKED";reason="STOCK_PHYSICAL_DELIVERY_CONTEXT_REQUIRED";
                 }else if(eligibleExpiries.isEmpty()||cross&&eligibleExpiries.size()<2){
@@ -127,9 +145,13 @@ public class MindAdvancedOptionAnalysisScheduler {
                         var decision=MindOptionIntelligence.qualifyResearch(id,parts,at,nearIntel,farIntel);
                         if(decision.eligible()){
                             optionPlan=optionPlan(parts,near,far,regime.anchor(),at);
+                            if(eventTrade){
+                                if(!MindOptionEventForward.shape(parts,near.underlyingReferenceSpot()))throw new IllegalStateException("EVENT_SHAPE_INVALID");
+                                optionPlan=MindOptionEventForward.attach(optionPlan,selectedEvent,context);
+                            }
                             status="RESEARCH_CANDIDATE";
                         }else status="BLOCKED";
-                        reason=(ivReversal?ivRegime:regime.kind())+" | "+decision.reason()+" | Near expiry: "+eligibleExpiries.getFirst()+
+                        reason=(eventTrade?"EVENT_PREMIUM":ivReversal?ivRegime:regime.kind())+" | "+decision.reason()+" | Near expiry: "+eligibleExpiries.getFirst()+
                             (cross?" | Far expiry: "+eligibleExpiries.get(1):"")+" | Event coverage: operator-attested only";
                     }catch(RuntimeException unavailable){status="BLOCKED";optionPlan=null;reason="OPTION_CHAIN_OR_GREEKS_UNAVAILABLE";}
                 }

@@ -27,6 +27,10 @@ final class FnoBasketPlan {
             case "strategy.STR-184" -> List.of(pe(m,1),pe(l,-1));
             case "strategy.STR-185" -> List.of(pe(l,-1),pe(ll,1));
             case "strategy.STR-186" -> List.of(ce(h,-1),ce(hh,1));
+            case "strategy.STR-187" -> List.of(pe(l,1));
+            case "strategy.STR-188" -> List.of(ce(h,-1));
+            case "strategy.STR-189" -> List.of(pe(l,1),ce(h,-1));
+            case "strategy.STR-202" -> List.of(pe(ll,1),pe(l,-1),ce(h,-1),ce(hh,1));
             case "strategy.STR-192" -> List.of(ce(m,1),pe(m,1));
             case "strategy.STR-193" -> List.of(ce(h,1),pe(l,1));
             case "strategy.STR-194" -> List.of(ce(m,-1),pe(m,-1));
@@ -51,6 +55,7 @@ final class FnoBasketPlan {
     /** Choose actual fresh OTM shorts near 25 delta, with bounded listed
      * protective wings. Missing delta is not replaced with an ATM guess. */
     static List<Part> selectIntelligent(String strategy,List<CustomerPaperFnoMarketController.Strike> rows,BigDecimal anchor,java.time.Instant now){
+        if(MindOptionEventForward.ID.equals(strategy))strategy="strategy.STR-196";
         if(!List.of("strategy.STR-195","strategy.STR-196").contains(strategy))return select(strategy,rows,anchor);
         if(rows==null||anchor==null||anchor.signum()<=0)return List.of();
         var sorted=rows.stream().filter(r->r!=null&&r.strikePrice()!=null&&r.strikePrice().signum()>0)

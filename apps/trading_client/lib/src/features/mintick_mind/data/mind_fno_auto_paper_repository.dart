@@ -130,13 +130,13 @@ class FnoOpenLeg {
 /// Open PAPER basket marked to what closing it now would realise; null mark when any quote is missing.
 class FnoOpenBasket {
   const FnoOpenBasket(this.id,this.strategyId,this.underlying,this.expiry,this.lockedPaise,
-    this.adjustments,this.legs,this.unrealizedPaise,this.markStatus,{this.regime,this.monitorCheckedAt,this.monitorStatus,this.monitorReason,this.exitProfile});
+    this.adjustments,this.legs,this.unrealizedPaise,this.markStatus,{this.regime,this.monitorCheckedAt,this.monitorStatus,this.monitorReason,this.exitProfile,this.reservedShares,this.combinedPnlPaise});
   final String id,strategyId,underlying,expiry,markStatus;
   final String? regime,monitorStatus,monitorReason,exitProfile;
   final DateTime? monitorCheckedAt;
   final int lockedPaise,adjustments;
   final List<FnoOpenLeg> legs;
-  final int? unrealizedPaise;
+  final int? unrealizedPaise,reservedShares,combinedPnlPaise;
   factory FnoOpenBasket.parse(Object? raw){
     if(raw is! Map<String,dynamic> || raw['liveMoney']!=false || raw['id'] is! String ||
         raw['strategyId'] is! String || raw['underlyingKey'] is! String || raw['expiry'] is! String ||
@@ -154,12 +154,15 @@ class FnoOpenBasket {
       legs.add(FnoOpenLeg(l['instrumentKey'] as String,l['type'] as String,l['strike'] as num,l['quantity'] as int,
         l['entryPrice'] as num,value(l['bid']),value(l['ask']),l['openedByAdjustment']==true));
     }
+    final overlay=raw['equityOverlay'];
     return FnoOpenBasket(raw['id'] as String,raw['strategyId'] as String,raw['underlyingKey'] as String,
       raw['expiry'] as String,raw['lockedPaise'] as int,raw['adjustments'] is int?raw['adjustments'] as int:0,
       legs,raw['unrealizedPaise'] as int?,raw['markStatus'] as String,
       regime:raw['entryRegime'] is String?raw['entryRegime'] as String:null,
       monitorCheckedAt:raw['monitorCheckedAt'] is String?DateTime.tryParse(raw['monitorCheckedAt'] as String):null,
-      monitorStatus:raw['monitorStatus'] as String?,monitorReason:raw['monitorReason'] as String?,exitProfile:raw['exitProfile'] as String?);
+      monitorStatus:raw['monitorStatus'] as String?,monitorReason:raw['monitorReason'] as String?,exitProfile:raw['exitProfile'] as String?,
+      reservedShares:overlay is Map && overlay['reservedShares'] is int?overlay['reservedShares'] as int:null,
+      combinedPnlPaise:overlay is Map && overlay['combinedPnlPaise'] is int?overlay['combinedPnlPaise'] as int:null);
   }
 }
 

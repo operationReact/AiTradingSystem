@@ -86,6 +86,9 @@ public class MindOptionBasketService {
         this.research=research;this.clock=clock;this.enabled=enabled;
     }
     private MindOptionMarginService margins;
+    private MindOptionOwnedEquity ownedEquity;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    void setOwnedEquity(MindOptionOwnedEquity service){this.ownedEquity=service;}
     private in.aitradingsystem.provider.trendlyne.TrendlyneStockSnapshotService trendlyne;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     void setTrendlyne(in.aitradingsystem.provider.trendlyne.TrendlyneStockSnapshotService service){this.trendlyne=service;}
@@ -117,7 +120,7 @@ public class MindOptionBasketService {
     void setMargins(MindOptionMarginService margins){this.margins=margins;}
     private boolean marginEnabled(){return margins!=null&&margins.enabled();}
     static boolean crossExpiry(String strategy){return List.of("strategy.STR-199","strategy.STR-200","experimental.PUT_DIAGONAL").contains(strategy);}
-    static boolean marginStrategy(String strategy){return crossExpiry(strategy)||List.of("strategy.STR-190","strategy.STR-194","strategy.STR-195").contains(strategy);}
+    static boolean marginStrategy(String strategy){return crossExpiry(strategy)||List.of("strategy.STR-188","strategy.STR-189","strategy.STR-190","strategy.STR-194","strategy.STR-195").contains(strategy);}
     @Value("${minttick.owner-feed.user-id:}")
     private String forwardOwner="";
     @Value("${app.mind.option-intraday-forward.enabled:true}")
@@ -247,6 +250,7 @@ public class MindOptionBasketService {
             FROM mind_option_paper_basket b
             WHERE b.room_id=:room AND b.user_id=:owner AND b.exit_profile IS NOT NULL AND b.closed_at<=:now
               AND b.realized_pnl_paise IS NOT NULL AND b.locked_paise>0
+              AND b.strategy_id NOT IN ('strategy.STR-187','strategy.STR-188','strategy.STR-189')
               AND EXISTS (SELECT 1 FROM mind_fno_paper_cycle_event c WHERE c.room_id=b.room_id
                 AND c.user_id=b.user_id AND c.fill_id=b.id AND c.action='ENTER' AND c.status='FILLED_RECONCILED' AND c.created_at<=:now)
               AND EXISTS (SELECT 1 FROM mind_fno_paper_cycle_event c WHERE c.room_id=b.room_id
@@ -350,6 +354,11 @@ public class MindOptionBasketService {
         LocalDate today=now.atZone(IST).toLocalDate();
         String underlying=signal.underlying();
         boolean stock=stockUnderlying(underlying);
+        boolean overlay=MindOptionStrategyResearch.CONTEXT.contains(signal.strategy()),eventTrade=MindOptionEventForward.ID.equals(signal.strategy());
+        if(overlay&&(opportunity==null||ownedEquity==null||!MindOptionOwnedEquity.eligible(signal.strategy(),underlying.startsWith("NSE_EQ|"),"SWING".equals(wallet.focus()),signal.regime())))
+            return result(now,room,"BLOCKED","OWNED_EQUITY_POSITIONAL_CONTEXT_REQUIRED",signal.strategy(),null,null,null);
+        if(eventTrade&&(opportunity==null||!"SWING".equals(wallet.focus())))
+            return result(now,room,"BLOCKED","VOL_CRUSH_POSITIONAL_CONTEXT_REQUIRED",signal.strategy(),null,null,null);
         if(stock&&"strategy.STR-190".equals(signal.strategy()))return result(now,room,"BLOCKED","STOCK_PHYSICAL_DELIVERY_CONTEXT_REQUIRED",signal.strategy(),null,null,null);
         String eventStrategy=MindOptionIvRankExecution.HIGH.equals(signal.regime())?"strategy.STR-196":signal.strategy();
         var listing=expiriesFor(underlying);
@@ -364,7 +373,11 @@ public class MindOptionBasketService {
             // Stock options settle physically: enter only with at least two days left so the position is closed before expiry day.
             .filter(d->!d.isBefore(today.plusDays(Math.max(stock?2:0,"SWING".equals(wallet.focus())?3:cross?1:0)))&&!d.isAfter(today.plusDays(45))).min(LocalDate::compareTo);
         if(expiry.isEmpty())return result(now,room,"BLOCKED","BASKET_EXPIRY_UNAVAILABLE",signal.strategy(),null,null,null);
-        var event=MindOptionEventGate.blocking(eventStrategy,underlying,today,expiry.get(),MindOptionEventGate.load(jdbc,now,45));
+        var events=MindOptionEventGate.load(jdbc,now,45);
+        var prospectiveEvent=eventTrade?MindOptionEventForward.select(underlying,false,expiry.get(),now,ivContext,events,calendar):null;
+        if(eventTrade&&(!MindOptionEventForward.same(opportunity.plan(),prospectiveEvent)||MindOptionEventForward.alreadyTraded(jdbc,room,prospectiveEvent.id())))
+            return result(now,room,"NO_TRADE","VOL_CRUSH_EVENT_UNAVAILABLE_OR_ALREADY_TRADED",signal.strategy(),null,null,null);
+        var event=MindOptionEventGate.blocking(eventStrategy,underlying,today,expiry.get(),events);
         if(event!=null)return result(now,room,"NO_TRADE","OPTIONS_EVENT_RISK_WINDOW",signal.strategy(),null,null,null);
         var market=paperMarketFor(underlying,expiry.get());
         if(market==null||!underlying.equals(market.underlyingKey())||!expiry.get().equals(market.expiry())
@@ -395,6 +408,8 @@ public class MindOptionBasketService {
         }
         if(MindOptionIvRankExecution.ID.equals(signal.strategy())&&!Objects.equals(signal.regime(),MindOptionIvRankExecution.regime(ivContext,clock.instant())))
             return result(now,room,"NO_TRADE","OPTIONS_IV_REVERSAL_NOT_VERIFIED",signal.strategy(),null,null,null);
+        if(eventTrade&&!MindOptionEventForward.shape(parts,market.underlyingReferenceSpot()))return result(now,room,"NO_TRADE","VOL_CRUSH_BOUNDED_STRUCTURE_REQUIRED",signal.strategy(),null,null,null);
+        if(overlay&&!MindOptionOwnedEquity.shape(signal.strategy(),parts,anchor))return result(now,room,"NO_TRADE","OWNED_EQUITY_STRUCTURE_INVALID",signal.strategy(),null,null,null);
         if(parts.isEmpty())return result(now,room,"NO_TRADE",opportunity==null?"BASKET_STRIKES_UNAVAILABLE":"MIND_EXACT_CONTRACTS_UNAVAILABLE",signal.strategy(),null,null,null);
         if(intelligenceEnabled||opportunity!=null){
             Instant asOf=clock.instant();
@@ -442,6 +457,7 @@ public class MindOptionBasketService {
                 margin=estimate.get();risk=margin.reservePaise();
                 if("strategy.STR-190".equals(signal.strategy()))
                     risk=Math.max(risk,FnoBasketPayoff.callRatioStressReserve(legs,market.underlyingReferenceSpot()));
+                if(overlay)risk=Math.max(risk,MindOptionOwnedEquity.shortCallStress(legs,market.underlyingReferenceSpot(),lot));
                 // Broker calculation may take seconds. Do not fill using stale quotes.
                 if(!coherent(quoted,clock.instant())||!entrySignalFresh(signal,opportunity))
                     return result(now,room,"BLOCKED","BASKET_QUOTES_STALE_AFTER_MARGIN",signal.strategy(),null,null,null);
@@ -450,9 +466,9 @@ public class MindOptionBasketService {
             if(stock)risk=Math.max(risk,MindOptionPhysicalSettlement.deliveryReserve(legs));
         } catch(IllegalArgumentException|ArithmeticException invalid){return result(now,room,"BLOCKED","BASKET_RISK_INVALID",signal.strategy(),null,null,null);}
         // Do not trade an uneconomic debit/credit structure with the wrong cash-flow sign.
-        boolean credit=List.of("strategy.STR-185","strategy.STR-186","strategy.STR-194","strategy.STR-195","strategy.STR-196","strategy.STR-197").contains(signal.strategy())||MindOptionIvRankExecution.HIGH.equals(signal.regime());
+        boolean credit=List.of("strategy.STR-185","strategy.STR-186","strategy.STR-188","strategy.STR-194","strategy.STR-195","strategy.STR-196","strategy.STR-197","strategy.STR-202").contains(signal.strategy())||MindOptionIvRankExecution.HIGH.equals(signal.regime());
         // A 1x2 put or call ratio may open for a small debit or credit; its risk is the bounded expiry loss.
-        boolean eitherSign=signal.strategy().startsWith("experimental.")&&!cross||List.of("strategy.STR-190","strategy.STR-191").contains(signal.strategy());
+        boolean eitherSign=signal.strategy().startsWith("experimental.")&&!cross||List.of("strategy.STR-189","strategy.STR-190","strategy.STR-191").contains(signal.strategy());
         if(credit&&entry.net()<=0||!credit&&entry.net()>=0&&!eitherSign)
             return result(now,room,"NO_TRADE","BASKET_NET_PREMIUM_INVALID",signal.strategy(),null,null,null);
         if(risk>riskBudget(wallet,locked,margin!=null))return result(now,room,"NO_TRADE","BASKET_RISK_BUDGET_EXCEEDED",signal.strategy(),null,null,null);
@@ -471,6 +487,27 @@ public class MindOptionBasketService {
             """).param("engine",opportunity.engine()).param("symbol",opportunity.underlying()).param("strategy",opportunity.strategy())
             .param("evaluated",java.sql.Timestamp.from(opportunity.evaluated())).query(Boolean.class).single())
             return result(now,room,"NO_TRADE","MIND_OPPORTUNITY_SUPERSEDED",signal.strategy(),null,null,null);
+        MindOptionOwnedEquity.Coverage coverage=null;
+        if(overlay){
+            coverage=ownedEquity.lockCoverage(owner,underlying,lot,clock.instant());
+            if(coverage==null)return result(now,room,"NO_TRADE","OWNED_EQUITY_UNRESERVED_LOT_OR_QUOTE_UNAVAILABLE",signal.strategy(),null,null,null);
+            if(!MindOptionOwnedEquity.shape(signal.strategy(),parts,coverage.mark()))
+                return result(now,room,"NO_TRADE","OWNED_EQUITY_SPOT_CHANGED",signal.strategy(),null,null,null);
+            if(margin!=null)risk=Math.max(risk,MindOptionOwnedEquity.shortCallStress(legs,coverage.mark(),lot));
+            if(risk>riskBudget(wallet,locked,margin!=null))return result(now,room,"NO_TRADE","BASKET_RISK_BUDGET_EXCEEDED",signal.strategy(),null,null,null);
+        }
+        if(eventTrade){
+            prospectiveEvent=MindOptionEventForward.select(underlying,false,expiry.get(),clock.instant(),ivContext,
+                MindOptionEventGate.load(jdbc,clock.instant(),45),calendar);
+            if(!MindOptionEventForward.same(opportunity.plan(),prospectiveEvent))
+                return result(now,room,"NO_TRADE","VOL_CRUSH_EVENT_EVIDENCE_CHANGED",signal.strategy(),null,null,null);
+        }
+        entryAt=clock.instant();
+        if(coverage!=null&&coverage.markedAt().isBefore(entryAt.minusSeconds(15)))
+            return result(now,room,"NO_TRADE","OWNED_EQUITY_QUOTE_STALE",signal.strategy(),null,null,null);
+        if(!coherent(quoted,entryAt)||!entrySignalFresh(signal,opportunity)||!calendar.isInsideFnoSession(entryAt)
+            ||!entryAt.atZone(IST).toLocalTime().isBefore(LocalTime.of(14,55)))
+            return result(now,room,"BLOCKED","BASKET_QUOTES_OR_SIGNAL_STALE",signal.strategy(),null,null,null);
         if(!leaseValid(owner,room,lease))return result(now,room,"BLOCKED","BASKET_LEASE_EXPIRED",signal.strategy(),null,null,null);
         int inserted=jdbc.sql("""
             INSERT INTO mind_option_paper_basket(id,room_id,user_id,strategy_id,signal_at,expiry,locked_paise,entry_flow_paise,entry_fees_paise,created_at,margin_required_paise,margin_observed_at,intelligence_version,selection_score,
@@ -487,6 +524,8 @@ public class MindOptionBasketService {
             .param("intelligenceVersion",(intelligenceEnabled||opportunity!=null)?"options-intelligence.v1":null,java.sql.Types.VARCHAR)
             .param("selectionScore",(intelligenceEnabled||opportunity!=null)?priorities.get(signal.key()):null,java.sql.Types.INTEGER).update();
         if(inserted==0)return result(now,room,"NO_TRADE","BASKET_SIGNAL_ALREADY_TRADED",signal.strategy(),null,null,null);
+        if(coverage!=null)ownedEquity.reserve(id,owner,underlying,coverage,entryAt);
+        if(eventTrade)MindOptionEventForward.record(jdbc,id,room,prospectiveEvent,ivContext);
         for(var q:quoted){var l=q.leg();jdbc.sql("""
             INSERT INTO mind_option_paper_basket_leg(basket_id,instrument_key,option_type,strike,signed_quantity,entry_price,entry_exchange_at,entry_observed_at,expiry,entry_half_spread_paise)
             VALUES(:id,:key,:type,:strike,:qty,:price,:exchange,:observed,:expiry,:halfSpread)
@@ -725,6 +764,8 @@ public class MindOptionBasketService {
             &&MindOptionEventGate.blocking(MindOptionIvRankExecution.ID.equals(b.strategy())?"strategy.STR-196":b.strategy(),b.underlying(),local.toLocalDate(),b.expiry(),
                 MindOptionEventGate.load(jdbc,clock.instant(),45))!=null)
             riskExit="OPTIONS_POSITIONAL_EVENT_RISK_EXIT";
+        if(riskExit==null&&MindOptionEventForward.ID.equals(b.strategy())&&MindOptionEventForward.exitDue(jdbc,b.id(),clock.instant()))
+            riskExit="OPTIONS_EVENT_POST_WINDOW_EXIT";
         boolean basicExit=regimeExit||!settled.isEmpty()||cutoff||liquidate||trail||drift||roll||riskExit!=null;
         // Refresh mark-to-market margin periodically when the basket is still live.
         // Never delay an already-required defensive exit to fetch a margin estimate.
@@ -742,7 +783,8 @@ public class MindOptionBasketService {
             liquidate=Math.addExact(b.locked(),pnl)<refreshed.get().requiredPaise();
         }
         if(settled.isEmpty()&&!cutoff&&!liquidate&&!trail&&!drift&&!roll&&!regimeExit&&riskExit==null){
-            if(!entriesPaused&&!wallet.halted()&&adjustmentsEnabled&&intelligenceEnabled&&!quotes.isEmpty()){
+            if(!entriesPaused&&!wallet.halted()&&adjustmentsEnabled&&intelligenceEnabled&&!quotes.isEmpty()
+                &&!MindOptionStrategyResearch.CONTEXT.contains(b.strategy())&&!MindOptionEventForward.ID.equals(b.strategy())){
                 var adjusted=adjust(owner,room,wallet,b,clock.instant(),lease);
                 if(adjusted!=null)return adjusted;
             }
@@ -775,6 +817,10 @@ public class MindOptionBasketService {
             """).param("id",b.id()).param("expiry",settled.isEmpty()?null:b.expiry(),java.sql.Types.DATE).param("at",java.sql.Timestamp.from(now))
             .param("flow",flow).param("fees",fees).param("pnl",pnl).update()!=1)
             throw new IllegalStateException("BASKET_CLOSE_UPDATE_FAILED");
+        if(MindOptionStrategyResearch.CONTEXT.contains(b.strategy())){
+            if(ownedEquity==null)throw new IllegalStateException("OWNED_EQUITY_CUSTODY_UNAVAILABLE");
+            ownedEquity.release(b.id(),owner,clock.instant(),pnl);
+        }
         long net=Math.addExact(Math.subtractExact(wallet.cash(),wallet.debt()),Math.addExact(b.locked(),pnl));
         updateWallet(owner,room,net,pnl);
         if(roll&&net>=0){
@@ -929,7 +975,12 @@ public class MindOptionBasketService {
                           BigDecimal bid,BigDecimal ask,boolean openedByAdjustment) {}
     public record OpenBasket(UUID id,String strategyId,String underlyingKey,LocalDate expiry,long lockedPaise,long realisedNetPaise,
                              int adjustments,String entryRegime,Instant createdAt,List<OpenLeg> legs,
-                             Long unrealizedPaise,String markStatus,boolean liveMoney,Instant monitorCheckedAt,String monitorStatus,String monitorReason,String exitProfile) {
+                             Long unrealizedPaise,String markStatus,boolean liveMoney,Instant monitorCheckedAt,String monitorStatus,String monitorReason,String exitProfile,MindOptionOwnedEquity.Overlay equityOverlay) {
+        public OpenBasket(UUID id,String strategyId,String underlyingKey,LocalDate expiry,long lockedPaise,long realisedNetPaise,
+            int adjustments,String entryRegime,Instant createdAt,List<OpenLeg> legs,Long unrealizedPaise,String markStatus,boolean liveMoney,
+            Instant monitorCheckedAt,String monitorStatus,String monitorReason,String exitProfile){
+            this(id,strategyId,underlyingKey,expiry,lockedPaise,realisedNetPaise,adjustments,entryRegime,createdAt,legs,unrealizedPaise,markStatus,liveMoney,monitorCheckedAt,monitorStatus,monitorReason,exitProfile,null);
+        }
         public OpenBasket(UUID id,String strategyId,String underlyingKey,LocalDate expiry,long lockedPaise,long realisedNetPaise,
             int adjustments,String entryRegime,Instant createdAt,List<OpenLeg> legs,Long unrealizedPaise,String markStatus,boolean liveMoney,
             Instant monitorCheckedAt,String monitorStatus,String monitorReason){
@@ -964,7 +1015,8 @@ public class MindOptionBasketService {
             var mark=MindOptionOpenMarks.mark(b.realised(),priced.stream().map(l->new MindOptionOpenMarks.LegMark(l.instrumentKey(),l.type(),
                 l.strike(),l.quantity(),l.entryPrice(),l.bid(),l.ask())).toList());
             out.add(new OpenBasket(b.id(),b.strategy(),b.underlying(),b.expiry(),b.locked(),b.realised(),b.adjustments(),b.regime(),b.created(),
-                List.copyOf(priced),mark.unrealizedPaise(),mark.status(),false,b.monitorCheckedAt(),b.monitorStatus(),b.monitorReason(),b.exitProfile()));
+                List.copyOf(priced),mark.unrealizedPaise(),mark.status(),false,b.monitorCheckedAt(),b.monitorStatus(),b.monitorReason(),b.exitProfile(),
+                ownedEquity==null||!MindOptionStrategyResearch.CONTEXT.contains(b.strategy())?null:ownedEquity.overlay(b.id(),owner,clock.instant(),mark.unrealizedPaise())));
         }
         return List.copyOf(out);
     }

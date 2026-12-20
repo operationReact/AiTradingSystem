@@ -272,6 +272,12 @@ public class CustomerPaperOrderService {
             long previousCost = Math.multiplyExact(position.avgCostPaise(), position.quantity());
             newAvg = Math.addExact(previousCost, gross) / newQty;
         } else {
+            long reservedShares=jdbc.sql("""
+                SELECT COALESCE(SUM(shares),0)::bigint FROM mind_option_equity_reservation
+                WHERE user_id=:owner AND equity_room_id=:room AND instrument_id=:instrument AND released_at IS NULL
+                """).param("owner",owner).param("room",roomId).param("instrument",instrumentId).query(Long.class).single();
+            if(qty>position.quantity()-reservedShares&&reservedShares>0)
+                throw reject(HttpStatus.CONFLICT,"Paper shares reserved for options; close the option basket first");
             if (qty > position.quantity()) {
                 throw reject(HttpStatus.CONFLICT, "Insufficient Paper shares");
             }
