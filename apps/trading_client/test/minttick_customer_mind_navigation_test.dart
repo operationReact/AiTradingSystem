@@ -73,7 +73,12 @@ void main() {
     for(final id in MindProductNavigation.hidden) {
       expect(MindProductNavigation.reachable(id),isFalse);
     }
-    expect(MindProductNavigation.canonical('derivatives'),'engine-optionsIntraday');
+    expect(MindProductNavigation.canonical('derivatives'),'auto-options-intraday');
+    expect(MindProductNavigation.canonical('auto-options'),'auto-options-intraday');
+    expect(MindProductNavigation.canonical('options-positional-control'),'auto-options-positional');
+    expect(MindProductNavigation.reachable('auto-options-intraday'),isTrue);
+    expect(MindProductNavigation.reachable('auto-options-positional'),isTrue);
+    expect(MindProductNavigation.tab('auto-options-positional'),'engines-hub');
     expect(MindProductNavigation.canonical('coverage'),'engines-hub');
   });
 }
