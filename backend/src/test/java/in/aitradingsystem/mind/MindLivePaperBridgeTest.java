@@ -19,18 +19,13 @@ class MindLivePaperBridgeTest {
         assertFalse(MindLivePaperBridge.entryPriceValid(b("104"),b("100"),b("95"),b("110")));
     }
 
-    @Test void sizesWithinRiskExposureAndCashWithoutDrawdownHalt(){
-        var wallet=new MindLivePaperBridge.Wallet(1_000_000,1_000_000,0);
-        int qty=MindLivePaperBridge.quantity(wallet,b("100"),b("95"));
-        assertTrue(qty>0);
-        assertTrue(b("7.20").multiply(BigDecimal.valueOf(qty)).compareTo(b("100"))<=0);
-        assertTrue(b("100").multiply(BigDecimal.valueOf(qty)).compareTo(b("2000"))<=0);
-        assertEquals(0,MindLivePaperBridge.quantity(
-            new MindLivePaperBridge.Wallet(1_000_000,100,0),b("100"),b("95")));
-        // PAPER automation keeps trading after a losing day.
-        assertTrue(MindLivePaperBridge.quantity(
-            new MindLivePaperBridge.Wallet(1_000_000,1_000_000,-30_000),b("100"),b("95"))>0);
-        assertEquals(0,MindLivePaperBridge.quantity(wallet,b("95"),b("95")));
+    @Test void intradaySizingUsesRoomRiskNotAWallet(){
+        // ₹500 risk, ₹5 stop + 0.1% charges allowance -> floor(500/5.10)=98 shares, ₹9,800 invested.
+        var sized=PaperSizingPolicy.equity(MindLivePaperBridge.ENGINE,b("100"),b("95"),
+            b("100").multiply(MindLivePaperBridge.COST_PER_SHARE_RATE));
+        assertEquals(98,sized.quantity());
+        assertNull(sized.skipReason());
+        assertEquals("STOP_INVALID",PaperSizingPolicy.equity(MindLivePaperBridge.ENGINE,b("95"),b("95"),b("0")).skipReason());
     }
 
     @Test void exactTicksAndProtectiveExitPriorities(){

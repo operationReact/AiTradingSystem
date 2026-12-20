@@ -5,7 +5,6 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.time.Instant;
@@ -55,12 +54,16 @@ public class CustomerTradingRoomController {
         }
     }
 
+    /** Internal accounting seed for a PAPER room's ledger. Never a limit: orders draw unlimited
+     * simulation credit, and the app does not show it. */
+    static final long PAPER_LEDGER_SEED_INR = 100_000;
+
     public record RenameRoomRequest(@NotBlank @Size(max = 80) String name) {}
 
     public record CreateRoomRequest(
             @NotBlank @Size(max = 80) String name,
             @NotBlank @Pattern(regexp = "INTRADAY|SWING|LONG_TERM|HELP_ME_CHOOSE") String focus,
-            @NotNull @Min(1000) @Max(10000000) Long plannedBudgetInr,
+            @Min(1000) @Max(10000000) Long plannedBudgetInr, // LIVE only; PAPER has no budget
             @NotBlank @Pattern(regexp = "CAUTIOUS|BALANCED|AGGRESSIVE") String riskPreference,
             @NotBlank @Pattern(regexp = "PAPER|LIVE") String mode,
             @NotBlank @Pattern(regexp = "EQUITY|FNO") String marketScope) {
@@ -149,6 +152,12 @@ public class CustomerTradingRoomController {
         if (request.focus()==null || !supportedFocus.contains(request.focus())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Select an explicit supported room horizon");
         }
+        // PAPER rooms have no budget or wallet limit. A LIVE room's budget is a real-money safety limit.
+        Long budget = request.plannedBudgetInr();
+        if ("LIVE".equals(request.mode()) && budget == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A LIVE room needs a budget");
+        }
+        if ("PAPER".equals(request.mode()) && budget == null) budget = PAPER_LEDGER_SEED_INR;
         UUID id = UUID.randomUUID();
         try {
             jdbc.sql("""
@@ -157,7 +166,7 @@ public class CustomerTradingRoomController {
                     VALUES (:id, :user, :name, :focus, :budget, :risk, :mode, :scope, 'DRAFT')
                     """)
                 .param("id", id).param("user", owner).param("name", name)
-                .param("focus", request.focus()).param("budget", request.plannedBudgetInr())
+                .param("focus", request.focus()).param("budget", budget)
                 .param("risk", request.riskPreference()).param("mode", request.mode())
                 .param("scope", marketScope).update();
         } catch (DataIntegrityViolationException conflict) {

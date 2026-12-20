@@ -117,7 +117,7 @@ public class CustomerPaperFnoOrderService {
                 +limit.stripTrailingZeros().toPlainString());
         // Exclusive existing PAPER-wallet lock serializes F&O and cash-equity writes.
         Wallet wallet=jdbc.sql("""
-            SELECT a.initial_cash_paise,a.available_cash_paise,a.halted,r.focus,COALESCE(r.mind_engine IN ('OPTIONS_INTRADAY','OPTIONS_POSITIONAL'),FALSE) AS unlimited
+            SELECT a.initial_cash_paise,a.available_cash_paise,a.halted,r.focus,TRUE AS unlimited -- PAPER has no wallet limit
             FROM customer_paper_account a JOIN customer_trading_room r
               ON r.id=a.room_id AND r.user_id=a.user_id
             WHERE a.room_id=:room AND a.user_id=:owner
