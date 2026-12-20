@@ -17,7 +17,10 @@ import org.springframework.stereotype.Component;
 public class MarketIndexDailyCloseCache {
     private static final org.slf4j.Logger LOG=org.slf4j.LoggerFactory.getLogger(MarketIndexDailyCloseCache.class);
     private static final ZoneId IST=ZoneId.of("Asia/Kolkata");
-    private static final Set<String> CORE=Set.of("NIFTY50","BANKNIFTY","SENSEX","INDIAVIX");
+    private static final String OWNER_DISPLAY_DOMAIN="historical_index_owner_display";
+    private static final int MAX_INDICES=12;
+    @org.springframework.beans.factory.annotation.Value("${MINTTICK_ANGEL_ONE_OWNER_SUB:}")
+    private String ownerSubject="";
     private final MarketOverviewRepository repository;
     private final DailyPreviewSource source;
     private final MarketSessionCalendar calendar;
@@ -30,7 +33,7 @@ public class MarketIndexDailyCloseCache {
         this.repository=repository;this.source=source;this.calendar=calendar;this.rights=rights;this.clock=clock;
     }
     private boolean permitted(Instant now){
-        return rights.isPermitted("ANGEL_ONE","historical_index",GoldenSourceRightsRepository.Use.END_USER_DISPLAY,now);
+        return !ownerSubject.isBlank() && rights.isPermitted("ANGEL_ONE",OWNER_DISPLAY_DOMAIN,GoldenSourceRightsRepository.Use.END_USER_DISPLAY,now);
     }
     private List<MarketSession> completed(Instant now){
         var result=new ArrayList<MarketSession>();
@@ -56,7 +59,7 @@ public class MarketIndexDailyCloseCache {
         if(!permitted(now)){
             LocalDate date=now.atZone(IST).toLocalDate();
             if(!date.equals(lastPermissionWarning)){
-                LOG.warn("Index daily-close fallback unavailable: historical_index END_USER_DISPLAY evidence not verified");
+                LOG.warn("Index daily-close fallback unavailable: owner configuration or historical_index_owner_display evidence unavailable");
                 lastPermissionWarning=date;
             }
             return;
@@ -65,8 +68,7 @@ public class MarketIndexDailyCloseCache {
         if(sessions.size()!=2)return;
         var recent=sessions.getFirst();var previous=sessions.getLast();
         var updated=new HashMap<String,MarketOverviewService.IndexRow>();
-        for(var index:repository.indices()){
-            if(!CORE.contains(index.indexCode()))continue;
+        for(var index:repository.indices().stream().limit(MAX_INDICES).toList()){
             var cached=rows.get(index.indexCode());
             if(cached!=null&&cached.exchangeAt().equals(recent.close().toInstant())){updated.put(index.indexCode(),cached);continue;}
             try{
@@ -78,6 +80,7 @@ public class MarketIndexDailyCloseCache {
             }
         }
         rows=Map.copyOf(updated);
+        LOG.info("Owner index daily-close refresh: {} verified rows for {}",rows.size(),recent.tradeDate());
     }
     static Optional<MarketOverviewService.IndexRow> build(MarketOverviewRepository.IndexDefinition index,
             List<HistoricalCandleParser.CandleValues> bars,MarketSession recent,MarketSession previous){

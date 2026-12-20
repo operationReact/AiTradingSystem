@@ -145,7 +145,7 @@ public class MarketOverviewService {
     /** Cached for {@link #CACHE_TTL} so repeated page loads share one provider request per batch. */
     public synchronized Overview overview() {
         Instant now = clock.instant();
-        if (cached != null && now.isBefore(cached.generatedAt().plus(CACHE_TTL))) return withDailyCloses(cached);
+        if (cached != null && now.isBefore(cached.generatedAt().plus(CACHE_TTL))) return cached;
         try {
             cached = retainMissingVerifiedIndices(computeLive());
             MarketSession latest = latestStartedSession(clock.instant());
@@ -156,7 +156,7 @@ public class MarketOverviewService {
             throw ex;
         }
         saveQuietly(cached);
-        return withDailyCloses(cached);
+        return cached;
     }
 
     /** The last overview persisted from a verified live computation, labelled as stored; empty if none exists. */
@@ -188,10 +188,11 @@ public class MarketOverviewService {
             .map(snapshot -> {
                 MarketSession latest = latestStartedSession(clock.instant());
                 return withIndices(snapshot, snapshot.indices().stream().map(i -> classifyIndex(i, latest, clock.instant(), true)).toList());
-            }).map(this::withDailyCloses);
+            });
     }
 
-    private Overview withDailyCloses(Overview overview) {
+    /** Only the configured, authenticated owner may receive the separate private historical fallback. */
+    Overview withOwnerDailyCloses(Overview overview) {
         if(dailyCloseCache==null)return overview;
         List<IndexRow> closes;
         try { closes=dailyCloseCache.current(); } catch(RuntimeException unavailable) { return overview; }
