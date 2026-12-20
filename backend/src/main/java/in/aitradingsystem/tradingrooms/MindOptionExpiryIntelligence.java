@@ -51,7 +51,7 @@ final class MindOptionExpiryIntelligence {
     static <T> Comparator<Ranked<T>> ranking(boolean intraday){
         return Comparator.<Ranked<T>,BigDecimal>comparing(c->c.quality().relativeSpread())
             .thenComparing(c->c.quality().depthCoverage(),Comparator.reverseOrder())
-            .thenComparing(c->c.tenor().near(),intraday?Comparator.naturalOrder():Comparator.reverseOrder())
+            .thenComparing(c->c.tenor().near(),intraday?Comparator.<LocalDate>naturalOrder():Comparator.<LocalDate>reverseOrder())
             .thenComparing(c->c.tenor().far(),Comparator.nullsFirst(Comparator.naturalOrder()));
     }
 }
