@@ -48,6 +48,16 @@ public class CustomerMindAnalysisController {
         requireOwner(auth);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(overview.read());
     }
+    @org.springframework.beans.factory.annotation.Autowired
+    private MindIdeasReadService ideas;
+    /** One ranked idea per stock and engine; engine=ALL gives the best current ideas across engines. */
+    @GetMapping("/analysis/ideas")
+    public ResponseEntity<MindIdeasReadService.Ideas> ideas(Authentication auth,
+            @RequestParam(defaultValue="ALL") String engine,@RequestParam(defaultValue="30") int limit) {
+        requireOwner(auth);
+        if(!"ALL".equals(engine)&&!ENGINES.contains(engine))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Unknown engine");
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ideas.read(engine,limit));
+    }
     @GetMapping("/analysis/overview/recheck")
     public ResponseEntity<MindOverviewReadService.Recheck> recheck(Authentication auth,
             @RequestParam String engine,@RequestParam String symbol,@RequestParam String strategy,
