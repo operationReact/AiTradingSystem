@@ -20,6 +20,7 @@ import org.springframework.stereotype.Component;
 @Component
 @ConditionalOnProperty(name="app.mind.advanced-option-analysis.enabled",havingValue="true",matchIfMissing=true)
 public class MindAdvancedOptionAnalysisScheduler {
+    private static final org.slf4j.Logger LOG=org.slf4j.LoggerFactory.getLogger(MindAdvancedOptionAnalysisScheduler.class);
     private static final ZoneId IST=ZoneId.of("Asia/Kolkata");
     private static final String NIFTY=FnoLongOptionCrossoverV1.UNDERLYING;
     private final CustomerMindFnoResearchController research;
@@ -77,6 +78,42 @@ public class MindAdvancedOptionAnalysisScheduler {
             // Persist each completed underlying/horizon independently, rather than losing the
             // entire scan when a later provider call stalls or the process restarts.
             store.append(rows);
+            LOG.info("Mind option analysis {} {}: {} observations, {} candidates, {} blocked",engine,key,rows.size(),
+                rows.stream().filter(o->"RESEARCH_CANDIDATE".equals(o.status())).count(),
+                rows.stream().filter(o->"BLOCKED".equals(o.status())).count());
+        }
+    }
+    /** Completed-session directional preparation only, separate from executable observations.
+     * No option price, expiry, contract, or order is inferred from underlying daily bars. */
+    @Scheduled(fixedDelayString="${app.mind.option-preparation.interval-ms:3600000}",initialDelayString="120000")
+    public synchronized void prepareClosedSession(){
+        Instant now=clock.instant();
+        if(calendar.isInsideFnoSession(now))return;
+        var cap=discovery.internalCapability();
+        if(cap==null||!cap.sourceReady()||!cap.displayRightsVerified()||!cap.contractDiscoveryVerified())return;
+        for(var key:underlyings){
+            if(calendar.isInsideFnoSession(clock.instant()))return;
+            var state="WATCHLIST_ONLY";
+            String regime="UNCLASSIFIED"; Instant bar=null; long hypotheses=0;
+            try{
+                var result=dailyRegime(key,clock.instant());
+                regime=result.kind(); bar=result.bar();
+                final String kind=regime;
+                hypotheses=MindOptionStrategyResearch.STRATEGIES.stream()
+                    .filter(id->!MindOptionStrategyResearch.CONTEXT.contains(id))
+                    .filter(id->!MindOptionIvRankExecution.ID.equals(id)&&!MindOptionEventForward.ID.equals(id))
+                    .filter(id->MindOptionStrategyResearch.matches(id,kind)).count();
+                if(hypotheses==0)state="NO_REGIME_MATCH";
+            }catch(RuntimeException unavailable){state="DAILY_BARS_UNAVAILABLE";}
+            var at=clock.instant();
+            jdbc.sql("""
+                INSERT INTO mind_option_preparation(underlying,regime,bar_at,prepared_at,hypotheses,state)
+                VALUES(:key,:regime,:bar,:at,:count,:state)
+                ON CONFLICT(underlying) DO UPDATE SET regime=EXCLUDED.regime,bar_at=EXCLUDED.bar_at,
+                    prepared_at=EXCLUDED.prepared_at,hypotheses=EXCLUDED.hypotheses,state=EXCLUDED.state
+                """).param("key",key).param("regime",regime)
+                .param("bar",bar==null?null:bar.atOffset(ZoneOffset.UTC),java.sql.Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("at",java.sql.Timestamp.from(at)).param("count",hypotheses).param("state",state).update();
         }
     }
     private List<Observation> evaluate(String key,String engine,boolean intraday,Instant cycle){
@@ -88,7 +125,9 @@ public class MindAdvancedOptionAnalysisScheduler {
         if(listing==null||!"VERIFIED".equals(listing.status())||listing.expiries()==null||!key.equals(listing.underlyingKey()))
             return all(engine,cycle,key,"BLOCKED","LISTED_OPTION_EXPIRIES_UNAVAILABLE");
         LocalDate today=now.atZone(IST).toLocalDate();
-        var regime=intraday?research.analysisIntradayRegime(key,now):dailyRegime(key,now);
+        final CustomerMindFnoResearchController.BasketRegime regime;
+        try { regime=intraday?research.analysisIntradayRegime(key,now):dailyRegime(key,now); }
+        catch(RuntimeException barsUnavailable){return all(engine,cycle,key,"BLOCKED",intraday?"INTRADAY_BARS_UNAVAILABLE":"POSITIONAL_DAILY_BARS_UNAVAILABLE");}
         var expiries=listing.expiries().stream().filter(Objects::nonNull)
             .filter(d->!d.isBefore(today.plusDays(intraday?(MindOptionStrategyResearch.stock(key)?2:0):3))&&!d.isAfter(today.plusDays(45)))
             .distinct().sorted().toList();
@@ -200,7 +239,9 @@ public class MindAdvancedOptionAnalysisScheduler {
     private CustomerMindFnoResearchController.BasketRegime dailyRegime(String key,Instant now){
         var today=now.atZone(IST).toLocalDate();
         var sessions=new ArrayList<LocalDate>();
-        for(int i=1;i<=40&&sessions.size()<12;i++){
+        var todaySession=calendar.session(today);
+        int first=todaySession!=null&&todaySession.tradingDay()&&!now.isBefore(todaySession.close().toInstant())?0:1;
+        for(int i=first;i<=40&&sessions.size()<12;i++){
             var date=today.minusDays(i);if(calendar.isTradingDay(date))sessions.add(date);
         }
         if(sessions.size()!=12)throw new IllegalStateException("Daily sessions unavailable");

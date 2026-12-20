@@ -184,7 +184,7 @@ class MarketOverviewServiceTest {
             "NIFTY50", "Nifty 50", new BigDecimal("24000"),
             new BigDecimal("23980"), new BigDecimal("0.08"),
             new BigDecimal("23950"), new BigDecimal("24100"), new BigDecimal("23900"),
-            0, priorIndexAt, "LIVE");
+            0, priorIndexAt, "LIVE", null);
         var last = new MarketOverviewService.Overview(NOW.minusSeconds(60),
             MarketOverviewService.SOURCE, "NIFTY50_CONSTITUENTS", priorIndexAt,
             new MarketOverviewService.Universe("NIFTY50", AS_OF, 50, 50, 50),
@@ -207,6 +207,7 @@ class MarketOverviewServiceTest {
         assertThat(overview.indices().getFirst().ltp()).isEqualByComparingTo("24000");
         assertThat(overview.indices().getFirst().exchangeAt()).isEqualTo(priorIndexAt);
         assertThat(overview.indices().getFirst().freshness()).isEqualTo("STALE");
+        assertThat(overview.indices().getFirst().source()).isEqualTo(MarketOverviewService.SOURCE);
         assertThat(overview.ideas()).isEmpty();
         verify(store).save(overview);
     }

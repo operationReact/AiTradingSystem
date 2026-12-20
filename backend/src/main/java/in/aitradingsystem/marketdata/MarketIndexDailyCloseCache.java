@@ -15,20 +15,25 @@ import org.springframework.stereotype.Component;
  */
 @Component
 public class MarketIndexDailyCloseCache {
+    private static final org.slf4j.Logger LOG=org.slf4j.LoggerFactory.getLogger(MarketIndexDailyCloseCache.class);
     private static final ZoneId IST=ZoneId.of("Asia/Kolkata");
-    private static final Set<String> CORE=Set.of("NIFTY50","BANKNIFTY","SENSEX","INDIAVIX");
+    private static final String OWNER_DISPLAY_DOMAIN="historical_index_owner_display";
+    private static final int MAX_INDICES=12;
+    @org.springframework.beans.factory.annotation.Value("${MINTTICK_ANGEL_ONE_OWNER_SUB:}")
+    private String ownerSubject="";
     private final MarketOverviewRepository repository;
     private final DailyPreviewSource source;
     private final MarketSessionCalendar calendar;
     private final GoldenSourceRightsRepository rights;
     private final Clock clock;
     private volatile Map<String,MarketOverviewService.IndexRow> rows=Map.of();
+    private LocalDate lastPermissionWarning;
     public MarketIndexDailyCloseCache(MarketOverviewRepository repository,DailyPreviewSource source,
             MarketSessionCalendar calendar,GoldenSourceRightsRepository rights,Clock clock){
         this.repository=repository;this.source=source;this.calendar=calendar;this.rights=rights;this.clock=clock;
     }
     private boolean permitted(Instant now){
-        return rights.isPermitted("ANGEL_ONE","historical_index",GoldenSourceRightsRepository.Use.END_USER_DISPLAY,now);
+        return !ownerSubject.isBlank() && rights.isPermitted("ANGEL_ONE",OWNER_DISPLAY_DOMAIN,GoldenSourceRightsRepository.Use.END_USER_DISPLAY,now);
     }
     private List<MarketSession> completed(Instant now){
         var result=new ArrayList<MarketSession>();
@@ -50,22 +55,32 @@ public class MarketIndexDailyCloseCache {
     @Scheduled(initialDelayString="30000",fixedDelayString="600000")
     public void refresh(){
         Instant now=clock.instant();
-        if(calendar.isInsideCashSession(now)||!permitted(now))return;
+        if(calendar.isInsideCashSession(now))return;
+        if(!permitted(now)){
+            LocalDate date=now.atZone(IST).toLocalDate();
+            if(!date.equals(lastPermissionWarning)){
+                LOG.warn("Index daily-close fallback unavailable: owner configuration or historical_index_owner_display evidence unavailable");
+                lastPermissionWarning=date;
+            }
+            return;
+        }
         var sessions=completed(now);
         if(sessions.size()!=2)return;
         var recent=sessions.getFirst();var previous=sessions.getLast();
         var updated=new HashMap<String,MarketOverviewService.IndexRow>();
-        for(var index:repository.indices()){
-            if(!CORE.contains(index.indexCode()))continue;
+        for(var index:repository.indices().stream().limit(MAX_INDICES).toList()){
             var cached=rows.get(index.indexCode());
             if(cached!=null&&cached.exchangeAt().equals(recent.close().toInstant())){updated.put(index.indexCode(),cached);continue;}
             try{
                 var bars=source.dailyCandles(index.exchange(),index.symbolToken(),
                     previous.tradeDate()+" 00:00",recent.tradeDate()+" 23:59");
                 build(index,bars,recent,previous).ifPresent(r->updated.put(index.indexCode(),r));
-            }catch(RuntimeException ignored){ /* Unavailable remains unavailable; no substitute symbol. */ }
+            }catch(RuntimeException unavailable){
+                LOG.debug("Index daily-close acquisition unavailable for {} ({})",index.indexCode(),unavailable.getClass().getSimpleName());
+            }
         }
         rows=Map.copyOf(updated);
+        LOG.info("Owner index daily-close refresh: {} verified rows for {}",rows.size(),recent.tradeDate());
     }
     static Optional<MarketOverviewService.IndexRow> build(MarketOverviewRepository.IndexDefinition index,
             List<HistoricalCandleParser.CandleValues> bars,MarketSession recent,MarketSession previous){

@@ -63,6 +63,28 @@ class CustomerMarketDataControllerTest {
     }
 
     @Test
+    void historicalIndexFallbackIsOwnerOnlyEvenWhenSharedFeedIsAvailableOrDown() {
+        var marketOverview=mock(MarketOverviewService.class);
+        var shared=mock(MarketOverviewService.Overview.class);
+        var ownerView=mock(MarketOverviewService.Overview.class);
+        var owner=principal("private-owner");
+        var other=principal("independent-customer");
+        var controller=new CustomerMarketDataController(identities,catalogue,provider,
+            "private-owner","ANGEL_ONE",customerBroker,personalSockets,applicationFeed,marketOverview,null);
+        when(applicationFeed.available()).thenReturn(true);
+        when(marketOverview.overview()).thenReturn(shared);
+        when(marketOverview.withOwnerDailyCloses(shared)).thenReturn(ownerView);
+        assertThat(controller.overview(other).getBody()).isSameAs(shared);
+        verify(marketOverview,never()).withOwnerDailyCloses(any());
+        assertThat(controller.overview(owner).getBody()).isSameAs(ownerView);
+        when(applicationFeed.available()).thenReturn(false);
+        when(marketOverview.storedOverview()).thenReturn(Optional.of(shared));
+        assertThat(controller.overview(other).getBody()).isSameAs(shared);
+        assertThat(controller.overview(owner).getBody()).isSameAs(ownerView);
+        verify(marketOverview,times(2)).withOwnerDailyCloses(shared);
+    }
+
+    @Test
     void snapshotPricesOnlyVerifiedLiveRowsAndMarksMismatchesUnavailable() {
         var customer = principal("independent-customer");
         var live = equity();

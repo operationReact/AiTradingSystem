@@ -327,7 +327,8 @@ public class CustomerMarketDataController {
     /** Nifty 50 breadth, movers, gap, sectors and index values from one verified bulk provider read per batch. */
     @GetMapping("/overview")
     public ResponseEntity<MarketOverviewService.Overview> overview(Authentication authentication) {
-        requireCustomer(authentication);
+        var customer = requireCustomer(authentication);
+        boolean owner = !ownerSubject.isBlank() && ownerSubject.equals(customer.getToken().getSubject());
         if (marketOverview == null) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
                 "Market overview is not configured");
@@ -335,9 +336,10 @@ public class CustomerMarketDataController {
         if (applicationFeed == null || !applicationFeed.available()) {
             var stored = marketOverview.storedOverview().orElseThrow(() -> new ResponseStatusException(
                 HttpStatus.SERVICE_UNAVAILABLE, "Application market feed is unavailable and no stored overview exists yet"));
-            return noStore(stored);
+            return noStore(owner ? marketOverview.withOwnerDailyCloses(stored) : stored);
         }
-        return noStore(marketOverview.overview());
+        var overview = marketOverview.overview();
+        return noStore(owner ? marketOverview.withOwnerDailyCloses(overview) : overview);
     }
 
 

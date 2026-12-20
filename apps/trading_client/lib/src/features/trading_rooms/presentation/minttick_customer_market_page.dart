@@ -39,7 +39,7 @@ const _moverSortLabels = ['Gainers', 'Losers', 'Most active', 'Volume', '52W hig
 /// most active, 52-week extremes, sector heat map and the full NSE stock list.
 ///
 /// Every price shown is a source-verified quote with its own exchange time. Stored quotes are
-/// labelled as such and are never presented as live; stale index values stay hidden.
+/// labelled as such and are never presented as live; only verified historical index values are shown.
 class MintTickCustomerMarketPage extends StatefulWidget {
   const MintTickCustomerMarketPage({
     required this.repository, this.onConnectBroker,
@@ -644,6 +644,9 @@ class _MintTickCustomerMarketPageState extends State<MintTickCustomerMarketPage>
       ];
     }
     final stored = overview.source == 'STORED_LAST_OVERVIEW';
+    const core = {'NIFTY50':'Nifty 50', 'BANKNIFTY':'Nifty Bank', 'SENSEX':'Sensex', 'INDIAVIX':'India VIX'};
+    final byCode = {for (final row in overview.indices) row.indexCode: row};
+    final codes = [...core.keys, ...byCode.keys.where((code) => !core.containsKey(code))];
     return [
       const SizedBox(height: 4),
       _MarketStatusPill(overview: overview, failed: _overviewError != null),
@@ -661,20 +664,22 @@ class _MintTickCustomerMarketPageState extends State<MintTickCustomerMarketPage>
         MintTickInfoText(_overviewError!, icon: Icons.cloud_off_outlined),
       ],
       const SizedBox(height: 8),
-      if (overview.indices.isEmpty)
-        Text('No verified index quote in this snapshot', style: theme.textTheme.bodySmall
-            ?.copyWith(color: theme.colorScheme.onSurfaceVariant))
-      else
-        SizedBox(
-          height: 112,
-          child: ListView.separated(
-            key: const ValueKey('market-index-strip'),
-            scrollDirection: Axis.horizontal,
-            itemCount: overview.indices.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 8),
-            itemBuilder: (context, i) => IndexTickerCard(index: overview.indices[i], stored: stored),
-          ),
+      SizedBox(
+        height: 104,
+        child: ListView.separated(
+          key: const ValueKey('market-index-strip'),
+          scrollDirection: Axis.horizontal,
+          itemCount: codes.length,
+          separatorBuilder: (_, _) => const SizedBox(width: 6),
+          itemBuilder: (context, i) {
+            final code = codes[i];
+            final index = byCode[code];
+            return index == null
+                ? MissingIndexTickerCard(code: code, label: core[code]!)
+                : IndexTickerCard(index: index, stored: stored);
+          },
         ),
+      ),
     ];
   }
 
@@ -1368,7 +1373,7 @@ class _SegmentGrid extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(builder: (context, constraints) {
-      final columns = (constraints.maxWidth / 250).floor().clamp(1, 5).toInt();
+      final columns = (constraints.maxWidth / 145).floor().clamp(1, 5).toInt();
       return GridView.builder(
         key: const ValueKey('market-cap-segment-grid'),
         shrinkWrap: true,
@@ -1376,9 +1381,9 @@ class _SegmentGrid extends StatelessWidget {
         itemCount: segments.length,
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
           crossAxisCount: columns,
-          mainAxisExtent: 170,
-          mainAxisSpacing: 10,
-          crossAxisSpacing: 10,
+          mainAxisExtent: 132,
+          mainAxisSpacing: 8,
+          crossAxisSpacing: 8,
         ),
         itemBuilder: (context, index) {
           final segment = segments[index];

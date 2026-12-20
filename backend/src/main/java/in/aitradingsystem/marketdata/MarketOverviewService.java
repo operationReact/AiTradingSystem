@@ -145,7 +145,7 @@ public class MarketOverviewService {
     /** Cached for {@link #CACHE_TTL} so repeated page loads share one provider request per batch. */
     public synchronized Overview overview() {
         Instant now = clock.instant();
-        if (cached != null && now.isBefore(cached.generatedAt().plus(CACHE_TTL))) return withDailyCloses(cached);
+        if (cached != null && now.isBefore(cached.generatedAt().plus(CACHE_TTL))) return cached;
         try {
             cached = retainMissingVerifiedIndices(computeLive());
             MarketSession latest = latestStartedSession(clock.instant());
@@ -156,7 +156,7 @@ public class MarketOverviewService {
             throw ex;
         }
         saveQuietly(cached);
-        return withDailyCloses(cached);
+        return cached;
     }
 
     /** The last overview persisted from a verified live computation, labelled as stored; empty if none exists. */
@@ -178,15 +178,21 @@ public class MarketOverviewService {
             // A newer verified constituent must never legitimize an older invalid
             // index row which happened to be included in the same snapshot.
             .map(snapshot -> withIndices(snapshot, snapshot.indices().stream()
-                .filter(index -> verifiedSessionTime(index.exchangeAt())).toList()))
+                .filter(index -> verifiedSessionTime(index.exchangeAt()))
+                // Legacy snapshots predate the per-index source field. The parent
+                // snapshot source and row's actual exchange session were just verified.
+                .map(index -> index.source()!=null ? index : new IndexRow(index.indexCode(),index.displayName(),
+                    index.ltp(),index.previousClose(),index.changePct(),index.open(),index.high(),index.low(),
+                    index.volume(),index.exchangeAt(),index.freshness(),SOURCE)).toList()))
             .map(MarketOverviewService::asStored)
             .map(snapshot -> {
                 MarketSession latest = latestStartedSession(clock.instant());
                 return withIndices(snapshot, snapshot.indices().stream().map(i -> classifyIndex(i, latest, clock.instant(), true)).toList());
-            }).map(this::withDailyCloses);
+            });
     }
 
-    private Overview withDailyCloses(Overview overview) {
+    /** Only the configured, authenticated owner may receive the separate private historical fallback. */
+    Overview withOwnerDailyCloses(Overview overview) {
         if(dailyCloseCache==null)return overview;
         List<IndexRow> closes;
         try { closes=dailyCloseCache.current(); } catch(RuntimeException unavailable) { return overview; }
@@ -271,13 +277,15 @@ public class MarketOverviewService {
         // the official session calendar, including special Muhurat sessions.
         // Resolve each date once to avoid one PostgreSQL holiday lookup per row.
         Map<LocalDate, MarketSession> sessions = new HashMap<>();
-        Map<String, AngelOneQuoteDetailParser.Detail> stockDetails =
-            validSessionQuotes(fetchInBatches(stockExpected), clock.instant(), sessions);
+        // Capture the small index batches first. The broad constituent request can consume
+        // the shared provider budget; a successful index result must not wait behind it.
         Map<String, AngelOneQuoteDetailParser.Detail> indexDetails = new HashMap<>();
         for (String exchange : List.of("NSE", "BSE")) {
             var expected = indexExpectations(indexDefinitions.stream().filter(d -> exchange.equals(d.exchange())).toList());
             indexDetails.putAll(validSessionQuotes(fetchInBatches(exchange, expected), clock.instant(), sessions));
         }
+        Map<String, AngelOneQuoteDetailParser.Detail> stockDetails =
+            validSessionQuotes(fetchInBatches(stockExpected), clock.instant(), sessions);
         // Do not mix constituents from different market sessions in the breadth calculation.
         MarketSession latestSession = latestStartedSession(clock.instant());
         stockDetails.entrySet().removeIf(e -> !currentSessionTime(e.getValue().exchangeAt(), latestSession));
