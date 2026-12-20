@@ -337,7 +337,9 @@ class FnoStrategyAnalytics {
     FnoForwardEvidence? evidence(Object? item,{String? underlying,String? tenor,int? priority}){
       if(item is! Map<String,dynamic> || item['strategyId'] is! String || item['regime'] is! String ||
           item['exitProfile'] is! String || item['trainingCount'] is! int || item['validationCount'] is! int ||
-          item['status'] is! String || item['excludedSameDay'] is! int)return null;
+          item['status'] is! String || item['excludedSameDay'] is! int){
+        return null;
+      }
       return FnoForwardEvidence(item['strategyId'] as String,item['regime'] as String,item['exitProfile'] as String,
           item['trainingCount'] as int,item['validationCount'] as int,value(item['trainingReturn']),
           value(item['validationReturn']),item['status'] as String,item['excludedSameDay'] as int,
