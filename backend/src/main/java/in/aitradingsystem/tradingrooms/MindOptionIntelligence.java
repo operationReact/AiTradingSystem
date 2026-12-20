@@ -145,12 +145,13 @@ final class MindOptionIntelligence {
             case "experimental.CALL_BROKEN_WING_BUTTERFLY","experimental.PUT_BROKEN_WING_BUTTERFLY" -> {base+=high?15:low?-15:0;}
             // Net short premium with large tail exposure: only with verified high IV.
             case "strategy.STR-190","strategy.STR-191" -> {return high?45:0;}
+            case "strategy.STR-202" -> {return high?55:0;}
             case "strategy.STR-201" -> {return context!=null&&context.reason()!=null&&(context.reason().equals("IV_RANK_HIGH_IV_PULLBACK_RESEARCH_ONLY")||context.reason().equals("IV_RANK_LOW_IV_REBOUND_RESEARCH_ONLY"))?50:0;}
             default -> {}
         }
         return base;
     }
-    static boolean neutral(String id){return Set.of("strategy.STR-201","strategy.STR-192","strategy.STR-193","strategy.STR-194","strategy.STR-195","strategy.STR-196","strategy.STR-197").contains(id);}
+    static boolean neutral(String id){return Set.of("strategy.STR-202","strategy.STR-201","strategy.STR-192","strategy.STR-193","strategy.STR-194","strategy.STR-195","strategy.STR-196","strategy.STR-197").contains(id);}
     /** Contract-level entry check; no missing Greeks, no phantom top-of-book size.
      * Exits deliberately do not use this filter. Delta is share-equivalent, not rupees.
      */
@@ -190,6 +191,8 @@ final class MindOptionIntelligence {
             t=t.add(l.theta().multiply(q,MC));v=v.add(l.vega().multiply(q,MC));
         }
         var exposure=new Exposure(d,g,t,v);
+        if(MindOptionEventForward.ID.equals(id)&&(v.signum()>=0||t.signum()<=0))
+            return new Qualification("VOL_CRUSH_NEGATIVE_VEGA_POSITIVE_THETA_REQUIRED",exposure);
         if(neutral(id)
                 &&d.abs().compareTo(BigDecimal.valueOf(lot).multiply(new BigDecimal("0.35")))>0)
             return new Qualification("OPTIONS_NEUTRAL_DELTA_LIMIT",exposure);

@@ -17,7 +17,7 @@ final class MindOptionEventGate {
         "DIVIDEND","CORPORATE_ACTION","ELECTION_RESULT","INDEX_REBALANCE","OTHER");
     /** Stock-specific kinds never apply to an index, and vice versa only market-wide kinds apply to every underlying. */
     static final Set<String> SHORT_PREMIUM=Set.of("strategy.STR-190","strategy.STR-194","strategy.STR-195","strategy.STR-191",
-        "strategy.STR-185","strategy.STR-186","strategy.STR-196","strategy.STR-197");
+        "strategy.STR-185","strategy.STR-186","strategy.STR-188","strategy.STR-189","strategy.STR-196","strategy.STR-197");
     record Event(java.util.UUID id,String underlyingKey,LocalDate eventDate,Instant startsAt,String kind,String title,String sourceUrl) {}
 
     static List<Event> load(JdbcClient jdbc,Instant now,int days){

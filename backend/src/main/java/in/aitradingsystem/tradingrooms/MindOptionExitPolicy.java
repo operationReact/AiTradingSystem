@@ -25,7 +25,11 @@ final class MindOptionExitPolicy {
         if(MindOptionIvRankExecution.ID.equals(strategy))return MindOptionIvRankExecution.HIGH.equals(regime)?RANGE:EXPANSION;
         return choose(strategy);
     }
+    static final Profile EQUITY_OVERLAY=new Profile("EQUITY_OVERLAY",1500,800,1000,500);
+    static final Profile EVENT_CRUSH=new Profile("EVENT_CRUSH",1000,700,700,350);
     static Profile choose(String strategy){
+        if(MindOptionStrategyResearch.CONTEXT.contains(strategy))return EQUITY_OVERLAY;
+        if(MindOptionEventForward.ID.equals(strategy))return EVENT_CRUSH;
         if(MindOptionStrategyResearch.crossExpiry(strategy))return CROSS_EXPIRY;
         if(MindOptionStrategyResearch.RANGE.contains(strategy))return RANGE;
         if(MindOptionStrategyResearch.EXPANSION.contains(strategy))return EXPANSION;
@@ -34,7 +38,7 @@ final class MindOptionExitPolicy {
     }
     static Profile restore(String snapshot){
         if(snapshot==null)return LEGACY;
-        for(var p:java.util.List.of(LEGACY,DIRECTIONAL,RANGE,EXPANSION,CROSS_EXPIRY))
+        for(var p:java.util.List.of(LEGACY,DIRECTIONAL,RANGE,EXPANSION,CROSS_EXPIRY,EQUITY_OVERLAY,EVENT_CRUSH))
             if(p.snapshot().equals(snapshot))return p;
         throw new IllegalStateException("UNKNOWN_OPTION_EXIT_PROFILE");
     }

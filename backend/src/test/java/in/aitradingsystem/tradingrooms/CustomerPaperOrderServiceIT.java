@@ -203,6 +203,51 @@ class CustomerPaperOrderServiceIT extends AbstractPostgresIT {
         assertThat(new CustomerPaperSharedWalletAuditService(jdbc).inspect(owner,room).cashAndRealizedPnlReconciled()).isTrue();
     }
 
+    @Test
+    void reservedEquityCannotBeSoldOrDoubleReservedUntilOptionExit() {
+        long instrument=instrument();
+        UUID owner=customer(), equity=room(owner,"PAPER"), fno=room(owner,"PAPER");
+        jdbc.sql("UPDATE customer_trading_room SET focus='SWING',market_scope='EQUITY' WHERE id=:id").param("id",equity).update();
+        jdbc.sql("UPDATE customer_trading_room SET focus='SWING',market_scope='FNO' WHERE id=:id").param("id",fno).update();
+        wallets.activate(owner,equity);wallets.setPaused(owner,equity,false);
+        wallets.activate(owner,fno);wallets.setPaused(owner,fno,false);
+        recordTick(instrument,"100.00",NOW.minusSeconds(1));
+        var engine=engine();
+        engine.submit(owner,equity,"overlay_buy_01",instrument,"BUY",2,new BigDecimal("100.00"));
+        UUID basket=insertOverlayBasket(owner,fno,"strategy.STR-187");
+        reserveOverlay(basket,owner,equity,instrument,2);
+        assertThatThrownBy(()->engine.submit(owner,equity,"overlay_sell_01",instrument,"SELL",1,new BigDecimal("100.00")))
+            .isInstanceOf(ResponseStatusException.class).hasMessageContaining("reserved for options");
+        assertThatThrownBy(()->jdbc.sql("UPDATE customer_paper_manual_position SET quantity=1 WHERE room_id=:room AND instrument_id=:instrument")
+            .param("room",equity).param("instrument",instrument).update()).isInstanceOf(org.springframework.dao.DataAccessException.class);
+        UUID second=insertOverlayBasket(owner,fno,"strategy.STR-189");
+        assertThatThrownBy(()->reserveOverlay(second,owner,equity,instrument,1)).isInstanceOf(org.springframework.dao.DataAccessException.class);
+        assertThatThrownBy(()->jdbc.sql("UPDATE mind_option_equity_reservation SET released_at=now() WHERE basket_id=:id")
+            .param("id",basket).update()).isInstanceOf(org.springframework.dao.DataAccessException.class);
+        jdbc.sql("""
+            UPDATE mind_option_paper_basket SET closed_at=:at,exit_flow_paise=100,exit_fees_paise=1,realized_pnl_paise=-2 WHERE id=:id
+            """).param("at",java.sql.Timestamp.from(NOW.plusSeconds(1))).param("id",basket).update();
+        jdbc.sql("UPDATE mind_option_equity_reservation SET released_at=:at WHERE basket_id=:id")
+            .param("at",java.sql.Timestamp.from(NOW.plusSeconds(1))).param("id",basket).update();
+        engine.submit(owner,equity,"overlay_sell_02",instrument,"SELL",2,new BigDecimal("100.00"));
+        assertThat(engine.positions(owner,equity)).isEmpty();
+    }
+    private UUID insertOverlayBasket(UUID owner,UUID fno,String strategy){
+        UUID basket=UUID.randomUUID();
+        jdbc.sql("""
+            INSERT INTO mind_option_paper_basket(id,room_id,user_id,strategy_id,signal_at,expiry,locked_paise,entry_flow_paise,entry_fees_paise,created_at,underlying_key,underlying_symbol,settlement_kind)
+            VALUES(:id,:room,:owner,:strategy,:at,DATE '2026-11-26',100,-100,1,:at,'NSE_EQ|INE002A01018','RELIANCE','PHYSICAL')
+            """).param("id",basket).param("room",fno).param("owner",owner).param("strategy",strategy).param("at",java.sql.Timestamp.from(NOW)).update();
+        return basket;
+    }
+    private void reserveOverlay(UUID basket,UUID owner,UUID equity,long instrument,int qty){
+        jdbc.sql("""
+            INSERT INTO mind_option_equity_reservation(basket_id,user_id,equity_room_id,instrument_id,underlying_key,shares,entry_equity_mark,entry_mark_at,reserved_at)
+            VALUES(:basket,:owner,:room,:instrument,'NSE_EQ|INE002A01018',:qty,100,:at,:at)
+            """).param("basket",basket).param("owner",owner).param("room",equity).param("instrument",instrument)
+            .param("qty",qty).param("at",java.sql.Timestamp.from(NOW)).update();
+    }
+
     private CustomerPaperOrderService engine() {
         return new CustomerPaperOrderService(jdbc,instruments,lastTicks,
             marketCalendar,Clock.fixed(NOW,ZoneOffset.UTC));
