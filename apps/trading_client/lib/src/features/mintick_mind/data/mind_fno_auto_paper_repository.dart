@@ -310,10 +310,13 @@ class FnoCatalogEntry {
 
 class FnoForwardEvidence {
   const FnoForwardEvidence(this.strategyId,this.regime,this.exitProfile,this.trainingCount,
-      this.validationCount,this.trainingReturn,this.validationReturn,this.status,this.excludedSameDay);
+      this.validationCount,this.trainingReturn,this.validationReturn,this.status,this.excludedSameDay,
+      {this.underlying,this.tenor,this.priorityAdjustment});
   final String strategyId,regime,exitProfile,status;
   final int trainingCount,validationCount,excludedSameDay;
   final num? trainingReturn,validationReturn;
+  final String? underlying,tenor;
+  final int? priorityAdjustment;
 }
 
 class FnoStrategyAnalytics {
@@ -331,6 +334,31 @@ class FnoStrategyAnalytics {
     }
     List<Object?> list(Object? x)=>x is List?x:const [];
     num? value(Object? x)=>x is num && x.isFinite?x:null;
+    FnoForwardEvidence? evidence(Object? item,{String? underlying,String? tenor,int? priority}){
+      if(item is! Map<String,dynamic> || item['strategyId'] is! String || item['regime'] is! String ||
+          item['exitProfile'] is! String || item['trainingCount'] is! int || item['validationCount'] is! int ||
+          item['status'] is! String || item['excludedSameDay'] is! int)return null;
+      return FnoForwardEvidence(item['strategyId'] as String,item['regime'] as String,item['exitProfile'] as String,
+          item['trainingCount'] as int,item['validationCount'] as int,value(item['trainingReturn']),
+          value(item['validationReturn']),item['status'] as String,item['excludedSameDay'] as int,
+          underlying:underlying,tenor:tenor,priorityAdjustment:priority);
+    }
+    final forward=<FnoForwardEvidence>[];
+    if(raw['expiryEvidence'] is List){
+      for(final item in list(raw['expiryEvidence'])){
+        if(item is Map<String,dynamic> && item['underlying'] is String && item['tenor'] is String &&
+            item['priorityAdjustment'] is int){
+          final entry=evidence(item['evidence'],underlying:item['underlying'] as String,
+              tenor:item['tenor'] as String,priority:item['priorityAdjustment'] as int);
+          if(entry!=null)forward.add(entry);
+        }
+      }
+    }else{
+      for(final item in list(raw['forwardEvidence'])){
+        final entry=evidence(item);
+        if(entry!=null)forward.add(entry);
+      }
+    }
     return FnoStrategyAnalytics(
       strategies:[for(final m in list(raw['strategies']))FnoStrategyMetric.parse(m)],
       byRegime:[for(final m in list(raw['byRegime']))FnoStrategyMetric.parse(m)],
@@ -349,13 +377,7 @@ class FnoStrategyAnalytics {
         if(c is Map<String,dynamic> && c['strategyId'] is String && c['name'] is String && c['status'] is String)
           FnoCatalogEntry(c['strategyId'] as String,c['name'] as String,c['status'] as String,
             c['reason'] is String?c['reason'] as String:null)],
-      forwardEvidence:[for(final e in list(raw['forwardEvidence']))
-        if(e is Map<String,dynamic> && e['strategyId'] is String && e['regime'] is String &&
-            e['exitProfile'] is String && e['trainingCount'] is int && e['validationCount'] is int &&
-            e['status'] is String && e['excludedSameDay'] is int)
-          FnoForwardEvidence(e['strategyId'] as String,e['regime'] as String,e['exitProfile'] as String,
-            e['trainingCount'] as int,e['validationCount'] as int,value(e['trainingReturn']),
-            value(e['validationReturn']),e['status'] as String,e['excludedSameDay'] as int)],
+      forwardEvidence:forward,
       minimumSample:raw['minimumSample'] is int?raw['minimumSample'] as int:30,
     );
   }

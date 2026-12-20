@@ -33,6 +33,31 @@ final class MindOptionForwardLearning {
         });
         return List.copyOf(result);
     }
+    record ExpiryOutcome(String underlying,LocalDate expiry,Instant entered,Outcome outcome){}
+    public record ExpiryEvidence(String underlying,String tenor,Evidence evidence,int priorityAdjustment){}
+    private record ExpiryKey(String underlying,String tenor){}
+    static String tenor(LocalDate expiry,Instant entered){
+        if(expiry==null||entered==null)return null;
+        long dte=java.time.temporal.ChronoUnit.DAYS.between(entered.atZone(IST).toLocalDate(),expiry);
+        if(dte<0||dte>45)return null;
+        if(dte==0)return "0DTE";
+        if(dte<=7)return "1_TO_7_DTE";
+        if(dte<=21)return "8_TO_21_DTE";
+        return "22_TO_45_DTE";
+    }
+    /** Do not pool different underlyings or entry tenors when adapting priority.
+     * DTE is based on the actual listed expiry and entry time, not closing time. */
+    static List<ExpiryEvidence> summarizeByExpiry(List<ExpiryOutcome> rows){
+        var groups=new LinkedHashMap<ExpiryKey,List<Outcome>>();
+        for(var row:rows){
+            String tenor=tenor(row.expiry(),row.entered());
+            if(row.underlying()==null||row.underlying().isBlank()||tenor==null||row.outcome()==null)continue;
+            groups.computeIfAbsent(new ExpiryKey(row.underlying(),tenor),k->new ArrayList<>()).add(row.outcome());
+        }
+        var evidence=new ArrayList<ExpiryEvidence>();
+        groups.forEach((key,group)->summarize(group).forEach(e->evidence.add(new ExpiryEvidence(key.underlying(),key.tenor(),e,priorityAdjustment(e)))));
+        return List.copyOf(evidence);
+    }
     /** Training and later-session validation must agree; no adjustment before both minima. */
     static int priorityAdjustment(Evidence evidence){
         if(evidence==null||evidence.trainingCount()<TRAIN_MIN||evidence.validationCount()<VALIDATION_MIN

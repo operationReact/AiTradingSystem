@@ -41,4 +41,28 @@ class MindOptionForwardLearningTest {
     private static MindOptionForwardLearning.Outcome outcome(Instant time,long pnl){
         return new MindOptionForwardLearning.Outcome("strategy.STR-196","RANGE",MindOptionExitPolicy.RANGE.snapshot(),pnl,10000,time);
     }
+    @Test void expiryLearningNeverPoolsDifferentUnderlyingsOrTenors(){
+        var day=Instant.parse("2026-12-18T04:00:00Z");
+        var date=java.time.LocalDate.of(2026,12,18);
+        var rows=new ArrayList<MindOptionForwardLearning.ExpiryOutcome>();
+        for(int j=0;j<30;j++){
+            var entered=day.plusSeconds(j);
+            rows.add(new MindOptionForwardLearning.ExpiryOutcome("NIFTY",date,entered,outcome(entered,100)));
+        }
+        for(int j=0;j<15;j++){
+            var entered=day.plusSeconds(86400*3+j);
+            rows.add(new MindOptionForwardLearning.ExpiryOutcome("NIFTY",date.plusDays(3),entered,outcome(entered,100)));
+            rows.add(new MindOptionForwardLearning.ExpiryOutcome("BANKNIFTY",date.plusDays(3),entered,outcome(entered,-100)));
+            rows.add(new MindOptionForwardLearning.ExpiryOutcome("NIFTY",date.plusDays(31),entered,outcome(entered,-100)));
+        }
+        var evidence=MindOptionForwardLearning.summarizeByExpiry(rows);
+        assertEquals(3,evidence.size());
+        assertTrue(evidence.stream().anyMatch(e->e.underlying().equals("NIFTY")&&e.tenor().equals("0DTE")
+            &&e.evidence().trainingCount()==30&&e.evidence().validationCount()==15&&e.priorityAdjustment()==1));
+        assertTrue(evidence.stream().filter(e->!e.underlying().equals("NIFTY")||!e.tenor().equals("0DTE"))
+            .allMatch(e->e.priorityAdjustment()==0));
+        assertNull(MindOptionForwardLearning.tenor(date.minusDays(1),day));
+        assertEquals("22_TO_45_DTE",MindOptionForwardLearning.tenor(date.plusDays(28),day));
+    }
+
 }

@@ -241,14 +241,15 @@ public class MindOptionBasketService {
         return enter(owner,room,lease,now,wallet.get(),open,locked,signal,priorities,ivContext,null,0);
     }
 
-    private record LearningKey(String strategy,String regime,String profile){}
+    private record LearningKey(String strategy,String regime,String profile,String underlying,String tenor){}
     private record LearningCache(UUID owner,Instant asOf,Map<LearningKey,Integer> bonuses){}
     private final Map<UUID,LearningCache> learningCache=new java.util.concurrent.ConcurrentHashMap<>();
     private Map<LearningKey,Integer> forwardLearning(UUID owner,UUID room,Instant now){
         var cached=learningCache.get(room);
         if(cached!=null&&cached.owner().equals(owner)&&!now.isBefore(cached.asOf())&&now.isBefore(cached.asOf().plusSeconds(120)))return cached.bonuses();
         var outcomes=jdbc.sql("""
-            SELECT b.strategy_id,b.entry_regime,b.exit_profile,b.realized_pnl_paise,b.locked_paise,b.closed_at
+            SELECT b.strategy_id,b.entry_regime,b.exit_profile,b.realized_pnl_paise,b.locked_paise,b.closed_at,
+                   b.underlying_key,b.expiry,b.created_at
             FROM mind_option_paper_basket b
             WHERE b.room_id=:room AND b.user_id=:owner AND b.exit_profile IS NOT NULL AND b.closed_at<=:now
               AND b.realized_pnl_paise IS NOT NULL AND b.locked_paise>0
@@ -259,12 +260,14 @@ public class MindOptionBasketService {
                 AND c.user_id=b.user_id AND c.fill_id=b.id AND c.action='EXIT' AND c.status='FILLED_RECONCILED' AND c.created_at<=:now)
             ORDER BY b.closed_at DESC,b.id DESC LIMIT 5000
             """).param("room",room).param("owner",owner).param("now",java.sql.Timestamp.from(now))
-            .query((rs,j)->new MindOptionForwardLearning.Outcome(rs.getString(1),rs.getString(2),rs.getString(3),
-                rs.getLong(4),rs.getLong(5),rs.getTimestamp(6).toInstant())).list();
+            .query((rs,j)->new MindOptionForwardLearning.ExpiryOutcome(rs.getString(7),rs.getObject(8,LocalDate.class),rs.getTimestamp(9).toInstant(),
+                new MindOptionForwardLearning.Outcome(rs.getString(1),rs.getString(2),rs.getString(3),
+                    rs.getLong(4),rs.getLong(5),rs.getTimestamp(6).toInstant()))).list();
         var bonuses=new HashMap<LearningKey,Integer>();
-        for(var evidence:MindOptionForwardLearning.summarize(outcomes)){
+        for(var group:MindOptionForwardLearning.summarizeByExpiry(outcomes)){
+            var evidence=group.evidence();
             int score=MindOptionForwardLearning.priorityAdjustment(evidence);
-            if(score!=0)bonuses.put(new LearningKey(evidence.strategyId(),evidence.regime(),evidence.exitProfile()),score);
+            if(score!=0)bonuses.put(new LearningKey(evidence.strategyId(),evidence.regime(),evidence.exitProfile(),group.underlying(),group.tenor()),score);
         }
         var immutable=Map.copyOf(bonuses);
         learningCache.put(room,new LearningCache(owner,now,immutable));
@@ -272,8 +275,12 @@ public class MindOptionBasketService {
     }
     private static int learningBonus(Map<LearningKey,Integer> scores,ForwardOpportunity opportunity){
         String regime=opportunity.reason().split(" \\| ",2)[0];
+        var dates=MindOptionForwardPlan.expiries(opportunity.plan());
+        if(dates.isEmpty())return 0;
+        var tenor=MindOptionForwardLearning.tenor(dates.getFirst(),opportunity.evaluated());
+        if(tenor==null)return 0;
         return scores.getOrDefault(new LearningKey(opportunity.strategy(),regime,
-            MindOptionExitPolicy.choose(opportunity.strategy(),regime).snapshot()),0);
+            MindOptionExitPolicy.choose(opportunity.strategy(),regime).snapshot(),opportunity.underlying(),tenor),0);
     }
     private record ForwardOpportunity(String engine,Instant cycle,Instant evaluated,Instant bar,String underlying,String strategy,
                                       com.fasterxml.jackson.databind.JsonNode plan,String reason){}
@@ -397,6 +404,8 @@ public class MindOptionBasketService {
                 .filter(d->opportunity==null||d.equals(exactExpiries.getLast())).min(LocalDate::compareTo);
             if(later.isEmpty())return result(now,room,"BLOCKED","BASKET_FAR_EXPIRY_UNAVAILABLE",signal.strategy(),null,null,null);
             farExpiry=later.get();
+            if(MindOptionEventGate.blocking(eventStrategy,underlying,today,farExpiry,events)!=null)
+                return result(now,room,"NO_TRADE","OPTIONS_EVENT_RISK_WINDOW",signal.strategy(),null,null,null);
             var far=paperMarketFor(underlying,farExpiry);
             if(far==null||!market.underlyingKey().equals(far.underlyingKey())||!farExpiry.equals(far.expiry())
                 ||!far.displayRightsVerified()||!"FRESH_QUOTES".equals(far.status()))
