@@ -56,6 +56,12 @@ public class MarketOverviewService {
     @org.springframework.beans.factory.annotation.Autowired
     void setDailyCloseCache(MarketIndexDailyCloseCache cache) { this.dailyCloseCache=cache; }
 
+    /** Optional second display source for index values (owner's Upstox session). */
+    public interface IndexDisplaySource { List<IndexRow> current(); }
+    private List<IndexDisplaySource> indexDisplaySources = List.of();
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setIndexDisplaySources(List<IndexDisplaySource> sources) { this.indexDisplaySources = List.copyOf(sources); }
+
     /** Snapshot rows must refer to the most recently started trading session, not just any trading day. */
     private MarketSession latestStartedSession(Instant now) {
         LocalDate date = now.atZone(MARKET_ZONE).toLocalDate();
@@ -193,6 +199,26 @@ public class MarketOverviewService {
 
     /** Only the configured, authenticated owner may receive the separate private historical fallback. */
     Overview withOwnerDailyCloses(Overview overview) {
+        return withDisplaySources(withAngelDailyCloses(overview));
+    }
+
+    /** Replace a row that is not live with a newer display value; a live row is never replaced. */
+    Overview withDisplaySources(Overview overview) {
+        if (indexDisplaySources.isEmpty()) return overview;
+        Map<String,IndexRow> rows=new LinkedHashMap<>();
+        overview.indices().forEach(i->rows.put(i.indexCode(),i));
+        for (var source : indexDisplaySources) {
+            List<IndexRow> extra;
+            try { extra = source.current(); } catch (RuntimeException unavailable) { continue; }
+            for (IndexRow r : extra)
+                rows.compute(r.indexCode(),(k,previous)->previous==null ? r
+                    : INDEX_LIVE.equals(previous.freshness()) ? previous
+                    : INDEX_LIVE.equals(r.freshness()) || r.exchangeAt().isAfter(previous.exchangeAt()) ? r : previous);
+        }
+        return withIndices(overview,List.copyOf(rows.values()));
+    }
+
+    Overview withAngelDailyCloses(Overview overview) {
         if(dailyCloseCache==null)return overview;
         List<IndexRow> closes;
         try { closes=dailyCloseCache.current(); } catch(RuntimeException unavailable) { return overview; }
