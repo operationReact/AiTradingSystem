@@ -1281,7 +1281,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('MintTick · below ₹500 Cr'), findsOneWidget);
-    expect(find.text('527'), findsOneWidget);
+    expect(find.text('527 stocks'), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const ValueKey('market-segment-NANO')));
     await tester.tap(find.byKey(const ValueKey('market-segment-NANO')));
     await tester.pumpAndSettle();
 
