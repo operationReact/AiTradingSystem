@@ -111,6 +111,10 @@ public final class UpstoxFnoPlusMultiSocketPool {
      * chain. Operator requests never edit or stop the primary AUTO socket.
      */
     synchronized PoolStatus subscribeVerified(List<String> listedKeys) {
+        // Primary automatic expansion and operator supplementary allocation share one capacity lock.
+        synchronized(primary){return subscribeVerifiedWithPrimaryLock(listedKeys);}
+    }
+    private PoolStatus subscribeVerifiedWithPrimaryLock(List<String> listedKeys) {
         Instant now = clock.instant();
         if (!displayRights || !source.enabled() ||
                 !calendar.isInsideFnoSession(now)) {
@@ -132,7 +136,7 @@ public final class UpstoxFnoPlusMultiSocketPool {
             throw new IllegalStateException("UPSTOX_PLUS_LOCAL_FULL_LIMIT");
         }
         for (String key : listedKeys) {
-            if (primary.hasActiveFnoSubscription(key) || reserved.contains(key)) {
+            if (primary.hasActiveFnoSubscription(key) || primary.tracksKey(key) || tracksSupplementaryKey(key) || reserved.contains(key)) {
                 throw new IllegalStateException("UPSTOX_PLUS_DUPLICATE_SUBSCRIPTION");
             }
         }
@@ -192,6 +196,9 @@ public final class UpstoxFnoPlusMultiSocketPool {
         }
         return java.util.Optional.empty();
     }
+
+    boolean tracksSupplementaryKey(String key){return extra.stream().anyMatch(s->s.tracksKey(key));}
+    int supplementaryTrackedSubscriptions(){return extra.stream().mapToInt(s->s.status().subscriptions()).sum();}
 
     public boolean hasSupplementarySubscription(String key) {
         return extra.stream().anyMatch(s -> s.hasActiveFnoSubscription(key));

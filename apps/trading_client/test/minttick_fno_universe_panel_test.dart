@@ -156,6 +156,14 @@ void main() {
     expect(parsed.subscribedNseFno, 256);
     expect(parsed.freshExchangeLtp, 38);
     expect(parsed.connected, isTrue);
+    final expanded = receipt()
+      ..['configuredFullKeyLimit'] = 1500
+      ..['availablePrimaryCapacity'] = 700
+      ..['subscribedNseFno'] = 800
+      ..['subscribedWithoutFreshLtp'] = 762;
+    final parsedExpanded=CustomerFnoRealtimeCoverage.decode(expanded);
+    expect(parsedExpanded.subscribedNseFno,800);
+    expect(parsedExpanded.configuredFullKeyLimit,1500);
     expect(() => CustomerFnoRealtimeCoverage.decode(
         receipt()..['liveOrdersAuthorized'] = true), throwsFormatException);
     expect(() => CustomerFnoRealtimeCoverage.decode(

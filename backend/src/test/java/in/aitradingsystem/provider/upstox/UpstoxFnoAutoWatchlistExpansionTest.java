@@ -48,6 +48,7 @@ class UpstoxFnoAutoWatchlistExpansionTest {
 
     private void prepared() {
         when(feed.subscriptionLimit()).thenReturn(256);
+        when(feed.availablePrimarySubscriptionCapacity()).thenReturn(192);
         when(source.enabled()).thenReturn(true);
         when(calendar.isInsideFnoSession(NOW)).thenReturn(true);
         when(feed.status()).thenReturn(status("CONNECTED", 64));
@@ -186,6 +187,74 @@ class UpstoxFnoAutoWatchlistExpansionTest {
             BigDecimal.valueOf(25600),65,BigDecimal.valueOf(5),null,true)).toList();
         assertThat(UpstoxFnoAutoWatchlistExpansion.expiryCandidates(rows,today))
             .containsExactly(today,today.plusDays(7),today.plusDays(28));
+    }
+
+    @Test
+    void automaticUniverseTargetsConfiguredFirstThenIndicesAndStocksWithinBudget(){
+        var today=LocalDate.of(2026,11,23);
+        var rows=new java.util.HashMap<String,List<UpstoxFnoInstrumentUniverse.Contract>>();
+        for(String key:List.of("NSE_EQ|STOCK1","NSE_EQ|STOCK2","NSE_INDEX|Nifty Bank","NSE_INDEX|Nifty 50")){
+            rows.put(key,List.of(new UpstoxFnoInstrumentUniverse.Contract("NSE_FO|"+rows.size(),key,"x","x","CE",EXPIRY,
+                BigDecimal.valueOf(100),65,BigDecimal.valueOf(5),null,true)));
+        }
+        var targets=UpstoxFnoAutoWatchlistExpansion.targetUnderlyings(List.of("NSE_EQ|STOCK2"),rows,today,136);
+        assertThat(targets).containsExactly("NSE_EQ|STOCK2","NSE_INDEX|Nifty 50","NSE_INDEX|Nifty Bank");
+    }
+
+    @Test
+    void nonWeeklyMasterFlagCanSelectFartherTenor(){
+        var today=LocalDate.of(2026,12,1);
+        var dates=List.of(today,today.plusDays(7),today.plusDays(14),today.plusDays(21),today.plusDays(28));
+        var rows=dates.stream().map(d->new UpstoxFnoInstrumentUniverse.Contract("NSE_FO|"+d.getDayOfMonth(),NIFTY,"x","x","CE",d,
+            BigDecimal.valueOf(100),65,BigDecimal.valueOf(5),null,!d.equals(today.plusDays(21)))).toList();
+        assertThat(UpstoxFnoAutoWatchlistExpansion.expiryCandidates(rows,today))
+            .containsExactly(today,today.plusDays(7),today.plusDays(21));
+    }
+
+    @Test
+    void aggregateCapacityIsAuthoritativeEvenWhenPrimaryHasFreeSlots(){
+        prepared();
+        when(feed.availablePrimarySubscriptionCapacity()).thenReturn(0);
+        var auto=subject(true,NIFTY);
+        auto.reconcile();
+        assertThat(auto.status().state()).isEqualTo("CAPACITY_REACHED");
+        verify(feed,never()).subscribeAdditionalListed(anyList());
+    }
+
+    @Test
+    void liquidityRankingRetainsAtmCoverageAndUsesReferenceActivity(){
+        var strikes=new java.util.ArrayList<UpstoxAnalyticsSource.FnoOptionStrike>();
+        for(int i=0;i<6;i++){
+            long volume=i==4?5000:20;
+            var quote=new UpstoxAnalyticsSource.FnoOptionQuote("NSE_FO|"+i,BigDecimal.ONE,BigDecimal.ONE,
+                BigDecimal.ONE,volume,100,100,null,null,null,null,null);
+            strikes.add(new UpstoxAnalyticsSource.FnoOptionStrike(EXPIRY,NIFTY,BigDecimal.valueOf(25600+i*50),
+                BigDecimal.valueOf(25600),quote,quote));
+        }
+        var ordered=UpstoxFnoListedSubscriptionPlanner.liquidityOrder(strikes,2);
+        assertThat(ordered.subList(0,2)).containsExactly(strikes.getFirst(),strikes.get(4));
+    }
+
+    @Test
+    void focusedTwoIndexBudgetAccountsForOverlappingInitialNiftySubscriptions(){
+        assertThat(UpstoxFnoAutoWatchlistExpansion.expiryBudget(256,0,2)).isEqualTo(42);
+        assertThat(UpstoxFnoAutoWatchlistExpansion.expiryBudget(256,254,2)).isEqualTo(2);
+    }
+
+    @Test
+    void existingKeysDoNotConsumeFinalFreeSlotsAndPairsStayWhole(){
+        var call=c("NSE_FO|201","CE",25600);
+        var put=c("NSE_FO|202","PE",25600);
+        var secondCall=c("NSE_FO|203","CE",25650);
+        var secondPut=c("NSE_FO|204","PE",25650);
+        var planned=List.of(call.instrumentKey(),put.instrumentKey(),secondCall.instrumentKey(),secondPut.instrumentKey());
+        var rows=List.of(call,put,secondCall,secondPut);
+        assertThat(UpstoxFnoAutoWatchlistExpansion.selectAdditionalKeys(planned,rows,
+            k->k.equals(call.instrumentKey())||k.equals(put.instrumentKey()),2))
+            .containsExactly(secondCall.instrumentKey(),secondPut.instrumentKey());
+        assertThat(UpstoxFnoAutoWatchlistExpansion.selectAdditionalKeys(planned,rows,
+            k->k.equals(call.instrumentKey()),1)).containsExactly(put.instrumentKey());
+        assertThat(UpstoxFnoAutoWatchlistExpansion.selectAdditionalKeys(planned,rows,k->false,1)).isEmpty();
     }
 
 }
