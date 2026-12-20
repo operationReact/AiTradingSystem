@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:trading_client/src/features/mintick_mind/data/mind_home_repository.dart';
 import 'package:trading_client/src/features/mintick_mind/presentation/mind_ideas.dart';
