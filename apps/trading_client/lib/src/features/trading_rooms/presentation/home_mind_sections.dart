@@ -52,7 +52,8 @@ class HomeStatusChips extends StatelessWidget {
             Container(width: 7, height: 7, decoration: BoxDecoration(color: dot, shape: BoxShape.circle)),
             const SizedBox(width: 6),
           ],
-          Text(text, style: TextStyle(fontSize: 12, color: fg, fontWeight: FontWeight.w600)),
+          Flexible(child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 12, color: fg, fontWeight: FontWeight.w600))),
         ]));
       return onTap == null ? KeyedSubtree(key: key, child: body)
           : InkWell(key: key, onTap: onTap, borderRadius: BorderRadius.circular(99), child: body);
