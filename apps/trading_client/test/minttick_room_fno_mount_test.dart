@@ -169,7 +169,7 @@ void main() {
       onSelectBroker: (_) async {},
     )));
     await tester.pumpAndSettle();
-    for (final label in ['VIRTUAL CASH', 'OPTIONS P&L', 'POSITIONS']) {
+    for (final label in ['INVESTED', 'OPTIONS P&L', 'POSITIONS']) {
       final finder = find.text(label);
       expect(finder, findsOneWidget);
       final rect = tester.getRect(finder);

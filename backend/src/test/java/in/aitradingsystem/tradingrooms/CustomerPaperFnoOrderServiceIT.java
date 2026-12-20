@@ -341,10 +341,7 @@ class CustomerPaperFnoOrderServiceIT extends AbstractPostgresIT {
                 "NSE_FO|OTHER",EXPIRY,"BUY",1,new BigDecimal("101.00"))))
                 .isInstanceOf(ResponseStatusException.class)
                 .hasMessageContaining("Listed NSE option contract unavailable");
-        assertThatThrownBy(()->tx(()->s.submit(owner,paper,"fno_premiumcap1",CONTRACT,
-                EXPIRY,"BUY",20,new BigDecimal("101.00"))))
-                .isInstanceOf(ResponseStatusException.class)
-                .hasMessageContaining("premium cap");
+        // PAPER has no per-order premium cap; size comes from the room's rule.
 
         assertThat(wallets.get(owner,paper).availableCashPaise()).isEqualTo(2_000_000L);
         assertThat(s.positions(owner,paper)).isEmpty();
