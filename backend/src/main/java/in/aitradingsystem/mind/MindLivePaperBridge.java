@@ -447,9 +447,8 @@ public class MindLivePaperBridge {
         var r=rows.getFirst();
         BigDecimal entry=(BigDecimal)r[3],exitPrice=(BigDecimal)r[4];
         var range=jdbc.query("""
-            SELECT max(m.high),min(m.low),count(*) FROM market_candle m
-            JOIN instrument_master i ON i.exchange=m.exchange AND i.symbol_token=m.symbol_token
-            WHERE i.instrument_id=? AND m.interval='FIVE_MINUTE' AND m.candle_time>=? AND m.candle_time<?
+            SELECT max(m.high_price),min(m.low_price),count(*) FROM market_candle m
+            WHERE m.instrument_id=? AND m.interval='FIVE_MINUTE' AND m.candle_time>=? AND m.candle_time<?
             """,(rs,n)->new Object[]{rs.getBigDecimal(1),rs.getBigDecimal(2),rs.getInt(3)},
             r[0],Timestamp.from(((Timestamp)r[1]).toInstant().minusSeconds(300)),r[2]);
         var ctx=new java.util.LinkedHashMap<String,Object>();

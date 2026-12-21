@@ -51,10 +51,11 @@ class MindPaperCycleServiceTest {
     @Test
     void displayedRiskPolicyMatchesEnforcedConstants() {
         var policy = MindPaperPortfolioService.POLICY;
-        assertThat(MindPaperCycleService.RISK_BUDGET_FRACTION).isEqualByComparingTo("0.01");
-        assertThat(policy.perTradeRiskBudget()).startsWith("1%");
-        assertThat(MindPaperCycleService.MAX_EXPOSURE_FRACTION).isEqualByComparingTo("0.20");
-        assertThat(policy.maxSingleOrderExposure()).startsWith("20%");
+        // Paper has no wallet: the displayed policy describes the per-room sizing rules actually used.
+        assertThat(PaperSizingPolicy.rule("EQUITY_INTRADAY").riskPaise()).isEqualTo(50_000);
+        assertThat(policy.perTradeRiskBudget()).contains("₹500 risk intraday").contains("no wallet");
+        assertThat(PaperSizingPolicy.rule("EQUITY_INTRADAY").maxInvestPaise()).isEqualTo(5_000_000);
+        assertThat(policy.maxSingleOrderExposure()).contains("₹50,000 intraday").contains("no cash limit");
         assertThat(MindPaperCycleService.MAX_QUOTE_DIVERGENCE).isEqualByComparingTo("0.03");
         assertThat(policy.maxSignalQuoteDivergence()).startsWith("3%");
         assertThat(MindPaperPortfolioService.FRESH_MARK).isEqualTo(Duration.ofSeconds(15));

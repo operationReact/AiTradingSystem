@@ -191,6 +191,17 @@ public class MindEquityRoomTrader {
         }
         var sized = PaperSizingPolicy.equity(room.engine(), price, c.stop(), price.multiply(COST_RATE));
         if (sized.quantity() < 1) return decide(room, c, "SIZING_" + sized.skipReason());
+        // Indicator numbers on the daily bars up to the signal, for the trade card. Read before the order.
+        var bars = new ArrayList<in.aitradingsystem.marketdata.MarketCandle>(jdbc.sql("""
+            SELECT candle_time,open_price,high_price,low_price,close_price,volume FROM market_candle
+            WHERE instrument_id=:i AND interval='ONE_DAY' AND candle_time<=:at ORDER BY candle_time DESC LIMIT 60
+            """).param("i", c.instrumentId()).param("at", Timestamp.from(c.signalAt()))
+            .query((rs, n) -> new in.aitradingsystem.marketdata.MarketCandle(0, c.instrumentId(), "NSE", c.symbol(), "",
+                null, "ONE_DAY", rs.getTimestamp(1).toInstant(), rs.getBigDecimal(2), rs.getBigDecimal(3),
+                rs.getBigDecimal(4), rs.getBigDecimal(5), rs.getLong(6), "MARKET_CANDLE", rs.getTimestamp(1).toInstant()))
+            .list());
+        java.util.Collections.reverse(bars);
+        var numbers = SignalFeatures.daily(bars);
         BigDecimal limit = aligned(price, instrument.tickSize());
         var fill = orders.submit(room.owner(), room.id(), key("entry", c.sourceRef(), room.id()), c.instrumentId(),
             "BUY", sized.quantity(), limit);
@@ -220,6 +231,7 @@ public class MindEquityRoomTrader {
             .multiply(BigDecimal.valueOf(100)).divide(fill.fillPrice(), 4, RoundingMode.HALF_UP).doubleValue(), 2));
         ctx.put("sizing", sizing);
         ctx.put("signalReasons", c.reasons());
+        if (!numbers.isEmpty()) ctx.put("signalNumbers", numbers);
         jdbc.sql("""
             INSERT INTO mind_room_paper_trade(id,user_id,room_id,engine,instrument_id,symbol,strategy_id,source_ref,quantity,
               entry_order_id,entry_at,entry_price,stop_price,target_price,planned_risk_paise,max_hold_days,signal_at,entry_context)

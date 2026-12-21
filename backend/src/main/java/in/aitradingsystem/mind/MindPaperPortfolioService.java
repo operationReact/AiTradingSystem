@@ -211,12 +211,12 @@ public class MindPaperPortfolioService {
     private record RoomRow(UUID id, String name) {}
 
     static final RiskPolicy POLICY = new RiskPolicy(
-        "1% of the room's starting virtual cash per entry",
-        "20% of starting virtual cash per order (no leverage)",
+        "Per room, no wallet: ₹500 risk intraday, ₹1,000 swing, ₹1,500 positional; ₹25,000 per multibagger; options 1 lot within ₹5,000 / ₹15,000 max loss",
+        "Per trade: ₹50,000 intraday, ₹1,00,000 swing, ₹1,50,000 positional (no leverage, no cash limit)",
         "15 seconds, verified broker tick, inside cash session",
         "3% between signal close and live quote",
         "NSE/BSE cash session only; fills rejected outside it",
-        "Automatic: min(risk budget / stop distance, exposure cap, cash after fees)",
+        "Automatic: risk per trade / (stop distance + charges), capped by the room's per-trade maximum",
         "Trend break, entry stop or target; one open entry per instrument",
         "Not available in Mind; LIVE is separately gated and not authorized");
 }

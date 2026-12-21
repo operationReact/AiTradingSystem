@@ -18,7 +18,12 @@ public final class SignalFeatures {
     private static final ZoneId IST = ZoneId.of("Asia/Kolkata");
     private SignalFeatures() {}
 
-    public static Map<String, Object> of(List<MarketCandle> candles) {
+    public static Map<String, Object> of(List<MarketCandle> candles) { return of(candles, true); }
+
+    /** Daily bars have no intraday session, so VWAP and session range are left out. */
+    public static Map<String, Object> daily(List<MarketCandle> candles) { return of(candles, false); }
+
+    static Map<String, Object> of(List<MarketCandle> candles, boolean intraday) {
         var out = new LinkedHashMap<String, Object>();
         if (candles == null || candles.isEmpty()) return out;
         var last = candles.getLast();
@@ -36,6 +41,15 @@ public final class SignalFeatures {
         }
         Double atr = atr(candles, 14);
         if (atr != null && close > 0) out.put("atr14Percent", round(atr * 100 / close, 2));
+        if (!intraday) {
+            double open = last.open().doubleValue();
+            if (open > 0) out.put("sessionChangePercent", round((close - open) * 100 / open, 2));
+            if (candles.size() >= 2) {
+                double prev = candles.get(candles.size() - 2).close().doubleValue();
+                if (prev > 0) out.put("dayChangePercent", round((close - prev) * 100 / prev, 2));
+            }
+            return out;
+        }
         LocalDate day = last.candleTime().atZone(IST).toLocalDate();
         var session = candles.stream().filter(c -> c.candleTime().atZone(IST).toLocalDate().equals(day)).toList();
         Double vwap = vwap(session);
