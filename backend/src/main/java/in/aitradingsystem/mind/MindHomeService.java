@@ -269,7 +269,8 @@ public class MindHomeService {
                        t.trendlyne_effect,t.trendlyne_reasons,COALESCE(t.stop_price,rt.stop_price),
                        COALESCE(t.target_price,rt.target_price),(t.signal_id IS NOT NULL OR rt.id IS NOT NULL),
                        COALESCE(t.planned_risk_paise,rt.planned_risk_paise),
-                       COALESCE(s.signal_reasons,rt.entry_context->'signalReasons')::text,s.signal_context::text,
+                       COALESCE(s.signal_reasons,rt.entry_context->'signalReasons')::text,
+                       COALESCE(s.signal_context,rt.entry_context->'signalNumbers')::text,
                        COALESCE(t.entry_context,rt.entry_context)::text,COALESCE(t.exit_context,rt.exit_context)::text
                 FROM customer_paper_manual_order o
                 JOIN customer_trading_room r ON r.id=o.room_id AND r.user_id=o.user_id AND r.mode='PAPER'

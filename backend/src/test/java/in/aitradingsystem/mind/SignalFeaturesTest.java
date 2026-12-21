@@ -35,4 +35,15 @@ class SignalFeaturesTest {
         assertFalse(f.containsKey("volumeRatio20"));
         assertTrue(SignalFeatures.of(List.of()).isEmpty());
     }
+
+    @Test void dailyBarsGiveDayChangeWithoutIntradayVwap() {
+        var candles = new ArrayList<MarketCandle>();
+        for (int i = 0; i < 25; i++) candles.add(c(i, 100 + i, 1000));
+        var f = SignalFeatures.daily(candles);
+        assertFalse(f.containsKey("vwap"));
+        assertFalse(f.containsKey("vwapDistancePercent"));
+        assertEquals(0.81, f.get("dayChangePercent")); // 123 -> 124
+        assertNotNull(f.get("rsi14"));
+        assertEquals(Boolean.TRUE, f.get("aboveEma20"));
+    }
 }
