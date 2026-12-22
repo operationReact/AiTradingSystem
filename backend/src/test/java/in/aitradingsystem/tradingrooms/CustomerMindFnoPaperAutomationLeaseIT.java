@@ -161,6 +161,18 @@ class CustomerMindFnoPaperAutomationLeaseIT extends AbstractPostgresIT {
             .param("room",f.room()).query(Integer.class).single()).isEqualTo(1);
     }
 
+    @Autowired org.springframework.context.ApplicationContext context;
+    @Autowired in.aitradingsystem.marketdata.MarketBoardRepository board;
+
+    @Test
+    void optionWorkerHasItsOwnSchedulerAndBoardTargetsQueryIsValid() throws Exception {
+        var scheduled=CustomerMindFnoPaperAutomationService.class.getMethod("poll")
+            .getAnnotation(org.springframework.scheduling.annotation.Scheduled.class);
+        var own=context.getBean(scheduled.scheduler(),org.springframework.scheduling.TaskScheduler.class);
+        assertThat(own).isNotSameAs(context.getBean("taskScheduler"));
+        assertThat(board.refreshTargets(java.util.Set.of("NIFTY50","NANOCAP"))).isNotNull();
+    }
+
     @Test
     void softPauseKeepsTheRoomWorkerRunningAndJournaling(){
         var f=setup();

@@ -278,7 +278,8 @@ public class CustomerMindFnoPaperAutomationService {
             "Funded F&O PAPER room unavailable");
     }
 
-    @Scheduled(fixedDelayString="${app.mind.option-paper.poll-ms:2000}")
+    @Scheduled(fixedDelayString="${app.mind.option-paper.poll-ms:2000}",
+        scheduler=in.aitradingsystem.config.SchedulingConfig.OPTION_PAPER)
     public void poll() {
         // Off-session only claim expired baskets with attested settlement evidence.
         // The basket service independently prohibits off-session quote fills and entries.

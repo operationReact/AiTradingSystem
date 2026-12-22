@@ -94,18 +94,22 @@ public class MarketBoardRepository {
                 rs.getInt("members"), rs.getObject("as_of", LocalDate.class)));
     }
 
-    /** Classified universe members that resolve to the active NSE catalogue; used for bounded intraday refresh. */
+    /** Classified universe members that resolve to the active NSE catalogue; used for bounded intraday refresh.
+     * Both sides are materialized once: the planner expects one row from each, and otherwise re-runs the
+     * whole membership view for every listing (about 17 minutes instead of about one second). */
     public List<RefreshTarget> refreshTargets(Set<String> universeCodes) {
         if (universeCodes.isEmpty()) return List.of();
         String placeholders = universeCodes.stream().map(code -> "?").collect(Collectors.joining(","));
         return jdbc.query("""
-                WITH eligible AS (""" + ELIGIBLE + """
-                )
+                WITH eligible AS MATERIALIZED (""" + ELIGIBLE + """
+                ), members AS MATERIALIZED (
+                    SELECT DISTINCT trading_symbol FROM market_research_universe_member
+                     WHERE universe_code IN (""" + placeholders + """
+                ))
                 SELECT DISTINCT e.instrument_id, e.trading_symbol, e.symbol_token
                   FROM eligible e
-                  JOIN market_research_universe_member m ON m.trading_symbol = e.trading_symbol
-                 WHERE m.universe_code IN (""" + placeholders + """
-                ) ORDER BY e.trading_symbol
+                  JOIN members m ON m.trading_symbol = e.trading_symbol
+                 ORDER BY e.trading_symbol
                 """, (rs, row) -> new RefreshTarget(rs.getLong("instrument_id"),
                 rs.getString("trading_symbol"), rs.getString("symbol_token")),
                 universeCodes.toArray());
