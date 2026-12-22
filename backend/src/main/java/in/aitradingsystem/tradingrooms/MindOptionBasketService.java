@@ -284,7 +284,16 @@ public class MindOptionBasketService {
     }
     private record ForwardRoll(UUID from,String strategy,String underlying,LocalDate expiry,Instant created,Instant expires){}
     private record ForwardOpportunity(String engine,Instant cycle,Instant evaluated,Instant bar,String underlying,String strategy,
-                                      com.fasterxml.jackson.databind.JsonNode plan,String reason){}
+                                      com.fasterxml.jackson.databind.JsonNode plan,String reason,boolean retried){}
+    /** Rejections caused only by a moving or momentarily missing quote. While the opportunity is still
+     * inside its freshness window every entry gate is simply run again; no gate is relaxed. Reasons that
+     * call the broker margin API, and every risk, event or duplicate rejection, stay final. */
+    static final Set<String> RETRYABLE_ENTRY_REASONS=Set.of("OPTIONS_ENTRY_QUOTE_CHANGED","BASKET_LEG_QUOTE_UNAVAILABLE",
+        "BASKET_LEG_NOT_ELIGIBLE","BASKET_QUOTES_OR_SIGNAL_STALE","BASKET_MARKET_UNAVAILABLE","BASKET_FAR_MARKET_UNAVAILABLE",
+        "MIND_EXACT_CONTRACTS_UNAVAILABLE","OPTIONS_LEG_LIQUIDITY_UNAVAILABLE","OPTIONS_INSUFFICIENT_QUOTE_DEPTH",
+        "OPTIONS_LEG_GREEKS_UNAVAILABLE");
+    static final Duration ENTRY_RETRY_DELAY=Duration.ofSeconds(4);
+    record ForwardKey(Instant cycle,String symbol,String strategy,boolean retried){}
     private boolean forwardFresh(ForwardOpportunity opportunity){
         return opportunity==null||("OPTIONS_POSITIONAL".equals(opportunity.engine())
             ?MindOptionForwardPlan.positionalFresh(opportunity.evaluated(),opportunity.bar(),clock.instant(),calendar)
@@ -300,6 +309,42 @@ public class MindOptionBasketService {
             """).param("room",room).param("owner",owner).param("now",java.sql.Timestamp.from(now))
             .query((rs,i)->new ForwardRoll(rs.getObject(1,UUID.class),rs.getString(2),rs.getString(3),rs.getObject(4,LocalDate.class),
                 rs.getTimestamp(5).toInstant(),rs.getTimestamp(6).toInstant())).list();
+    }
+    /** Fresh, latest opportunities that are untried, or whose last attempt failed only on a quote. */
+    private static List<ForwardOpportunity> forwardOpportunities(JdbcClient jdbc,UUID room,String engine,Instant now){
+        return jdbc.sql("""
+            SELECT o.cycle_at,o.evaluated_at,o.bar_at,o.symbol,o.strategy,o.option_plan::text,o.reason,a.room_id IS NOT NULL
+            FROM mind_engine_observation o
+            LEFT JOIN mind_option_forward_attempt a ON a.room_id=:room
+              AND a.engine=o.engine AND a.cycle_at=o.cycle_at AND a.symbol=o.symbol AND a.strategy=o.strategy
+            WHERE o.engine=:engine AND o.status='RESEARCH_CANDIDATE'
+              AND o.option_plan IS NOT NULL AND o.evaluated_at BETWEEN :start AND :now
+              AND NOT EXISTS(SELECT 1 FROM mind_engine_observation n
+                  WHERE n.engine=o.engine AND n.symbol=o.symbol AND n.strategy=o.strategy AND n.evaluated_at>o.evaluated_at)
+              AND (a.room_id IS NULL OR (a.basket_id IS NULL AND a.reason IN (:retryable) AND a.attempted_at<=:retryBefore))
+            ORDER BY a.attempted_at NULLS FIRST,o.evaluated_at,o.symbol,o.strategy LIMIT 32
+            """).param("start",java.sql.Timestamp.from(now.minusSeconds(90))).param("now",java.sql.Timestamp.from(now))
+            .param("retryBefore",java.sql.Timestamp.from(now.minus(ENTRY_RETRY_DELAY))).param("retryable",RETRYABLE_ENTRY_REASONS)
+            .param("room",room).param("engine",engine).query((rs,i)->new ForwardOpportunity(engine,rs.getTimestamp(1).toInstant(),
+                rs.getTimestamp(2).toInstant(),rs.getTimestamp(3)==null?null:rs.getTimestamp(3).toInstant(),
+                rs.getString(4),rs.getString(5),MindOptionForwardPlan.parse(rs.getString(6)),rs.getString(7),rs.getBoolean(8))).list();
+    }
+    static List<ForwardKey> forwardKeys(JdbcClient jdbc,UUID room,String engine,Instant now){
+        return forwardOpportunities(jdbc,room,engine,now).stream()
+            .map(o->new ForwardKey(o.cycle(),o.underlying(),o.strategy(),o.retried())).toList();
+    }
+    /** One receipt per opportunity: a retry updates its own unfilled receipt and can never replace a fill. */
+    static int recordForwardAttempt(JdbcClient jdbc,UUID room,UUID owner,String engine,ForwardKey key,Instant at,
+            String status,String reason,UUID basket){
+        return jdbc.sql("""
+            INSERT INTO mind_option_forward_attempt(room_id,user_id,engine,cycle_at,symbol,strategy,attempted_at,status,reason,basket_id)
+            VALUES(:room,:owner,:engine,:cycle,:symbol,:strategy,:at,:status,:reason,:basket)
+            ON CONFLICT (room_id,engine,cycle_at,symbol,strategy) DO UPDATE SET attempted_at=EXCLUDED.attempted_at,
+              status=EXCLUDED.status,reason=EXCLUDED.reason,basket_id=EXCLUDED.basket_id
+            WHERE mind_option_forward_attempt.basket_id IS NULL
+            """).param("room",room).param("owner",owner).param("engine",engine).param("cycle",java.sql.Timestamp.from(key.cycle()))
+            .param("symbol",key.symbol()).param("strategy",key.strategy()).param("at",java.sql.Timestamp.from(at))
+            .param("status",status).param("reason",reason).param("basket",basket,java.sql.Types.OTHER).update();
     }
     private static boolean matchesRoll(ForwardRoll r,ForwardOpportunity o,Instant now){
         return r.strategy().equals(o.strategy())&&r.underlying().equals(o.underlying())
@@ -322,20 +367,10 @@ public class MindOptionBasketService {
             .param("history",java.sql.Timestamp.from(now.minus(Duration.ofDays(7))))
             .param("expired",java.sql.Timestamp.from(now.minusSeconds(90))).update();
         // The persisted latest independent research decision is the only entry source here.
-        var rows=jdbc.sql("""
-            SELECT o.cycle_at,o.evaluated_at,o.bar_at,o.symbol,o.strategy,o.option_plan::text,o.reason
-            FROM mind_engine_observation o
-            WHERE o.engine=:engine AND o.status='RESEARCH_CANDIDATE'
-              AND o.option_plan IS NOT NULL AND o.evaluated_at BETWEEN :start AND :now
-              AND NOT EXISTS(SELECT 1 FROM mind_engine_observation n
-                  WHERE n.engine=o.engine AND n.symbol=o.symbol AND n.strategy=o.strategy AND n.evaluated_at>o.evaluated_at)
-              AND NOT EXISTS(SELECT 1 FROM mind_option_forward_attempt a WHERE a.room_id=:room
-                  AND a.engine=o.engine AND a.cycle_at=o.cycle_at AND a.symbol=o.symbol AND a.strategy=o.strategy)
-            ORDER BY o.evaluated_at,o.symbol,o.strategy LIMIT 32
-            """).param("start",java.sql.Timestamp.from(now.minusSeconds(90))).param("now",java.sql.Timestamp.from(now))
-            .param("room",room).param("engine",engine).query((rs,i)->new ForwardOpportunity(engine,rs.getTimestamp(1).toInstant(),
-                rs.getTimestamp(2).toInstant(),rs.getTimestamp(3)==null?null:rs.getTimestamp(3).toInstant(),
-                rs.getString(4),rs.getString(5),MindOptionForwardPlan.parse(rs.getString(6)),rs.getString(7))).list();
+        var found=forwardOpportunities(jdbc,room,engine,now);
+        // New opportunities first; retry a quote-only rejection when nothing new is waiting.
+        var untried=found.stream().filter(p->!p.retried()).toList();
+        var rows=untried.isEmpty()?found.stream().limit(1).toList():untried;
         if(rows.isEmpty())return result(now,room,"NO_TRADE","MIND_NO_FRESH_UNATTEMPTED_OPPORTUNITY",null,null,null,null);
         var learning=forwardLearning(owner,room,now);
         var rolls=rollingEnabled&&"OPTIONS_POSITIONAL".equals(engine)?forwardRolls(owner,room,now):List.<ForwardRoll>of();
@@ -379,12 +414,9 @@ public class MindOptionBasketService {
             }
         }
         // Fill, wallet mutation and this link commit together under the existing room lease/transaction.
-        jdbc.sql("""
-            INSERT INTO mind_option_forward_attempt(room_id,user_id,engine,cycle_at,symbol,strategy,attempted_at,status,reason,basket_id)
-            VALUES(:room,:owner,:engine,:cycle,:symbol,:strategy,:at,:status,:reason,:basket)
-            """).param("room",room).param("owner",owner).param("engine",engine).param("cycle",java.sql.Timestamp.from(o.cycle()))
-            .param("symbol",o.underlying()).param("strategy",o.strategy()).param("at",java.sql.Timestamp.from(clock.instant()))
-            .param("status",outcome.status()).param("reason",outcome.reasonCode()).param("basket",outcome.fillId()).update();
+        if(recordForwardAttempt(jdbc,room,owner,engine,new ForwardKey(o.cycle(),o.underlying(),o.strategy(),o.retried()),
+                clock.instant(),outcome.status(),outcome.reasonCode(),outcome.fillId())!=1)
+            throw new IllegalStateException("MIND_FORWARD_RECEIPT_CONFLICT");
         return outcome;
     }
 
