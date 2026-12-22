@@ -49,10 +49,12 @@ public final class UpstoxMindEquityLiveFeed implements AutoCloseable {
     private int retry;
     private String state = "STOPPED";
     private WebSocket socket;
+    private final UpstoxSharedSocket shared;
 
     public UpstoxMindEquityLiveFeed(UpstoxAnalyticsSource source, Clock clock,
             Map<String, Long> verifiedRoster, Consumer<Tick> sink) {
-        this(source::authorizeFnoMarketFeedV3, productionDialer(), clock, verifiedRoster, sink);
+        this(source::authorizeFnoMarketFeedV3, productionDialer(), clock, verifiedRoster, sink,
+                UpstoxSharedSocket.INSTANCE);
         if (!source.enabled()) { close(); throw new IllegalStateException("UPSTOX_ANALYTICS_DISABLED"); }
     }
 
@@ -65,6 +67,11 @@ public final class UpstoxMindEquityLiveFeed implements AutoCloseable {
 
     UpstoxMindEquityLiveFeed(Supplier<URI> authorize, Dialer dialer, Clock clock,
             Map<String, Long> verifiedRoster, Consumer<Tick> sink) {
+        this(authorize, dialer, clock, verifiedRoster, sink, new UpstoxSharedSocket());
+    }
+
+    UpstoxMindEquityLiveFeed(Supplier<URI> authorize, Dialer dialer, Clock clock,
+            Map<String, Long> verifiedRoster, Consumer<Tick> sink, UpstoxSharedSocket shared) {
         if (authorize == null || dialer == null || clock == null || sink == null
                 || verifiedRoster == null || verifiedRoster.isEmpty() || verifiedRoster.size() > MAX_KEYS
                 || verifiedRoster.entrySet().stream().anyMatch(e -> !UpstoxFnoV3FeedCodec.validSpotKey(e.getKey())
@@ -72,13 +79,14 @@ public final class UpstoxMindEquityLiveFeed implements AutoCloseable {
                 || Set.copyOf(verifiedRoster.values()).size() != verifiedRoster.size())
             throw new IllegalArgumentException("invalid equity feed roster");
         this.authorize = authorize; this.dialer = dialer; this.clock = clock;
-        this.roster = Map.copyOf(verifiedRoster); this.sink = sink;
+        this.roster = Map.copyOf(verifiedRoster); this.sink = sink; this.shared = shared;
     }
 
     public synchronized void start() {
         if (closed) throw new IllegalStateException("feed closed");
         if (wanted) return;
         wanted = true;
+        shared.expect(this);
         state = "CONNECTING";
         long attempt = ++generation;
         control.execute(() -> connect(attempt));
@@ -103,6 +111,7 @@ public final class UpstoxMindEquityLiveFeed implements AutoCloseable {
         if (!wanted || generation != attempt) return;
         long next = ++generation;
         if (socket != null) { socket.abort(); socket = null; }
+        shared.lost(this);
         lastTrade.clear(); // old socket observations cannot count as current coverage
         reconnects++;
         state = "RECONNECTING";
@@ -130,6 +139,7 @@ public final class UpstoxMindEquityLiveFeed implements AutoCloseable {
         frames++;
         for (var tick : frame.ticks()) {
             Long id = roster.get(tick.instrumentKey());
+            if (id == null && UpstoxFnoV3FeedCodec.validKey(tick.instrumentKey())) continue; // shared F&O tick
             if (id == null || !fresh(tick.feedAt(), now) || !fresh(tick.tradedAt(), now)
                     || tick.tradedAt().isAfter(tick.feedAt()) || tick.ltp() == null || tick.ltp().signum() <= 0
                     || (lastTrade.containsKey(tick.instrumentKey())
@@ -158,6 +168,7 @@ public final class UpstoxMindEquityLiveFeed implements AutoCloseable {
         if (closed) return;
         closed = true; wanted = false; generation++; state = "STOPPED";
         if (socket != null) { socket.abort(); socket = null; }
+        shared.ended(this);
         lastTrade.clear(); control.shutdownNow();
     }
 
@@ -185,6 +196,8 @@ public final class UpstoxMindEquityLiveFeed implements AutoCloseable {
                 else synchronized (UpstoxMindEquityLiveFeed.this) {
                     if (wanted && generation == attempt && "SUBSCRIBING".equals(state))
                         state = "AWAITING_TICKS";
+                    // Only after the equity subscriptions are sent: sends must not overlap.
+                    if (wanted && generation == attempt && socket == ws) shared.open(UpstoxMindEquityLiveFeed.this, ws);
                 }
             });
             ws.request(1);
@@ -193,7 +206,14 @@ public final class UpstoxMindEquityLiveFeed implements AutoCloseable {
             try {
                 if (data.remaining() > MAX_FRAME - fragments.size()) throw new IllegalArgumentException("oversize");
                 byte[] part = new byte[data.remaining()]; data.get(part); fragments.writeBytes(part);
-                if (last) { byte[] frame = fragments.toByteArray(); fragments.reset(); consume(attempt, ws, frame); }
+                if (last) {
+                    byte[] frame = fragments.toByteArray(); fragments.reset(); consume(attempt, ws, frame);
+                    boolean current;
+                    synchronized (UpstoxMindEquityLiveFeed.this) {
+                        current = wanted && generation == attempt && socket == ws;
+                    }
+                    if (current) shared.frame(UpstoxMindEquityLiveFeed.this, frame);
+                }
                 ws.request(1);
             } catch (RuntimeException ex) {
                 fragments.reset();

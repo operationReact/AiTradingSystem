@@ -89,6 +89,8 @@ public class UpstoxFnoV3LiveFeedService {
     private volatile boolean destroyed;
     private volatile boolean retryScheduled;
     private volatile long connectionAttemptId;
+    /** Null for supplementary or offline services, which always use their own socket. */
+    private UpstoxSharedSocket shared;
 
     /** Preserve the legacy private-service constructor for offline operators. */
     public UpstoxFnoV3LiveFeedService(UpstoxAnalyticsSource source) {
@@ -110,7 +112,10 @@ public class UpstoxFnoV3LiveFeedService {
                     t.setDaemon(true);
                     return t;
                 }), verifiedPlusFullCapacity);
+        this.shared = UpstoxSharedSocket.INSTANCE;
     }
+
+    void shareSocket(UpstoxSharedSocket socketToShare) { this.shared = socketToShare; }
 
     UpstoxFnoV3LiveFeedService(UpstoxAnalyticsSource source, Clock clock,
                                 Dialer dialer, ScheduledExecutorService reconnects) {
@@ -240,6 +245,11 @@ public class UpstoxFnoV3LiveFeedService {
     private void connectOnce() {
         if (!wanted || destroyed) return;
         final long attempt = ++connectionAttemptId;
+        var joined = shared == null ? null : shared.attach(new FeedListener(attempt));
+        if (joined != null) {
+            joined.whenComplete((ws, error) -> { if (error != null) scheduleReconnect(attempt); });
+            return;
+        }
         final URI authorized;
         try {
             // Always request a FRESH one-use wss URL after every reconnect.
