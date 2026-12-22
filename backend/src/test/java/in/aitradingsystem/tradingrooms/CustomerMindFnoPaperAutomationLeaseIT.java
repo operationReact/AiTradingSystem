@@ -135,6 +135,33 @@ class CustomerMindFnoPaperAutomationLeaseIT extends AbstractPostgresIT {
     }
 
     @Test
+    @org.springframework.transaction.annotation.Transactional
+    void quoteOnlyRejectionIsRetriedWhileFreshButRiskRejectionStaysFinal(){
+        var f=setup("Mind Auto · F&O Intraday","INTRADAY");
+        String engine="OPTIONS_INTRADAY",symbol="NSE_INDEX|Test "+UUID.randomUUID();
+        var evaluated=SESSION.plusSeconds(600);
+        jdbc.sql("""
+            INSERT INTO mind_engine_observation(engine,cycle_at,evaluated_at,symbol,strategy,status,signal,reason,source,bar_at,revision,option_plan)
+            VALUES('OPTIONS_INTRADAY',:at,:at,:symbol,'strategy.STR-196','RESEARCH_CANDIDATE','STRUCTURE_SETUP','RANGE','UPSTOX_RESEARCH',:at,'option-structure-analysis-v1','{}'::jsonb)
+            """).param("at",java.sql.Timestamp.from(evaluated)).param("symbol",symbol).update();
+        java.util.function.Function<Instant,List<MindOptionBasketService.ForwardKey>> due=at->
+            MindOptionBasketService.forwardKeys(jdbc,f.room(),engine,at).stream().filter(k->symbol.equals(k.symbol())).toList();
+        var first=evaluated.plusSeconds(2);
+        assertThat(due.apply(first)).singleElement().satisfies(k->assertThat(k.retried()).isFalse());
+        var key=due.apply(first).getFirst();
+        assertThat(MindOptionBasketService.recordForwardAttempt(jdbc,f.room(),f.owner(),engine,key,first,
+            "NO_TRADE","OPTIONS_ENTRY_QUOTE_CHANGED",null)).isEqualTo(1);
+        assertThat(due.apply(first.plusSeconds(1))).isEmpty();
+        assertThat(due.apply(first.plusSeconds(5))).singleElement().satisfies(k->assertThat(k.retried()).isTrue());
+        assertThat(due.apply(evaluated.plusSeconds(91))).isEmpty();
+        assertThat(MindOptionBasketService.recordForwardAttempt(jdbc,f.room(),f.owner(),engine,key,first.plusSeconds(5),
+            "NO_TRADE","BASKET_RISK_BUDGET_EXCEEDED",null)).isEqualTo(1);
+        assertThat(due.apply(first.plusSeconds(20))).isEmpty();
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM mind_option_forward_attempt WHERE room_id=:room")
+            .param("room",f.room()).query(Integer.class).single()).isEqualTo(1);
+    }
+
+    @Test
     void softPauseKeepsTheRoomWorkerRunningAndJournaling(){
         var f=setup();
         assertThat(f.worker().pauseEntries(f.owner(),f.room(),true).entriesPaused()).isTrue();
