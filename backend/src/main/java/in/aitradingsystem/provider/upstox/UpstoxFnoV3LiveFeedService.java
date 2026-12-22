@@ -32,6 +32,7 @@ import org.springframework.stereotype.Service;
 @Service
 @ConditionalOnProperty(name = "minttick.upstox-fno.v3-feed-enabled", havingValue = "true")
 public class UpstoxFnoV3LiveFeedService {
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(UpstoxFnoV3LiveFeedService.class);
     // Conservative same-connection cap. Provider's standard Full limit is
     // higher, but account-level quotas must be verified before further scaling.
     static final int MAX_SUBSCRIPTIONS = 256;
@@ -243,13 +244,15 @@ public class UpstoxFnoV3LiveFeedService {
         try {
             // Always request a FRESH one-use wss URL after every reconnect.
             authorized = source.authorizeFnoMarketFeedV3();
-        } catch (RuntimeException ignored) {
+        } catch (RuntimeException unavailable) {
+            LOG.warn("Upstox F&O socket authorize failed: {}", UpstoxFeedFailure.describe(unavailable));
             scheduleReconnect(attempt);
             return;
         }
         try {
             dialer.connect(authorized, new FeedListener(attempt)).whenComplete((ws, error) -> {
                 if (error != null || ws == null) {
+                    LOG.warn("Upstox F&O socket refused: {}", UpstoxFeedFailure.describe(error));
                     scheduleReconnect(attempt);
                 } else if (!wanted || destroyed) {
                     ws.sendClose(WebSocket.NORMAL_CLOSURE, "stopped");
@@ -717,13 +720,19 @@ public class UpstoxFnoV3LiveFeedService {
 
         @Override
         public CompletionStage<?> onClose(WebSocket ws, int statusCode, String reason) {
-            if (wanted && !destroyed) scheduleReconnect(attempt);
+            if (wanted && !destroyed && attempt == connectionAttemptId) {
+                LOG.warn("Upstox F&O socket closed by provider: code={}", statusCode);
+                scheduleReconnect(attempt);
+            }
             return CompletableFuture.completedFuture(null);
         }
 
         @Override
         public void onError(WebSocket ws, Throwable error) {
-            if (wanted && !destroyed) scheduleReconnect(attempt);
+            if (wanted && !destroyed && attempt == connectionAttemptId) {
+                LOG.warn("Upstox F&O socket error: {}", UpstoxFeedFailure.describe(error));
+                scheduleReconnect(attempt);
+            }
         }
     }
 

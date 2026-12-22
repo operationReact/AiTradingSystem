@@ -26,6 +26,7 @@ import java.util.function.Supplier;
  * No customer credentials, order API, fabricated candles or persistence.
  */
 public final class UpstoxMindEquityLiveFeed implements AutoCloseable {
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(UpstoxMindEquityLiveFeed.class);
     private static final int MAX_KEYS = 1500;
     private static final int MAX_FRAME = 1024 * 1024;
     private static final Duration MAX_AGE = Duration.ofSeconds(15);
@@ -89,7 +90,10 @@ public final class UpstoxMindEquityLiveFeed implements AutoCloseable {
             URI uri = authorize.get(); // existing source validates TLS host/path and issues a fresh one-use URL
             synchronized (this) { if (!wanted || generation != attempt) return; }
             dialer.connect(uri, new Listener(attempt)).whenComplete((ws, failure) -> {
-                if (failure != null) reconnect(attempt);
+                if (failure != null) {
+                    LOG.warn("Upstox equity socket refused: {}", UpstoxFeedFailure.describe(failure));
+                    reconnect(attempt);
+                }
                 else synchronized (this) { if (!wanted || generation != attempt) ws.abort(); }
             });
         } catch (RuntimeException ex) { reconnect(attempt); }
