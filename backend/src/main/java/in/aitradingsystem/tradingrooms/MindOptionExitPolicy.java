@@ -54,6 +54,20 @@ final class MindOptionExitPolicy {
             return "OPTIONS_STOP_LOSS";
         return null;
     }
+    /** Round-trip trading cost may use at most this share of the basket's risk. */
+    static final int MAX_ROUND_TRIP_COST_BPS=1500;
+    static boolean affordable(long basis,long roundTripCost){
+        return basis>0&&roundTripCost>=0&&!(roundTripCost>0&&java.math.BigDecimal.valueOf(roundTripCost)
+            .multiply(java.math.BigDecimal.valueOf(10000)).compareTo(
+                java.math.BigDecimal.valueOf(basis).multiply(java.math.BigDecimal.valueOf(MAX_ROUND_TRIP_COST_BPS)))>0);
+    }
+    /** The target needs real profit after every cost. The stop reacts to the market moving against the
+     * basket: spread and charges are owed from the first second and must not trigger it by themselves. */
+    static String priceReason(Profile profile,long basis,long netPnl,long roundTripCost){
+        if("OPTIONS_PROFIT_TARGET".equals(priceReason(profile,basis,netPnl)))return "OPTIONS_PROFIT_TARGET";
+        String market=priceReason(profile,basis,Math.addExact(netPnl,Math.max(0,roundTripCost)));
+        return "OPTIONS_STOP_LOSS".equals(market)?market:null;
+    }
     static String priceReason(long basis,long pnl){
         if(basis<=0)return null;
         // Existing 15% target / 8% loss retained for comparability.

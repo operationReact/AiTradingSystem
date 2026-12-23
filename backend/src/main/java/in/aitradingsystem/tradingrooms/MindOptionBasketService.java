@@ -291,7 +291,7 @@ public class MindOptionBasketService {
     static final Set<String> RETRYABLE_ENTRY_REASONS=Set.of("OPTIONS_ENTRY_QUOTE_CHANGED","BASKET_LEG_QUOTE_UNAVAILABLE",
         "BASKET_LEG_NOT_ELIGIBLE","BASKET_QUOTES_OR_SIGNAL_STALE","BASKET_MARKET_UNAVAILABLE","BASKET_FAR_MARKET_UNAVAILABLE",
         "MIND_EXACT_CONTRACTS_UNAVAILABLE","OPTIONS_LEG_LIQUIDITY_UNAVAILABLE","OPTIONS_INSUFFICIENT_QUOTE_DEPTH",
-        "OPTIONS_LEG_GREEKS_UNAVAILABLE");
+        "OPTIONS_LEG_GREEKS_UNAVAILABLE","OPTIONS_TRADING_COST_TOO_HIGH");
     static final Duration ENTRY_RETRY_DELAY=Duration.ofSeconds(4);
     record ForwardKey(Instant cycle,String symbol,String strategy,boolean retried){}
     private boolean forwardFresh(ForwardOpportunity opportunity){
@@ -552,6 +552,13 @@ public class MindOptionBasketService {
         if(boundedLoss!=null){
             var sized=in.aitradingsystem.mind.PaperSizingPolicy.optionBasket(sizingEngine(wallet.focus()),boundedLoss);
             if(sized.skipReason()!=null)return result(now,room,"NO_TRADE","SIZING_"+sized.skipReason(),signal.strategy(),null,null,null);
+        }
+        if(opportunity!=null){
+            // Crossing every spread and paying charges twice must leave the strategy room to work.
+            long cost=Math.multiplyExact(2,entry.fees());
+            for(var l:legs)cost=Math.addExact(cost,Math.multiplyExact(2,halfSpread(l)));
+            if(!MindOptionExitPolicy.affordable(risk,cost))
+                return result(now,room,"NO_TRADE","OPTIONS_TRADING_COST_TOO_HIGH",signal.strategy(),null,null,null);
         }
         long plannedLoss=boundedLoss!=null?boundedLoss:Math.max(1,risk);
         Instant entryAt=clock.instant();
@@ -849,7 +856,18 @@ public class MindOptionBasketService {
         boolean positional="SWING".equals(wallet.focus());
         boolean regimeExit=settled.isEmpty()&&!quotes.isEmpty()&&(!positional||b.exitProfile()!=null)
             &&adverseResearch(b,clock.instant(),positional);
-        String riskExit=MindOptionExitPolicy.priceReason(profile,b.locked(),pnl);
+        long tradingCost=0;
+        if(settled.isEmpty()&&!quotes.isEmpty()){
+            tradingCost=jdbc.sql("""
+                SELECT b.entry_fees_paise+COALESCE(b.adjustment_fees_paise,0)
+                  +COALESCE((SELECT SUM(COALESCE(l.entry_half_spread_paise,0)+COALESCE(l.exit_half_spread_paise,0))
+                      FROM mind_option_paper_basket_leg l WHERE l.basket_id=b.id),0)::bigint
+                FROM mind_option_paper_basket b WHERE b.id=:id
+                """).param("id",b.id()).query(Long.class).single();
+            tradingCost=Math.addExact(tradingCost,fees);
+            for(var q:quotes)tradingCost=Math.addExact(tradingCost,halfSpread(q.leg()));
+        }
+        String riskExit=MindOptionExitPolicy.priceReason(profile,b.locked(),pnl,tradingCost);
         if(riskExit==null&&positional&&b.exitProfile()!=null&&settled.isEmpty()&&!quotes.isEmpty()
             &&(MindOptionEventGate.SHORT_PREMIUM.contains(b.strategy())||MindOptionIvRankExecution.ID.equals(b.strategy())&&profile.equals(MindOptionExitPolicy.RANGE))
             &&MindOptionEventGate.blocking(MindOptionIvRankExecution.ID.equals(b.strategy())?"strategy.STR-196":b.strategy(),b.underlying(),local.toLocalDate(),b.expiry(),
