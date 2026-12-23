@@ -253,13 +253,15 @@ public class MindOptionBasketService {
             FROM mind_option_paper_basket b
             WHERE b.room_id=:room AND b.user_id=:owner AND b.exit_profile IS NOT NULL AND b.closed_at<=:now
               AND b.realized_pnl_paise IS NOT NULL AND b.locked_paise>0
+              AND NOT (b.created_at>=:badFrom AND b.created_at<:badUntil)
               AND b.strategy_id NOT IN ('strategy.STR-187','strategy.STR-188','strategy.STR-189')
               AND EXISTS (SELECT 1 FROM mind_fno_paper_cycle_event c WHERE c.room_id=b.room_id
                 AND c.user_id=b.user_id AND c.fill_id=b.id AND c.action='ENTER' AND c.status='FILLED_RECONCILED' AND c.created_at<=:now)
               AND EXISTS (SELECT 1 FROM mind_fno_paper_cycle_event c WHERE c.room_id=b.room_id
                 AND c.user_id=b.user_id AND c.fill_id=b.id AND c.action='EXIT' AND c.status='FILLED_RECONCILED' AND c.created_at<=:now)
             ORDER BY b.closed_at DESC,b.id DESC LIMIT 5000
-            """).param("room",room).param("owner",owner).param("now",java.sql.Timestamp.from(now))
+            """).param("badFrom",java.sql.Timestamp.from(MindOptionOutcomeGate.UNRELIABLE_FROM))
+            .param("badUntil",java.sql.Timestamp.from(MindOptionOutcomeGate.UNRELIABLE_UNTIL)).param("room",room).param("owner",owner).param("now",java.sql.Timestamp.from(now))
             .query((rs,j)->new MindOptionForwardLearning.ExpiryOutcome(rs.getString(7),rs.getObject(8,LocalDate.class),rs.getTimestamp(9).toInstant(),
                 new MindOptionForwardLearning.Outcome(rs.getString(1),rs.getString(2),rs.getString(3),
                     rs.getLong(4),rs.getLong(5),rs.getTimestamp(6).toInstant()))).list();
@@ -376,7 +378,7 @@ public class MindOptionBasketService {
         var rolls=rollingEnabled&&"OPTIONS_POSITIONAL".equals(engine)?forwardRolls(owner,room,now):List.<ForwardRoll>of();
         var rollCandidate=rows.stream().filter(o->rolls.stream().anyMatch(r->matchesRoll(r,o,now))).findFirst();
         // One in three cycles preserves the original chronological exploration.
-        // Priority never removes a research candidate or modifies order size.
+        // Priority only orders candidates; MindOptionOutcomeGate decides if a losing one may trade.
         var o=rollCandidate.isPresent()?rollCandidate.get():Math.floorMod(Math.floorDiv(now.getEpochSecond(),2),3)==0?rows.getFirst():
             rows.stream().max(Comparator.comparingInt((ForwardOpportunity p)->learningBonus(learning,p))
                 .thenComparing(ForwardOpportunity::evaluated,Comparator.reverseOrder())
@@ -386,9 +388,12 @@ public class MindOptionBasketService {
         var signal=new Signal(o.strategy(),roll==null?o.bar():roll.created(),MindOptionForwardPlan.anchor(o.plan()),o.underlying(),
             o.reason().split(" \\| ",2)[0]);
         CustomerMindFnoPaperCycleService.CycleResult outcome;
+        // An expiry roll continues an existing position; everything else must pass its own track record.
+        String learned=roll!=null?null:MindOptionOutcomeGate.verdict(jdbc,owner,room,o.strategy(),o.underlying(),signal.regime(),now);
         boolean used=open.stream().anyMatch(b->b.strategy().equals(o.strategy())&&b.underlying().equals(o.underlying()));
         if(!forwardFresh(o))outcome=result(now,room,"BLOCKED","MIND_OPPORTUNITY_EXPIRED",o.strategy(),null,null,null);
         else if(used)outcome=result(now,room,"NO_TRADE","MIND_STRATEGY_ALREADY_OPEN",o.strategy(),null,null,null);
+        else if(learned!=null)outcome=result(now,room,"NO_TRADE",learned,o.strategy(),null,null,null);
         else if(roll==null&&"OPTIONS_POSITIONAL".equals(engine)&&jdbc.sql("""
             SELECT EXISTS(SELECT 1 FROM mind_option_paper_basket WHERE room_id=:room AND user_id=:owner
                 AND underlying_key=:symbol AND strategy_id=:strategy AND signal_at=:bar)
