@@ -59,6 +59,9 @@ class MindDailyPlanServiceIT extends AbstractPostgresIT {
             """).param("owner",owner).param("id",signal).param("instrument",instrument).param("strategy",strategy).param("catalogue",catalogue)
             .param("revision","a".repeat(40)).param("at",Timestamp.from(entry)).param("price",new BigDecimal(price))
             .param("stop",new BigDecimal(stop)).param("target",new BigDecimal(target)).update();
+        jdbc.sql("INSERT INTO market_last_tick(instrument_id,session_date,ltp,prev_close,exchange_at) VALUES(:instrument,:day,:price,:price,:at)")
+            .param("instrument",instrument).param("day",entry.atZone(ZoneId.of("Asia/Kolkata")).toLocalDate()).param("price",new BigDecimal(price))
+            .param("at",Timestamp.from(entry)).update();
         return signal;
     }
     private void exit(UUID owner,UUID signal,Instant at,String price,String net){
@@ -83,18 +86,18 @@ class MindDailyPlanServiceIT extends AbstractPostgresIT {
         var later=service(NOW.plusSeconds(605),true);
         later.poll();
         var state=later.state(owner,DAY);
-        assertThat(state.open()).isZero();
-        assertThat(state.realized()).isBetween(292_000L,295_000L); // 50 shares x Rs 60, less charges
+        assertThat(state.openValue()).isZero();
+        assertThat(state.realized()).isBetween(142_000L,146_000L); // 25 shares x Rs 60, less charges
         when(calendar.isInsideFnoSession(any())).thenReturn(false);
         var evening=service(Instant.parse("2026-11-12T10:30:30Z"),true);
         evening.finishDay();evening.finishDay();
-        var notes=jdbc.sql("SELECT message FROM customer_notification WHERE user_id=:owner AND title='Your ₹2,00,000 today'")
+        var notes=jdbc.sql("SELECT message FROM customer_notification WHERE user_id=:owner AND title='Your ₹1,00,000 today'")
             .param("owner",owner).query(String.class).list();
         assertThat(notes).hasSize(1);
-        assertThat(notes.getFirst()).contains("(+1.5%) on ₹2,00,000","1 trade, 1 profitable","Not reached today","Benchmark reached: 0","Paper money");
+        assertThat(notes.getFirst()).contains("(+1.4%) on ₹1,00,000","1 trade, 1 profitable","Not reached today","Benchmark reached: 0","Paper money");
         assertThat(jdbc.sql("SELECT count(*) FROM customer_notification WHERE user_id=:owner").param("owner",owner).query(Integer.class).single()).isEqualTo(3);
     }
-    @Test void takesAHedgedOptionBasketWithItsRealMarginAndClosesWithIt(){
+    @Test void takesOneNiftyCallButNoSpreadAndClosesWithIt(){
         UUID owner=owner(),room=UUID.randomUUID(),basket=UUID.randomUUID();
         jdbc.sql("UPDATE app_user SET role='CUSTOMER' WHERE id=:owner").param("owner",owner).update();
         jdbc.sql("""
@@ -102,27 +105,46 @@ class MindDailyPlanServiceIT extends AbstractPostgresIT {
             VALUES(:room,:owner,'Options Intraday','INTRADAY',100000,'BALANCED','PAPER','FNO','DRAFT')
             """).param("room",room).param("owner",owner).update();
         wallets.activate(owner,room);
+        basket(owner,room,UUID.randomUUID(),"strategy.STR-185","v1:DIRECTIONAL:1500:800:1000:500",770_000,540_000,-65);
+        basket(owner,room,basket,"strategy.STR-181","v1:LONG_PREMIUM:100000:2500:100000:100000",1_000_000,-990_000,65);
+        basket(owner,room,UUID.randomUUID(),"strategy.STR-182","v1:LONG_PREMIUM:100000:2500:100000:100000",900_000,-890_000,65);
+        jdbc.sql("UPDATE mind_option_paper_basket SET expiry=:day WHERE user_id=:owner").param("day",DAY).param("owner",owner).update();
+        service(NOW,true).poll();
+        assertThat(symbols(owner)).isEmpty(); // nothing that expires today
+        jdbc.sql("UPDATE mind_option_paper_basket SET expiry=DATE '2026-11-17' WHERE user_id=:owner").param("owner",owner).update();
+        service(NOW,true).poll();
+        var rows=jdbc.sql("SELECT strategy_id,value_paise,planned_loss_paise FROM mind_daily_plan_trade WHERE owner_id=:owner").param("owner",owner).query().listOfRows();
+        assertThat(rows).hasSize(1);
+        assertThat(rows.getFirst()).containsEntry("value_paise",rows.getFirst().get("strategy_id").equals("strategy.STR-181")?1_000_000L:900_000L);
+        UUID taken=jdbc.sql("SELECT source_id FROM mind_daily_plan_trade WHERE owner_id=:owner").param("owner",owner).query(UUID.class).single();
+        jdbc.sql("""
+            UPDATE mind_option_paper_basket SET closed_at=:at,exit_flow_paise=1100000,exit_fees_paise=6000,realized_pnl_paise=87500 WHERE id=:id
+            """).param("at",Timestamp.from(NOW.plusSeconds(60))).param("id",taken).update();
+        var later=service(NOW.plusSeconds(65),true);later.poll();
+        assertThat(later.state(owner,DAY).realized()).isEqualTo(87_500L);
+    }
+    private void basket(UUID owner,UUID room,UUID id,String strategy,String profile,long maxLoss,long flow,int quantity){
         jdbc.sql("""
             INSERT INTO mind_option_paper_basket(id,room_id,user_id,strategy_id,signal_at,expiry,locked_paise,entry_flow_paise,entry_fees_paise,
                 created_at,entry_regime,exit_profile,underlying_key,underlying_symbol,planned_max_loss_paise)
-            VALUES(:id,:room,:owner,'strategy.STR-185',:at,DATE '2026-11-17',770000,540000,6500,:at,'TREND_UP',
-                'v1:DIRECTIONAL:1500:800:1000:500','NSE_INDEX|Nifty 50','NIFTY',770000)
-            """).param("id",basket).param("room",room).param("owner",owner).param("at",Timestamp.from(NOW.minusSeconds(3))).update();
-        for(var leg:List.of(new Object[]{"NSE_FO|1",25500,-65,"160"},new Object[]{"NSE_FO|2",25300,65,"77"}))
-            jdbc.sql("""
-                INSERT INTO mind_option_paper_basket_leg(basket_id,instrument_key,option_type,strike,signed_quantity,entry_price,
-                    entry_exchange_at,entry_observed_at,expiry,entry_half_spread_paise)
-                VALUES(:id,:key,'PE',:strike,:quantity,:price,:at,:at,DATE '2026-11-17',300)
-                """).param("id",basket).param("key",leg[0]).param("strike",leg[1]).param("quantity",leg[2]).param("price",new BigDecimal((String)leg[3]))
-                .param("at",Timestamp.from(NOW.minusSeconds(3))).update();
-        service(NOW,true).poll();
-        var row=jdbc.sql("SELECT value_paise,planned_loss_paise FROM mind_daily_plan_trade WHERE owner_id=:owner").param("owner",owner).query().singleRow();
-        assertThat(row).containsEntry("value_paise",770_000L+540_000L+3_315_000L).containsEntry("planned_loss_paise",61_600L+13_000L+1_200L);
+            VALUES(:id,:room,:owner,:strategy,:at,DATE '2026-11-17',:loss,:flow,3000,:at,'TREND_UP',:profile,'NSE_INDEX|Nifty 50','NIFTY',:loss)
+            """).param("id",id).param("room",room).param("owner",owner).param("strategy",strategy).param("loss",maxLoss).param("flow",flow)
+            .param("profile",profile).param("at",Timestamp.from(NOW.minusSeconds(3))).update();
         jdbc.sql("""
-            UPDATE mind_option_paper_basket SET closed_at=:at,exit_flow_paise=-440000,exit_fees_paise=6000,realized_pnl_paise=87500 WHERE id=:id
-            """).param("at",Timestamp.from(NOW.plusSeconds(60))).param("id",basket).update();
-        var later=service(NOW.plusSeconds(65),true);later.poll();
-        assertThat(later.state(owner,DAY).realized()).isEqualTo(87_500L);
+            INSERT INTO mind_option_paper_basket_leg(basket_id,instrument_key,option_type,strike,signed_quantity,entry_price,
+                entry_exchange_at,entry_observed_at,expiry,entry_half_spread_paise)
+            VALUES(:id,:key,'PE',25500,:quantity,150,:at,:at,DATE '2026-11-17',300)
+            """).param("id",id).param("key","NSE_FO|"+strategy.substring(strategy.length()-3)).param("quantity",quantity)
+            .param("at",Timestamp.from(NOW.minusSeconds(3))).update();
+    }
+    @Test void leavesAStockThatAlreadyJumped(){
+        UUID owner=owner();
+        UUID jumped=trade(owner,"JUMP-EQ","STR-001",NOW.minusSeconds(3),"1000","980","1060");
+        jdbc.sql("""
+            UPDATE market_last_tick SET prev_close=950 WHERE instrument_id=(SELECT instrument_id FROM mind_equity_forward_paper WHERE signal_id=:id)
+            """).param("id",jumped).update();
+        service(NOW,true).poll();
+        assertThat(symbols(owner)).isEmpty();
     }
     @Test void skipsStrategiesThatDidWorseThanAverageOnEarlierDays(){
         UUID owner=owner();

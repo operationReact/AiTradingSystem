@@ -67,43 +67,44 @@ public class MindDailyPlanService {
                 sized=new Candidate(c.source(),c.id(),c.symbol(),c.strategy(),c.direction(),c.entry(),c.price(),c.stop(),c.target(),
                     s.quantity(),s.value(),s.plannedLoss(),c.score());
             }
-            if(!state.allows(sized.value(),sized.loss())||holding(owner,day,sized.symbol()))continue;
+            boolean option="OPTION".equals(sized.source());
+            if(!state.allows(option,sized.value(),sized.loss())||holding(owner,day,sized.symbol()))continue;
             open(owner,day,sized,now);
-            state=state.opened(sized.value(),sized.loss());
+            state=state.opened(option,sized.value(),sized.loss());
         }
     }
     private List<Candidate> candidates(UUID owner,LocalDate day,Instant now){
         var since=Timestamp.from(now.minusSeconds(FRESH_SECONDS));
         var found=new ArrayList<Candidate>(jdbc.sql("""
-            SELECT b.id,b.underlying_symbol,b.strategy_id,b.created_at,b.planned_max_loss_paise,b.entry_flow_paise,b.entry_fees_paise,
-              b.locked_paise,split_part(b.exit_profile,':',4)::bigint,b.expiry,l.quantity,l.sold,l.spread
+            SELECT b.id,b.underlying_symbol,b.strategy_id,b.created_at,b.planned_max_loss_paise,b.entry_fees_paise,
+              b.locked_paise,split_part(b.exit_profile,':',4)::bigint,l.quantity,l.spread
             FROM mind_option_paper_basket b JOIN customer_trading_room r ON r.id=b.room_id AND r.user_id=b.user_id
-            CROSS JOIN LATERAL (SELECT max(abs(signed_quantity)) quantity,
-                COALESCE(sum(-signed_quantity*strike*100) FILTER(WHERE signed_quantity<0),0)::bigint sold,
-                COALESCE(sum(entry_half_spread_paise),0)::bigint spread
+            CROSS JOIN LATERAL (SELECT max(signed_quantity) quantity,COALESCE(sum(entry_half_spread_paise),0)::bigint spread
               FROM mind_option_paper_basket_leg WHERE basket_id=b.id) l
             WHERE b.user_id=:owner AND r.focus='INTRADAY' AND b.closed_at IS NULL AND b.created_at>=:since
-              AND b.planned_max_loss_paise IS NOT NULL AND b.exit_profile IS NOT NULL AND l.quantity IS NOT NULL
+              AND b.strategy_id IN ('strategy.STR-181','strategy.STR-182') AND b.underlying_symbol='NIFTY' AND b.expiry>:day
+              AND b.planned_max_loss_paise IS NOT NULL AND b.exit_profile IS NOT NULL AND l.quantity>0
               AND NOT EXISTS(SELECT 1 FROM mind_daily_plan_trade t WHERE t.owner_id=b.user_id AND t.source='OPTION' AND t.source_id=b.id)
             ORDER BY b.created_at,b.id
-            """).param("owner",owner).param("since",since).query((rs,i)->{
-                long fees=rs.getLong(7),stop=rs.getLong(8)*rs.getLong(9)/10_000;
+            """).param("owner",owner).param("since",since).param("day",day).query((rs,i)->{
+                // Options expiring today are left out: over 2025-26 they won 3% to 11% of the time in replay.
+                long fees=rs.getLong(6),stop=rs.getLong(7)*rs.getLong(8)/10_000;
                 return new Candidate("OPTION",rs.getObject(1,UUID.class),rs.getString(2),rs.getString(3),"LONG",rs.getTimestamp(4).toInstant(),
-                    0,0,0,rs.getInt(11),MindDailyPlan.optionCapital(rs.getLong(5),rs.getLong(6),rs.getLong(12),day.equals(rs.getObject(10,LocalDate.class))),
-                    // The basket's own stop, plus charges and the price gap on the way in and out.
-                    stop+2*fees+2*rs.getLong(13),0);
+                    // The premium is all a bought option uses; the loss is its own stop plus charges and price gap both ways.
+                    0,0,0,rs.getInt(9),rs.getLong(5),stop+2*fees+2*rs.getLong(10),0);
             }).list());
         var ranked=scores(owner,day);
         double typical=ranked.getOrDefault("",0d);
         jdbc.sql("""
-            SELECT p.signal_id,s.trading_symbol,p.strategy_id,p.direction,p.entry_at,p.entry_price,p.stop_price,p.target_price
+            SELECT p.signal_id,s.trading_symbol,p.strategy_id,p.direction,p.entry_at,p.entry_price,p.stop_price,p.target_price,t0.prev_close
             FROM mind_equity_forward_paper p JOIN mind_live_research_signal s ON s.signal_id=p.signal_id
+            JOIN market_last_tick t0 ON t0.instrument_id=p.instrument_id AND t0.session_date=:day
             WHERE p.owner_id=:owner AND p.exit_at IS NULL AND p.entry_at>=:since
               AND NOT EXISTS(SELECT 1 FROM mind_daily_plan_trade t WHERE t.owner_id=p.owner_id AND t.source='EQUITY' AND t.source_id=p.signal_id)
-            """).param("owner",owner).param("since",since).query((rs,i)->new Candidate("EQUITY",rs.getObject(1,UUID.class),rs.getString(2),
+            """).param("owner",owner).param("since",since).param("day",day).query((rs,i)->MindDailyPlan.alreadyJumped(rs.getDouble(6),rs.getDouble(9))?null:new Candidate("EQUITY",rs.getObject(1,UUID.class),rs.getString(2),
                 rs.getString(3),rs.getString(4),rs.getTimestamp(5).toInstant(),rs.getDouble(6),rs.getDouble(7),rs.getDouble(8),0,0,0,
                 ranked.getOrDefault(rs.getString(3)+":"+rs.getString(4),typical))).list().stream()
-            .filter(c->c.score()>=typical)
+            .filter(c->c!=null&&c.score()>=typical)
             .sorted(Comparator.comparingDouble(Candidate::score).reversed().thenComparing(Candidate::entry).thenComparing(Candidate::id))
             .forEach(found::add);
         return found;
@@ -140,7 +141,7 @@ public class MindDailyPlanService {
             """).param("id",id).param("owner",owner).param("day",day).param("source",c.source()).param("sourceId",c.id())
             .param("symbol",c.symbol()).param("strategy",c.strategy()).param("direction",c.direction()).param("quantity",c.quantity())
             .param("entry",Timestamp.from(c.entry())).param("value",c.value()).param("loss",c.loss()).update();
-        String what="OPTION".equals(c.source())?"Options on "+c.symbol():("LONG".equals(c.direction())?"Bought ":"Sold ")+c.quantity()+" "+c.symbol().replaceFirst("-EQ$","");
+        String what="OPTION".equals(c.source())?"Bought a "+c.symbol()+(c.strategy().endsWith("181")?" call":" put"):("LONG".equals(c.direction())?"Bought ":"Sold ")+c.quantity()+" "+c.symbol().replaceFirst("-EQ$","");
         notice(owner,"plan-open:"+id,"Daily plan: trade opened",what+" using "+rupees(c.value())+". Reason: "+name(c.strategy())
             +". Planned loss if wrong: "+rupees(c.loss())+". Paper money.",c.symbol(),now);
     }
@@ -171,17 +172,17 @@ public class MindDailyPlanService {
         }
     }
     MindDailyPlan.Day state(UUID owner,LocalDate day){
-        long realized=0,peak=0,value=0,risk=0;int open=0,trades=0;
+        long realized=0,peak=0,value=0,risk=0;int options=0,stocks=0;
         for(var t:jdbc.sql("""
-            SELECT net_pnl_paise,value_paise,planned_loss_paise FROM mind_daily_plan_trade
+            SELECT net_pnl_paise,value_paise,planned_loss_paise,source FROM mind_daily_plan_trade
             WHERE owner_id=:owner AND session_date=:day ORDER BY exit_at NULLS LAST,id
             """).param("owner",owner).param("day",day)
-            .query((rs,i)->new Object[]{rs.getObject(1),rs.getLong(2),rs.getLong(3)}).list()){
-            trades++;
-            if(t[0]==null){open++;value+=(Long)t[1];risk+=(Long)t[2];}
+            .query((rs,i)->new Object[]{rs.getObject(1),rs.getLong(2),rs.getLong(3),rs.getString(4)}).list()){
+            if("OPTION".equals(t[3]))options++;else stocks++;
+            if(t[0]==null){value+=(Long)t[1];risk+=(Long)t[2];}
             else{realized+=((Number)t[0]).longValue();peak=Math.max(peak,realized);}
         }
-        return new MindDailyPlan.Day(realized,peak,value,risk,open,trades);
+        return new MindDailyPlan.Day(realized,peak,value,risk,options,stocks);
     }
 
     /** Repeats through the evening so a restart cannot lose the day's result; written once per session. */
