@@ -73,6 +73,15 @@ class MindOptionPriceRecorderIT extends AbstractPostgresIT {
             """,CROSSED);
         assertThat(row).containsEntry("ltp_paise",10120).containsEntry("bid_paise",null).containsEntry("ask_quantity",null);
     }
+    @Test void keepsTheLowestAndHighestTradablePriceBetweenSaves(){
+        var recorder=recorder(true,NOW);
+        when(stream.eligibleDisplaySnapshot()).thenReturn(List.of(quote(CALL,"80.00","80.50")),
+            List.of(quote(CALL,"120.00","121.00")),List.of(quote(CALL,"101.05","101.35")));
+        recorder.sample();recorder.sample();recorder.record();
+        assertThat(jdbc.queryForMap("SELECT * FROM mind_option_price_minute"))
+            .containsEntry("bid_paise",10105).containsEntry("bid_low_paise",8000).containsEntry("bid_high_paise",12000)
+            .containsEntry("ask_low_paise",8050).containsEntry("ask_high_paise",12100);
+    }
     @Test void aRestartReusesTheSameContract(){
         recorder(true,NOW).record();recorder(true,NOW.plusSeconds(60)).record();
         assertThat(count()).isEqualTo(4);
