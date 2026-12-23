@@ -54,6 +54,12 @@ final class MindOptionExitPolicy {
             return "OPTIONS_STOP_LOSS";
         return null;
     }
+    static final java.time.Duration PRICE_EXIT_CONFIRMATION=java.time.Duration.ofSeconds(6);
+    /** Leg prices from slightly different moments can briefly show a profit or loss that never existed,
+     * so a price exit must hold across several checks (the worker runs about every two seconds). */
+    static boolean priceExitConfirmed(Instant breachedSince,Instant now){
+        return breachedSince!=null&&java.time.Duration.between(breachedSince,now).compareTo(PRICE_EXIT_CONFIRMATION)>=0;
+    }
     /** Round-trip trading cost may use at most this share of the basket's risk. */
     static final int MAX_ROUND_TRIP_COST_BPS=1500;
     static boolean affordable(long basis,long roundTripCost){
