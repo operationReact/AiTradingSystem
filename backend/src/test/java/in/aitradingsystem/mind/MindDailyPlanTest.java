@@ -1,0 +1,41 @@
+package in.aitradingsystem.mind;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import org.junit.jupiter.api.Test;
+
+class MindDailyPlanTest {
+    private static MindDailyPlan.Day day(long realized,long peak,long value,long risk,int open,int trades){
+        return new MindDailyPlan.Day(realized,peak,value,risk,open,trades);
+    }
+    @Test void chargesMatchThePublishedUpstoxExample(){
+        // Buy 100 at 500, sell at 520: brokerage 40, STT 13, stamp 1.50, exchange, SEBI and GST; about Rs 65.
+        long paise=MindDailyPlan.equityCharges(5_000_000,5_200_000);
+        assertTrue(paise>6_400&&paise<6_700,"charges "+paise);
+    }
+    @Test void equitySizeRespectsMoneyRiskAndWorthwhileReward(){
+        var s=MindDailyPlan.equity(true,1000,980,1060,MindDailyPlan.CAPITAL);
+        assertEquals(25,s.quantity());assertEquals(2_500_000,s.value());
+        assertTrue(s.plannedLoss()>50_000);
+        assertEquals(16,MindDailyPlan.equity(false,1000,1030,900,MindDailyPlan.CAPITAL).quantity());
+        assertEquals(10,MindDailyPlan.equity(true,1000,980,1060,1_000_000).quantity());
+        assertNull(MindDailyPlan.equity(true,1000,998,1003,MindDailyPlan.CAPITAL)); // charges eat the reward
+        assertNull(MindDailyPlan.equity(true,30_000,29_000,33_000,MindDailyPlan.CAPITAL)); // one share is too expensive
+        assertNull(MindDailyPlan.equity(true,1000,1000,1060,MindDailyPlan.CAPITAL));
+    }
+    @Test void neverBorrowsOrExceedsTheDailyLossLimit(){
+        assertTrue(day(0,0,0,0,0,0).allows(1_100_000,290_000));
+        assertFalse(day(0,0,0,0,0,0).allows(1_100_000,300_001));
+        assertFalse(day(-20_000,0,0,0,0,1).allows(1_100_000,290_000));
+        assertFalse(day(0,0,0,260_000,1,1).allows(1_000_000,50_000));
+        assertFalse(day(0,0,3_000_000,50_000,1,1).allows(2_500_000,50_000));
+        assertFalse(day(0,0,0,0,3,3).allows(100_000,10_000));
+        assertFalse(day(0,0,0,0,0,10).allows(100_000,10_000));
+    }
+    @Test void keepsHalfOfAGoodDay(){
+        assertEquals(-300_000,day(200_000,200_000,0,0,0,1).floor());
+        assertEquals(200_000,day(400_000,400_000,0,0,0,1).floor());
+        assertTrue(day(400_000,400_000,0,0,0,1).allows(1_000_000,200_000));
+        assertFalse(day(250_000,400_000,0,0,0,2).allows(1_000_000,60_000));
+    }
+}
