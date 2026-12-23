@@ -30,6 +30,19 @@ final class MindOptionOutcomeGate {
             &&returns.stream().mapToDouble(Double::doubleValue).average().orElse(0)<=LOSING_RETURN;
     }
 
+    /** Latest cost-inclusive results of one setup, as a share of the money at risk. */
+    static List<Double> recentReturns(JdbcClient jdbc,UUID owner,UUID room,String strategy,String underlying,String regime,Instant now){
+        return jdbc.sql("""
+            SELECT realized_pnl_paise::double precision/locked_paise FROM mind_option_paper_basket
+            WHERE room_id=:room AND user_id=:owner AND strategy_id=:strategy AND underlying_key=:underlying
+              AND entry_regime=:regime AND closed_at<=:now AND realized_pnl_paise IS NOT NULL AND locked_paise>0
+              AND NOT (created_at>=:badFrom AND created_at<:badUntil)
+            ORDER BY closed_at DESC,id DESC LIMIT :recent
+            """).param("room",room).param("owner",owner).param("strategy",strategy).param("underlying",underlying)
+            .param("regime",regime).param("now",Timestamp.from(now)).param("badFrom",Timestamp.from(UNRELIABLE_FROM))
+            .param("badUntil",Timestamp.from(UNRELIABLE_UNTIL)).param("recent",RECENT).query(Double.class).list();
+    }
+
     /** Null when the strategy may trade; otherwise the reason it is skipped. */
     static String verdict(JdbcClient jdbc,UUID owner,UUID room,String strategy,String underlying,String regime,Instant now){
         boolean stopped=jdbc.sql("""
@@ -39,15 +52,7 @@ final class MindOptionOutcomeGate {
             """).param("room",room).param("owner",owner).param("strategy",strategy).param("underlying",underlying)
             .param("since",Timestamp.from(now.minus(COOL_OFF))).param("now",Timestamp.from(now)).query(Boolean.class).single();
         if(stopped)return COOLING_OFF;
-        var returns=jdbc.sql("""
-            SELECT realized_pnl_paise::double precision/locked_paise FROM mind_option_paper_basket
-            WHERE room_id=:room AND user_id=:owner AND strategy_id=:strategy AND underlying_key=:underlying
-              AND entry_regime=:regime AND closed_at<=:now AND realized_pnl_paise IS NOT NULL AND locked_paise>0
-              AND NOT (created_at>=:badFrom AND created_at<:badUntil)
-            ORDER BY closed_at DESC,id DESC LIMIT :recent
-            """).param("room",room).param("owner",owner).param("strategy",strategy).param("underlying",underlying)
-            .param("regime",regime).param("now",Timestamp.from(now)).param("badFrom",Timestamp.from(UNRELIABLE_FROM))
-            .param("badUntil",Timestamp.from(UNRELIABLE_UNTIL)).param("recent",RECENT).query(Double.class).list();
+        var returns=recentReturns(jdbc,owner,room,strategy,underlying,regime,now);
         if(!losing(returns))return null;
         var ist=ZoneId.of("Asia/Kolkata");
         boolean triedToday=jdbc.sql("""
