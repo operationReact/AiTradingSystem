@@ -282,7 +282,7 @@ public class MindOptionBasketService {
         var tenor=MindOptionForwardLearning.tenor(dates.getFirst(),opportunity.evaluated());
         if(tenor==null)return 0;
         return scores.getOrDefault(new LearningKey(opportunity.strategy(),regime,
-            MindOptionExitPolicy.choose(opportunity.strategy(),regime).snapshot(),opportunity.underlying(),tenor),0);
+            MindOptionExitPolicy.choose(opportunity.strategy(),regime,"OPTIONS_INTRADAY".equals(opportunity.engine())).snapshot(),opportunity.underlying(),tenor),0);
     }
     private record ForwardRoll(UUID from,String strategy,String underlying,LocalDate expiry,Instant created,Instant expires){}
     private record ForwardOpportunity(String engine,Instant cycle,Instant evaluated,Instant bar,String underlying,String strategy,
@@ -555,7 +555,12 @@ public class MindOptionBasketService {
         // Unbounded (naked short) structures stay an experimental category measured against their stress reserve.
         Long boundedLoss=boundedMaxLoss(legs);
         if(boundedLoss!=null){
-            var sized=in.aitradingsystem.mind.PaperSizingPolicy.optionBasket(sizingEngine(wallet.focus()),boundedLoss);
+            boolean boughtOption=opportunity!=null&&!"SWING".equals(wallet.focus())
+                &&MindOptionExitPolicy.SINGLE_LONG.contains(signal.strategy())&&legs.size()==1&&legs.getFirst().quantity()>0;
+            // A bought call or put is limited by its premium stop; its true maximum loss is still recorded.
+            var sized=boughtOption?in.aitradingsystem.mind.PaperSizingPolicy.boughtOption(sizingEngine(wallet.focus()),boundedLoss,
+                    MindOptionExitPolicy.LONG_PREMIUM.stopBps(),Math.addExact(Math.multiplyExact(2,entry.fees()),Math.multiplyExact(2,halfSpread(legs.getFirst()))))
+                :in.aitradingsystem.mind.PaperSizingPolicy.optionBasket(sizingEngine(wallet.focus()),boundedLoss);
             if(sized.skipReason()!=null)return result(now,room,"NO_TRADE","SIZING_"+sized.skipReason(),signal.strategy(),null,null,null);
         }
         if(opportunity!=null){
@@ -610,7 +615,7 @@ public class MindOptionBasketService {
             ON CONFLICT (room_id,underlying_key,strategy_id,signal_at) DO NOTHING
             """).param("id",id).param("underlying",underlying).param("symbol",symbol).param("settlement",stock?"PHYSICAL":"CASH")
             .param("plannedLoss",plannedLoss)
-            .param("exitProfile",opportunity==null?null:MindOptionExitPolicy.choose(signal.strategy(),signal.regime()).snapshot(),java.sql.Types.VARCHAR)
+            .param("exitProfile",opportunity==null?null:MindOptionExitPolicy.choose(signal.strategy(),signal.regime(),!"SWING".equals(wallet.focus())).snapshot(),java.sql.Types.VARCHAR)
             .param("learningBonus",opportunity==null?null:learningBonus,java.sql.Types.INTEGER)
             .param("regime",signal.regime(),java.sql.Types.VARCHAR).param("trendlyne",evidence.effect()).param("room",room).param("owner",owner).param("strategy",signal.strategy()).param("signal",java.sql.Timestamp.from(signal.bar()))
             .param("expiry",expiry.get()).param("locked",risk).param("flow",entry.flow()).param("fees",entry.fees()).param("at",java.sql.Timestamp.from(entryAt))

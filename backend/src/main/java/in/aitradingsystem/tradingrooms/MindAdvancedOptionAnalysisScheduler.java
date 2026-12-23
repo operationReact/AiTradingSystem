@@ -165,6 +165,11 @@ public class MindAdvancedOptionAnalysisScheduler {
             if(overlay&&!MindOptionOwnedEquity.eligible(id,key.startsWith("NSE_EQ|"),!intraday,regime.kind())){
                 status="BLOCKED";reason="OWNED_EQUITY_POSITIONAL_REGIME_REQUIRED";
             }
+            else if(intraday&&MindOptionExitPolicy.SINGLE_LONG.contains(id)&&!NIFTY.equals(key)
+                &&MindOptionStrategyResearch.matches(id,regime.kind())){
+                // The trend entry lost on other indices in the Dec 2024 to Dec 2026 replay after costs.
+                reason="BOUGHT_OPTION_NIFTY_ONLY_BY_REPLAY";
+            }
             else if(ivReversal&&ivRegime==null){status=context==null||context.rank()==null?"BLOCKED":"NO_TRADE";reason=context==null||context.rank()==null?"IV_RANK_UNAVAILABLE":"IV_RANK_NO_VERIFIED_REVERSAL";}
             else if(ivReversal||overlay||eventTrade||MindOptionStrategyResearch.matches(id,regime.kind())){
                 if(MindOptionStrategyResearch.stock(key)&&Set.of("strategy.STR-190","strategy.STR-194","strategy.STR-195","strategy.STR-191").contains(id)){

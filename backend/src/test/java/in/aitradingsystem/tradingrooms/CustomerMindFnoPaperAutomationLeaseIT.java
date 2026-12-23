@@ -190,6 +190,16 @@ class CustomerMindFnoPaperAutomationLeaseIT extends AbstractPostgresIT {
         assertThat(MindOptionOutcomeGate.verdict(jdbc,f.owner(),f.room(),"strategy.STR-196",index,"TREND_UP",SESSION.plusSeconds(7000))).isNull();
     }
 
+    @Test
+    void databaseAcceptsEveryExitProfileTheCodeCanChoose(){
+        String check=jdbc.sql("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname='mind_option_exit_profile_valid'")
+            .query(String.class).single();
+        for(var profile:List.of(MindOptionExitPolicy.LEGACY,MindOptionExitPolicy.DIRECTIONAL,MindOptionExitPolicy.RANGE,
+                MindOptionExitPolicy.EXPANSION,MindOptionExitPolicy.CROSS_EXPIRY,MindOptionExitPolicy.EQUITY_OVERLAY,
+                MindOptionExitPolicy.EVENT_CRUSH,MindOptionExitPolicy.LONG_PREMIUM))
+            assertThat(check).contains("'"+profile.snapshot()+"'");
+    }
+
     @Autowired org.springframework.context.ApplicationContext context;
     @Autowired in.aitradingsystem.marketdata.MarketBoardRepository board;
 

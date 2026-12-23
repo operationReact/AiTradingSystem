@@ -21,6 +21,13 @@ final class MindOptionExitPolicy {
     static final Profile RANGE=new Profile("RANGE",1000,700,700,350);
     static final Profile EXPANSION=new Profile("EXPANSION",2000,800,1200,600);
     static final Profile CROSS_EXPIRY=new Profile("CROSS_EXPIRY",1000,600,700,350);
+    /** Single bought call or put, intraday: 25% premium stop, then held to the 15:15 cut-off. A long option
+     * pays through occasional large moves, so there is no fixed target and no trailing exit. */
+    static final Profile LONG_PREMIUM=new Profile("LONG_PREMIUM",100000,2500,100000,100000);
+    static final java.util.Set<String> SINGLE_LONG=java.util.Set.of("strategy.STR-181","strategy.STR-182");
+    static Profile choose(String strategy,String regime,boolean intraday){
+        return intraday&&SINGLE_LONG.contains(strategy)?LONG_PREMIUM:choose(strategy,regime);
+    }
     static Profile choose(String strategy,String regime){
         if(MindOptionIvRankExecution.ID.equals(strategy))return MindOptionIvRankExecution.HIGH.equals(regime)?RANGE:EXPANSION;
         return choose(strategy);
@@ -38,7 +45,7 @@ final class MindOptionExitPolicy {
     }
     static Profile restore(String snapshot){
         if(snapshot==null)return LEGACY;
-        for(var p:java.util.List.of(LEGACY,DIRECTIONAL,RANGE,EXPANSION,CROSS_EXPIRY,EQUITY_OVERLAY,EVENT_CRUSH))
+        for(var p:java.util.List.of(LEGACY,DIRECTIONAL,RANGE,EXPANSION,CROSS_EXPIRY,EQUITY_OVERLAY,EVENT_CRUSH,LONG_PREMIUM))
             if(p.snapshot().equals(snapshot))return p;
         throw new IllegalStateException("UNKNOWN_OPTION_EXIT_PROFILE");
     }

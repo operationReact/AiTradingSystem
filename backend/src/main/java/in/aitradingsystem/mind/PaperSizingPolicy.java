@@ -91,6 +91,23 @@ public final class PaperSizingPolicy {
         return new Sized(1, maxLossPaise, 0, null);
     }
 
+    /** Most premium one intraday bought call or put may use; owner decision of 23 Dec 2026. */
+    public static final long MAX_BOUGHT_PREMIUM_PAISE = 2_000_000;
+
+    /**
+     * One lot of a bought call or put. The planned loss is the premium stop plus round-trip cost and must
+     * fit the room's basket limit. A price gap can still lose more, up to the whole premium.
+     */
+    public static Sized boughtOption(String engine, long premiumPaise, int stopBps, long roundTripCostPaise) {
+        var r = rule(engine);
+        if (r.method() != Method.ONE_LOT_BASKET) throw new IllegalArgumentException(engine + " is not an options room");
+        if (premiumPaise <= 0 || stopBps <= 0 || roundTripCostPaise < 0) return Sized.skip("BASKET_MAX_LOSS_UNKNOWN");
+        if (premiumPaise > MAX_BOUGHT_PREMIUM_PAISE) return Sized.skip("PREMIUM_ABOVE_LIMIT");
+        long planned = Math.addExact(Math.multiplyExact(premiumPaise, (long) stopBps) / 10_000, roundTripCostPaise);
+        if (planned > r.maxBasketLossPaise()) return Sized.skip("PLANNED_STOP_LOSS_ABOVE_LIMIT");
+        return new Sized(1, planned, premiumPaise, null);
+    }
+
     static BigDecimal rupees(long paise) { return BigDecimal.valueOf(paise, 2); }
     static long paise(BigDecimal rupees) { return rupees.movePointRight(2).setScale(0, RoundingMode.HALF_UP).longValueExact(); }
 }
