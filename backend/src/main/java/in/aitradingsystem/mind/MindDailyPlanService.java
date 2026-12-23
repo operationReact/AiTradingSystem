@@ -82,11 +82,12 @@ public class MindDailyPlanService {
             CROSS JOIN LATERAL (SELECT max(signed_quantity) quantity,COALESCE(sum(entry_half_spread_paise),0)::bigint spread
               FROM mind_option_paper_basket_leg WHERE basket_id=b.id) l
             WHERE b.user_id=:owner AND r.focus='INTRADAY' AND b.closed_at IS NULL AND b.created_at>=:since
-              AND b.strategy_id IN ('strategy.STR-181','strategy.STR-182') AND b.underlying_symbol='NIFTY'
+              AND b.strategy_id IN ('strategy.STR-181','strategy.STR-182') AND b.underlying_symbol='NIFTY' AND b.expiry>:day
               AND b.planned_max_loss_paise IS NOT NULL AND b.exit_profile IS NOT NULL AND l.quantity>0
               AND NOT EXISTS(SELECT 1 FROM mind_daily_plan_trade t WHERE t.owner_id=b.user_id AND t.source='OPTION' AND t.source_id=b.id)
             ORDER BY b.created_at,b.id
-            """).param("owner",owner).param("since",since).query((rs,i)->{
+            """).param("owner",owner).param("since",since).param("day",day).query((rs,i)->{
+                // Options expiring today are left out: over 2025-26 they won 3% to 11% of the time in replay.
                 long fees=rs.getLong(6),stop=rs.getLong(7)*rs.getLong(8)/10_000;
                 return new Candidate("OPTION",rs.getObject(1,UUID.class),rs.getString(2),rs.getString(3),"LONG",rs.getTimestamp(4).toInstant(),
                     // The premium is all a bought option uses; the loss is its own stop plus charges and price gap both ways.

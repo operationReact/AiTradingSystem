@@ -108,6 +108,10 @@ class MindDailyPlanServiceIT extends AbstractPostgresIT {
         basket(owner,room,UUID.randomUUID(),"strategy.STR-185","v1:DIRECTIONAL:1500:800:1000:500",770_000,540_000,-65);
         basket(owner,room,basket,"strategy.STR-181","v1:LONG_PREMIUM:100000:2500:100000:100000",1_000_000,-990_000,65);
         basket(owner,room,UUID.randomUUID(),"strategy.STR-182","v1:LONG_PREMIUM:100000:2500:100000:100000",900_000,-890_000,65);
+        jdbc.sql("UPDATE mind_option_paper_basket SET expiry=:day WHERE user_id=:owner").param("day",DAY).param("owner",owner).update();
+        service(NOW,true).poll();
+        assertThat(symbols(owner)).isEmpty(); // nothing that expires today
+        jdbc.sql("UPDATE mind_option_paper_basket SET expiry=DATE '2026-11-17' WHERE user_id=:owner").param("owner",owner).update();
         service(NOW,true).poll();
         var rows=jdbc.sql("SELECT strategy_id,value_paise,planned_loss_paise FROM mind_daily_plan_trade WHERE owner_id=:owner").param("owner",owner).query().listOfRows();
         assertThat(rows).hasSize(1);
