@@ -342,6 +342,10 @@ public class MindAdvancedOptionAnalysisScheduler {
         var recentRange=Collections.max(recent).subtract(Collections.min(recent));
         if(recentRange.compareTo(oldRange.multiply(BigDecimal.valueOf(2)))>=0&&
             recentRange.divide(first,mc).compareTo(new BigDecimal("0.025"))>=0)return "EXPANSION";
+        // A smaller but steady move is still a direction; 1.5% meets the sideways rule below.
+        if(travel.signum()>0&&move.abs().divide(first,mc).compareTo(new BigDecimal("0.015"))>0
+            &&move.abs().divide(travel,mc).compareTo(new BigDecimal("0.35"))>0)
+            return move.signum()>0?"TREND_UP":"TREND_DOWN";
         // Two-way movement that ends near where it began is sideways even when wider than 1.5%.
         // Uncalibrated PAPER hypothesis, like the thresholds above.
         if(range.divide(first,mc).compareTo(new BigDecimal("0.04"))<=0&&travel.signum()>0

@@ -31,6 +31,12 @@ class MindOptionExitPolicyTest {
         assertThat(MindOptionExitPolicy.priceReason(range,186223,18000,19000)).isNull();
         assertThat(MindOptionExitPolicy.priceReason(range,186223,18623,19000)).isEqualTo("OPTIONS_PROFIT_TARGET");
     }
+    @Test void priceExitMustLastAcrossSeveralChecks(){
+        assertThat(MindOptionExitPolicy.priceExitConfirmed(NOW,NOW)).isFalse();
+        assertThat(MindOptionExitPolicy.priceExitConfirmed(NOW.minusSeconds(5),NOW)).isFalse();
+        assertThat(MindOptionExitPolicy.priceExitConfirmed(NOW.minusSeconds(6),NOW)).isTrue();
+        assertThat(MindOptionExitPolicy.priceExitConfirmed(null,NOW)).isFalse();
+    }
     @Test void basketsWhoseCostsSwallowTheirRiskAreSkipped(){
         assertThat(MindOptionExitPolicy.affordable(27627,9752)).isFalse();
         assertThat(MindOptionExitPolicy.affordable(186223,19000)).isTrue();

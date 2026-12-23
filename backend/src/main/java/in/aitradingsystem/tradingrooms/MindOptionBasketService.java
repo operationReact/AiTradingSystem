@@ -794,6 +794,8 @@ public class MindOptionBasketService {
             .param("status",outcome.status()).param("reason",outcome.reasonCode()).update();
     }
 
+    /** First moment each open basket's price exit was seen; lost on restart, which only restarts the wait. */
+    private final Map<UUID,Instant> priceBreaches=new java.util.concurrent.ConcurrentHashMap<>();
     private CustomerMindFnoPaperCycleService.CycleResult closeIfNeeded(UUID owner,UUID room,Wallet wallet,Basket b,Instant now,Instant lease,boolean entriesPaused){
         var rows=jdbc.sql("SELECT instrument_key,option_type,strike,signed_quantity,expiry FROM mind_option_paper_basket_leg WHERE basket_id=:id AND exit_price IS NULL ORDER BY instrument_key")
             .param("id",b.id()).query((rs,i)->new Holding(rs.getString(1),rs.getString(2),rs.getBigDecimal(3),rs.getInt(4),rs.getObject(5,LocalDate.class))).list();
@@ -873,6 +875,13 @@ public class MindOptionBasketService {
             for(var q:quotes)tradingCost=Math.addExact(tradingCost,halfSpread(q.leg()));
         }
         String riskExit=MindOptionExitPolicy.priceReason(profile,b.locked(),pnl,tradingCost);
+        if((riskExit!=null||trail)&&settled.isEmpty()&&!quotes.isEmpty()){
+            var at=clock.instant();
+            var since=priceBreaches.computeIfAbsent(b.id(),ignored->at);
+            if(!MindOptionExitPolicy.priceExitConfirmed(since,at)){
+                riskExit=null;trail=false;
+            }
+        }else priceBreaches.remove(b.id());
         if(riskExit==null&&positional&&b.exitProfile()!=null&&settled.isEmpty()&&!quotes.isEmpty()
             &&(MindOptionEventGate.SHORT_PREMIUM.contains(b.strategy())||MindOptionIvRankExecution.ID.equals(b.strategy())&&profile.equals(MindOptionExitPolicy.RANGE))
             &&MindOptionEventGate.blocking(MindOptionIvRankExecution.ID.equals(b.strategy())?"strategy.STR-196":b.strategy(),b.underlying(),local.toLocalDate(),b.expiry(),
