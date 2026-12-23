@@ -23,6 +23,7 @@ class MindOptionDailyReviewIT extends AbstractPostgresIT {
     private static final MindOptionDailyReview.Setup CONDOR=new MindOptionDailyReview.Setup("strategy.STR-196","NSE_INDEX|Nifty 50","NIFTY","RANGE");
     @Autowired JdbcClient jdbc;
     @Autowired UserAccountStore users;
+    @Autowired CustomerPaperWalletService wallets;
     private final MarketSessionCalendar calendar=mock(MarketSessionCalendar.class);
 
     @Test void explainsResultCostAndNextStepInPlainWords(){
@@ -41,11 +42,13 @@ class MindOptionDailyReviewIT extends AbstractPostgresIT {
     @Test void writesOneReviewPerRoomAndNamesTheLosingSetup(){
         var suffix=UUID.randomUUID();
         UUID owner=users.createUser("review-"+suffix,"Review","review-"+suffix+"@example.test","test:customer").id();
+        jdbc.sql("UPDATE app_user SET role='CUSTOMER' WHERE id=:owner").param("owner",owner).update();
         UUID room=UUID.randomUUID();
         jdbc.sql("""
             INSERT INTO customer_trading_room(id,user_id,name,focus,planned_budget_inr,risk_preference,mode,market_scope,status)
             VALUES(:room,:owner,'Review room','INTRADAY',100000,'BALANCED','PAPER','FNO','DRAFT')
             """).param("room",room).param("owner",owner).update();
+        wallets.activate(owner,room);
         for(int i=0;i<MindOptionOutcomeGate.MIN_OUTCOMES;i++){
             var at=Instant.parse("2026-11-16T04:30:00Z").plusSeconds(600L*i);
             jdbc.sql("""
