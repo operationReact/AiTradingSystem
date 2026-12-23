@@ -161,6 +161,35 @@ class CustomerMindFnoPaperAutomationLeaseIT extends AbstractPostgresIT {
             .param("room",f.room()).query(Integer.class).single()).isEqualTo(1);
     }
 
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void losingStrategyIsPausedToOneTrialADayWithoutAffectingOthers(){
+        var f=setup("Mind Auto · F&O Intraday","INTRADAY");
+        String index="NSE_INDEX|Nifty 50";
+        java.util.function.BiFunction<String,Instant,String> verdict=(strategy,at)->
+            MindOptionOutcomeGate.verdict(jdbc,f.owner(),f.room(),strategy,index,"RANGE",at);
+        for(int i=0;i<8;i++){
+            if(i==7)assertThat(verdict.apply("strategy.STR-196",SESSION.plusSeconds(7000))).isNull();
+            var at=SESSION.plusSeconds(i*60L);
+            for(var row:java.util.Map.of("strategy.STR-196",-500,"strategy.STR-198",400).entrySet())
+                jdbc.sql("""
+                    INSERT INTO mind_option_paper_basket(id,room_id,user_id,strategy_id,signal_at,expiry,
+                        locked_paise,entry_flow_paise,entry_fees_paise,created_at,entry_regime,exit_profile,
+                        closed_at,exit_flow_paise,exit_fees_paise,realized_pnl_paise,underlying_key,underlying_symbol,monitor_reason)
+                    VALUES(:id,:room,:owner,:strategy,:at,DATE '2026-11-26',10000,100,1,:at,'RANGE',
+                        :profile,:closed,-50,1,:pnl,:index,'NIFTY',:reason)
+                    """).param("id",UUID.randomUUID()).param("room",f.room()).param("owner",f.owner()).param("strategy",row.getKey())
+                    .param("at",java.sql.Timestamp.from(at)).param("closed",java.sql.Timestamp.from(at.plusSeconds(20)))
+                    .param("profile",MindOptionExitPolicy.RANGE.snapshot()).param("pnl",row.getValue()).param("index",index)
+                    .param("reason",row.getValue()<0?"OPTIONS_STOP_LOSS":"OPTIONS_PROFIT_TARGET").update();
+        }
+        assertThat(verdict.apply("strategy.STR-196",SESSION.plusSeconds(600))).isEqualTo(MindOptionOutcomeGate.COOLING_OFF);
+        assertThat(verdict.apply("strategy.STR-196",SESSION.plusSeconds(7000))).isEqualTo(MindOptionOutcomeGate.PAUSED);
+        assertThat(verdict.apply("strategy.STR-196",SESSION.plusSeconds(86400))).isNull();
+        assertThat(verdict.apply("strategy.STR-198",SESSION.plusSeconds(7000))).isNull();
+        assertThat(MindOptionOutcomeGate.verdict(jdbc,f.owner(),f.room(),"strategy.STR-196",index,"TREND_UP",SESSION.plusSeconds(7000))).isNull();
+    }
+
     @Autowired org.springframework.context.ApplicationContext context;
     @Autowired in.aitradingsystem.marketdata.MarketBoardRepository board;
 
