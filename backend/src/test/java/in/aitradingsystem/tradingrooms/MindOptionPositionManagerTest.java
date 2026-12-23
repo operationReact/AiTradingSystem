@@ -117,6 +117,7 @@ class MindOptionPositionManagerTest {
         assertEquals(777,sell.gst());assertEquals(14843,sell.total());
         var buy=schedule.charges(List.of(new MindOptionChargeSchedule.Trade(6_500_000,true)));
         assertEquals(0,buy.stt());assertEquals(195,buy.stamp());
+        assertEquals(sell.total(),schedule.total(1,0,6_500_000));assertEquals(buy.total(),schedule.total(1,6_500_000,0));
         assertThrows(IllegalArgumentException.class,()->schedule.charges(List.of()));
     }
 
@@ -126,7 +127,7 @@ class MindOptionPositionManagerTest {
         long afterLoss=FnoBasketPayoff.requiredLock(legs,-1_300_000);
         long afterGain=FnoBasketPayoff.requiredLock(legs,-1_000_000);
         // Worst expiry value of the long strangle is zero between strikes, so the lock is the realised outflow plus close fees.
-        assertTrue(afterLoss>1_300_000&&afterLoss<1_301_000,""+afterLoss);
+        assertTrue(afterLoss>1_300_000&&afterLoss<1_310_000,""+afterLoss);
         assertEquals(300_000,afterLoss-afterGain);
         var shortCalls=List.of(new FnoBasketPayoff.Leg("CE24100","CE",BigDecimal.valueOf(24100),-LOT,BigDecimal.valueOf(100),BigDecimal.valueOf(101)));
         assertThrows(IllegalArgumentException.class,()->FnoBasketPayoff.requiredLock(shortCalls,0));

@@ -9,20 +9,23 @@ import java.util.List;
 final class FnoBasketPayoff {
     private FnoBasketPayoff() {}
     record Leg(String key, String type, BigDecimal strike, int quantity, BigDecimal bid, BigDecimal ask) {}
+    /** Upstox charges a flat Rs 20 per executed option order; one leg is one order. */
+    static final MindOptionChargeSchedule CHARGES=new MindOptionChargeSchedule(2000);
     record Cash(long flow, long fees) {
         long net() { return Math.subtractExact(flow,fees); }
     }
     static Cash cash(List<Leg> legs, boolean closing) {
-        long flow=0, fees=0;
+        long flow=0;
+        var orders=new java.util.ArrayList<MindOptionChargeSchedule.Trade>();
         for (Leg l:legs) {
             int q=closing?-l.quantity():l.quantity();
             BigDecimal price=q>0?l.ask():l.bid();
             long n=paise(price.multiply(BigDecimal.valueOf(Math.abs(q))));
             if(n<=0) throw new IllegalArgumentException("INVALID_OPTION_NOTIONAL");
             flow=Math.addExact(flow,q>0?-n:n);
-            fees=Math.addExact(fees,Math.max(1,Math.addExact(n,1999)/2000));
+            orders.add(new MindOptionChargeSchedule.Trade(n,q>0));
         }
-        return new Cash(flow,fees);
+        return new Cash(flow,CHARGES.charges(orders).total());
     }
     static long maxLoss(List<Leg> legs) {
         validate(legs);
@@ -67,8 +70,9 @@ final class FnoBasketPayoff {
         for(var leg:legs){
             long n=paise(intrinsic(leg,spot).multiply(BigDecimal.valueOf(Math.abs(leg.quantity()))));
             flow=Math.addExact(flow,leg.quantity()>0?n:-n);
-            // Same virtual fee estimate as quote closes, not a broker/exchange tax calculation.
-            if(n>0)fees=Math.addExact(fees,Math.max(1,Math.addExact(n,1999)/2000));
+            // An option exercised in the money costs its holder STT on the intrinsic value.
+            if(n>0&&leg.quantity()>0)fees=Math.addExact(fees,Math.max(1,
+                BigDecimal.valueOf(n).multiply(MindOptionChargeSchedule.STT_SELL).setScale(0,RoundingMode.HALF_UP).longValueExact()));
         }
         return new Cash(flow,fees);
     }
@@ -89,12 +93,7 @@ final class FnoBasketPayoff {
         if(calls<0) throw new IllegalArgumentException("UNBOUNDED_CALL_RISK");
         BigDecimal worst=payoff(legs,BigDecimal.ZERO);
         for(Leg l:legs) worst=worst.min(payoff(legs,l.strike()));
-        long closeFees=0;
-        for(Leg l:legs){
-            BigDecimal price=l.quantity()>0?l.bid():l.ask();
-            long n=paise(price.multiply(BigDecimal.valueOf(Math.abs(l.quantity()))));
-            closeFees=Math.addExact(closeFees,Math.max(1,Math.addExact(n,1999)/2000));
-        }
+        long closeFees=cash(legs,true).fees();
         long minimum=Math.addExact(realisedNetPaise,paise(worst));
         return Math.max(1,Math.addExact(Math.max(0,Math.negateExact(minimum)),closeFees));
     }

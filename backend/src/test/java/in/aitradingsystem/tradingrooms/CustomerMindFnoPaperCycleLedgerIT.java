@@ -314,8 +314,8 @@ class CustomerMindFnoPaperCycleLedgerIT extends AbstractPostgresIT {
         var open=service.openBaskets(owner,room);
         assertThat(open).singleElement().satisfies(b->{
             assertThat(b.markStatus()).isEqualTo("MARKED_TO_EXECUTABLE_QUOTES");
-            // Entry -10000-5; close sells 10 at Rs 12 (+12000) less the 6-paise virtual fee.
-            assertThat(b.unrealizedPaise()).isEqualTo(-10005L+12000L-6L);
+            // Entry -10000-5; close sells 10 at Rs 12 (+12000) less Rs 20 brokerage, STT, exchange charge and GST.
+            assertThat(b.unrealizedPaise()).isEqualTo(-10005L+12000L-2383L);
             assertThat(b.entryRegime()).isEqualTo("TREND_UP");
             assertThat(b.liveMoney()).isFalse();
         });
@@ -457,15 +457,15 @@ class CustomerMindFnoPaperCycleLedgerIT extends AbstractPostgresIT {
         assertThat(operator.attest(evidence,auth).status()).isEqualTo("ALREADY_ATTESTED");
         var result=tx(()->service.run(owner,room,lease));
         assertThat(result.reasonCode()).isEqualTo("BASKET_ATTESTED_EXPIRY_SETTLEMENT");
-        assertThat(result.realizedPnlDeltaPaise()).isEqualTo(-10L);
-        assertThat(wallets.get(owner,room).availableCashPaise()).isEqualTo(INITIAL-10);
+        assertThat(result.realizedPnlDeltaPaise()).isEqualTo(-20L); // 0.15% STT on the exercised value
+        assertThat(wallets.get(owner,room).availableCashPaise()).isEqualTo(INITIAL-20);
         assertThat(audit.inspect(owner,room).cashAndRealizedPnlReconciled()).isTrue();
         assertThat(tx(()->service.run(owner,room,lease)).action()).isEqualTo("NONE");
         var aggregation=new CustomerMindFnoPaperAutomationService(jdbc,
             mock(CustomerPaperFnoCapabilityController.class),mock(CustomerMindFnoPaperCycleService.class),
             Clock.fixed(after,ZoneOffset.UTC),calendar);
         assertThat(aggregation.performance(owner,room)).containsExactly(
-            new CustomerMindFnoPaperAutomationService.StrategyPerformance("strategy.STR-181",0,1,0,1,-10,10,false));
+            new CustomerMindFnoPaperAutomationService.StrategyPerformance("strategy.STR-181",0,1,0,1,-20,20,false));
         verifyNoInteractions(live,discovery,research);
     }
 
@@ -567,8 +567,8 @@ class CustomerMindFnoPaperCycleLedgerIT extends AbstractPostgresIT {
         assertThat(tx(()->service.run(owner,room,lease)).reasonCode()).isEqualTo("BASKET_EXPIRY_SETTLEMENT_REQUIRED");
         operator.attest(new MindOptionSettlementController.Input(far,new BigDecimal("150"),"FOSett_prce_01122026.csv","d".repeat(64)),auth);
         var result=tx(()->service.run(owner,room,lease));
-        assertThat(result.realizedPnlDeltaPaise()).isEqualTo(29955L);
-        assertThat(wallets.get(owner,room).availableCashPaise()).isEqualTo(INITIAL+29955);
+        assertThat(result.realizedPnlDeltaPaise()).isEqualTo(29910L);
+        assertThat(wallets.get(owner,room).availableCashPaise()).isEqualTo(INITIAL+29910);
         assertThat(new CustomerPaperSharedWalletAuditService(jdbc).inspect(owner,room).cashAndRealizedPnlReconciled()).isTrue();
         verifyNoInteractions(live);
     }
