@@ -11,6 +11,8 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 @Configuration(proxyBeanMethods = false)
 public class SchedulingConfig {
     public static final String OPTION_PAPER = "optionPaperTaskScheduler";
+    /** One-minute option price history: must neither delay the PAPER worker nor wait behind slow scans. */
+    public static final String OPTION_RECORD = "optionRecordTaskScheduler";
 
     /** Default for all @Scheduled jobs that do not name a scheduler (resolved by this bean name). */
     @Bean
@@ -21,6 +23,11 @@ public class SchedulingConfig {
     @Bean(OPTION_PAPER)
     ThreadPoolTaskScheduler optionPaperTaskScheduler() {
         return single("option-paper-");
+    }
+
+    @Bean(OPTION_RECORD)
+    ThreadPoolTaskScheduler optionRecordTaskScheduler() {
+        return single("option-record-");
     }
 
     private static ThreadPoolTaskScheduler single(String prefix) {
