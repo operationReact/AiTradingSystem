@@ -37,6 +37,17 @@ class MindOptionExitPolicyTest {
         assertThat(MindOptionExitPolicy.priceExitConfirmed(NOW.minusSeconds(6),NOW)).isTrue();
         assertThat(MindOptionExitPolicy.priceExitConfirmed(null,NOW)).isFalse();
     }
+    @Test void boughtOptionKeepsItsWiderStopIntradayOnly(){
+        var bought=MindOptionExitPolicy.choose("strategy.STR-181","TREND_UP",true);
+        assertThat(bought).isEqualTo(MindOptionExitPolicy.LONG_PREMIUM);
+        assertThat(MindOptionExitPolicy.restore(bought.snapshot())).isEqualTo(bought);
+        assertThat(MindOptionExitPolicy.choose("strategy.STR-181","TREND_UP",false)).isEqualTo(MindOptionExitPolicy.DIRECTIONAL);
+        assertThat(MindOptionExitPolicy.choose("strategy.STR-183","TREND_UP",true)).isEqualTo(MindOptionExitPolicy.DIRECTIONAL);
+        assertThat(MindOptionExitPolicy.priceReason(bought,1_100_000,-274_999,0)).isNull();
+        assertThat(MindOptionExitPolicy.priceReason(bought,1_100_000,-275_000,0)).isEqualTo("OPTIONS_STOP_LOSS");
+        assertThat(MindOptionExitPolicy.priceReason(bought,1_100_000,900_000,0)).isNull();
+        assertThat(bought.trailing(1_100_000,900_000,100_000)).isFalse();
+    }
     @Test void basketsWhoseCostsSwallowTheirRiskAreSkipped(){
         assertThat(MindOptionExitPolicy.affordable(27627,9752)).isFalse();
         assertThat(MindOptionExitPolicy.affordable(186223,19000)).isTrue();

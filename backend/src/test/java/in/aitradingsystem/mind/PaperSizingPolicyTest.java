@@ -59,6 +59,10 @@ class PaperSizingPolicyTest {
         assertEquals(1, PaperSizingPolicy.optionBasket("OPTIONS_INTRADAY", 499_999).quantity());
         assertEquals("BASKET_MAX_LOSS_ABOVE_LIMIT", PaperSizingPolicy.optionBasket("OPTIONS_INTRADAY", 500_001).skipReason());
         assertEquals(1, PaperSizingPolicy.optionBasket("OPTIONS_POSITIONAL", 1_500_000).quantity());
+        // Nifty call of about Rs 11,000: Rs 2,750 stop plus Rs 100 cost.
+        assertEquals(285_000, PaperSizingPolicy.boughtOption("OPTIONS_INTRADAY", 1_100_000, 2500, 10_000).plannedRiskPaise());
+        assertEquals("PREMIUM_ABOVE_LIMIT", PaperSizingPolicy.boughtOption("OPTIONS_INTRADAY", 2_000_001, 2500, 0).skipReason());
+        assertEquals("PLANNED_STOP_LOSS_ABOVE_LIMIT", PaperSizingPolicy.boughtOption("OPTIONS_INTRADAY", 2_000_000, 2500, 1).skipReason());
         assertThrows(IllegalArgumentException.class, () -> PaperSizingPolicy.rule("UNKNOWN"));
     }
 }
