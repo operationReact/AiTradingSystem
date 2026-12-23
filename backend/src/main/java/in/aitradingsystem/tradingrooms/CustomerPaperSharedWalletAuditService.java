@@ -141,6 +141,12 @@ public class CustomerPaperSharedWalletAuditService {
                                COUNT(l.instrument_key) FILTER (WHERE l.opened_by_adjustment IS NULL) AS leg_count,COUNT(l.exit_price) AS exit_count,
                                COALESCE(SUM(CASE WHEN l.instrument_key IS NOT NULL THEN GREATEST(1,CEIL(ROUND(l.entry_price*100*abs(l.signed_quantity))/2000)) END) FILTER (WHERE l.opened_by_adjustment IS NULL),0)::bigint AS entry_fee,
                                COALESCE(SUM(CASE WHEN ROUND(l.exit_price*100*abs(l.signed_quantity)) > 0 THEN GREATEST(1,CEIL(ROUND(l.exit_price*100*abs(l.signed_quantity))/2000)) END) FILTER (WHERE l.closed_by_adjustment IS NULL),0)::bigint AS exit_fee,
+                               COALESCE(SUM(ROUND(l.entry_price*100*abs(l.signed_quantity))) FILTER (WHERE l.opened_by_adjustment IS NULL AND l.signed_quantity>0),0)::bigint AS entry_bought,
+                               COALESCE(SUM(ROUND(l.entry_price*100*abs(l.signed_quantity))) FILTER (WHERE l.opened_by_adjustment IS NULL AND l.signed_quantity<0),0)::bigint AS entry_sold,
+                               COUNT(*) FILTER (WHERE l.exit_price IS NOT NULL AND l.closed_by_adjustment IS NULL AND l.settlement_expiry IS NULL) AS exit_orders,
+                               COALESCE(SUM(ROUND(l.exit_price*100*abs(l.signed_quantity))) FILTER (WHERE l.exit_price IS NOT NULL AND l.closed_by_adjustment IS NULL AND l.settlement_expiry IS NULL AND l.signed_quantity<0),0)::bigint AS exit_bought,
+                               COALESCE(SUM(ROUND(l.exit_price*100*abs(l.signed_quantity))) FILTER (WHERE l.exit_price IS NOT NULL AND l.closed_by_adjustment IS NULL AND l.settlement_expiry IS NULL AND l.signed_quantity>0),0)::bigint AS exit_sold,
+                               COALESCE(SUM(GREATEST(1,ROUND(ROUND(l.exit_price*100*abs(l.signed_quantity))*0.0015))) FILTER (WHERE l.settlement_expiry IS NOT NULL AND l.closed_by_adjustment IS NULL AND l.signed_quantity>0 AND ROUND(l.exit_price*100*abs(l.signed_quantity))>0),0)::bigint AS exercise_stt,
                                b.adjustment_flow_paise,b.adjustment_fees_paise,COUNT(l.instrument_key) AS all_leg_count,
                                COUNT(l.instrument_key) FILTER (WHERE l.exit_price IS NULL) AS open_leg_count,
                                COALESCE(SUM(CASE WHEN l.opened_by_adjustment IS NOT NULL THEN -SIGN(l.signed_quantity) * ROUND(l.entry_price*100*abs(l.signed_quantity)) ELSE 0 END
@@ -162,18 +168,23 @@ public class CustomerPaperSharedWalletAuditService {
                             rs.getLong("entry_flow_paise"),rs.getLong("entry_fees_paise"),rs.getLong("exit_flow_paise"),rs.getLong("exit_fees_paise"),
                             rs.getLong("realized_pnl_paise"),rs.getLong("entry_flow"),rs.getLong("exit_flow"),rs.getLong("leg_count"),rs.getLong("exit_count"),rs.getLong("entry_fee"),rs.getLong("exit_fee"),rs.getLong("bad_exit"),rs.getLong("bad_expiry"),rs.getLong("bad_margin"),
                             rs.getLong("adjustment_flow_paise"),rs.getLong("adjustment_fees_paise"),rs.getLong("all_leg_count"),rs.getLong("open_leg_count"),
-                            rs.getLong("adjustment_flow"),rs.getLong("adjustment_receipt_fees"),rs.getLong("adjustment_receipt_flow")}).list();
+                            rs.getLong("adjustment_flow"),rs.getLong("adjustment_receipt_fees"),rs.getLong("adjustment_receipt_flow"),
+                            rs.getLong("entry_bought"),rs.getLong("entry_sold"),rs.getLong("exit_orders"),rs.getLong("exit_bought"),rs.getLong("exit_sold"),rs.getLong("exercise_stt")}).list();
                     if(basketRows.size()>MAX_ROWS) issues.add("AUDIT_ROW_LIMIT");
                     for(var b:basketRows){
+                        // Baskets from before 24 Dec 2026 carry a flat 0.05% estimate (b[11], b[12]); later ones the
+                        // published broker and exchange charges, recomputed here from the stored legs.
+                        long entryCharges=FnoBasketPayoff.CHARGES.total(b[9],b[23],b[24]);
+                        long exitCharges=(b[25]==0?0:FnoBasketPayoff.CHARGES.total(b[25],b[26],b[27]))+b[28];
                         // b[9]: legs opened at entry; b[18]: all legs including adjustment legs; b[19]: still-open legs.
-                        if(b[14]!=0||b[15]!=0||b[2]!=b[7]||b[9]<1||b[9]>4||b[19]>4||b[3]<=0||b[3]!=b[11]
+                        if(b[14]!=0||b[15]!=0||b[2]!=b[7]||b[9]<1||b[9]>4||b[19]>4||b[3]<=0||b[3]!=b[11]&&b[3]!=entryCharges
                             ||b[1]==0&&b[10]!=b[18]-b[19]||b[1]==1&&(b[10]!=b[18]||b[19]!=0))issues.add("BASKET_LEG_LEDGER_MISMATCH");
                         // Adjustment receipts must equal both the basket totals and the leg-derived cash flow.
                         if(b[16]!=b[20]||b[16]!=b[22]||b[17]!=b[21]||b[17]<0)issues.add("BASKET_ADJUSTMENT_LEDGER_MISMATCH");
                         if(b[1]==0)cash=Math.subtractExact(cash,b[0]);
                         else {
                             long net=Math.subtractExact(Math.addExact(Math.addExact(b[2],b[4]),b[16]),Math.addExact(Math.addExact(b[3],b[5]),b[17]));
-                            if(b[4]!=b[8]||b[5]!=b[12]||net!=b[6]||b[13]!=0)issues.add("BASKET_REALIZED_PNL_MISMATCH");
+                            if(b[4]!=b[8]||b[5]!=b[12]&&b[5]!=exitCharges||net!=b[6]||b[13]!=0)issues.add("BASKET_REALIZED_PNL_MISMATCH");
                             cash=Math.addExact(cash,net);realized=Math.addExact(realized,net);
                         }
                     }

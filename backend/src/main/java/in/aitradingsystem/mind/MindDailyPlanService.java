@@ -4,7 +4,6 @@ import in.aitradingsystem.api.MindStrategyGlossary;
 import in.aitradingsystem.config.SchedulingConfig;
 import in.aitradingsystem.marketdata.MarketSessionCalendar;
 import java.sql.Timestamp;
-import java.text.NumberFormat;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -229,7 +228,6 @@ public class MindDailyPlanService {
         return rupees(paise)+" ("+(paise>0?"+":"")+String.format(Locale.ROOT,"%.1f",paise*100.0/MindDailyPlan.CAPITAL)+"%)";
     }
     private static String rupees(long paise){
-        long whole=Math.round(paise/100.0);
-        return (whole<0?"-":"")+"₹"+NumberFormat.getIntegerInstance(Locale.of("en","IN")).format(Math.abs(whole));
+        return Rupees.of(paise);
     }
 }

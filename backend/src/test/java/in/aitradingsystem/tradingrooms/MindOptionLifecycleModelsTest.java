@@ -72,7 +72,7 @@ class MindOptionLifecycleModelsTest {
         // Entry: buy 100, sell 60 => -2600 rupees before fees. Close now: sell at 120 (+7800), buy at 71 (-4615).
         var m=MindOptionOpenMarks.mark(-260_000-7,legs);
         assertEquals("MARKED_TO_EXECUTABLE_QUOTES",m.status());
-        long closeFees=Math.max(1,(780_000+1999)/2000)+Math.max(1,(461_500+1999)/2000);
+        long closeFees=6_426; // two Rs 20 orders, Rs 11.70 STT, exchange charge, stamp duty and GST
         assertEquals(780_000-461_500-closeFees,m.closeValuePaise());
         assertEquals(-260_007+780_000-461_500-closeFees,m.unrealizedPaise());
         var missing=MindOptionOpenMarks.mark(0,List.of(new MindOptionOpenMarks.LegMark("a","CE",BigDecimal.TEN,65,BigDecimal.ONE,null,null)));

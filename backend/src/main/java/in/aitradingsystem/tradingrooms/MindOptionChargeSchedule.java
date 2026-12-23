@@ -56,5 +56,13 @@ final class MindOptionChargeSchedule {
         long gst=round(BigDecimal.valueOf(brokerage).add(BigDecimal.valueOf(ex)).add(BigDecimal.valueOf(se)).multiply(GST));
         return new Charges(brokerage,round(stt),ex,se,round(stamp),gst);
     }
+    /** The same total from summed premiums, for checking a stored basket against its legs. */
+    long total(long orders,long boughtPaise,long soldPaise){
+        long brokerage=Math.multiplyExact(brokeragePerOrderPaise,orders);
+        var turnover=BigDecimal.valueOf(Math.addExact(boughtPaise,soldPaise));
+        long ex=round(turnover.multiply(EXCHANGE)),se=round(turnover.multiply(SEBI));
+        return brokerage+ex+se+round(BigDecimal.valueOf(brokerage+ex+se).multiply(GST))
+            +round(BigDecimal.valueOf(soldPaise).multiply(STT_SELL))+round(BigDecimal.valueOf(boughtPaise).multiply(STAMP_BUY));
+    }
     private static long round(BigDecimal paise){return paise.setScale(0,RoundingMode.HALF_UP).longValueExact();}
 }

@@ -4,7 +4,6 @@ import in.aitradingsystem.api.MindStrategyGlossary;
 import in.aitradingsystem.config.SchedulingConfig;
 import in.aitradingsystem.marketdata.MarketSessionCalendar;
 import java.sql.Timestamp;
-import java.text.NumberFormat;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -13,7 +12,6 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -168,8 +166,6 @@ public class MindOptionDailyReview {
         };
     }
     private static String rupees(long paise){
-        var format=NumberFormat.getIntegerInstance(Locale.of("en","IN"));
-        long whole=Math.round(paise/100.0);
-        return (whole<0?"-":"")+"₹"+format.format(Math.abs(whole));
+        return in.aitradingsystem.mind.Rupees.of(paise);
     }
 }
