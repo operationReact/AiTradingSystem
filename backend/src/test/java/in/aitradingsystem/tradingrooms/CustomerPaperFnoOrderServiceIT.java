@@ -115,7 +115,11 @@ class CustomerPaperFnoOrderServiceIT extends AbstractPostgresIT {
         when(discovery.internalPaperMarket(expiry)).thenReturn(CustomerPaperFnoMarketController.marketResponse(expiry,at,"FRESH_QUOTES",true,true,strikes));
         when(live.eligiblePaperQuote("NSE_FO|C26000")).thenReturn(java.util.Optional.of(new UpstoxFnoV3LiveFeedService.PaperQuote("NSE_FO|C26000",new BigDecimal("99"),new BigDecimal("100"),at.minusSeconds(2),at.minusSeconds(1))));
         when(live.eligiblePaperQuote("NSE_FO|C26050")).thenReturn(java.util.Optional.empty());
-        var basket=new MindOptionBasketService(jdbc,discovery,live,cal,research,Clock.fixed(at,ZoneOffset.UTC),true);
+        var current=new java.util.concurrent.atomic.AtomicReference<>(at);
+        var moving=mock(Clock.class);
+        when(moving.instant()).thenAnswer(ignored->current.get());
+        when(moving.getZone()).thenReturn(ZoneOffset.UTC);
+        var basket=new MindOptionBasketService(jdbc,discovery,live,cal,research,moving,true);
         assertThat(tx(()->basket.run(owner,paper,lease)).reasonCode()).isEqualTo("BASKET_LEG_QUOTE_UNAVAILABLE");
         assertThat(wallets.get(owner,paper).availableCashPaise()).isEqualTo(2_000_000L);
         when(live.eligiblePaperQuote("NSE_FO|C26050")).thenReturn(java.util.Optional.of(new UpstoxFnoV3LiveFeedService.PaperQuote("NSE_FO|C26050",new BigDecimal("90"),new BigDecimal("91"),at.minusSeconds(2),at.minusSeconds(1))));
@@ -124,6 +128,10 @@ class CustomerPaperFnoOrderServiceIT extends AbstractPostgresIT {
         assertThat(wallets.get(owner,paper).availableCashPaise()).isLessThan(2_000_000L);
         assertThat(new CustomerPaperSharedWalletAuditService(jdbc).inspect(owner,paper).cashAndRealizedPnlReconciled()).isTrue();
         when(live.eligiblePaperQuote("NSE_FO|C26000")).thenReturn(java.util.Optional.of(new UpstoxFnoV3LiveFeedService.PaperQuote("NSE_FO|C26000",new BigDecimal("110"),new BigDecimal("111"),at.minusSeconds(2),at.minusSeconds(1))));
+        // A price exit must hold for six seconds, so one momentary mark never closes the basket.
+        assertThat(tx(()->basket.run(owner,paper,lease)).action()).isNotEqualTo("EXIT");
+        assertThat(wallets.get(owner,paper).availableCashPaise()).isLessThan(2_000_000L);
+        current.set(at.plusSeconds(6));
         var exit=tx(()->basket.run(owner,paper,lease));
         assertThat(exit.action()).isEqualTo("EXIT");
         assertThat(exit.realizedPnlDeltaPaise()).isPositive();
