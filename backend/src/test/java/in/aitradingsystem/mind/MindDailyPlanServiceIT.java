@@ -24,6 +24,7 @@ class MindDailyPlanServiceIT extends AbstractPostgresIT {
     private static final LocalDate DAY=LocalDate.of(2026,11,12);
     @Autowired JdbcClient jdbc;
     @Autowired UserAccountStore users;
+    @Autowired in.aitradingsystem.tradingrooms.CustomerPaperWalletService wallets;
     private final MarketSessionCalendar calendar=mock(MarketSessionCalendar.class);
     private final MindEquityForwardPaperService forward=mock(MindEquityForwardPaperService.class);
 
@@ -83,15 +84,45 @@ class MindDailyPlanServiceIT extends AbstractPostgresIT {
         later.poll();
         var state=later.state(owner,DAY);
         assertThat(state.open()).isZero();
-        assertThat(state.realized()).isBetween(142_000L,146_000L); // 25 shares x Rs 60, less charges
+        assertThat(state.realized()).isBetween(292_000L,295_000L); // 50 shares x Rs 60, less charges
         when(calendar.isInsideFnoSession(any())).thenReturn(false);
         var evening=service(Instant.parse("2026-11-12T10:30:30Z"),true);
         evening.finishDay();evening.finishDay();
-        var notes=jdbc.sql("SELECT message FROM customer_notification WHERE user_id=:owner AND title='Your ₹50,000 today'")
+        var notes=jdbc.sql("SELECT message FROM customer_notification WHERE user_id=:owner AND title='Your ₹2,00,000 today'")
             .param("owner",owner).query(String.class).list();
         assertThat(notes).hasSize(1);
-        assertThat(notes.getFirst()).contains("(+2.9%) on ₹50,000","1 trade, 1 profitable","Not reached today","Benchmark reached: 0","Paper money");
+        assertThat(notes.getFirst()).contains("(+1.5%) on ₹2,00,000","1 trade, 1 profitable","Not reached today","Benchmark reached: 0","Paper money");
         assertThat(jdbc.sql("SELECT count(*) FROM customer_notification WHERE user_id=:owner").param("owner",owner).query(Integer.class).single()).isEqualTo(3);
+    }
+    @Test void takesAHedgedOptionBasketWithItsRealMarginAndClosesWithIt(){
+        UUID owner=owner(),room=UUID.randomUUID(),basket=UUID.randomUUID();
+        jdbc.sql("UPDATE app_user SET role='CUSTOMER' WHERE id=:owner").param("owner",owner).update();
+        jdbc.sql("""
+            INSERT INTO customer_trading_room(id,user_id,name,focus,planned_budget_inr,risk_preference,mode,market_scope,status)
+            VALUES(:room,:owner,'Options Intraday','INTRADAY',100000,'BALANCED','PAPER','FNO','DRAFT')
+            """).param("room",room).param("owner",owner).update();
+        wallets.activate(owner,room);
+        jdbc.sql("""
+            INSERT INTO mind_option_paper_basket(id,room_id,user_id,strategy_id,signal_at,expiry,locked_paise,entry_flow_paise,entry_fees_paise,
+                created_at,entry_regime,exit_profile,underlying_key,underlying_symbol,planned_max_loss_paise)
+            VALUES(:id,:room,:owner,'strategy.STR-185',:at,DATE '2026-11-17',770000,540000,6500,:at,'TREND_UP',
+                'v1:DIRECTIONAL:1500:800:1000:500','NSE_INDEX|Nifty 50','NIFTY',770000)
+            """).param("id",basket).param("room",room).param("owner",owner).param("at",Timestamp.from(NOW.minusSeconds(3))).update();
+        for(var leg:List.of(new Object[]{"NSE_FO|1",25500,-65,"160"},new Object[]{"NSE_FO|2",25300,65,"77"}))
+            jdbc.sql("""
+                INSERT INTO mind_option_paper_basket_leg(basket_id,instrument_key,option_type,strike,signed_quantity,entry_price,
+                    entry_exchange_at,entry_observed_at,expiry,entry_half_spread_paise)
+                VALUES(:id,:key,'PE',:strike,:quantity,:price,:at,:at,DATE '2026-11-17',300)
+                """).param("id",basket).param("key",leg[0]).param("strike",leg[1]).param("quantity",leg[2]).param("price",new BigDecimal((String)leg[3]))
+                .param("at",Timestamp.from(NOW.minusSeconds(3))).update();
+        service(NOW,true).poll();
+        var row=jdbc.sql("SELECT value_paise,planned_loss_paise FROM mind_daily_plan_trade WHERE owner_id=:owner").param("owner",owner).query().singleRow();
+        assertThat(row).containsEntry("value_paise",770_000L+540_000L+3_315_000L).containsEntry("planned_loss_paise",61_600L+13_000L+1_200L);
+        jdbc.sql("""
+            UPDATE mind_option_paper_basket SET closed_at=:at,exit_flow_paise=-440000,exit_fees_paise=6000,realized_pnl_paise=87500 WHERE id=:id
+            """).param("at",Timestamp.from(NOW.plusSeconds(60))).param("id",basket).update();
+        var later=service(NOW.plusSeconds(65),true);later.poll();
+        assertThat(later.state(owner,DAY).realized()).isEqualTo(87_500L);
     }
     @Test void skipsStrategiesThatDidWorseThanAverageOnEarlierDays(){
         UUID owner=owner();

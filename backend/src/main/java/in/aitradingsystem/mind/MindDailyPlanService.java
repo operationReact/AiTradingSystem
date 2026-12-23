@@ -76,18 +76,23 @@ public class MindDailyPlanService {
     private List<Candidate> candidates(UUID owner,LocalDate day,Instant now){
         var since=Timestamp.from(now.minusSeconds(FRESH_SECONDS));
         var found=new ArrayList<Candidate>(jdbc.sql("""
-            SELECT b.id,b.underlying_symbol,b.strategy_id,b.created_at,-b.entry_flow_paise,b.entry_fees_paise,
-              (SELECT max(l.signed_quantity) FROM mind_option_paper_basket_leg l WHERE l.basket_id=b.id)
+            SELECT b.id,b.underlying_symbol,b.strategy_id,b.created_at,b.planned_max_loss_paise,b.entry_flow_paise,b.entry_fees_paise,
+              b.locked_paise,split_part(b.exit_profile,':',4)::bigint,b.expiry,l.quantity,l.sold,l.spread
             FROM mind_option_paper_basket b JOIN customer_trading_room r ON r.id=b.room_id AND r.user_id=b.user_id
-            WHERE b.user_id=:owner AND r.focus='INTRADAY' AND b.strategy_id IN ('strategy.STR-181','strategy.STR-182')
-              AND b.closed_at IS NULL AND b.created_at>=:since AND b.entry_flow_paise<0
+            CROSS JOIN LATERAL (SELECT max(abs(signed_quantity)) quantity,
+                COALESCE(sum(-signed_quantity*strike*100) FILTER(WHERE signed_quantity<0),0)::bigint sold,
+                COALESCE(sum(entry_half_spread_paise),0)::bigint spread
+              FROM mind_option_paper_basket_leg WHERE basket_id=b.id) l
+            WHERE b.user_id=:owner AND r.focus='INTRADAY' AND b.closed_at IS NULL AND b.created_at>=:since
+              AND b.planned_max_loss_paise IS NOT NULL AND b.exit_profile IS NOT NULL AND l.quantity IS NOT NULL
               AND NOT EXISTS(SELECT 1 FROM mind_daily_plan_trade t WHERE t.owner_id=b.user_id AND t.source='OPTION' AND t.source_id=b.id)
             ORDER BY b.created_at,b.id
             """).param("owner",owner).param("since",since).query((rs,i)->{
-                long premium=rs.getLong(5),fees=rs.getLong(6);
-                // Matches the 25% premium stop of a bought call or put, plus both sides' charges.
+                long fees=rs.getLong(7),stop=rs.getLong(8)*rs.getLong(9)/10_000;
                 return new Candidate("OPTION",rs.getObject(1,UUID.class),rs.getString(2),rs.getString(3),"LONG",rs.getTimestamp(4).toInstant(),
-                    0,0,0,rs.getInt(7),premium+fees,premium/4+2*fees+MindDailyPlan.optionBrokerage(),0);
+                    0,0,0,rs.getInt(11),MindDailyPlan.optionCapital(rs.getLong(5),rs.getLong(6),rs.getLong(12),day.equals(rs.getObject(10,LocalDate.class))),
+                    // The basket's own stop, plus charges and the price gap on the way in and out.
+                    stop+2*fees+2*rs.getLong(13),0);
             }).list());
         var ranked=scores(owner,day);
         double typical=ranked.getOrDefault("",0d);
@@ -136,8 +141,7 @@ public class MindDailyPlanService {
             """).param("id",id).param("owner",owner).param("day",day).param("source",c.source()).param("sourceId",c.id())
             .param("symbol",c.symbol()).param("strategy",c.strategy()).param("direction",c.direction()).param("quantity",c.quantity())
             .param("entry",Timestamp.from(c.entry())).param("value",c.value()).param("loss",c.loss()).update();
-        String what="OPTION".equals(c.source())?"Bought a "+c.symbol()+(c.strategy().endsWith("181")?" call":" put")
-            :("LONG".equals(c.direction())?"Bought ":"Sold ")+c.quantity()+" "+c.symbol().replaceFirst("-EQ$","");
+        String what="OPTION".equals(c.source())?"Options on "+c.symbol():("LONG".equals(c.direction())?"Bought ":"Sold ")+c.quantity()+" "+c.symbol().replaceFirst("-EQ$","");
         notice(owner,"plan-open:"+id,"Daily plan: trade opened",what+" using "+rupees(c.value())+". Reason: "+name(c.strategy())
             +". Planned loss if wrong: "+rupees(c.loss())+". Paper money.",c.symbol(),now);
     }
@@ -158,7 +162,7 @@ public class MindDailyPlanService {
             FROM mind_daily_plan_trade t JOIN mind_option_paper_basket b ON b.user_id=t.owner_id AND b.id=t.source_id
             WHERE t.owner_id=:owner AND t.source='OPTION' AND t.exit_at IS NULL AND b.closed_at IS NOT NULL ORDER BY b.closed_at,t.id
             """).param("owner",owner).query((rs,i)->new Closed(rs.getObject(1,UUID.class),rs.getString(2),rs.getString(3),
-                rs.getLong(4)+MindDailyPlan.optionBrokerage(),rs.getLong(5)-MindDailyPlan.optionBrokerage(),rs.getTimestamp(6).toInstant())).list());
+                rs.getLong(4),rs.getLong(5),rs.getTimestamp(6).toInstant())).list());
         for(var c:closed){
             jdbc.sql("""
                 UPDATE mind_daily_plan_trade SET exit_at=:exit,charges_paise=:charges,net_pnl_paise=:net WHERE id=:id AND exit_at IS NULL

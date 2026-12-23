@@ -132,7 +132,7 @@ services:
       MINTTICK_FNO_RESEARCH_INDIA_VIX_RIGHTS_VERIFIED: ${MINTTICK_FNO_RESEARCH_INDIA_VIX_RIGHTS_VERIFIED:-false}
       APP_MIND_FNO_INTELLIGENCE_ENABLED: ${APP_MIND_FNO_INTELLIGENCE_ENABLED:-true}
       APP_MIND_FNO_BASKET_PAPER_ENABLED: ${APP_MIND_FNO_BASKET_PAPER_ENABLED:-false}
-      # Virtual Rs 50,000 a day on same-day trades Mind already forward-tests; no wallet, no broker orders.
+      # Virtual Rs 2 lakh a day on same-day trades Mind already forward-tests; no wallet, no broker orders.
       APP_MIND_DAILY_PLAN_ENABLED: ${APP_MIND_DAILY_PLAN_ENABLED:-true}
       # Owner-private one-minute option prices for replay; reads the existing feed, no orders or display.
       APP_MIND_OPTION_PRICE_RECORDER_ENABLED: ${APP_MIND_OPTION_PRICE_RECORDER_ENABLED:-true}

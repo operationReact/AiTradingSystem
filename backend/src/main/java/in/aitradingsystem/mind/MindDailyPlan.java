@@ -6,8 +6,8 @@ package in.aitradingsystem.mind;
  * enlarged or rushed to reach it.
  */
 final class MindDailyPlan {
-    static final long CAPITAL=5_000_000, BENCHMARK=500_000, LOSS_LIMIT=300_000;
-    static final long MAX_EQUITY_VALUE=2_500_000, EQUITY_RISK=50_000, PROTECT_FROM=250_000;
+    static final long CAPITAL=20_000_000, BENCHMARK=2_000_000, LOSS_LIMIT=600_000;
+    static final long MAX_EQUITY_VALUE=5_000_000, EQUITY_RISK=100_000, PROTECT_FROM=500_000;
     static final int MAX_OPEN=3, MAX_TRADES=10;
     private static final double GST=1.18;
     private MindDailyPlan(){}
@@ -29,8 +29,14 @@ final class MindDailyPlan {
         double exchange=(buy+sell)*(0.0000297+0.000001+0.000001);
         return (long)Math.ceil((brokerage+exchange)*GST+sell*0.00025+buy*0.00003);
     }
-    /** Broker fee of the two orders of one option; the basket's own result already holds the other charges. */
-    static long optionBrokerage(){return Math.round(2*2_000*GST);}
+    /**
+     * Money one loss-limited option basket blocks: its worst loss, any premium received (which stays blocked)
+     * and the exchange's 2% extreme-loss margin on every sold option, doubled on expiry day. Checked against
+     * the NSE Clearing SPAN file of 23 Dec 2026: within 2% for spreads, butterflies and iron condors.
+     */
+    static long optionCapital(long maxLoss,long premiumReceived,long soldNotional,boolean expiryDay){
+        return maxLoss+Math.max(0,premiumReceived)+soldNotional/50*(expiryDay?2:1);
+    }
 
     /** Null when the trade is too small, or cannot pay more after charges than it can lose. */
     static Sized equity(boolean longSide,double price,double stop,double target,long capitalLeft){

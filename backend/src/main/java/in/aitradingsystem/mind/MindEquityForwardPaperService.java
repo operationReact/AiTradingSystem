@@ -17,7 +17,10 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class MindEquityForwardPaperService {
     private static final ZoneId IST=ZoneId.of("Asia/Kolkata");
+    /** Slippage allowance on each fill. */
     private static final BigDecimal COST=new BigDecimal("0.0005");
+    /** Upstox intraday brokerage, taxes and exchange charges as a share of a Rs 50,000 order (Dec 2026 rates). */
+    private static final BigDecimal BUY_CHARGE=new BigDecimal("0.00054"),SELL_CHARGE=new BigDecimal("0.00076");
     private static final BigDecimal MAX_DIVERGENCE=new BigDecimal("0.03");
     private static final int MAX_OPEN=1500,MAX_PER_STRATEGY=20,MAX_ENTRIES=100;
     private final JdbcTemplate jdbc;
@@ -78,7 +81,7 @@ public class MindEquityForwardPaperService {
             var q=quote(quotes,t.instrument(),t.provider(),t.catalogue(),now,t.tick());
             String reason=q==null?null:exitReason(t.direction(),q.price(),t.stop(),t.target(),t.entry(),now,close);
             if(reason==null){counts.merge(t.strategy(),1,Integer::sum);continue;}
-            BigDecimal price=fill(q.price(),t.direction(),false),fee=fee(price);
+            BigDecimal price=fill(q.price(),t.direction(),false),fee=fee(price,!"LONG".equals(t.direction()));
             BigDecimal net=("LONG".equals(t.direction())?price.subtract(t.price()):t.price().subtract(price))
                 .subtract(t.fee()).subtract(fee);
             int changed=jdbc.update("""
@@ -123,7 +126,7 @@ public class MindEquityForwardPaperService {
                     provider,catalogue_version,evaluator_revision,entry_at,entry_tick_at,entry_price,entry_fee,stop_price,target_price)
                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING
                 """,owner,s.id(),s.instrument(),s.strategy(),s.direction(),provider,s.catalogue(),s.revision(),
-                Timestamp.from(now),Timestamp.from(q.tradedAt()),price,fee(price),s.stop(),s.target());
+                Timestamp.from(now),Timestamp.from(q.tradedAt()),price,fee(price,"LONG".equals(s.direction())),s.stop(),s.target());
             if(changed==1){entries++;active++;counts.merge(s.strategy(),1,Integer::sum);}
         }
         if(!permitted(provider,clock.instant()))throw new IllegalStateException("Forward source rights changed");
@@ -148,7 +151,7 @@ public class MindEquityForwardPaperService {
         return tick.multiply(buy?BigDecimal.ONE.add(COST):BigDecimal.ONE.subtract(COST))
             .setScale(6,buy?RoundingMode.CEILING:RoundingMode.FLOOR);
     }
-    static BigDecimal fee(BigDecimal price){return price.multiply(COST).setScale(6,RoundingMode.CEILING);}
+    static BigDecimal fee(BigDecimal price,boolean buy){return price.multiply(buy?BUY_CHARGE:SELL_CHARGE).setScale(6,RoundingMode.CEILING);}
     static boolean protectedEntry(String direction,BigDecimal price,BigDecimal stop,BigDecimal target){
         return "LONG".equals(direction)?stop.compareTo(price)<0&&target.compareTo(price)>0:
             "SHORT".equals(direction)&&stop.compareTo(price)>0&&target.compareTo(price)<0;
