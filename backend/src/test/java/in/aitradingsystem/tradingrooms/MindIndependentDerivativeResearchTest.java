@@ -12,6 +12,12 @@ class MindIndependentDerivativeResearchTest {
         var trend=IntStream.range(0,12).mapToObj(i->BigDecimal.valueOf(100+i)).toList();
         assertEquals("TREND_UP",MindAdvancedOptionAnalysisScheduler.classifyDaily(trend));
         assertEquals("RANGE",MindAdvancedOptionAnalysisScheduler.classifyDaily(java.util.Collections.nCopies(12,BigDecimal.valueOf(100))));
+        var sideways=java.util.stream.DoubleStream.of(100,101.2,100.1,101.5,99.4,100.8,99.2,100.6,101.4,100.2,99.6,100.5)
+            .mapToObj(BigDecimal::valueOf).toList();
+        assertEquals("RANGE",MindAdvancedOptionAnalysisScheduler.classifyDaily(sideways));
+        var drifting=java.util.stream.DoubleStream.of(100,100.5,100.2,100.7,100.9,100.6,101.1,101.4,101.2,101.6,101.9,102.1)
+            .mapToObj(BigDecimal::valueOf).toList();
+        assertEquals("UNCLASSIFIED",MindAdvancedOptionAnalysisScheduler.classifyDaily(drifting));
         assertTrue(MindOptionStrategyResearch.matches("strategy.STR-196","RANGE"));
         assertTrue(MindOptionStrategyResearch.matches("strategy.STR-183","TREND_UP"));
         assertFalse(MindOptionStrategyResearch.matches("strategy.STR-183","RANGE"));

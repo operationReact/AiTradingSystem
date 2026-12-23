@@ -21,6 +21,23 @@ class MindOptionExitPolicyTest {
         assertThat(adverse("strategy.STR-181","TREND_UP","OPTION_CHAIN_OR_GREEKS_UNAVAILABLE",NOW.minusSeconds(10))).isFalse();
         assertThat(adverse("strategy.STR-196","TREND_UP","REGIME_NOT_MATCHED: TREND_DOWN",NOW.minusSeconds(10))).isFalse();
     }
+    @Test void tradingCostAloneNeverStopsABasketButAMarketMoveDoes(){
+        var range=MindOptionExitPolicy.RANGE;
+        // Real 23 Dec Nifty butterfly shape: 186223 paise at risk, about 19000 paise of spread and charges.
+        assertThat(MindOptionExitPolicy.priceReason(range,186223,-19000)).isEqualTo("OPTIONS_STOP_LOSS");
+        assertThat(MindOptionExitPolicy.priceReason(range,186223,-19000,19000)).isNull();
+        assertThat(MindOptionExitPolicy.priceReason(range,186223,-19000-13036,19000)).isEqualTo("OPTIONS_STOP_LOSS");
+        // Profit is still counted only after every cost.
+        assertThat(MindOptionExitPolicy.priceReason(range,186223,18000,19000)).isNull();
+        assertThat(MindOptionExitPolicy.priceReason(range,186223,18623,19000)).isEqualTo("OPTIONS_PROFIT_TARGET");
+    }
+    @Test void basketsWhoseCostsSwallowTheirRiskAreSkipped(){
+        assertThat(MindOptionExitPolicy.affordable(27627,9752)).isFalse();
+        assertThat(MindOptionExitPolicy.affordable(186223,19000)).isTrue();
+        assertThat(MindOptionExitPolicy.affordable(10000,1500)).isTrue();
+        assertThat(MindOptionExitPolicy.affordable(10000,1501)).isFalse();
+        assertThat(MindOptionExitPolicy.affordable(0,0)).isFalse();
+    }
     @Test void reasonsDoNotChangeExistingPriceThresholds(){
         assertThat(MindOptionExitPolicy.priceReason(10000,-800)).isEqualTo("OPTIONS_STOP_LOSS");
         assertThat(MindOptionExitPolicy.priceReason(10000,1500)).isEqualTo("OPTIONS_PROFIT_TARGET");
