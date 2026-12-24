@@ -15,9 +15,9 @@ class MindDailyPlanTest {
     }
     @Test void equitySizeRespectsMoneyRiskAndWorthwhileReward(){
         var s=MindDailyPlan.equity(true,1000,980,1060,MindDailyPlan.CAPITAL);
-        assertEquals(25,s.quantity());assertEquals(2_500_000,s.value());
-        assertTrue(s.plannedLoss()>50_000);
-        assertEquals(16,MindDailyPlan.equity(false,1000,1030,900,MindDailyPlan.CAPITAL).quantity());
+        assertEquals(17,s.quantity());assertEquals(1_700_000,s.value());
+        assertTrue(s.plannedLoss()>34_000&&s.plannedLoss()<45_000);
+        assertEquals(11,MindDailyPlan.equity(false,1000,1030,900,MindDailyPlan.CAPITAL).quantity());
         assertEquals(10,MindDailyPlan.equity(true,1000,980,1060,1_000_000).quantity());
         assertNull(MindDailyPlan.equity(true,1000,998,1003,MindDailyPlan.CAPITAL)); // charges eat the reward
         assertNull(MindDailyPlan.equity(true,30_000,29_000,33_000,MindDailyPlan.CAPITAL)); // one share is too expensive
@@ -35,6 +35,9 @@ class MindDailyPlanTest {
         assertFalse(day(0,0,0,0,1,0).allows(true,1_000_000,50_000));
         assertTrue(day(0,0,0,0,1,2).allows(false,1_000_000,50_000));
         assertFalse(day(0,0,0,0,0,3).allows(false,1_000_000,50_000));
+        assertTrue(day(0,0,0,0,0,0).allows(false,1_000_000,50_000));      // leaves Rs 2,500 for the option
+        assertFalse(day(0,0,0,40_000,0,1).allows(false,1_000_000,40_000));
+        assertTrue(day(0,0,0,40_000,0,1).allows(true,1_000_000,199_600));  // the put missed on 24 Dec
         assertFalse(day(-280_000,0,0,0,0,1).allows(false,1_000_000,50_000));
         assertFalse(day(0,0,0,280_000,1,0).allows(false,1_000_000,50_000));
         assertFalse(day(0,0,9_500_000,0,0,1).allows(false,1_000_000,50_000));
@@ -43,6 +46,6 @@ class MindDailyPlanTest {
         assertEquals(-300_000,day(200_000,200_000,0,0,0,1).floor());
         assertEquals(200_000,day(400_000,400_000,0,0,0,1).floor());
         assertTrue(day(400_000,400_000,0,0,0,1).allows(true,1_000_000,200_000));
-        assertFalse(day(250_000,400_000,0,0,0,2).allows(false,1_000_000,60_000));
+        assertFalse(day(250_000,400_000,0,0,1,2).allows(false,1_000_000,60_000));
     }
 }

@@ -7,8 +7,13 @@ package in.aitradingsystem.mind;
  */
 final class MindDailyPlan {
     static final long CAPITAL=10_000_000, BENCHMARK=1_000_000, LOSS_LIMIT=300_000;
-    static final long MAX_EQUITY_VALUE=2_500_000, EQUITY_RISK=50_000, PROTECT_FROM=250_000;
+    static final long MAX_EQUITY_VALUE=2_500_000, EQUITY_RISK=35_000, PROTECT_FROM=250_000;
     static final int MAX_OPTIONS=1, MAX_STOCKS=3;
+    /**
+     * Part of the loss limit stocks may not use while the day's option trade is still to come. On 24 Dec 2026
+     * three early stock trades left too little room for a Nifty put, the plan's better-tested idea.
+     */
+    static final long OPTION_RESERVE=250_000;
     static final double MAX_DAY_MOVE=0.04;
     private static final double GST=1.18;
     private MindDailyPlan(){}
@@ -18,7 +23,7 @@ final class MindDailyPlan {
         long floor(){return peak>=PROTECT_FROM?Math.max(-LOSS_LIMIT,peak/2):-LOSS_LIMIT;}
         boolean allows(boolean option,long value,long plannedLoss){
             return (option?options<MAX_OPTIONS:stocks<MAX_STOCKS)&&value>0&&plannedLoss>0&&openValue+value<=CAPITAL+Math.min(0,realized)
-                &&realized-openRisk-plannedLoss>=floor();
+                &&realized-openRisk-plannedLoss>=floor()+(option||options>0?0:OPTION_RESERVE);
         }
         Day opened(boolean option,long value,long plannedLoss){
             return new Day(realized,peak,openValue+value,openRisk+plannedLoss,options+(option?1:0),stocks+(option?0:1));

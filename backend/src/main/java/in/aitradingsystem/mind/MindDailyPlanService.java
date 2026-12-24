@@ -68,7 +68,8 @@ public class MindDailyPlanService {
                     s.quantity(),s.value(),s.plannedLoss(),c.score());
             }
             boolean option="OPTION".equals(sized.source());
-            if(!state.allows(option,sized.value(),sized.loss())||holding(owner,day,sized.symbol()))continue;
+            if(!state.allows(option,sized.value(),sized.loss())||holding(owner,day,sized.symbol())
+                ||!option&&!freshStock(owner,day,sized.strategy(),state,now))continue;
             open(owner,day,sized,now);
             state=state.opened(option,sized.value(),sized.loss());
         }
@@ -126,6 +127,13 @@ public class MindDailyPlanService {
         result.put("",n==null||n==0?0d:sum/n);
         scoresDay=day;scores=Map.copyOf(result);
         return scores;
+    }
+    /** One stock trade per strategy a day, and only one before 10:15, so early signals cannot fill every slot. */
+    private boolean freshStock(UUID owner,LocalDate day,String strategy,MindDailyPlan.Day state,Instant now){
+        if(state.stocks()>0&&now.atZone(IST).toLocalTime().isBefore(java.time.LocalTime.of(10,15)))return false;
+        return !jdbc.sql("""
+            SELECT EXISTS(SELECT 1 FROM mind_daily_plan_trade WHERE owner_id=:owner AND session_date=:day AND source='EQUITY' AND strategy_id=:strategy)
+            """).param("owner",owner).param("day",day).param("strategy",strategy).query(Boolean.class).single();
     }
     private boolean holding(UUID owner,LocalDate day,String symbol){
         return jdbc.sql("""

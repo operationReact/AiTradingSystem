@@ -87,14 +87,14 @@ class MindDailyPlanServiceIT extends AbstractPostgresIT {
         later.poll();
         var state=later.state(owner,DAY);
         assertThat(state.openValue()).isZero();
-        assertThat(state.realized()).isBetween(142_000L,146_000L); // 25 shares x Rs 60, less charges
+        assertThat(state.realized()).isBetween(96_000L,98_000L); // 17 shares x Rs 60, less charges
         when(calendar.isInsideFnoSession(any())).thenReturn(false);
         var evening=service(Instant.parse("2026-11-12T10:30:30Z"),true);
         evening.finishDay();evening.finishDay();
         var notes=jdbc.sql("SELECT message FROM customer_notification WHERE user_id=:owner AND title='Your ₹1,00,000 today'")
             .param("owner",owner).query(String.class).list();
         assertThat(notes).hasSize(1);
-        assertThat(notes.getFirst()).contains("(+1.4%) on ₹1,00,000","1 trade, 1 profitable","Not reached today","Benchmark reached: 0","Paper money");
+        assertThat(notes.getFirst()).contains("(+1.0%) on ₹1,00,000","1 trade, 1 profitable","Not reached today","Benchmark reached: 0","Paper money");
         assertThat(jdbc.sql("SELECT count(*) FROM customer_notification WHERE user_id=:owner").param("owner",owner).query(Integer.class).single()).isEqualTo(3);
     }
     @Test void takesOneNiftyCallButNoSpreadAndClosesWithIt(){
@@ -136,6 +136,20 @@ class MindDailyPlanServiceIT extends AbstractPostgresIT {
             VALUES(:id,:key,'PE',25500,:quantity,150,:at,:at,DATE '2026-11-17',300)
             """).param("id",id).param("key","NSE_FO|"+strategy.substring(strategy.length()-3)).param("quantity",quantity)
             .param("at",Timestamp.from(NOW.minusSeconds(3))).update();
+    }
+    @Test void oneStockBeforeTenFifteenAndOnePerStrategyAfter(){
+        UUID owner=owner();
+        Instant early=Instant.parse("2026-11-12T04:30:10Z"),later=NOW;
+        trade(owner,"EARLY1-EQ","STR-003",early.minusSeconds(3),"1000","990","1060");
+        trade(owner,"EARLY2-EQ","STR-004",early.minusSeconds(3),"1000","990","1060");
+        service(early,true).poll();
+        assertThat(symbols(owner)).hasSize(1);
+        String used=jdbc.sql("SELECT strategy_id FROM mind_daily_plan_trade WHERE owner_id=:owner").param("owner",owner).query(String.class).single();
+        jdbc.sql("UPDATE mind_daily_plan_trade SET exit_at=:at,charges_paise=0,net_pnl_paise=0 WHERE owner_id=:owner").param("at",Timestamp.from(early.plusSeconds(60))).param("owner",owner).update();
+        trade(owner,"FIRST-EQ","STR-001",NOW.minusSeconds(3),"1000","990","1060");
+        trade(owner,"SAME-EQ",used,later.minusSeconds(3),"1000","990","1060");
+        service(later,true).poll();
+        assertThat(symbols(owner)).hasSize(2).contains("FIRST-EQ").doesNotContain("SAME-EQ");
     }
     @Test void leavesAStockThatAlreadyJumped(){
         UUID owner=owner();
